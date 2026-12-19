@@ -216,6 +216,47 @@ describe("Journal 3 routine-open history-independence", () => {
         expect(deep.historyProportionalCalls).toEqual([]);
     });
 
+    test("the canonical bootstrap gate reads no materialized row of a database which already retains a Journal", async () => {
+        const capabilities = testCapabilities();
+        stubDatetime(capabilities);
+
+        await buildDatabase(capabilities, 5);
+        const db = await getRootDatabase(capabilities);
+        try {
+            const storage = db.getSchemaStorage();
+            /** @type {Array<string>} */
+            const rowReads = [];
+            for (const name of ["values", "timestamps", "freshness", "valid"]) {
+                const sublevel = storage[name];
+                const originalGet = sublevel.get.bind(sublevel);
+                sublevel.get = async (key) => {
+                    rowReads.push(name);
+                    return originalGet(key);
+                };
+            }
+
+            const configBox = config.makeBox();
+            const allEventsBox = allEvents.makeBox();
+            const diarySummaryBox = diarySummary.makeBox();
+            const ontologyBox = ontology.makeBox();
+            const nodeDefs = createDefaultGraphDefinition(
+                capabilities,
+                configBox,
+                allEventsBox,
+                diarySummaryBox,
+                ontologyBox
+            );
+            const outcome = await runCanonicalBootstrapGate({ rootDatabase: db, nodeDefs });
+
+            // The gate learns from one bounded journal key read that bootstrap is over,
+            // so it never loads the graph's payloads, timestamps, freshness or edges.
+            expect(outcome.status).toBe("no-pre-journal-state");
+            expect(rowReads).toEqual([]);
+        } finally {
+            await db.close();
+        }
+    });
+
     test("explicit projection rebuild is permitted to iterate retained history", async () => {
         const capabilities = testCapabilities();
         stubDatetime(capabilities);

@@ -31,6 +31,7 @@ const {
     isJournalVersionCompatibilityError,
     LIVE_DATABASE_WORKING_PATH,
     syncJournalReceiverToSource,
+    isSourceSnapshotIncorporated,
     resetJournalReceiverToSnapshot,
     runCanonicalBootstrapGate,
     gitInstallationRecoverySource,
@@ -57,13 +58,17 @@ const { allEvents, config, diarySummary, ontology } = require("../individual");
  * front.
  *
  * @param {{ resetToHostname?: string } | undefined} options
- * @returns {{ resetToHostname?: string, journalReset?: import('../incremental_graph/journal_publish').ResetReceiverToSnapshot, journalSync?: import('../incremental_graph/journal_publish').SyncReceiverToSource } | undefined}
+ * @returns {{ resetToHostname?: string, journalReset?: import('../incremental_graph/journal_publish').ResetReceiverToSnapshot, journalSync?: import('../incremental_graph/journal_publish').SyncReceiverToSource, journalSourceIncorporated?: import('../incremental_graph/journal_publish').SourceIncorporatedCheck } | undefined}
  */
 function withJournalSync(options) {
     if (options?.resetToHostname !== undefined) {
         return { ...options, journalReset: resetJournalReceiverToSnapshot };
     }
-    return { ...options, journalSync: syncJournalReceiverToSource };
+    return {
+        ...options,
+        journalSync: syncJournalReceiverToSource,
+        journalSourceIncorporated: isSourceSnapshotIncorporated,
+    };
 }
 
 /** @param {InterfaceLifecycleAccess} interfaceInstance */

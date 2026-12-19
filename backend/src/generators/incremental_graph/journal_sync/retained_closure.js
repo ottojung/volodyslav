@@ -8,14 +8,15 @@
  * permits the use of "retained indexes/committed metadata as needed". This
  * module is that evidence: it resolves a claimed retained-prefix coordinate by
  * positioned reads of the receiver's retained journal and verifies the claim
- * transitively.
+ * against the nearest retained semantic event's already-closed context.
  *
  * Every read opens the receiver's stream at the claimed coordinate rather than
  * at the canonical first coordinate, so a durable source seeks to it and never
  * traverses the retained prefix before it. A backward walk only crosses the
  * non-semantic records adjacent to a claimed coordinate. The cost therefore
  * scales with the admitted change set's claimed observations, never with
- * unclaimed retained history. Results are memoized per operation.
+ * retained history, claimed or not: a retained event is resolved but its own
+ * causal past is not walked. Results are memoized per operation.
  */
 
 /** @typedef {import('../journal/errors').AnyJournalError} JournalError */
@@ -91,10 +92,12 @@ async function readRetainedRecordAt(receiver, author, sequence) {
  * Whole-history validation answers a claim from the running per-writer maxima,
  * which for authority is the nearest semantic event at or below the claimed
  * coordinate: authority strictly increases along a validated writer stream, so
- * the running authority maximum is that event. The context half is answered by
- * `verifyClaimedObservation`, which recurses through what each resolved event
- * observed. Each step is one positioned read, and results are memoized in
- * `cache` across the operation, keyed by coordinate.
+ * the running authority maximum is that event. The context half is the same
+ * event's context: along a validated writer stream every semantic event's
+ * context includes its predecessor's, so the nearest one is the running
+ * context maximum too. `verifyClaimedObservation` compares against it without
+ * descending further. Each step is one positioned read, and results are
+ * memoized in `cache` across the operation, keyed by coordinate.
  *
  * @param {JournalSource} receiver
  * @param {JournalAuthor} author
@@ -136,13 +139,15 @@ async function nearestRetainedSemantic(receiver, author, sequence, cache) {
  * The claim is answered from the admitted-relations index when the change set
  * covers it, and from the receiver's retained prefix otherwise; in both cases
  * the observed context must be included by `event`'s own context and the
- * observed authority must be extended by `event`'s authority. Retained
- * observations recurse: a retained event's own claimed coordinates are verified
- * the same way, so a suffix which claims a retained event while omitting what
- * that event observed is rejected exactly as whole-history validation rejects
- * it. Admitted maxima already fold the change set, so only their
- * retained-prefix components recurse. `visited` memoizes coordinates across
- * one record's check, so shared observations are verified once.
+ * observed authority must be extended by `event`'s authority. A retained
+ * observation is checked one level deep: the nearest retained semantic event's
+ * own context must be included by `event`'s context, so a suffix which claims a
+ * retained event while omitting what that event observed is rejected exactly as
+ * whole-history validation rejects it. The retained event's context is already
+ * transitively closed, so nothing below it is read again. Admitted maxima
+ * already fold the change set, so only their retained-prefix components are
+ * resolved, again one level deep. `visited` memoizes coordinates across one
+ * record's check, so shared observations are verified once.
  *
  * @param {SemanticEvent} event
  * @param {JournalAuthor} author
@@ -235,14 +240,12 @@ async function verifyClaimedObservation(event, author, sequence, index, receiver
                 journalRecordIdToString(nearest.id)
         );
     }
-    for (const [observedAuthor, observedSequence] of nearest.context) {
-        const deeper = await verifyClaimedObservation(
-            event, observedAuthor, observedSequence, index, receiver, cache, visited
-        );
-        if (deeper !== undefined) {
-            return deeper;
-        }
-    }
+    // `nearest` is retained, so it was validated when it entered supported state:
+    // its context is already closed over everything it observes and its authority
+    // already extends every observation (`incremental-graph-journal-sync.md`
+    // §Immutable overlap law, `$id-6845129073418625`). Comparing `event` against
+    // `nearest` one level deep is therefore exactly the transitive check, and
+    // descending into `nearest`'s own past would only re-prove retained history.
     return undefined;
 }
 
@@ -380,8 +383,8 @@ function validateAdmittedReferences(event, frontier, index) {
  *
  * This is the relation-shaped half of the bounded validation contract evaluated
  * with retained evidence: admitted maxima are compared directly, and every
- * claimed coordinate no admitted maximum covers is resolved by positioned
- * retained reads and verified transitively. `cache` memoizes retained records
+ * claimed coordinate no admitted maximum covers is resolved by one positioned
+ * retained read and checked against that retained event's closed context. `cache` memoizes retained records
  * across the operation; it must be created once per `planForeignSuffixImport`
  * call and shared by every record that call checks.
  *

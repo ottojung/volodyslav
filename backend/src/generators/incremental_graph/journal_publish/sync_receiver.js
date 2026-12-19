@@ -146,7 +146,8 @@ function currentInputKeysOfGraphScheme(graphScheme) {
  * namespace becomes the receiver.
  *
  * @param {JournalSyncRequest} request
- * @returns {Promise<boolean>} Whether the active replica pointer changed.
+ * @returns {Promise<boolean>} Whether the active replica pointer changed: false exactly
+ *   when the synchronization was not state-advancing and nothing was published.
  */
 async function syncJournalReceiverToSource(request) {
     const { database, capabilities, receiver: receiverReplica, source: sourceReplica } = request;
@@ -244,6 +245,16 @@ async function syncJournalReceiverToSource(request) {
     });
     if ('error' in result) {
         throw result.error;
+    }
+
+    // A synchronization which imported nothing new and authored no normalization
+    // record leaves Jfinal equal to the receiver's own committed journal, whose
+    // projection is already the active replica. `incremental-graph-journal-sync.md`
+    // §Host-count bounded settling schedule calls such a call semantically redundant,
+    // so the receiver keeps its active replica rather than re-staging its whole
+    // retained history and projection into the other one.
+    if (!result.outcome.stateAdvancing) {
+        return false;
     }
 
     await installSyncOutcome({

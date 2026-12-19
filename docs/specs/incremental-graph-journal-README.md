@@ -20,6 +20,7 @@ Journal 3 is split by semantic responsibility. For a first implementation pass, 
 16. `incremental-graph-journal-user-contract.md` — observable expectations.
 17. `incremental-graph-journal-testing.md` — verification strategy.
 18. `incremental-graph-journal-checklist.md` — implementation acceptance checklist.
+19. `incremental-graph-journal-performance.md` — cost model: required bounds, #1607 design targets and the mechanisms which meet them.
 
 Surrounding lifecycle specs:
 
@@ -52,7 +53,8 @@ Each semantic rule has one normative owner. Other Journal documents may summariz
 - local Journal persistence/codec requirements: `incremental-graph-journal-storage.md`;
 - error categories and names: `incremental-graph-journal-errors.md`, with trigger semantics owned by the relevant rule file above;
 - user-visible operation consequences: `incremental-graph-journal-user-contract.md`, without redefining underlying algorithms;
-- regression/property inventory: `incremental-graph-journal-testing.md`.
+- regression/property inventory: `incremental-graph-journal-testing.md`;
+- consolidated cost model, design targets and cost mechanisms: `incremental-graph-journal-performance.md`, which restates complexity bounds owned by the Intent Records above without redefining them.
 
 `incremental-graph-journal-theorems.md` states proof obligations derived from these definitions; `incremental-graph-journal-properties.md` explains algebraic consequences; `incremental-graph-journal-examples.md` supplies explanatory traces; and `incremental-graph-journal-checklist.md` is an implementation checklist. None of those files is a competing definition of an owned semantic rule.
 
@@ -67,4 +69,4 @@ Also outside core correctness:
 - destructive compaction (none required);
 - persisted checkpoint format;
 - high-level history UI/grouping;
-- the future end-to-end change-sensitive synchronization running-time guarantee owned by #1607.
+- the future end-to-end change-sensitive synchronization running-time guarantee owned by #1607, whose design targets are recorded in `incremental-graph-journal-performance.md`.

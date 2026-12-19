@@ -205,13 +205,18 @@ describe("a held Journal source snapshot binds the records of its cut", () => {
         const capabilities = testCapabilities();
         const { database, receiver, source } = await buildReceiverWithHeldSnapshot(capabilities);
         try {
+            const activeBefore = database.currentReplicaName();
             const changed = await syncJournalReceiverToSource({
                 database,
                 capabilities,
                 receiver,
                 source,
             });
-            expect(changed).toBe(true);
+            // The held snapshot is the receiver's own committed replica, so the
+            // synchronization is accepted as a semantic no-op: nothing is imported,
+            // nothing is authored, and the active replica is kept as it is.
+            expect(changed).toBe(false);
+            expect(database.currentReplicaName()).toBe(activeBefore);
         } finally {
             await database.close();
         }

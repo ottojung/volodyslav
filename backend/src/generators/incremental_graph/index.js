@@ -63,7 +63,11 @@ const {
     makeJournalPublicationError,
 } = require('./journal');
 const { makeIdentityJournalFormatCodec } = require('./migration_codec');
-const { resetJournalReceiverToSnapshot, syncJournalReceiverToSource } = require('./journal_publish');
+const {
+    isSourceSnapshotIncorporated,
+    resetJournalReceiverToSnapshot,
+    syncJournalReceiverToSource,
+} = require('./journal_publish');
 const {
     makeCanonicalMigrationChain,
     canonicalNextJournalVersion,
@@ -147,6 +151,7 @@ module.exports = {
     prepareIncrementalGraphStorage,
     resetJournalReceiverToSnapshot,
     syncJournalReceiverToSource,
+    isSourceSnapshotIncorporated,
     runCanonicalBootstrapGate,
     gitInstallationRecoverySource,
     gitCanonicalBootstrapSource,

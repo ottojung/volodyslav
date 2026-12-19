@@ -213,6 +213,52 @@ async function buildReceiverWithHeldSnapshot(capabilities) {
 }
 
 /**
+ * Build a receiver and a held snapshot of a separately fingerprinted database which ran
+ * the same graph, scanned into the receiver's inactive replica.
+ *
+ * The held snapshot's records are a genuine foreign writer's suffix, so synchronizing
+ * from it is state-advancing and reaches the staging and cutover path. A snapshot of the
+ * receiver's own replica would be a semantic no-op, which publishes nothing.
+ *
+ * @param {object} capabilities
+ * @returns {Promise<{database: object, receiver: string, source: string}>}
+ */
+async function buildReceiverWithForeignHeldSnapshot(capabilities) {
+    const database = await getRootDatabase(capabilities);
+    const graph = await makeRealGraph(capabilities, database, "the receiver wrote this");
+    await graph.pull("event_context");
+
+    const sourceCapabilities = testCapabilities();
+    const sourceDatabase = await getRootDatabase(sourceCapabilities);
+    try {
+        const sourceGraph = await makeRealGraph(sourceCapabilities, sourceDatabase, "the source wrote this");
+        await sourceGraph.pull("event_context");
+        if (sourceDatabase.getFingerprint() === database.getFingerprint()) {
+            throw new Error("the fixture's source must be a different writer");
+        }
+
+        const receiver = database.currentReplicaName();
+        const source = database.otherReplicaName();
+        const workTree = await capabilities.creator.createTemporaryDirectory();
+        try {
+            const replicaDirectory = path.join(workTree, "r");
+            await renderToFilesystem(
+                sourceCapabilities,
+                sourceDatabase,
+                replicaDirectory,
+                sourceDatabase.currentReplicaName()
+            );
+            await scanFromFilesystem(capabilities, database, replicaDirectory, source);
+        } finally {
+            await capabilities.deleter.deleteDirectory(workTree);
+        }
+        return { database, receiver, source };
+    } finally {
+        await sourceDatabase.close();
+    }
+}
+
+/**
  * Count the record-range reads the production synchronization/reset front makes
  * against one replica's raw journal sublevel.
  *
@@ -252,7 +298,7 @@ describe("the production Journal front streams retained records", () => {
     test("synchronization reads the receiver and the held snapshot without a record point read", async () => {
         const capabilities = testCapabilities();
         const levelOf = interceptLevel(capabilities);
-        const { database, receiver, source } = await buildReceiverWithHeldSnapshot(capabilities);
+        const { database, receiver, source } = await buildReceiverWithForeignHeldSnapshot(capabilities);
         const recordGets = guardJournalRecordGets(levelOf());
         try {
             const changed = await syncJournalReceiverToSource({
@@ -281,9 +327,9 @@ describe("the production Journal front streams retained records", () => {
                 source,
             });
 
-            expect(changed).toBe(true);
+            expect(changed).toBe(false);
             // The source and receiver share one writer here, so there is no foreign
-            // suffix to import and no forward record range to open. The observed
+            // suffix to import, nothing to publish and no forward record range to open. The observed
             // high-water comes from the source's committed metadata, so the retained
             // history is never re-read to re-derive a value the source already
             // persists. A front which scanned the source would yield one entry per
@@ -623,7 +669,7 @@ describe("the streaming source materialises no retained history", () => {
     test("synchronization stages retained records in bounded chunks and cuts over in one atomic batch", async () => {
         const capabilities = testCapabilities();
         const levelOf = interceptLevel(capabilities);
-        const { database, receiver, source } = await buildReceiverWithHeldSnapshot(capabilities);
+        const { database, receiver, source } = await buildReceiverWithForeignHeldSnapshot(capabilities);
         const level = levelOf();
         /** @type {Array<Array<unknown>>} */
         const batches = [];

@@ -788,11 +788,41 @@ describe("synchronizeRetainedJournal, the retained history it does not re-read",
 
         expect("outcome" in countedResult.result).toBe(true);
         // No sequential scan of a retained writer prefix is opened. The retained
-        // closure check resolves the claimed coordinates by positioned reads
-        // only: the imported records claim LOCAL:4, whose retained causal chain
-        // is LOCAL:4, LOCAL:3, LOCAL:2 and LOCAL:1, each read once and memoized.
+        // closure check resolves the claimed coordinate by one positioned read:
+        // the imported records claim LOCAL:4, and LOCAL:4's own context is already
+        // closed over LOCAL:3, LOCAL:2 and LOCAL:1, so none of those is read.
         expect(countedResult.receiverReads).toBe(0);
-        expect(countedResult.receiverIndexedReads).toBe(4);
+        expect(countedResult.receiverIndexedReads).toBe(1);
+    });
+
+    test("the retained reads do not grow with the claimed writer's own retained past", async () => {
+        // The imported record claims the receiver's head. A longer receiver history
+        // under that same claimed writer puts more retained events causally below the
+        // claim, which a walk through the claimed event's past would visit one by one.
+        // Retained events were validated when they were admitted, so the check reads
+        // only the claimed event itself, whatever lies below it.
+        const short = receiverChain();
+        const long = [...short, ...localLeafHistory(5, 20)];
+        const shortHead = String(short.length);
+        const longHead = String(long.length);
+
+        const onShort = await counted({
+            receiver: short,
+            source: peerAddsC(shortHead),
+            authorityPhysical: 9000,
+        });
+        const onLong = await counted({
+            receiver: long,
+            source: peerAddsC(longHead),
+            authorityPhysical: 9000,
+        });
+
+        expect("outcome" in onShort.result).toBe(true);
+        expect("outcome" in onLong.result).toBe(true);
+        expect(long.length).toBeGreaterThanOrEqual(short.length + 40);
+        expect(onLong.receiverReads).toBe(0);
+        expect(onShort.receiverIndexedReads).toBe(1);
+        expect(onLong.receiverIndexedReads).toBe(onShort.receiverIndexedReads);
     });
 
     test("the retained reads do not grow with the receiver's retained history", async () => {
@@ -857,10 +887,10 @@ describe("synchronizeRetainedJournal, the retained history it does not re-read",
         expect(countedResult.sourceReads).toBe(0);
         expect(countedResult.sourceIndexedReads).toBe(3 * (source.length + 1) + 1);
         // The receiver's own retained prefix is likewise never scanned: the
-        // retained closure check resolves only the claimed LOCAL:4 causal chain
-        // by positioned reads, as the first bound test pins.
+        // retained closure check resolves only the claimed LOCAL:4 by one
+        // positioned read, as the first bound test pins.
         expect(countedResult.receiverReads).toBe(0);
-        expect(countedResult.receiverIndexedReads).toBe(4);
+        expect(countedResult.receiverIndexedReads).toBe(1);
     });
 
     test("the stale-state correspondence costs one enumeration per writer, not one", async () => {
