@@ -172,7 +172,33 @@ function isSyncOutcome(value) {
  *   stale-summary case the same section reserves for explicit rebuild/maintenance.
  *   The state is read, not extended: a failed synchronization leaves it as it was
  *   found, and a successful one leaves it describing `Jfinal`.
+ * @property {number} [changedNodeBound] - When given, the most nodes whose projection
+ *   this synchronization may change. A synchronization which reaches more stops at the
+ *   cut that crossed the bound and throws `ChangedNodeBoundExceededError`, so a caller
+ *   which can only publish a bounded change never holds an unbounded changed-node set.
  */
+
+/**
+ * The synchronization reached more changed nodes than its `changedNodeBound`. It
+ * stopped without changing anything, and the caller is expected to fall back to a
+ * publication which does not need the changed-node set.
+ */
+class ChangedNodeBoundExceededError extends Error {
+    /** @param {number} bound */
+    constructor(bound) {
+        super('the synchronization changes more than ' + String(bound) + ' nodes');
+        this.name = 'ChangedNodeBoundExceededError';
+        this.bound = bound;
+    }
+}
+
+/**
+ * @param {unknown} object
+ * @returns {object is ChangedNodeBoundExceededError}
+ */
+function isChangedNodeBoundExceededError(object) {
+    return object instanceof ChangedNodeBoundExceededError;
+}
 
 /**
  * Perform one pairwise synchronization of a retained journal.
@@ -192,6 +218,7 @@ async function synchronizeRetainedJournal(request) {
         receiverIdentity,
         sourceIdentity,
         retainedState,
+        changedNodeBound,
     } = request;
 
     if (!isRetainedReplayState(retainedState)) {
@@ -326,6 +353,9 @@ async function synchronizeRetainedJournal(request) {
     const cut = () => {
         const projected = projectRetainedReplay(staged);
         for (const node of staged.lastAffected) changedNodes.add(node);
+        if (changedNodeBound !== undefined && changedNodes.size > changedNodeBound) {
+            throw new ChangedNodeBoundExceededError(changedNodeBound);
+        }
         return projected;
     };
 
@@ -403,7 +433,9 @@ async function synchronizeRetainedJournal(request) {
 }
 
 module.exports = {
+    ChangedNodeBoundExceededError,
     SyncOutcomeClass,
+    isChangedNodeBoundExceededError,
     isSyncOutcome,
     synchronizeRetainedJournal,
 };

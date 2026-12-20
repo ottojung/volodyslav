@@ -795,7 +795,7 @@ class RootDatabaseClass {
                 identifierLookup,
                 lastNodeIndex,
                 fingerprint,
-            };
+                };
             this._nextNodeIndex = lastNodeIndex + 1;
         } catch (err) {
             throw new SwitchReplicaError(name, err);
@@ -875,7 +875,7 @@ class RootDatabaseClass {
                 identifierLookup: makeEmptyIdentifierLookup(),
                 lastNodeIndex: 0,
                 fingerprint: this._computed.fingerprint,
-            };
+                };
             this._nextNodeIndex = 1;
         }
     }
@@ -1005,6 +1005,14 @@ class RootDatabaseClass {
         for (let start = 0; start < keys.length; start += RAW_BATCH_CHUNK_SIZE) {
             await dirty.batch(keys.slice(start, start + RAW_BATCH_CHUNK_SIZE).map(renderDirtyDeleteOp));
         }
+    }
+
+    /**
+     * A fresh opaque token naming one recorded checkpoint render.
+     * @returns {string}
+     */
+    _newRenderToken() {
+        return random.basicString({ seed: this._seed });
     }
 
     /** @returns {Promise<string | undefined>} */

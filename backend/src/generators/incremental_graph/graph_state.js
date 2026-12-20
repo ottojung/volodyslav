@@ -34,11 +34,12 @@ const {
     commitTransactionLookup,
     requireTxNodeKey,
     ReplicaStateInvariantError,
+    GRAPH_SCHEME_KEY,
 } = require('./database');
 const {
     darkroomActivity,
 } = require('./lock');
-const { readCommittedWriterState } = require('./journal_store');
+const { readCommittedWriterState, retainedStateScope } = require('./journal_store');
 const { makeRetainedPublicationCache } = require('./graph_retained_cache');
 const { finalizeEmission, makeJournalPublicationError } = require('./journal');
 const { makeTransactionJournal } = require('./journal_staging');
@@ -384,7 +385,13 @@ function groupByDependency(withdrawn) {
  */
 function makeGraphStorage(rootDatabase, sleeper, datetime, currentInputKeysOfNode) {
     const retainedCache = makeRetainedPublicationCache(
-        rootDatabase.getFingerprint(), currentInputKeysOfNode
+        rootDatabase.getFingerprint(),
+        currentInputKeysOfNode,
+        async () => {
+            // The cache is staged for the active replica only.
+            const global = rootDatabase.getSchemaStorage().global;
+            return retainedStateScope(await global.get('version'), await global.get(GRAPH_SCHEME_KEY));
+        }
     );
     /**
      * @returns {Promise<NodeIdentifier[]>}
@@ -515,7 +522,7 @@ function makeGraphStorage(rootDatabase, sleeper, datetime, currentInputKeysOfNod
 
                     /** @type {number | undefined} */
                     let commitLastNodeIndex;
-                    /** @type {{retained: import('./journal_retained').RetainedReplayState, committedText: string} | undefined} */
+                    /** @type {{retained: import('./journal_retained').RetainedReplayState, scope: string, committedText: string} | undefined} */
                     let publicationResult;
                     if (hasPendingAllocations) {
                         commitLastNodeIndex = rootDatabase.getCurrentAllocationWatermark();

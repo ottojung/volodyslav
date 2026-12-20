@@ -6,9 +6,12 @@
  * `Jsync + project(Jsync)` and never a split or intermediate state, and a failure before
  * cutover leaves the previous supported receiver active.
  *
- * Every test here drives the production path — `synchronizeNoLock` with a `journalSync`
- * callback over a real checkpoint repository, against a receiver whose records were published
- * by the production `pull` — and observes the receiver afterwards through its own readers:
+ * Every test here drives the ordinary publication, which stages into the inactive replica —
+ * `synchronizeNoLock` with a `journalSync` callback and no held synchronization over a real
+ * checkpoint repository, against a receiver whose records were published by the production
+ * `pull` — and observes the receiver afterwards through its own readers. The publication
+ * into the receiver's own replica, which production tries first, has its own atomicity
+ * test in `journal_sync_in_place_held.test.js`:
  *
  * - the receiver retains its own history instead of replacing it, so `Jsync` names both
  *   writers;

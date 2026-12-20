@@ -17,22 +17,29 @@ const {
 /** @typedef {import('./journal').CommittedWriterState} CommittedWriterState */
 /** @typedef {import('./journal').FinalizedPublication} FinalizedPublication */
 /** @typedef {import('./database/root_database').JournalDatabase} JournalDatabase */
+/** @typedef {import('./database/root_database').ReplicaName} ReplicaName */
 
-/** @param {string} fingerprint @param {CurrentInputKeysOfNode} currentInputKeysOfNode */
-function makeRetainedPublicationCache(fingerprint, currentInputKeysOfNode) {
+/**
+ * @param {string} fingerprint
+ * @param {CurrentInputKeysOfNode} currentInputKeysOfNode
+ * @param {(replica: ReplicaName) => Promise<string>} scopeOf - `retainedStateScope` of the
+ *   active replica's stored version and graph scheme.
+ */
+function makeRetainedPublicationCache(fingerprint, currentInputKeysOfNode, scopeOf) {
     return {
         /**
          * @param {JournalDatabase} journal
          * @param {Array<*>} operations
          * @param {FinalizedPublication} publication
          * @param {CommittedWriterState} previous
-         * @param {string} activeReplica
+         * @param {ReplicaName} activeReplica
          */
         async stage(journal, operations, publication, previous, activeReplica) {
             const oldStamp = JSON.stringify(serializeWriterState(previous));
             // Taking the copy removes it, so a publication which fails after this point
             // leaves no copy that has run ahead of the disk (`retained_registry.js`).
-            const cached = takeRetainedState(fingerprint, activeReplica, oldStamp);
+            const scope = await scopeOf(activeReplica);
+            const cached = takeRetainedState(fingerprint, activeReplica, scope, oldStamp);
             if (cached !== undefined) {
                 cached.currentInputKeysOfNode = currentInputKeysOfNode;
             }
@@ -45,16 +52,17 @@ function makeRetainedPublicationCache(fingerprint, currentInputKeysOfNode) {
             if (failure !== undefined) throw failure;
             return {
                 retained: next,
+                scope,
                 committedText: JSON.stringify(serializeWriterState(publication.writerState)),
             };
         },
         /**
-         * @param {{retained: RetainedReplayState, committedText: string} | undefined} result
+         * @param {{retained: RetainedReplayState, scope: string, committedText: string} | undefined} result
          * @param {string} activeReplica
          */
         published(result, activeReplica) {
             if (result === undefined) return;
-            keepRetainedState(fingerprint, activeReplica, result.committedText, result.retained);
+            keepRetainedState(fingerprint, activeReplica, result.scope, result.committedText, result.retained);
         },
     };
 }

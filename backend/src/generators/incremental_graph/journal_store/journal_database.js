@@ -70,7 +70,6 @@ const {
     readCurrentOccurrence,
 } = require("./occurrence_index");
 const { reconcileCommittedFrontier, reconcileRetainedWriterHead } = require("./writer_head");
-const { boundReplicaToCommitted } = require("./committed_replica");
 const { appendRetainedStateOp } = require("./retained_state");
 const {
     journalKeyToString,
@@ -338,13 +337,6 @@ async function appendJournalPublicationOps(journalDatabase, operations, publicat
  * is returned, so a database which has lost a surviving suffix of its own writer
  * history is refused rather than replayed.
  *
- * The committed frontier also bounds what the replica holds. A synchronization streams
- * imported foreign records into the active Journal sublevel before its cutover batch
- * commits the frontier which names them (`journal_publish/sync_in_place.js`), so an
- * abandoned synchronization can leave records beyond the frontier. They are not part of
- * the database's Journal, exactly as `readJournalSource` treats them, and the replica
- * returned here omits them.
- *
  * @param {JournalDatabase} journalDatabase
  * @param {CommittedWriterState | undefined} [committed] - The database's committed-pair
  *   metadata, when the caller holds it.
@@ -402,19 +394,18 @@ async function readRetainedJournal(journalDatabase, committed) {
     if (replica instanceof Error) {
         return makeJournalSourceReadError("the journal sublevel could not assemble a retained replica: " + replica.message);
     }
-    if (committed === undefined) {
-        return replica;
+    if (committed !== undefined) {
+        const source = makeReplicaSource(replica);
+        const lost = reconcileRetainedWriterHead(source, committed);
+        if (lost !== undefined) {
+            return lost;
+        }
+        const inconsistent = reconcileCommittedFrontier(source, committed);
+        if (inconsistent !== undefined) {
+            return inconsistent;
+        }
     }
-    const source = makeReplicaSource(replica);
-    const lost = reconcileRetainedWriterHead(source, committed);
-    if (lost !== undefined) {
-        return lost;
-    }
-    const inconsistent = reconcileCommittedFrontier(source, committed);
-    if (inconsistent !== undefined) {
-        return inconsistent;
-    }
-    return boundReplicaToCommitted(replica, streams, committed);
+    return replica;
 }
 
 module.exports = {

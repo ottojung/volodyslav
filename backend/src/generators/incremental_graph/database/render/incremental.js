@@ -8,17 +8,32 @@
  *
  * - every write of a replica key also writes the key's name into the `_render_dirty`
  *   sublevel, in the same atomic batch, through a prewrite hook on the root LevelDB
- *   instance (`RootDatabase` installs it when it opens the database). No write can reach a replica without its key
- *   being recorded, whichever sublevel or batch API issued it;
- * - the `_render_state` sublevel remembers which replica the work tree last rendered
- *   and the commit that render produced (`recordRenderBase`);
- * - when the work tree is at exactly that commit and the replica is still the active
- *   one, a checkpoint renders only the recorded keys (`renderChangedKeys`). Otherwise it
- *   falls back to the full reconciliation, which is always correct.
+ *   instance (`RootDatabase` installs it when it opens the database). No write this
+ *   build makes can reach a replica without its key being recorded, whichever sublevel
+ *   or batch API issued it;
+ * - each checkpoint that renders draws a fresh random token and records it on both
+ *   sides of the render (`recordRenderBase`). The database's `_render_state` sublevel
+ *   holds the token, the replica the work tree renders and the rendered text of that
+ *   replica's committed Journal state. The checkpoint repository's own Git directory
+ *   holds the token and the commit the render produced. The database therefore stores
+ *   no commit id or other transport locator (`$id-4373538486707762`): it stores an
+ *   opaque token that only the checkpoint repository can resolve;
+ * - a checkpoint renders only the recorded keys (`renderChangedKeys`) when both tokens
+ *   agree, the work tree is at the recorded commit, the replica is still the active one,
+ *   and the Journal state is either unchanged or itself recorded as changed. Otherwise
+ *   it falls back to the full reconciliation, which is always correct.
  *
- * Clearing a replica with LevelDB's range `clear` bypasses the hook, so
- * `RootDatabase.clearReplicaStorage` forgets the render base, which makes the next
- * checkpoint a full one.
+ * The Journal-state condition catches writes made without the hook, such as those of an
+ * older build the installation was rolled back to: every publication rewrites the
+ * Journal state, so an older build's publication changes it without recording it. A
+ * write which changes no Journal state and bypasses the hook is not detected; this build
+ * makes none (a range `clear`, the one write that bypasses the hook, drops the database's
+ * half of the base, so the next checkpoint is a full one).
+ *
+ * A checkpoint assumes no write reaches the active replica while it renders, which the
+ * database lock that serializes checkpoints with publications provides. It also checks
+ * this for the Journal state: when the state differs after the commit from what it was
+ * before the render, no base is recorded, and the next checkpoint renders in full.
  *
  * Neither sublevel is rendered: a checkpoint renders one replica namespace only.
  */
@@ -28,6 +43,8 @@ const { keyToRelativePath, serializeRawValue } = require('../encoding');
 
 /** @typedef {import('../root_database').RootDatabase} RootDatabase */
 /** @typedef {import('./render').RenderCapabilities} RenderCapabilities */
+/** @typedef {import('../../../../subprocess/command').Command} Command */
+/** @typedef {RenderCapabilities & { git: Command }} IncrementalRenderCapabilities */
 
 const DIRTY_SUBLEVEL = '_render_dirty';
 const STATE_SUBLEVEL = '_render_state';
@@ -44,11 +61,28 @@ function isReplicaRawKey(rawKey) {
     return REPLICA_PREFIXES.some((replicaPrefix) => rawKey.startsWith(replicaPrefix));
 }
 
+const BASE_FILE = 'volodyslav-render-base.json';
+const JOURNAL_STATE_INNER_KEY = '!journal!state';
+
 /**
- * The replica and commit the checkpoint work tree last rendered, if known.
+ * @typedef {object} DatabaseRenderBase
+ * @property {string} token - Drawn afresh by each recorded render.
+ * @property {string} replica - The replica the work tree renders.
+ * @property {string | null} journalState - The rendered text of that replica's Journal
+ *   state, or `null` when it has none.
+ */
+
+/**
+ * @typedef {object} RepositoryRenderBase
+ * @property {string} token
+ * @property {string} commit - The commit the recorded render produced.
+ */
+
+/**
+ * The half of the render base the database holds, if it is readable.
  *
  * @param {RootDatabase} rootDatabase
- * @returns {Promise<{replica: string, commit: string} | undefined>}
+ * @returns {Promise<DatabaseRenderBase | undefined>}
  */
 async function readRenderBase(rootDatabase) {
     const text = await rootDatabase._renderBase();
@@ -57,13 +91,91 @@ async function readRenderBase(rootDatabase) {
     }
     try {
         const parsed = JSON.parse(text);
-        if (typeof parsed?.replica === 'string' && typeof parsed?.commit === 'string') {
-            return { replica: parsed.replica, commit: parsed.commit };
+        if (typeof parsed?.token === 'string' && typeof parsed?.replica === 'string' &&
+            (typeof parsed?.journalState === 'string' || parsed?.journalState === null)) {
+            return { token: parsed.token, replica: parsed.replica, journalState: parsed.journalState };
         }
     } catch {
         return undefined;
     }
     return undefined;
+}
+
+/**
+ * The path of the checkpoint repository's half of the render base, inside its Git
+ * directory so that it is never part of a commit.
+ *
+ * @param {IncrementalRenderCapabilities} capabilities
+ * @param {string} workDir
+ * @returns {Promise<string | undefined>}
+ */
+async function repositoryBasePath(capabilities, workDir) {
+    try {
+        const { stdout } = await capabilities.git.call(
+            '-C', workDir, '-c', 'safe.directory=*', 'rev-parse', '--absolute-git-dir'
+        );
+        const gitDir = stdout.trim();
+        return gitDir === '' ? undefined : path.join(gitDir, BASE_FILE);
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * The half of the render base the checkpoint repository holds, if it is readable.
+ *
+ * @param {IncrementalRenderCapabilities} capabilities
+ * @param {string} workDir
+ * @returns {Promise<RepositoryRenderBase | undefined>}
+ */
+async function readRepositoryBase(capabilities, workDir) {
+    const basePath = await repositoryBasePath(capabilities, workDir);
+    if (basePath === undefined || !await capabilities.checker.fileExists(basePath)) {
+        return undefined;
+    }
+    try {
+        const parsed = JSON.parse(await capabilities.reader.readFileAsText(basePath));
+        if (typeof parsed?.token === 'string' && typeof parsed?.commit === 'string') {
+            return { token: parsed.token, commit: parsed.commit };
+        }
+    } catch {
+        return undefined;
+    }
+    return undefined;
+}
+
+/**
+ * The work tree's current commit, if it has one.
+ *
+ * @param {IncrementalRenderCapabilities} capabilities
+ * @param {string} workDir
+ * @returns {Promise<string | undefined>}
+ */
+async function headCommitOf(capabilities, workDir) {
+    try {
+        const { stdout } = await capabilities.git.call(
+            '-C', workDir, '-c', 'safe.directory=*', 'rev-parse', '--verify', '--quiet', 'HEAD'
+        );
+        const commit = stdout.trim();
+        return commit === '' ? undefined : commit;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * The rendered text of a replica's committed Journal state, or `null` when it has none.
+ *
+ * @param {RootDatabase} rootDatabase
+ * @param {string} replica
+ * @returns {Promise<string | null>}
+ */
+async function journalStateText(rootDatabase, replica) {
+    const value = await rootDatabase._rawGetInSublevel(replica, JOURNAL_STATE_INNER_KEY);
+    if (value === undefined) {
+        return null;
+    }
+    return serializeRawValue('!' + replica + '!' + JOURNAL_STATE_INNER_KEY, value);
 }
 
 /**
@@ -75,25 +187,36 @@ async function readRenderBase(rootDatabase) {
  */
 
 /**
- * Render only the recorded keys of `replica`, when the work tree is at the last
- * rendered commit; otherwise report that a full render is needed.
+ * Render only the recorded keys of `replica`, when the work tree is still the one the
+ * last recorded render produced; otherwise report that a full render is needed.
  *
- * @param {RenderCapabilities} capabilities
+ * @param {IncrementalRenderCapabilities} capabilities
  * @param {RootDatabase} rootDatabase
+ * @param {string} workDir - The checkpoint work tree.
  * @param {string} outputDir - The rendered replica directory in the work tree.
  * @param {string} replica - The active replica.
- * @param {string | undefined} headCommit - The work tree's current commit.
  * @returns {Promise<ChangedRender | undefined>} `undefined` when a full render is needed.
  */
-async function renderChangedKeys(capabilities, rootDatabase, outputDir, replica, headCommit) {
+async function renderChangedKeys(capabilities, rootDatabase, workDir, outputDir, replica) {
     const base = await readRenderBase(rootDatabase);
-    if (base === undefined || headCommit === undefined ||
-        base.replica !== replica || base.commit !== headCommit ||
+    if (base === undefined || base.replica !== replica) {
+        return undefined;
+    }
+    const repositoryBase = await readRepositoryBase(capabilities, workDir);
+    if (repositoryBase === undefined || repositoryBase.token !== base.token ||
+        repositoryBase.commit !== await headCommitOf(capabilities, workDir) ||
         !await capabilities.checker.directoryExists(outputDir)) {
         return undefined;
     }
     const processed = await rootDatabase._renderDirtyKeys();
     const replicaPrefix = '!' + replica + '!';
+    const stateKey = replicaPrefix + JOURNAL_STATE_INNER_KEY;
+    if (await journalStateText(rootDatabase, replica) !== base.journalState &&
+        !processed.includes(stateKey)) {
+        // The Journal state changed without the hook recording it, so other writes may
+        // have gone unrecorded as well.
+        return undefined;
+    }
     let rendered = 0;
     for (const rawKey of processed) {
         if (!rawKey.startsWith(replicaPrefix)) {
@@ -121,21 +244,47 @@ async function renderChangedKeys(capabilities, rootDatabase, outputDir, replica,
 }
 
 /**
- * Remember that the work tree now renders `replica` at `commit`, and drop the dirty keys
- * that render accounted for.
+ * Record that the work tree now renders `replica` as it stood when the render began,
+ * and drop the dirty keys that render accounted for.
+ *
+ * @param {IncrementalRenderCapabilities} capabilities
+ * @param {RootDatabase} rootDatabase
+ * @param {string} workDir - The checkpoint work tree, already committed.
+ * @param {string} replica
+ * @param {ReadonlyArray<string>} processed
+ * @param {string | null} journalStateBefore - `journalStateBeforeRender`'s answer.
+ * @returns {Promise<void>}
+ */
+async function recordRenderBase(capabilities, rootDatabase, workDir, replica, processed, journalStateBefore) {
+    const journalState = await journalStateText(rootDatabase, replica);
+    const commit = await headCommitOf(capabilities, workDir);
+    const basePath = await repositoryBasePath(capabilities, workDir);
+    if (journalState !== journalStateBefore || commit === undefined || basePath === undefined) {
+        // A write reached the replica during the render, or the repository cannot hold
+        // its half: leave no base, so the next checkpoint renders in full.
+        await rootDatabase._deleteRenderBase();
+        return;
+    }
+    // Every order of these steps is safe to interrupt: halves whose tokens differ make
+    // the next checkpoint a full one, and a dirty key rendered twice is rendered to the
+    // same bytes.
+    const token = rootDatabase._newRenderToken();
+    await rootDatabase._deleteRenderDirtyKeys(processed);
+    const file = await capabilities.creator.createFile(basePath);
+    await capabilities.writer.writeFile(file, JSON.stringify({ token, commit }));
+    await rootDatabase._putRenderBase(JSON.stringify({ token, replica, journalState }));
+}
+
+/**
+ * The rendered Journal state of `replica` before a checkpoint renders it, for
+ * `recordRenderBase` to check that no write reached the replica during the render.
  *
  * @param {RootDatabase} rootDatabase
  * @param {string} replica
- * @param {string} commit
- * @param {ReadonlyArray<string>} processed
- * @returns {Promise<void>}
+ * @returns {Promise<string | null>}
  */
-async function recordRenderBase(rootDatabase, replica, commit, processed) {
-    // Either order is safe to interrupt: a base that names a commit the work tree is not
-    // at makes the next checkpoint a full one, and a dirty key rendered twice is rendered
-    // to the same bytes.
-    await rootDatabase._deleteRenderDirtyKeys(processed);
-    await rootDatabase._putRenderBase(JSON.stringify({ replica, commit }));
+async function journalStateBeforeRender(rootDatabase, replica) {
+    return await journalStateText(rootDatabase, replica);
 }
 
 module.exports = {
@@ -143,6 +292,7 @@ module.exports = {
     STATE_SUBLEVEL,
     BASE_KEY,
     isReplicaRawKey,
+    journalStateBeforeRender,
     readRenderBase,
     recordRenderBase,
     renderChangedKeys,

@@ -16,6 +16,7 @@ const {
     CHECKPOINT_WORKING_PATH,
     DATABASE_SUBPATH,
     getRootDatabase,
+    LIVE_DATABASE_WORKING_PATH,
     renderToFilesystem,
 } = require("../src/generators/incremental_graph/database");
 const { getMockedRootCapabilities } = require("./spies");
@@ -154,6 +155,90 @@ describe("incremental checkpoint render", () => {
             capabilities.logger.logDebug.mockClear();
             await db._rawPut('!x!!values!{"head":"event","args":["e0"]}', { index: "moved" });
             await checkpointDatabase(capabilities, "second", db);
+            expect(lastIncrementalCount(capabilities)).toBeUndefined();
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+        } finally {
+            await db.close();
+        }
+    });
+});
+
+describe("the render base stores no transport locator, and notices writes it did not see", () => {
+    test("the database holds no commit id of the checkpoint repository", async () => {
+        const capabilities = getTestCapabilities();
+        const db = await seeded(capabilities, 3);
+        try {
+            await checkpointDatabase(capabilities, "first", db);
+            await db._rawPut('!x!!values!{"head":"event","args":["e0"]}', { index: "second" });
+            await checkpointDatabase(capabilities, "second", db);
+            expect(lastIncrementalCount(capabilities)).toBe(1);
+            const workDir = path.join(capabilities.environment.workingDirectory(), CHECKPOINT_WORKING_PATH);
+            const { stdout } = await capabilities.git.call("-C", workDir, "rev-list", "--all");
+            const commits = stdout.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+            expect(commits.length).toBeGreaterThan(1);
+            for await (const [key, value] of db.db.iterator({ keyEncoding: "utf8", valueEncoding: "utf8" })) {
+                for (const commit of commits) {
+                    expect(String(key)).not.toContain(commit);
+                    expect(String(value)).not.toContain(commit);
+                    expect(String(value)).not.toContain(commit.slice(0, 12));
+                }
+            }
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("a Journal state written without the hook makes the next checkpoint a full one", async () => {
+        const capabilities = getTestCapabilities();
+        let db = await seeded(capabilities, 3);
+        await db._rawPut("!x!!journal!state", "the state the first checkpoint renders");
+        await checkpointDatabase(capabilities, "first", db);
+        await db.close();
+
+        // An older build writes the replica without recording the keys it changed.
+        const level = capabilities.levelDatabase.initialize(
+            path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH)
+        );
+        await level.open();
+        await level.put("!x!!journal!state", "a state an older build published", { valueEncoding: "utf8" });
+        await level.put('!x!!values!{"head":"event","args":["older"]}', JSON.stringify({ index: "older" }), { valueEncoding: "utf8" });
+        await level.close();
+
+        db = await getRootDatabase(capabilities);
+        try {
+            capabilities.logger.logDebug.mockClear();
+            await checkpointDatabase(capabilities, "second", db);
+            expect(lastIncrementalCount(capabilities)).toBeUndefined();
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("a write during the render leaves no base, so the next checkpoint is a full one", async () => {
+        const capabilities = getTestCapabilities();
+        const db = await seeded(capabilities, 3);
+        try {
+            await db._rawPut("!x!!journal!state", "before");
+            await checkpointDatabase(capabilities, "first", db);
+            // A publication that lands between the render and the record of its base.
+            const git = capabilities.git;
+            const wrapped = Object.create(git);
+            wrapped.call = async (/** @type {Array<string>} */ ...args) => {
+                const result = await git.call(...args);
+                if (args.includes("commit")) {
+                    await db._rawPut("!x!!journal!state", "written during the checkpoint");
+                }
+                return result;
+            };
+            capabilities.git = wrapped;
+            await db._rawPut('!x!!values!{"head":"event","args":["e0"]}', { index: "second" });
+            await checkpointDatabase(capabilities, "second", db);
+            capabilities.git = git;
+            expect(await db._renderBase()).toBeUndefined();
+
+            capabilities.logger.logDebug.mockClear();
+            await checkpointDatabase(capabilities, "third", db);
             expect(lastIncrementalCount(capabilities)).toBeUndefined();
             expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
         } finally {

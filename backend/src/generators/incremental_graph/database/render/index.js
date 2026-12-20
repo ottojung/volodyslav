@@ -14,6 +14,7 @@ const {
     DIRTY_SUBLEVEL: RENDER_DIRTY_SUBLEVEL,
     STATE_SUBLEVEL: RENDER_STATE_SUBLEVEL,
     isReplicaRawKey,
+    journalStateBeforeRender,
     recordRenderBase,
     renderChangedKeys,
 } = require('./incremental');
@@ -30,6 +31,7 @@ module.exports = {
     RENDER_DIRTY_SUBLEVEL,
     RENDER_STATE_SUBLEVEL,
     isReplicaRawKey,
+    journalStateBeforeRender,
     recordRenderBase,
     renderChangedKeys,
 };

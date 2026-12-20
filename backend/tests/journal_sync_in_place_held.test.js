@@ -176,7 +176,7 @@ async function makeRemote(receiverCapabilities) {
  * host is merged through the ordinary path; such a run is recorded as `deferred`.
  *
  * @param {object} capabilities
- * @param {{importBound?: number}} [options]
+ * @param {{importBound?: number, changedNodeBound?: number}} [options]
  * @returns {Promise<Array<{deferred: boolean, changed: boolean, keysRead: number, stats: object | undefined}>>}
  */
 async function synchronize(capabilities, options = {}) {
@@ -185,7 +185,11 @@ async function synchronize(capabilities, options = {}) {
         journalSync: syncJournalReceiverToSource,
         journalSourceIncorporated: isSourceSnapshotIncorporated,
         journalSyncFromHeld: async (request) => {
-            const result = await syncJournalReceiverFromHeld({ ...request, importBound: options.importBound });
+            const result = await syncJournalReceiverFromHeld({
+                ...request,
+                importBound: options.importBound,
+                changedNodeBound: options.changedNodeBound,
+            });
             runs.push({
                 deferred: result === undefined,
                 changed: result?.changed ?? false,
@@ -469,6 +473,40 @@ describe("held in-place synchronization", () => {
             await after.close();
         }
     });
+    test("a change wider than the changed-node bound is merged through the ordinary path", async () => {
+        const receiverCapabilities = capabilitiesFor("changed-bound-receiver");
+        const receiver = await getRootDatabase(receiverCapabilities);
+        await (await makeGraph(receiverCapabilities, receiver)).pull("wrap", ["own"]);
+        await receiver.close();
+
+        const sourceCapabilities = capabilitiesFor("changed-bound-source");
+        const source = await getRootDatabase(sourceCapabilities);
+        const sourceGraph = await makeGraph(sourceCapabilities, source);
+        for (let i = 0; i < 4; i += 1) await sourceGraph.pull("wrap", ["k" + i]);
+        const remote = await makeRemote(receiverCapabilities);
+        await remote.publish(sourceCapabilities, source);
+        await source.close();
+        const worktrees = countWorktreeAdds(receiverCapabilities);
+
+        const runs = await synchronize(receiverCapabilities, { changedNodeBound: 1 });
+        await remote.dispose();
+
+        // The import is within its bound, but it changes more than one node, so the held
+        // synchronization stopped without writing and the ordinary merge imported the host.
+        expect(runs).toHaveLength(1);
+        expect(runs[0].deferred).toBe(true);
+        expect(worktrees.adds).toBe(1);
+        const after = await getRootDatabase(receiverCapabilities);
+        try {
+            await expectStoredEqualsFullLowering(after);
+            const committed = await readCommittedWriterState(after.getSchemaStorage().journal, after.getFingerprint(), true);
+            if (committed instanceof Error) throw committed;
+            expect(committed.committedFrontier.size).toBe(2);
+        } finally {
+            await after.close();
+        }
+    });
+
     test("shared nodes changed on both sides still publish exactly the full lowering", async () => {
         const expectReceiverLowering = async () => {
             const db = await getRootDatabase(receiverCapabilities);

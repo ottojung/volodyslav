@@ -22,14 +22,23 @@ const {
 } = require('../database');
 const { greatestObservedHighWater } = require('./observed_high_water');
 const { installSyncOutcome } = require('./sync_publication');
-const { IN_PLACE_IMPORT_BOUND, pendingForeignRecords, publishSyncInPlace } = require('./sync_in_place');
+const {
+    IN_PLACE_CHANGED_BOUND,
+    IN_PLACE_IMPORT_BOUND,
+    pendingForeignRecords,
+    publishSyncInPlace,
+} = require('./sync_in_place');
 const { heldSnapshotRetainsRecords, readHeldSyncSnapshot } = require('./held_sync_source');
 const {
     isJournalError,
     makeJournalAuthor,
     makeJournalProjectionError,
 } = require('../journal');
-const { SnapshotIdentityClass, synchronizeRetainedJournal } = require('../journal_sync');
+const {
+    SnapshotIdentityClass,
+    isChangedNodeBoundExceededError,
+    synchronizeRetainedJournal,
+} = require('../journal_sync');
 const { makeCurrentInputKeysOfNode } = require('../journal_bootstrap_startup');
 const {
     journalRetainsRecords,
@@ -37,6 +46,7 @@ const {
     readCommittedWriterState,
     readJournalSource,
     readRetainedReplayState,
+    retainedStateScope,
     serializeWriterState,
     takeRetainedState,
 } = require('../journal_store');
@@ -286,6 +296,8 @@ async function syncJournalReceiverToSource(request) {
  *   rendered snapshot, read key by key from its Git commit.
  * @property {number} [importBound] - The most foreign records this synchronization may
  *   import in place; `IN_PLACE_IMPORT_BOUND` when omitted.
+ * @property {number} [changedNodeBound] - The most nodes whose rows this synchronization
+ *   may rewrite in place; `IN_PLACE_CHANGED_BOUND` when omitted.
  */
 
 /**
@@ -305,10 +317,13 @@ async function syncJournalReceiverToSource(request) {
  * writes the imported records and only the rows of the nodes the synchronization may
  * have changed. The replica pointer never moves.
  *
- * The publication carries the imported records in its one cutover batch, so it takes an
- * import of at most `importBound` records. For a larger import the answer is
- * `undefined` and nothing has been written: the caller synchronizes through the ordinary
- * path, which stages into the inactive replica.
+ * The publication carries the imported records and the rows of the changed nodes in its
+ * one cutover batch, so it takes an import of at most `importBound` records which
+ * changes at most `changedNodeBound` nodes. Otherwise the answer is `undefined` and
+ * nothing has been written: the caller synchronizes through the ordinary path, which
+ * stages into the inactive replica. The import is judged from the two committed
+ * frontiers before anything is read; the changed nodes are counted as synchronization
+ * resolves them, and it stops at the cut which crosses the bound.
  *
  * @param {HeldJournalSyncRequest} request
  * @returns {Promise<HeldJournalSyncResult | undefined>}
@@ -363,12 +378,14 @@ async function syncJournalReceiverFromHeld(request) {
     if (receiver instanceof Error) {
         throw receiver;
     }
-    // The process keeps the retained state in memory between publications, so a
-    // synchronization which follows another publication reads none of it from its shards
-    // (`journal_store/retained_registry.js`). Taking the copy removes it; it is put back
-    // only once this synchronization has published, under the cut it published.
+    // The open database keeps the retained state in memory between publications, so a
+    // synchronization which follows another publication through it reads none of it from
+    // its shards (`journal_store/retained_registry.js`). Taking the copy removes it; it
+    // is put back only once this synchronization has published, under the cut it
+    // published.
     const committedText = JSON.stringify(serializeWriterState(committed));
-    const inMemory = takeRetainedState(receiverFingerprint, receiverReplica, committedText);
+    const retainedScope = retainedStateScope(receiverVersion, receiverGraphScheme);
+    const inMemory = takeRetainedState(receiverFingerprint, receiverReplica, retainedScope, committedText);
     if (inMemory !== undefined) {
         inMemory.currentInputKeysOfNode = currentInputKeysOfNode;
     }
@@ -387,26 +404,38 @@ async function syncJournalReceiverFromHeld(request) {
         throw retained;
     }
 
-    const result = await synchronizeRetainedJournal({
-        receiver,
-        retainedState: retained,
-        source: snapshot.source,
-        localWriter,
-        committed,
-        observedHighWater: greatestObservedHighWater(
-            committed.authorityHighWater,
-            sourceCommitted.authorityHighWater
-        ),
-        publicationInstant: capabilities.datetime.now().toMillis(),
-        currentInputKeysOfNode,
-        receiverIdentity: new SnapshotIdentityClass(receiverVersion, receiverGraphScheme),
-        sourceIdentity: new SnapshotIdentityClass(sourceVersion, sourceGraphScheme),
-    });
+    /** @type {Awaited<ReturnType<typeof synchronizeRetainedJournal>>} */
+    let result;
+    try {
+        result = await synchronizeRetainedJournal({
+            receiver,
+            retainedState: retained,
+            source: snapshot.source,
+            localWriter,
+            committed,
+            observedHighWater: greatestObservedHighWater(
+                committed.authorityHighWater,
+                sourceCommitted.authorityHighWater
+            ),
+            publicationInstant: capabilities.datetime.now().toMillis(),
+            currentInputKeysOfNode,
+            receiverIdentity: new SnapshotIdentityClass(receiverVersion, receiverGraphScheme),
+            sourceIdentity: new SnapshotIdentityClass(sourceVersion, sourceGraphScheme),
+            changedNodeBound: request.changedNodeBound ?? IN_PLACE_CHANGED_BOUND,
+        });
+    } catch (error) {
+        if (!isChangedNodeBoundExceededError(error)) {
+            throw error;
+        }
+        // The in-memory copy was taken out of the registry above and is not put back:
+        // the ordinary publication which follows reads the persisted shards.
+        return undefined;
+    }
     if ('error' in result) {
         throw result.error;
     }
     if (!result.outcome.stateAdvancing) {
-        keepRetainedState(receiverFingerprint, receiverReplica, committedText, result.outcome.retainedState);
+        keepRetainedState(receiverFingerprint, receiverReplica, retainedScope, committedText, result.outcome.retainedState);
         return { changed: false, stats: undefined };
     }
     const stats = await publishSyncInPlace({
@@ -418,6 +447,7 @@ async function syncJournalReceiverFromHeld(request) {
     keepRetainedState(
         receiverFingerprint,
         receiverReplica,
+        retainedScope,
         JSON.stringify(serializeWriterState(result.outcome.publication.writerState)),
         result.outcome.retainedState
     );

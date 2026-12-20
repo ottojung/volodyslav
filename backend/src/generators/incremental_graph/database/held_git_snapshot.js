@@ -1,8 +1,8 @@
 /**
  * A remote host's rendered snapshot, read key by key straight from its Git commit.
  *
- * Synchronization used to add a worktree for every remote host branch, check out the
- * whole rendered tree and scan every file of it into the inactive replica, which costs
+ * The ordinary synchronization adds a worktree for a remote host branch, checks out the
+ * whole rendered tree and scans every file of it into the inactive replica, which costs
  * work proportional to the host's whole database even when the host has a handful of
  * new records. A Journal receiver reads only a few named keys of a held snapshot: its
  * metadata, its committed writer state and the records of the foreign suffixes it is

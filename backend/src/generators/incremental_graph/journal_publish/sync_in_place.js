@@ -3,11 +3,11 @@
  *
  * `incremental-graph-journal-sync.md` §Atomic publication requires the cutover to
  * publish `Jfinal`, `project(Jfinal)`, the local writer state and the derived indexes
- * together, and permits the transfer to stream into durable staging first. The staging
- * used to be the whole inactive replica: the receiver's retained history was copied into
- * it, the whole projection was lowered into it, and the replica pointer then moved.
- * That costs the receiver's whole history and graph on every synchronization, however
- * small the change.
+ * together, and permits the transfer to stream into durable staging first. The ordinary
+ * publication stages into the whole inactive replica: the receiver's retained history is
+ * copied into it, the whole projection is lowered into it, and the replica pointer then
+ * moves. That costs the receiver's whole history and graph on every synchronization,
+ * however small the change.
  *
  * This publication keeps the receiver's replica and writes only the change, in one
  * cutover batch: the imported foreign records, the receiver-authored records, the graph
@@ -102,6 +102,14 @@ function isSyncInPlacePublicationError(object) {
 const IN_PLACE_IMPORT_BOUND = 4096;
 
 /**
+ * The most nodes whose rows one in-place publication rewrites. The changed-node set is
+ * held in memory until the cutover, so it is bounded like the import
+ * (`$id-4924739474925738` permits bounded buffers); a synchronization which changes
+ * more nodes goes through the ordinary publication instead.
+ */
+const IN_PLACE_CHANGED_BOUND = 4096;
+
+/**
  * How many foreign records a synchronization would import: for every writer other than
  * the receiver's own, how far the source's committed frontier is ahead of the
  * receiver's. One coordinate per writer, read from the two committed writer states.
@@ -193,9 +201,12 @@ async function planChangedRows(request, changed) {
     }
 
     // `valid` is keyed by the dependency and lists its validated dependents. A changed
-    // node can change the row of each of its inputs and its own row; every dependent of
-    // a changed node is itself changed, so a row's unchanged members are exactly the
-    // members which are not changed nodes.
+    // node can change the row of each of its inputs and its own row. A row's members
+    // which are not changed nodes keep their membership: their projection is unchanged,
+    // so they still validate against the same occurrence of this dependency, and a
+    // dependency whose occurrence changed invalidates its dependents, which puts them in
+    // the changed set. So a row is its unchanged members plus the changed nodes which
+    // now validate against it.
     /** @type {Set<string>} */
     const dependencies = new Set();
     for (const node of changed) {
@@ -278,6 +289,12 @@ async function publishSyncInPlace(request) {
     });
 
     const changed = outcome.changedNodes;
+    if (changed.size > IN_PLACE_CHANGED_BOUND) {
+        throw new SyncInPlacePublicationError(
+            'the synchronization changes more than ' + String(IN_PLACE_CHANGED_BOUND) +
+                ' nodes, which an in-place publication does not carry'
+        );
+    }
     for (const record of outcome.publication.records) {
         const key = makeJournalRecordKey(record.id.author, record.id.sequence);
         if (key instanceof Error) {
@@ -300,6 +317,7 @@ async function publishSyncInPlace(request) {
 }
 
 module.exports = {
+    IN_PLACE_CHANGED_BOUND,
     IN_PLACE_IMPORT_BOUND,
     SyncInPlacePublicationError,
     pendingForeignRecords,
