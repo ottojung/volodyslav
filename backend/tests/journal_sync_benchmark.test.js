@@ -4,7 +4,8 @@
  * This is a benchmark, not a test: it is skipped unless `VOLODYSLAV_SYNC_BENCH` is set,
  * and `scripts/bench-journal-sync` runs it. Each size N builds a graph of N wrapped pairs
  * (about 2N nodes) on host A, lets both hosts settle, then adds three wrapped pairs (six
- * nodes) on A and times the synchronization of that change on both hosts. It prints one
+ * nodes) on A and times the synchronization of that change on both hosts, then does the
+ * same once more. It prints one
  * JSON line per size, with wall-clock milliseconds and the Git calls each host made.
  *
  * Environment:
@@ -139,6 +140,12 @@ async function pullAll(capabilities, keys) {
         row.changeSyncB = await timed(() => synchronizeNoLock(hostB, OPTIONS));
         row.gitCallsB = gitB.calls;
         row.openAndAddNodeAfterSyncMs = await timed(() => pullAll(hostB, ["own2"]));
+
+        // A second change of the same size: the first in-place synchronization after the
+        // ordinary path loads the retained state, and this one reuses it.
+        await pullAll(hostA, ["n3", "n4", "n5"]);
+        row.secondChangeSyncA = await timed(() => synchronizeNoLock(hostA, OPTIONS));
+        row.secondChangeSyncB = await timed(() => synchronizeNoLock(hostB, OPTIONS));
 
         const line = JSON.stringify(row);
         if (OUT !== undefined) fs.appendFileSync(OUT, line + "\n");
