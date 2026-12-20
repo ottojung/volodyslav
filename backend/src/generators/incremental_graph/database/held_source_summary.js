@@ -2,11 +2,11 @@
  * Read the committed metadata of a remote host's rendered snapshot straight from its
  * Git branch, without checking the branch out or scanning its tree.
  *
- * Synchronization would otherwise add a worktree for every remote host branch and scan
- * every file of it into the inactive replica before the Journal layer can even decide
- * that the host has nothing new. These four files are constant-size and are all the
- * Journal layer needs to recognize an already-incorporated host
- * (`journal_publish/incorporated_source.js`).
+ * These four files, together with a check that the branch holds the last record of each
+ * writer its committed frontier names, are all the Journal layer needs to recognize an
+ * already-incorporated host (`journal_publish/incorporated_source.js`) without a
+ * worktree or a scan of the branch's tree. Every read answers from one commit, which
+ * the branch is resolved to first, so the reads describe one cut of the host.
  *
  * The file paths are derived from the same key encoding the renderer uses, so the
  * reader stays in step with `renderToFilesystem`. Any failure — a missing file, a
@@ -53,16 +53,51 @@ async function readHeldSourceSummary(capabilities, workDir, remoteBranch, render
     /**
      * @param {string} sublevel
      * @param {string} key
+     * @returns {string}
+     */
+    const pathOf = (sublevel, key) =>
+        renderedReplicaPath + '/' + keyToRelativePath(rawKeyOf(replica, sublevel, key)).slice(replica.length + 1);
+    /** @type {string} */
+    let commit;
+    try {
+        const { stdout } = await capabilities.git.call(
+            '-C', workDir, '-c', 'safe.directory=*',
+            'rev-parse', '--verify', '--quiet', remoteBranch + '^{commit}'
+        );
+        commit = stdout.trim();
+    } catch {
+        return undefined;
+    }
+    /**
+     * @param {string} sublevel
+     * @param {string} key
      * @returns {Promise<unknown>}
      */
     const readValue = async (sublevel, key) => {
-        const rawKey = rawKeyOf(replica, sublevel, key);
-        const relativePath = keyToRelativePath(rawKey).slice(replica.length + 1);
         const { stdout } = await capabilities.git.call(
             '-C', workDir, '-c', 'safe.directory=*',
-            'show', `${remoteBranch}:${renderedReplicaPath}/${relativePath}`
+            'show', commit + ':' + pathOf(sublevel, key)
         );
-        return parseRawValue(rawKey, stdout);
+        return parseRawValue(rawKeyOf(replica, sublevel, key), stdout);
+    };
+    /**
+     * Whether the commit holds a rendered file for every one of these journal keys.
+     *
+     * @param {ReadonlyArray<string>} keys
+     * @returns {Promise<boolean>}
+     */
+    const holdsJournalKeys = async (keys) => {
+        for (const key of keys) {
+            try {
+                await capabilities.git.call(
+                    '-C', workDir, '-c', 'safe.directory=*',
+                    'cat-file', '-e', commit + ':' + pathOf('journal', key)
+                );
+            } catch {
+                return false;
+            }
+        }
+        return true;
     };
     try {
         const fingerprint = await readValue('global', 'fingerprint');
@@ -73,7 +108,7 @@ async function readHeldSourceSummary(capabilities, workDir, remoteBranch, render
             return undefined;
         }
         const committedState = JSON.parse(journalTextToString(stateText));
-        return { fingerprint, version, graphScheme, committedState };
+        return { fingerprint, version, graphScheme, committedState, holdsJournalKeys };
     } catch {
         return undefined;
     }

@@ -1,11 +1,9 @@
 /**
  * Whether a held source snapshot is already incorporated by the receiver, decided from
- * constant-size committed metadata alone.
+ * committed metadata of one coordinate per writer.
  *
- * `incremental-graph-journal-sync.md` §Host-count bounded settling schedule calls a
- * synchronization which imports no retained record and authors no normalization record
- * semantically redundant, and §Pairwise result law item 6 makes a repeated
- * synchronization against an incorporated source a no-op. A source whose committed
+ * `incremental-graph-journal-sync.md` §Pairwise result law item 6 makes a repeated
+ * synchronization against an incorporated source a semantic no-op. A source whose committed
  * frontier is covered by the receiver's committed frontier, at the same database
  * version and graph scheme, is exactly such a source:
  *
@@ -22,21 +20,28 @@
  * receiver's own writer is not covered, so `JournalWriterBehindError` is still raised
  * by the ordinary path.
  *
- * The receiver's own committed metadata is not trusted on its own either. The ordinary
- * synchronization reconciles the receiver's committed writer state with the records it
- * actually retains, which is how a host notices that it lost part of its own history.
- * The predicate runs the same reconciliation, one positioned read per writer, and
- * answers `false` when it fails, so such a receiver still synchronizes and reports it.
+ * Neither side's committed metadata is trusted on its own. The ordinary synchronization
+ * reconciles each side's committed writer state with the records that side actually
+ * holds, and refuses a receiver with no persisted retained replay summary; that is how a
+ * damaged host is reported. The predicate answers `true` only when the same checks pass
+ * at one read per writer: the receiver's committed state reconciles with its retained
+ * records, its summary is present, and the source snapshot holds the last record of every
+ * writer its committed frontier names. Otherwise the ordinary synchronization runs and
+ * reports what it finds.
  */
 
 const { GRAPH_SCHEME_KEY } = require('../database');
 const {
     compareJournalSequence,
     journalSequenceAtFrontier,
+    ZERO_JOURNAL_SEQUENCE,
 } = require('../journal');
+const { journalKeyToString } = require('../database');
 const {
+    JOURNAL_RETAINED_STATE_KEY,
     deserializeWriterState,
     journalRetainsRecords,
+    makeJournalRecordKey,
     readCommittedWriterState,
     readJournalSource,
 } = require('../journal_store');
@@ -55,6 +60,8 @@ const {
  * @property {unknown} graphScheme - The snapshot's persisted `global/graph_scheme`.
  * @property {unknown} committedState - The snapshot's committed writer state, decoded
  *   from its persisted journal `state` text.
+ * @property {(keys: ReadonlyArray<string>) => Promise<boolean>} holdsJournalKeys - Whether
+ *   the snapshot holds a record under every one of these journal keys.
  */
 
 /**
@@ -67,6 +74,20 @@ const {
  */
 
 /**
+ * The properties that this type carries are:
+ * - calling it answers `true` only for a source whose synchronization by the ordinary
+ *   path would import nothing, author nothing and report no error;
+ * - it changes nothing, so answering `false` is always safe: the caller then runs the
+ *   ordinary synchronization.
+ *
+ * The proof of those properties is guaranteed by:
+ * - This typedef cannot enforce the properties by construction.
+ * - Therefore the function which returns it is part of the proof, and there is exactly
+ *   one such function:
+ *   - `isSourceSnapshotIncorporated`: it only reads, and it answers `true` only after the
+ *     compatibility, reconciliation, summary, record-presence and coverage checks this
+ *     module's header describes.
+ *
  * @typedef {(request: IncorporatedSourceRequest) => Promise<boolean>} SourceIncorporatedCheck
  */
 
@@ -89,10 +110,11 @@ function frontierCovers(covering, covered) {
 /**
  * Whether the held source is already incorporated by the receiver.
  *
- * The cost is constant in retained history and in graph size: it reads the receiver's
- * version, graph scheme and committed writer state, reconciles that state with the
- * last retained record of each writer, and compares two frontiers of one coordinate per
- * writer.
+ * The cost is constant in retained history and in graph size and linear in the number
+ * of writers: it reads the receiver's version, graph scheme, committed writer state and
+ * summary key, reconciles that state with the last retained record of each writer,
+ * compares two frontiers of one coordinate per writer, and asks the source for the last
+ * record of each of its writers.
  *
  * @param {IncorporatedSourceRequest} request
  * @returns {Promise<boolean>}
@@ -124,11 +146,36 @@ async function isSourceSnapshotIncorporated(request) {
     if (await readJournalSource(receiverJournal, receiverCommitted) instanceof Error) {
         return false;
     }
+    if (await receiverStorage.journal.get(JOURNAL_RETAINED_STATE_KEY) === undefined) {
+        return false;
+    }
     const sourceCommitted = deserializeWriterState(source.committedState, source.fingerprint);
     if (sourceCommitted instanceof Error) {
         return false;
     }
-    return frontierCovers(receiverCommitted.committedFrontier, sourceCommitted.committedFrontier);
+    if (!frontierCovers(receiverCommitted.committedFrontier, sourceCommitted.committedFrontier)) {
+        return false;
+    }
+    const heads = frontierHeadKeys(sourceCommitted.committedFrontier);
+    return heads !== undefined && await source.holdsJournalKeys(heads);
+}
+
+/**
+ * The journal key of the last record of every writer a committed frontier names.
+ *
+ * @param {JournalFrontier} frontier
+ * @returns {Array<string> | undefined} `undefined` when a coordinate has no record key.
+ */
+function frontierHeadKeys(frontier) {
+    /** @type {Array<string>} */
+    const keys = [];
+    for (const [author, sequence] of frontier) {
+        if (compareJournalSequence(sequence, ZERO_JOURNAL_SEQUENCE) <= 0) continue;
+        const key = makeJournalRecordKey(author, sequence);
+        if (key instanceof Error) return undefined;
+        keys.push(journalKeyToString(key));
+    }
+    return keys;
 }
 
 module.exports = {
