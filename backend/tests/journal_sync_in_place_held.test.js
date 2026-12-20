@@ -286,11 +286,37 @@ async function expectStoredEqualsFullLowering(db) {
 }
 
 /**
+ * Count the scans of the retained proof-summary shards that the installation's databases
+ * start from now on: each reads every node's shard (`readRetainedReplayState`).
+ *
+ * A sublevel's key iterator is the root LevelDB instance's, so wrapping the root sees it.
+ *
+ * @param {object} capabilities
+ * @returns {() => number}
+ */
+function countRetainedShardScans(capabilities) {
+    let scans = 0;
+    const initialize = capabilities.levelDatabase.initialize;
+    capabilities.levelDatabase.initialize = (databasePath) => {
+        const level = initialize(databasePath);
+        const keys = level.keys.bind(level);
+        level.keys = (/** @type {any} */ options, /** @type {Array<unknown>} */ ...rest) => {
+            const lower = options === undefined || options === null ? undefined : options.gte;
+            if (typeof lower === "string" && lower.includes("!journal!retained_state|node")) scans += 1;
+            return keys(options, ...rest);
+        };
+        return level;
+    };
+    return () => scans;
+}
+
+/**
  * Build a source with `size` wrapped nodes and a receiver with one of its own, sync once,
  * then add `added` nodes on the source and sync again.
  */
 async function scenario(label, size, added) {
     const receiverCapabilities = capabilitiesFor(label + "-receiver");
+    const shardScans = countRetainedShardScans(receiverCapabilities);
     const receiver = await getRootDatabase(receiverCapabilities);
     const receiverGraph = await makeGraph(receiverCapabilities, receiver);
     await receiverGraph.pull("wrap", ["own"]);
@@ -309,12 +335,14 @@ async function scenario(label, size, added) {
 
     for (let i = size; i < size + added; i += 1) await sourceGraph.pull("wrap", ["k" + i]);
     await remote.publish(sourceCapabilities, source);
+    const scansBeforeSecond = shardScans();
     const second = await synchronize(receiverCapabilities);
+    const secondShardScans = shardScans() - scansBeforeSecond;
     await source.close();
     await remote.dispose();
 
     const reopened = await getRootDatabase(receiverCapabilities);
-    return { reopened, first, second, worktrees, receiverReplica, sourceFingerprint: source.getFingerprint(), receiverCapabilities };
+    return { reopened, first, second, secondShardScans, worktrees, receiverReplica, sourceFingerprint: source.getFingerprint(), receiverCapabilities };
 }
 
 describe("held in-place synchronization", () => {
@@ -365,6 +393,22 @@ describe("held in-place synchronization", () => {
             expect(l[0].stats.changedNodes).toBe(6);
             // The first synchronization of the larger graph read proportionally more.
             expect(large.first[0].keysRead).toBeGreaterThan(small.first[0].keysRead);
+            // The second synchronization takes the retained state the first one left in
+            // the process instead of reading every node's shard.
+            expect(small.secondShardScans).toBe(0);
+            expect(large.secondShardScans).toBe(0);
+            // And the checkpoint after it renders only the keys the cutover wrote.
+            for (const run of [small, large]) {
+                run.receiverCapabilities.logger.logDebug.mockClear();
+                await checkpointDatabase(run.receiverCapabilities, "after the second synchronization", run.reopened);
+                const incremental = run.receiverCapabilities.logger.logDebug.mock.calls.filter(
+                    (/** @type {Array<any>} */ call) => call[1] === "Rendered only the changed keys for checkpoint"
+                );
+                expect(incremental).toHaveLength(1);
+                run.rendered = incremental[0][0].rendered;
+            }
+            expect(large.rendered).toBe(small.rendered);
+            expect(large.rendered).toBeLessThanOrEqual(l[0].stats.cutoverOperations);
         } finally {
             await small.reopened.close();
             await large.reopened.close();
