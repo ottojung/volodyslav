@@ -53,10 +53,9 @@ Each semantic rule has one normative owner. Other Journal documents may summariz
 - local Journal persistence/codec requirements: `incremental-graph-journal-storage.md`;
 - error categories and names: `incremental-graph-journal-errors.md`, with trigger semantics owned by the relevant rule file above;
 - user-visible operation consequences: `incremental-graph-journal-user-contract.md`, without redefining underlying algorithms;
-- regression/property inventory: `incremental-graph-journal-testing.md`;
-- consolidated cost model, design targets and cost mechanisms: `incremental-graph-journal-performance.md`, which restates complexity bounds owned by the Intent Records above without redefining them.
+- regression/property inventory: `incremental-graph-journal-testing.md`.
 
-`incremental-graph-journal-theorems.md` states proof obligations derived from these definitions; `incremental-graph-journal-properties.md` explains algebraic consequences; `incremental-graph-journal-examples.md` supplies explanatory traces; and `incremental-graph-journal-checklist.md` is an implementation checklist. None of those files is a competing definition of an owned semantic rule.
+`incremental-graph-journal-theorems.md` states proof obligations derived from these definitions; `incremental-graph-journal-properties.md` explains algebraic consequences; `incremental-graph-journal-examples.md` supplies explanatory traces; `incremental-graph-journal-checklist.md` is an implementation checklist; and `incremental-graph-journal-performance.md` is a consolidated cost model, which restates complexity bounds owned by the Intent Records without redefining them and records design targets and cost mechanisms that are not normative. None of those files is a competing definition of an owned semantic rule.
 
 ## Scope boundary
 
