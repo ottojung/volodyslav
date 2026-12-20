@@ -69,6 +69,15 @@ function lastIncrementalCount(capabilities) {
     return last === undefined ? undefined : last[0].rendered;
 }
 
+/** The last incremental checkpoint render's logged counts, if it was incremental. */
+function lastIncrementalRun(capabilities) {
+    const calls = capabilities.logger.logDebug.mock.calls.filter(
+        ([, message]) => message === "Rendered only the changed keys for checkpoint"
+    );
+    const last = calls[calls.length - 1];
+    return last === undefined ? undefined : last[0];
+}
+
 /** A two-level graph: `wrap(x)` reads `leaf(x)`. */
 async function makeGraph(capabilities, db) {
     return await createIncrementalGraph(capabilities, db, [
@@ -144,6 +153,38 @@ describe("incremental checkpoint render", () => {
             }
         }
         expect(counts[1]).toEqual(counts[0]);
+    });
+
+    test("a dependent reached only through the closure is rendered, before and after a reopen", async () => {
+        const capabilities = getTestCapabilities();
+        let { db, graph } = await seeded(capabilities, 4);
+        try {
+            await checkpointDatabase(capabilities, "first", db);
+            // Invalidating a leaf records only the leaf; its dependent's rows change too.
+            capabilities.logger.logDebug.mockClear();
+            await graph.invalidate("leaf", ["e0"]);
+            await checkpointDatabase(capabilities, "second", db);
+            expect(lastIncrementalRun(capabilities)?.nodes).toBeGreaterThanOrEqual(2);
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+
+            await graph.pull("wrap", ["e0"]);
+            await checkpointDatabase(capabilities, "third", db);
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+
+            // Another process invalidates; this one holds no retained state and reads it.
+            await db.close();
+            db = await getRootDatabase(capabilities);
+            graph = await makeGraph(capabilities, db);
+            await graph.invalidate("leaf", ["e1"]);
+            await db.close();
+            db = await getRootDatabase(capabilities);
+            capabilities.logger.logDebug.mockClear();
+            await checkpointDatabase(capabilities, "fourth", db);
+            expect(lastIncrementalRun(capabilities)?.nodes).toBeGreaterThanOrEqual(2);
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+        } finally {
+            await db.close();
+        }
     });
 
     test("the identifier map and allocator index, which an allocation rewrites without a record, are rendered", async () => {

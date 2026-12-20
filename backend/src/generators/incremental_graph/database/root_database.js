@@ -848,6 +848,10 @@ class RootDatabaseClass {
                 });
             }
             await this.db.batch(pointerOperations);
+            // The watch starts only once the pointer batch is written, so a write of the
+            // replica being left that raced this batch would keep the marker. This relies on
+            // the pointer moving while no other write is in flight, as under the
+            // synchronization lock a staged synchronization holds.
             this._mirrorWatch.replica = leaving === name ? undefined : leaving;
             this._computed = {
                 replicaName: name,

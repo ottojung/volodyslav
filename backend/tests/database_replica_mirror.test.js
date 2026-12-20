@@ -89,6 +89,40 @@ describe("the inactive replica's mirror marker", () => {
         }
     });
 
+    test("a catch-up copy that stops after its first batch leaves no marker, so the next catch-up copies the whole replica", async () => {
+        const capabilities = getTestCapabilities();
+        const db = await getRootDatabase(capabilities);
+        try {
+            await db.setGlobalVersion(db.getVersion());
+            // More keys than one copy batch holds, so the copy takes two batches.
+            const keys = [];
+            for (let i = 0; i < 4100; i += 1) keys.push(`!values!{"head":"event","args":["e${i}"]}`);
+            await db._rawPutAll(keys.map((key, index) => ({ key: "!x!" + key, value: { index } })));
+            await db.copyWholeReplica("x", "y");
+            await db.setCurrentReplicaPointer("y");
+            await db.setCurrentReplicaPointer("x");
+            expect(await db.inactiveReplicaIsFaithful()).toBe(true);
+            await db._rawPutAll(keys.map((key, index) => ({ key: "!x!" + key, value: { index, changed: true } })));
+
+            const raw = /** @type {any} */ (db).db;
+            const batch = raw.batch.bind(raw);
+            let calls = 0;
+            raw.batch = (/** @type {Array<unknown>} */ ...args) => {
+                calls += 1;
+                if (calls === 2) return Promise.reject(new Error("disk full"));
+                return batch(...args);
+            };
+            await expect(db.copyReplicaKeys("x", "y", keys)).rejects.toThrow("disk full");
+            raw.batch = batch;
+            expect(calls).toBe(2);
+            // The first batch reached the replica and deleted the marker with it.
+            expect(await db._mirrorMarker()).toBeUndefined();
+            expect(await db.inactiveReplicaIsFaithful()).toBe(false);
+        } finally {
+            await db.close();
+        }
+    });
+
     test("a clear of that replica drops it, and a clear of another sublevel keeps it", async () => {
         const capabilities = getTestCapabilities();
         const db = await seededWithMarker(capabilities, 2);

@@ -128,6 +128,12 @@ async function keysChangedSinceRender(request) {
     /** @param {string} nodeKeyString */
     const currentInputKeysOfNode = (nodeKeyString) => template(nodeKeyString) ?? [];
     const identifiersKey = '!global!' + IDENTIFIERS_KEY;
+    /** @param {unknown} raw */
+    const lookupOf = (raw) => {
+        if (!Array.isArray(raw)) return undefined;
+        const lookup = makeIdentifierLookup(raw);
+        return isJournalError(lookup) || lookup instanceof Error ? undefined : lookup;
+    };
     return await keysChangedSince({
         fromState,
         fromText: renderedText,
@@ -144,11 +150,11 @@ async function keysChangedSinceRender(request) {
             } catch {
                 return undefined;
             }
-            if (!Array.isArray(raw)) return undefined;
-            const lookup = makeIdentifierLookup(raw);
-            return isJournalError(lookup) || lookup instanceof Error ? undefined : lookup;
+            return lookupOf(raw);
         },
-        toIdentifiers: database.getActiveIdentifierLookup(),
+        // The stored map, the same value the checkpoint renders, rather than the open
+        // database's copy in memory.
+        toIdentifiers: async () => lookupOf(await storage.global.get(IDENTIFIERS_KEY)),
         nodeKeyStrings: async () =>
             (await retainedStateOf(database, replica, toState, currentInputKeysOfNode))?.heads.keys(),
         currentInputKeysOfNode,

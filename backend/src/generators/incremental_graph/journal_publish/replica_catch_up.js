@@ -104,7 +104,7 @@ async function bringInactiveReplicaUpToActive(request) {
         toText: (innerKey) => database._rawTextInSublevel(active, innerKey),
         toJournal: database.replicaJournalSublevel(active),
         fromIdentifiers: () => identifiersOf(database, inactive),
-        toIdentifiers: database.getActiveIdentifierLookup(),
+        toIdentifiers: async () => database.getActiveIdentifierLookup(),
         nodeKeyStrings: async () => nodeKeyStrings,
         currentInputKeysOfNode,
     });

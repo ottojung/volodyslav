@@ -165,7 +165,8 @@ function downstreamClosure(nodeKeyStrings, touched, currentInputKeysOfNode) {
  * @property {JournalSublevel} toJournal - The current replica's raw journal sublevel.
  * @property {() => Promise<IdentifierLookup | undefined>} fromIdentifiers - The earlier
  *   copy's identifier map, read only when some node changed.
- * @property {IdentifierLookup} toIdentifiers - The current replica's identifier map.
+ * @property {() => Promise<IdentifierLookup | undefined>} toIdentifiers - The current
+ *   replica's identifier map, read only when some node changed.
  * @property {() => Promise<Iterable<string> | undefined>} nodeKeyStrings - Every node the
  *   current retained state names, over which the downstream closure is taken; asked for
  *   only when some record names a node.
@@ -262,14 +263,15 @@ async function keysChangedSince(request) {
     }
     if (closure.size > 0) {
         const before = await request.fromIdentifiers();
-        if (before === undefined) {
+        const now = await toIdentifiers();
+        if (before === undefined || now === undefined) {
             return undefined;
         }
         /** @param {string} node */
         const identifiersOfNode = (node) => {
             /** @type {Set<string>} */
             const identifiers = new Set();
-            for (const lookup of [before, toIdentifiers]) {
+            for (const lookup of [before, now]) {
                 const id = lookup.keyToId.get(node);
                 if (id !== undefined) identifiers.add(nodeIdentifierToString(id));
             }
