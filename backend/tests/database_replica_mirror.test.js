@@ -6,20 +6,14 @@
  * replica up to the active one by the Journal records between them rather than copying
  * the whole replica. These tests check that every way the inactive replica can change
  * drops the record, that what cannot change it keeps the record, and that a pointer move
- * which carries the checkpoint's render base keeps the next checkpoint incremental and
- * exact.
+ * carries the checkpoint's render base only when asked to.
  */
 
-const fs = require("fs");
 const path = require("path");
-const os = require("os");
 const {
     checkpointDatabase,
-    CHECKPOINT_WORKING_PATH,
-    DATABASE_SUBPATH,
     getRootDatabase,
     LIVE_DATABASE_WORKING_PATH,
-    renderToFilesystem,
 } = require("../src/generators/incremental_graph/database");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubEnvironment, stubDatetime, stubLogger } = require("./stubs");
@@ -32,16 +26,6 @@ function getTestCapabilities() {
     stubDatetime(capabilities);
     stubLogger(capabilities);
     return capabilities;
-}
-
-/** @param {string} dir @returns {Map<string, string>} */
-function treeOf(dir) {
-    const files = new Map();
-    for (const entry of fs.readdirSync(dir, { recursive: true })) {
-        const full = path.join(dir, String(entry));
-        if (fs.statSync(full).isFile()) files.set(String(entry), fs.readFileSync(full, "utf8"));
-    }
-    return files;
 }
 
 /** How many keys the last incremental checkpoint render examined, if it was incremental. */
@@ -141,27 +125,19 @@ describe("the inactive replica's mirror marker", () => {
         }
     });
 
-    test("a pointer move that carries the render base keeps the next checkpoint incremental and exact", async () => {
+    test("a pointer move that carries the render base names the new replica and keeps its token", async () => {
         const capabilities = getTestCapabilities();
-        const db = await seededWithMarker(capabilities, 40);
+        const db = await seededWithMarker(capabilities, 4);
         try {
+            await db._rawPut("!x!!journal!state", "the rendered state");
             await checkpointDatabase(capabilities, "base", db);
-            // Bring y up to x key by key, change it, and move the pointer to it.
-            await db._rawPut('!x!!values!{"head":"event","args":["local"]}', { index: 100 });
-            await db.copyReplicaKeys("x", "y", ['!values!{"head":"event","args":["local"]}']);
-            await db._rawPut('!y!!values!{"head":"event","args":["staged"]}', { index: 101 });
-            await db._rawDel('!y!!values!{"head":"event","args":["e0"]}');
+            const before = JSON.parse(String(await db._renderBase()));
+            await db.copyWholeReplica("x", "y");
             await db.setCurrentReplicaPointer("y", { carryRenderBase: true });
-            await checkpointDatabase(capabilities, "after the move", db);
-            expect(lastIncrementalCount(capabilities)).toBe(3);
-            const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mirror-full-"));
-            await renderToFilesystem(capabilities, db, dir, db.currentReplicaName());
-            const full = treeOf(dir);
-            fs.rmSync(dir, { recursive: true, force: true });
-            const work = treeOf(path.join(
-                capabilities.environment.workingDirectory(), CHECKPOINT_WORKING_PATH, DATABASE_SUBPATH, "r"
-            ));
-            expect(work).toEqual(full);
+            const after = JSON.parse(String(await db._renderBase()));
+            // The next checkpoint renders what the Journal records since the rendered state
+            // reach, which the staged synchronization tests check against a full render.
+            expect(after).toEqual({ ...before, replica: "y" });
             // The replica the pointer left is the one the marker names now.
             expect(db.otherReplicaName()).toBe("x");
             expect(await db.inactiveReplicaIsFaithful()).toBe(true);

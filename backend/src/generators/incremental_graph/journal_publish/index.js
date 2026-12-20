@@ -45,6 +45,7 @@ const {
 } = require("./reset_receiver");
 
 const { isSourceSnapshotIncorporated } = require("./incorporated_source");
+const { keysChangedSinceRender } = require("./render_changes");
 
 const {
     SyncSourceIsNotAJournalSnapshotError,
@@ -59,6 +60,7 @@ module.exports = {
     SyncSourceIsNotAJournalSnapshotError,
     isResetSourceIsNotAJournalSnapshotError,
     isSyncSourceIsNotAJournalSnapshotError,
+    keysChangedSinceRender,
     planSyncPublication,
     publishSyncOutcome,
     resetJournalReceiverToSnapshot,

@@ -67,6 +67,28 @@ function takeRetainedState(fingerprint, replica, scope, committedText, persisted
 }
 
 /**
+ * The in-memory retained state of a database, if it describes the given cut, without
+ * taking it. A reader which only enumerates the nodes the state names, as a checkpoint
+ * does (`journal_publish/render_changes.js`), leaves the copy for the next publication.
+ * The caller must not change what it is handed.
+ * @param {string} fingerprint
+ * @param {string} replica
+ * @param {string} scope
+ * @param {string} committedText
+ * @param {string | undefined} persistedIntegrity
+ * @returns {RetainedReplayState | undefined}
+ */
+function peekRetainedState(fingerprint, replica, scope, committedText, persistedIntegrity) {
+    const entry = entries.get(fingerprint);
+    if (entry === undefined || entry.replica !== replica || entry.scope !== scope ||
+        entry.committedText !== committedText || persistedIntegrity === undefined ||
+        integrityOf(entry.retained) !== persistedIntegrity) {
+        return undefined;
+    }
+    return entry.retained;
+}
+
+/**
  * The shard integrity an in-memory retained state would persist.
  *
  * @param {RetainedReplayState} retained
@@ -136,6 +158,7 @@ function retainedStateScope(version, graphScheme) {
 
 module.exports = {
     keepRetainedState,
+    peekRetainedState,
     persistedShardIntegrity,
     retainedStateScope,
     takeRetainedState,
