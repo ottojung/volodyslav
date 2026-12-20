@@ -245,6 +245,90 @@ describe("the render base stores no transport locator, and notices writes it did
         }
     });
 
+    test("an older build's writes after this build's own unrendered publication are rendered", async () => {
+        const capabilities = getTestCapabilities();
+        let db = await seeded(capabilities, 3);
+        await db._rawPut("!x!!journal!state", "the state the first checkpoint renders");
+        await checkpointDatabase(capabilities, "first", db);
+        // This build publishes once and stops before its next checkpoint, so the change
+        // log already records the Journal state key.
+        await db._rawPut("!x!!journal!state", "a state this build published");
+        await db.close();
+
+        // Rolled back: an older build publishes without recording the keys it changed.
+        const level = capabilities.levelDatabase.initialize(
+            path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH)
+        );
+        await level.open();
+        await level.put("!x!!journal!state", "a state an older build published", { valueEncoding: "utf8" });
+        await level.put('!x!!values!{"head":"event","args":["older"]}', JSON.stringify({ index: "older" }), { valueEncoding: "utf8" });
+        await level.close();
+
+        db = await getRootDatabase(capabilities);
+        try {
+            capabilities.logger.logDebug.mockClear();
+            await checkpointDatabase(capabilities, "second", db);
+            expect(lastIncrementalCount(capabilities)).toBeUndefined();
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("this build's own publication before a reopen keeps the next checkpoint incremental", async () => {
+        const capabilities = getTestCapabilities();
+        let db = await seeded(capabilities, 8);
+        await db._rawPut("!x!!journal!state", "the state the first checkpoint renders");
+        await checkpointDatabase(capabilities, "first", db);
+        await db._rawPut("!x!!journal!state", "a state this build published");
+        await db._rawPut('!x!!values!{"head":"event","args":["e1"]}', { index: "changed" });
+        await db.close();
+
+        db = await getRootDatabase(capabilities);
+        try {
+            await db._rawPut('!x!!values!{"head":"event","args":["e2"]}', { index: "changed again" });
+            capabilities.logger.logDebug.mockClear();
+            await checkpointDatabase(capabilities, "second", db);
+            // The state key and the two values; the other six are not looked at.
+            expect(lastIncrementalCount(capabilities)).toBe(3);
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("a database restored from an older copy is rendered in full", async () => {
+        const capabilities = getTestCapabilities();
+        const live = path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
+        const copy = fs.mkdtempSync(path.join(os.tmpdir(), "render-copy-"));
+        let db = await seeded(capabilities, 3);
+        await db._rawPut("!x!!journal!state", "the state the first checkpoint renders");
+        await checkpointDatabase(capabilities, "first", db);
+        await db.close();
+        fs.cpSync(live, copy, { recursive: true });
+
+        db = await getRootDatabase(capabilities);
+        await db._rawPut("!x!!journal!state", "a later state");
+        await db._rawPut('!x!!values!{"head":"event","args":["later"]}', { index: "later" });
+        await checkpointDatabase(capabilities, "second", db);
+        await db.close();
+
+        // The copy's half of the base names the first render, while the repository's
+        // names the second; only the tokens tell the two apart.
+        fs.rmSync(live, { recursive: true, force: true });
+        fs.cpSync(copy, live, { recursive: true });
+        fs.rmSync(copy, { recursive: true, force: true });
+        db = await getRootDatabase(capabilities);
+        try {
+            capabilities.logger.logDebug.mockClear();
+            await checkpointDatabase(capabilities, "third", db);
+            expect(lastIncrementalCount(capabilities)).toBeUndefined();
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+        } finally {
+            await db.close();
+        }
+    });
+
     test("a write during the render leaves no base, so the next checkpoint is a full one", async () => {
         const capabilities = getTestCapabilities();
         const db = await seeded(capabilities, 3);

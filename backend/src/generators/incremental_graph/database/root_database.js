@@ -11,6 +11,7 @@ const {
     RENDER_DIRTY_SUBLEVEL,
     RENDER_STATE_SUBLEVEL,
     isReplicaRawKey,
+    renderDirtyMark,
 } = require('./render');
 const { getVersion } = require('../../../version');
 const random = require('../../../random');
@@ -1017,13 +1018,28 @@ class RootDatabaseClass {
     }
 
     /**
-     * Whether the change log records this raw replica key.
+     * What the change log records for this raw replica key, if anything
+     * (`render/incremental.js` `renderDirtyMark`).
      * @param {string} rawKey
-     * @returns {Promise<boolean>}
+     * @returns {Promise<string | undefined>}
      */
-    async _renderDirtyHas(rawKey) {
+    async _renderDirtyMark(rawKey) {
         const dirty = this.db.sublevel(RENDER_DIRTY_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
-        return await dirty.get(rawKey) !== undefined;
+        const mark = await dirty.get(rawKey);
+        return mark === undefined ? undefined : String(mark);
+    }
+
+    /**
+     * The stored text of one key in a named sublevel, undecoded.
+     * @param {string} sublevelName
+     * @param {string} innerKey
+     * @returns {Promise<string | undefined>}
+     */
+    async _rawTextInSublevel(sublevelName, innerKey) {
+        /** @type {SchemaSublevelType} */
+        const sublevel = this.db.sublevel(sublevelName, { valueEncoding: TEXT_VALUE_ENCODING });
+        const text = await sublevel.get(unsafeStringToNodeIdentifier(innerKey));
+        return text === undefined ? undefined : String(text);
     }
 
     /**
@@ -1301,7 +1317,12 @@ function installRenderDirtyHook(db) {
         if (!isReplicaRawKey(rawKey)) {
             return;
         }
-        batch.add({ type: 'put', key: unsafeStringToNodeIdentifier(rawKey), value: '1', sublevel: dirty });
+        batch.add({
+            type: 'put',
+            key: unsafeStringToNodeIdentifier(rawKey),
+            value: renderDirtyMark(rawKey, operation),
+            sublevel: dirty,
+        });
     });
     // A range clear removes keys without passing through the write hook, so it cannot
     // record them. Every clear of a sublevel is forwarded to the root database's

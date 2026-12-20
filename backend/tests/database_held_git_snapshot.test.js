@@ -1,10 +1,10 @@
 /**
  * `openHeldGitSnapshot` reads a rendered snapshot key by key from one Git commit.
  *
- * A small read resolves each key by its path; a read of many keys of one directory lists
- * the directory once and reads each value by object id. Both must answer exactly what the
- * rendered files hold, including text with newlines and non-ASCII characters, and answer
- * `undefined` for a key the snapshot does not hold.
+ * Every key is resolved by its path in the commit, without listing its directory. A read
+ * must answer exactly what the rendered files hold, including text with newlines and
+ * non-ASCII characters, and answer `undefined` for a key the snapshot does not hold,
+ * also once its value cache is full.
  */
 
 const fs = require("fs");
@@ -97,6 +97,29 @@ describe("openHeldGitSnapshot", () => {
             fs.rmSync(dir, { recursive: true, force: true });
         }
     });
+
+    test("a full value cache never forgets a key of the call that evicts it", async () => {
+        const capabilities = getMockedRootCapabilities();
+        stubEnvironment(capabilities);
+        stubLogger(capabilities);
+        const files = new Map();
+        // More keys than the snapshot keeps, so its oldest are evicted.
+        const count = 8200;
+        for (let i = 0; i < count; i += 1) files.set(journalPath("record|w|" + i), String(i));
+        const dir = await repositoryWith(capabilities, files);
+        try {
+            const held = await openHeldGitSnapshot(capabilities, dir, "host-main", "rendered/r", "x");
+            const all = [];
+            for (let i = 0; i < count; i += 1) all.push({ sublevel: "journal", key: "record|w|" + i });
+            await held.readValues(all);
+            // The first key was evicted and is read again, which evicts the oldest key
+            // still kept; that key is asked for in the same call.
+            const values = await held.readValues([all[0], all[count - 8192]]);
+            expect(values.map(String)).toEqual(["0", String(count - 8192)]);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    }, 300000);
 
     for (const count of [5, 300]) {
         test(`answers ${count} keys exactly, and missing keys as undefined`, async () => {

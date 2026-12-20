@@ -55,10 +55,11 @@ const READ_CHUNK_SIZE = 2000;
  *
  * Synchronization passes over the records it imports more than once (staging, replay and
  * publication each read the suffixes), and a value of the pinned commit never changes.
- * A change within the in-place import bound is read from Git once; a larger read is
- * still correct, and its later passes read Git again.
+ * Twice the in-place import bound of 4,096 records, so a change within it, with the
+ * snapshot's metadata and the one record per writer its reconciliation reads, is read
+ * from Git once. A larger read is still correct, and its later passes read Git again.
  */
-const VALUE_CACHE_SIZE = 4096;
+const VALUE_CACHE_SIZE = 8192;
 
 class HeldSnapshotReadError extends Error {
     /** @param {string} message */
@@ -175,16 +176,19 @@ async function openHeldGitSnapshot(capabilities, workDir, remoteBranch, rendered
             const located = requests.map(locate);
             /** @type {Array<{rawKey: string, directory: string, name: string}>} */
             const misses = [];
-            /** @type {Set<string>} */
-            const missing = new Set();
+            // This call's answers, taken before any miss is read: remembering a miss may
+            // evict a cached hit of this same call.
+            /** @type {Map<string, string | undefined>} */
+            const fresh = new Map();
             for (const entry of located) {
-                if (!cache.has(entry.rawKey) && !missing.has(entry.rawKey)) {
-                    missing.add(entry.rawKey);
+                if (fresh.has(entry.rawKey)) continue;
+                if (cache.has(entry.rawKey)) {
+                    fresh.set(entry.rawKey, cache.get(entry.rawKey));
+                } else {
+                    fresh.set(entry.rawKey, undefined);
                     misses.push(entry);
                 }
             }
-            /** @type {Map<string, string | undefined>} */
-            const fresh = new Map();
             for (let start = 0; start < misses.length; start += READ_CHUNK_SIZE) {
                 const chunk = misses.slice(start, start + READ_CHUNK_SIZE);
                 requested += chunk.length;
@@ -208,7 +212,7 @@ async function openHeldGitSnapshot(capabilities, workDir, remoteBranch, rendered
             /** @type {Array<unknown>} */
             const values = located.map((entry) => {
                 // Each answer is parsed afresh, so no two callers share a mutable value.
-                const content = fresh.has(entry.rawKey) ? fresh.get(entry.rawKey) : cache.get(entry.rawKey);
+                const content = fresh.get(entry.rawKey);
                 return content === undefined ? undefined : parseRawValue(entry.rawKey, content);
             });
             return values;

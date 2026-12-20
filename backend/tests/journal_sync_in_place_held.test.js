@@ -27,8 +27,10 @@ const {
     checkpointDatabase,
     getRootDatabase,
     GRAPH_SCHEME_KEY,
+    journalTextToString,
     parseGraphScheme,
     renderToFilesystem,
+    stringToJournalText,
     synchronizeNoLock,
 } = require("../src/generators/incremental_graph/database");
 const {
@@ -38,6 +40,8 @@ const {
     syncJournalReceiverToSource,
 } = require("../src/generators/incremental_graph");
 const {
+    JOURNAL_STATE_KEY,
+    makeJournalRecordKey,
     readCommittedWriterState,
     readRetainedJournal,
 } = require("../src/generators/incremental_graph/journal_store");
@@ -48,6 +52,7 @@ const {
     makeJournalAuthor,
     makeReplicaSource,
     projectRetainedJournal,
+    requireSuccessorJournalSequence,
 } = require("../src/generators/incremental_graph/journal");
 const { snapshotFromRenderedReplica } = require("../src/generators/incremental_graph/journal_git_recovery");
 const { getMockedRootCapabilities } = require("./spies");
@@ -347,11 +352,13 @@ describe("held in-place synchronization", () => {
             const { second: s } = small;
             const { second: l } = large;
             expect(s[0].changed && l[0].changed).toBe(true);
-            // Keys read from the host's Git snapshot: its metadata and the new records only.
+            // Keys read from the host's Git snapshot: its metadata, the new records and the
+            // one key past its head.
             expect(l[0].keysRead).toBe(s[0].keysRead);
             expect(l[0].stats.importedRecords).toBe(s[0].stats.importedRecords);
-            // Each new record is read from Git once, however many passes read it.
-            expect(l[0].keysRead).toBe(4 + l[0].stats.importedRecords);
+            // Each new record is read from Git once, however many passes read it, and
+            // the check for a record past the peer's head reads one key more.
+            expect(l[0].keysRead).toBe(4 + l[0].stats.importedRecords + 1);
             expect(l[0].stats.changedNodes).toBe(s[0].stats.changedNodes);
             expect(l[0].stats.cutoverOperations).toBe(s[0].stats.cutoverOperations);
             // Six new nodes (three leaves, three wraps).
@@ -563,4 +570,77 @@ describe("held in-place synchronization", () => {
             await remote.dispose();
         }
     });
+});
+
+/**
+ * Synchronize a receiver from a source whose rendered snapshot `damage` changed after the
+ * source published it locally, and answer what the synchronization reported and how many
+ * writers the receiver's committed frontier names afterwards.
+ *
+ * @param {string} label
+ * @param {(journal: object, source: object, receiverFingerprint: string) => Promise<void>} damage
+ * @param {{importBound?: number}} options
+ */
+async function syncFromDamagedSource(label, damage, options) {
+    const receiverCapabilities = capabilitiesFor(label + "-receiver");
+    const receiver = await getRootDatabase(receiverCapabilities);
+    await (await makeGraph(receiverCapabilities, receiver)).pull("wrap", ["own"]);
+    const receiverFingerprint = receiver.getFingerprint();
+    await receiver.close();
+
+    const sourceCapabilities = capabilitiesFor(label + "-source");
+    const source = await getRootDatabase(sourceCapabilities);
+    const sourceGraph = await makeGraph(sourceCapabilities, source);
+    for (let i = 0; i < 2; i += 1) await sourceGraph.pull("wrap", ["k" + i]);
+    await damage(source.getSchemaStorage().journal, source, receiverFingerprint);
+    const remote = await makeRemote(receiverCapabilities);
+    await remote.publish(sourceCapabilities, source);
+    await source.close();
+    /** @type {unknown} */
+    let failure;
+    try {
+        await synchronize(receiverCapabilities, options);
+    } catch (error) {
+        failure = error;
+    } finally {
+        await remote.dispose();
+    }
+    const after = await getRootDatabase(receiverCapabilities);
+    try {
+        const committed = await readCommittedWriterState(after.getSchemaStorage().journal, after.getFingerprint(), true);
+        if (committed instanceof Error) throw committed;
+        return { failure, writers: committed.committedFrontier.size };
+    } finally {
+        await after.close();
+    }
+}
+
+/** @type {Array<[string, (journal: any, source: any, receiverFingerprint: string) => Promise<void>]>} */
+const sourceDamages = [
+    ['holds a record of its own writer past its committed head', async (journal, source) => {
+        const committed = await readCommittedWriterState(journal, source.getFingerprint(), true);
+        if (committed instanceof Error) throw committed;
+        const head = makeJournalRecordKey(committed.localWriter, committed.writerHead);
+        const past = makeJournalRecordKey(committed.localWriter, requireSuccessorJournalSequence(committed.writerHead));
+        await journal.put(past, await journal.get(head));
+    }],
+    ['commits a frontier naming a record it does not hold', async (journal, _source, receiverFingerprint) => {
+        const state = JSON.parse(journalTextToString(await journal.get(JOURNAL_STATE_KEY)));
+        state.committedFrontier.push([receiverFingerprint, "1"]);
+        state.committedFrontier.sort((/** @type {[string]} */ a, /** @type {[string]} */ b) => (a[0] < b[0] ? -1 : 1));
+        await journal.put(JOURNAL_STATE_KEY, stringToJournalText(JSON.stringify(state)));
+    }],
+];
+
+describe("a held source that does not hold what its committed state names", () => {
+    for (const [description, damage] of sourceDamages) {
+        test(`is refused in place as by the ordinary path when it ${description}`, async () => {
+            const ordinary = await syncFromDamagedSource("damaged-ordinary", damage, { importBound: 0 });
+            const inPlace = await syncFromDamagedSource("damaged-in-place", damage, {});
+            expect(ordinary.failure).toBeDefined();
+            expect(inPlace.failure).toBeDefined();
+            expect(ordinary.writers).toBe(1);
+            expect(inPlace.writers).toBe(1);
+        });
+    }
 });

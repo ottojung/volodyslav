@@ -18,6 +18,7 @@ const {
     journalStateBeforeRender,
     recordRenderBase,
     renderChangedKeys,
+    renderDirtyMark,
 } = require('./incremental');
 
 module.exports = {
@@ -33,6 +34,7 @@ module.exports = {
     RENDER_STATE_SUBLEVEL,
     dropRenderBaseAfterUnrecordedWrites,
     isReplicaRawKey,
+    renderDirtyMark,
     journalStateBeforeRender,
     recordRenderBase,
     renderChangedKeys,

@@ -28,7 +28,11 @@ const {
     pendingForeignRecords,
     publishSyncInPlace,
 } = require('./sync_in_place');
-const { heldSnapshotRetainsRecords, readHeldSyncSnapshot } = require('./held_sync_source');
+const {
+    heldSnapshotHoldsItsCommittedState,
+    heldSnapshotRetainsRecords,
+    readHeldSyncSnapshot,
+} = require('./held_sync_source');
 const {
     isJournalError,
     makeJournalAuthor,
@@ -323,7 +327,9 @@ async function syncJournalReceiverToSource(request) {
  * nothing has been written: the caller synchronizes through the ordinary path, which
  * stages into the inactive replica. The import is judged from the two committed
  * frontiers before anything is read; the changed nodes are counted as synchronization
- * resolves them, and it stops at the cut which crosses the bound.
+ * resolves them, and it stops at the cut which crosses the bound. The answer is also
+ * `undefined` when the snapshot does not hold what its committed state names
+ * (`heldSnapshotHoldsItsCommittedState`), so the ordinary path reports that.
  *
  * @param {HeldJournalSyncRequest} request
  * @returns {Promise<HeldJournalSyncResult | undefined>}
@@ -369,6 +375,10 @@ async function syncJournalReceiverFromHeld(request) {
         sourceCommitted.committedFrontier
     );
     if (pending > BigInt(request.importBound ?? IN_PLACE_IMPORT_BOUND)) {
+        return undefined;
+    }
+    if (!await heldSnapshotHoldsItsCommittedState(held, sourceCommitted)) {
+        // The ordinary path reconciles a scanned source the same way and reports why.
         return undefined;
     }
     const receiver = await readJournalSource(

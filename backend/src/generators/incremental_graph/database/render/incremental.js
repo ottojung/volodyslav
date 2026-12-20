@@ -25,7 +25,9 @@
  *
  * The Journal-state condition catches writes made without the hook, such as those of an
  * older build the installation was rolled back to: every publication rewrites the
- * Journal state, so an older build's publication changes it without recording it. It is
+ * Journal state, so an older build's publication changes it to a state the hook did not
+ * record. The hook records which state it wrote, not only that it wrote one, so this
+ * holds also when this build published before the older build ran. It is
  * checked when the database opens (`dropRenderBaseAfterUnrecordedWrites`), before this
  * build writes and records the state key itself, and again at the checkpoint. A
  * write which changes no Journal state and bypasses the hook is not detected; this build
@@ -40,6 +42,7 @@
  * Neither sublevel is rendered: a checkpoint renders one replica namespace only.
  */
 
+const crypto = require('crypto');
 const path = require('path');
 const { keyToRelativePath, serializeRawValue } = require('../encoding');
 
@@ -65,6 +68,72 @@ function isReplicaRawKey(rawKey) {
 
 const BASE_FILE = 'volodyslav-render-base.json';
 const JOURNAL_STATE_INNER_KEY = '!journal!state';
+const RECORDED = '1';
+const ABSENT_STATE_MARK = 'state:absent';
+
+/**
+ * The mark of a stored Journal state text, by its digest.
+ *
+ * @param {string} text - The stored text.
+ * @returns {string}
+ */
+function journalStateMark(text) {
+    return 'state:' + crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+/**
+ * What the change log records for one write of a replica key.
+ *
+ * Every key is recorded as written. A replica's Journal state key also records which
+ * state was written, so that a later write of that key made without the hook, which an
+ * older build makes, is told apart from this build's own: the Journal state then differs
+ * from the one recorded (`journalStateAccounted`). A mark that cannot be computed is
+ * the bare one, which never matches a state, so the next checkpoint renders in full.
+ *
+ * @param {string} rawKey
+ * @param {{type: string, value?: unknown, valueEncoding?: {encode: (value: unknown) => unknown}}} operation
+ * @returns {string}
+ */
+function renderDirtyMark(rawKey, operation) {
+    if (!REPLICA_PREFIXES.some((replicaPrefix) => rawKey === replicaPrefix + JOURNAL_STATE_INNER_KEY)) {
+        return RECORDED;
+    }
+    if (operation.type === 'del') {
+        return ABSENT_STATE_MARK;
+    }
+    try {
+        const encoded = operation.valueEncoding === undefined
+            ? operation.value
+            : operation.valueEncoding.encode(operation.value);
+        if (typeof encoded === 'string') return journalStateMark(encoded);
+        if (encoded instanceof Uint8Array) return journalStateMark(Buffer.from(encoded).toString('utf8'));
+    } catch {
+        return RECORDED;
+    }
+    return RECORDED;
+}
+
+/**
+ * Whether the Journal state of `replica` is the one the base rendered, or the one this
+ * build's hook last recorded writing. Otherwise a write that bypassed the hook changed it
+ * since the base was recorded, so other writes may have gone unrecorded as well.
+ *
+ * @param {RootDatabase} rootDatabase
+ * @param {string} replica
+ * @param {string | null} renderedState - The base's `journalState`.
+ * @returns {Promise<boolean>}
+ */
+async function journalStateAccounted(rootDatabase, replica, renderedState) {
+    if (await journalStateText(rootDatabase, replica) === renderedState) {
+        return true;
+    }
+    const mark = await rootDatabase._renderDirtyMark('!' + replica + '!' + JOURNAL_STATE_INNER_KEY);
+    if (mark === undefined) {
+        return false;
+    }
+    const stored = await rootDatabase._rawTextInSublevel(replica, JOURNAL_STATE_INNER_KEY);
+    return mark === (stored === undefined ? ABSENT_STATE_MARK : journalStateMark(stored));
+}
 
 /**
  * @typedef {object} DatabaseRenderBase
@@ -210,15 +279,11 @@ async function renderChangedKeys(capabilities, rootDatabase, workDir, outputDir,
         !await capabilities.checker.directoryExists(outputDir)) {
         return undefined;
     }
-    const processed = await rootDatabase._renderDirtyKeys();
-    const replicaPrefix = '!' + replica + '!';
-    const stateKey = replicaPrefix + JOURNAL_STATE_INNER_KEY;
-    if (await journalStateText(rootDatabase, replica) !== base.journalState &&
-        !processed.includes(stateKey)) {
-        // The Journal state changed without the hook recording it, so other writes may
-        // have gone unrecorded as well.
+    if (!await journalStateAccounted(rootDatabase, replica, base.journalState)) {
         return undefined;
     }
+    const processed = await rootDatabase._renderDirtyKeys();
+    const replicaPrefix = '!' + replica + '!';
     let rendered = 0;
     for (const rawKey of processed) {
         if (!rawKey.startsWith(replicaPrefix)) {
@@ -287,10 +352,10 @@ async function recordRenderBase(capabilities, rootDatabase, workDir, replica, pr
  * was recorded, as an older build the installation was rolled back to writes it.
  *
  * Called when the database opens, before this build writes anything: the Journal state
- * of the rendered replica then differs from the base's only if a write that bypassed the
- * hook changed it, unless the hook recorded the state key itself. Checking at the
+ * of the rendered replica is then either the rendered one, the one this build's hook last
+ * recorded writing, or one a write that bypassed the hook made. Checking at the
  * checkpoint alone is not enough, because the first publication this build makes after
- * reopening records the state key and would hide the older build's unrecorded writes.
+ * reopening records its own state and would hide the older build's unrecorded writes.
  *
  * @param {RootDatabase} rootDatabase
  * @returns {Promise<void>}
@@ -300,9 +365,7 @@ async function dropRenderBaseAfterUnrecordedWrites(rootDatabase) {
     if (base === undefined) {
         return;
     }
-    const stateKey = '!' + base.replica + '!' + JOURNAL_STATE_INNER_KEY;
-    if (await journalStateText(rootDatabase, base.replica) !== base.journalState &&
-        !await rootDatabase._renderDirtyHas(stateKey)) {
+    if (!await journalStateAccounted(rootDatabase, base.replica, base.journalState)) {
         await rootDatabase._deleteRenderBase();
     }
 }
@@ -321,6 +384,7 @@ async function journalStateBeforeRender(rootDatabase, replica) {
 
 module.exports = {
     dropRenderBaseAfterUnrecordedWrites,
+    renderDirtyMark,
     DIRTY_SUBLEVEL,
     STATE_SUBLEVEL,
     BASE_KEY,

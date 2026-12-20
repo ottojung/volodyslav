@@ -19,6 +19,7 @@ const {
     makeJournalSourceReadError,
     readerOverRecordSupply,
     requireSuccessorJournalSequence,
+    successorJournalSequence,
     tryDecodeJournalRecord,
     ZERO_JOURNAL_SEQUENCE,
 } = require('../journal');
@@ -226,6 +227,41 @@ async function readHeldSyncSnapshot(held) {
 }
 
 /**
+ * Whether the held snapshot holds what its committed writer state names, by the
+ * Journal-metadata part of the reconciliation the ordinary path runs on a scanned source
+ * (`readJournalSource`): the last record of every writer its committed frontier names
+ * must be present, and the record of its own writer at the sequence after its committed
+ * head must be absent. A snapshot that fails either is not imported in place; the
+ * ordinary path then reads it and reports the real error. One read of W + 1 keys.
+ *
+ * Own-writer records further past the head with none at the next sequence are not
+ * looked for here; the ordinary path finds them by the writer's greatest retained key.
+ *
+ * @param {HeldKeyReader} held
+ * @param {CommittedWriterState} committed
+ * @returns {Promise<boolean>}
+ */
+async function heldSnapshotHoldsItsCommittedState(held, committed) {
+    /** @type {Array<string>} */
+    const heads = [];
+    for (const [author, sequence] of committed.committedFrontier) {
+        if (compareJournalSequence(sequence, ZERO_JOURNAL_SEQUENCE) <= 0) continue;
+        const key = makeJournalRecordKey(author, sequence);
+        if (key instanceof Error) return false;
+        heads.push(journalKeyToString(key));
+    }
+    const next = successorJournalSequence(committed.writerHead);
+    if (next instanceof Error) return false;
+    const beyond = makeJournalRecordKey(committed.localWriter, next);
+    if (beyond instanceof Error) return false;
+    const values = await held.readValues(
+        [...heads, journalKeyToString(beyond)].map((key) => ({ sublevel: 'journal', key }))
+    );
+    return values.slice(0, heads.length).every((value) => value !== undefined) &&
+        values[heads.length] === undefined;
+}
+
+/**
  * Whether the held snapshot commits at least one record.
  *
  * @param {CommittedWriterState} committed
@@ -239,6 +275,7 @@ function heldSnapshotRetainsRecords(committed) {
 }
 
 module.exports = {
+    heldSnapshotHoldsItsCommittedState,
     heldSnapshotRetainsRecords,
     makeHeldJournalSource,
     readHeldSyncSnapshot,
