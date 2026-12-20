@@ -240,12 +240,15 @@ async function verifyClaimedObservation(event, author, sequence, index, receiver
                 journalRecordIdToString(nearest.id)
         );
     }
-    // `nearest` is retained, so it was validated when it entered supported state:
-    // its context is already closed over everything it observes and its authority
-    // already extends every observation (`incremental-graph-journal-sync.md`
-    // §Immutable overlap law, `$id-6845129073418625`). Comparing `event` against
-    // `nearest` one level deep is therefore exactly the transitive check, and
-    // descending into `nearest`'s own past would only re-prove retained history.
+    // `nearest` is retained, so it is part of a supported committed state, and a
+    // supported state changes only through controlled transitions which established
+    // its invariants (`database-lifecycle.md`, `$id-6158827469032147`): local
+    // emission closes over the committed frontier, and every imported record passed
+    // this same check when it was admitted. So `nearest`'s context is already closed
+    // over everything it observes and its authority already extends every
+    // observation. Comparing `event` against `nearest` one level deep is therefore
+    // exactly the transitive check, and descending into `nearest`'s own past would
+    // only re-prove retained history, which `$id-6845129073418625` rules out.
     return undefined;
 }
 

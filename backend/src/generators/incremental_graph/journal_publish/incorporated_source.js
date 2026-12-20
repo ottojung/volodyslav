@@ -21,6 +21,12 @@
  * synchronization, which reports the real error. A source which is ahead of the
  * receiver's own writer is not covered, so `JournalWriterBehindError` is still raised
  * by the ordinary path.
+ *
+ * The receiver's own committed metadata is not trusted on its own either. The ordinary
+ * synchronization reconciles the receiver's committed writer state with the records it
+ * actually retains, which is how a host notices that it lost part of its own history.
+ * The predicate runs the same reconciliation, one positioned read per writer, and
+ * answers `false` when it fails, so such a receiver still synchronizes and reports it.
  */
 
 const { GRAPH_SCHEME_KEY } = require('../database');
@@ -32,9 +38,11 @@ const {
     deserializeWriterState,
     journalRetainsRecords,
     readCommittedWriterState,
+    readJournalSource,
 } = require('../journal_store');
 
 /** @typedef {import('../database/root_database').SchemaStorage} SchemaStorage */
+/** @typedef {Parameters<typeof readJournalSource>[0]} ReplicaJournalSublevel */
 /** @typedef {import('../journal/types').JournalFrontier} JournalFrontier */
 
 /**
@@ -52,6 +60,8 @@ const {
 /**
  * @typedef {object} IncorporatedSourceRequest
  * @property {SchemaStorage} receiverStorage - The receiver's active replica storage.
+ * @property {ReplicaJournalSublevel} receiverJournal - The same replica's raw journal
+ *   sublevel, which the reconciliation with retained records reads.
  * @property {string} receiverFingerprint - The receiver's own database fingerprint.
  * @property {HeldSourceSummary} source
  */
@@ -80,14 +90,15 @@ function frontierCovers(covering, covered) {
  * Whether the held source is already incorporated by the receiver.
  *
  * The cost is constant in retained history and in graph size: it reads the receiver's
- * version, graph scheme and committed writer state, checks that the receiver retains
- * at least one record, and compares two frontiers of one coordinate per writer.
+ * version, graph scheme and committed writer state, reconciles that state with the
+ * last retained record of each writer, and compares two frontiers of one coordinate per
+ * writer.
  *
  * @param {IncorporatedSourceRequest} request
  * @returns {Promise<boolean>}
  */
 async function isSourceSnapshotIncorporated(request) {
-    const { receiverStorage, receiverFingerprint, source } = request;
+    const { receiverStorage, receiverJournal, receiverFingerprint, source } = request;
     if (typeof source.fingerprint !== 'string' ||
         typeof source.version !== 'string' ||
         typeof source.graphScheme !== 'string') {
@@ -108,6 +119,9 @@ async function isSourceSnapshotIncorporated(request) {
         true
     );
     if (receiverCommitted instanceof Error) {
+        return false;
+    }
+    if (await readJournalSource(receiverJournal, receiverCommitted) instanceof Error) {
         return false;
     }
     const sourceCommitted = deserializeWriterState(source.committedState, source.fingerprint);

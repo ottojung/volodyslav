@@ -298,7 +298,89 @@ async function receiverWithPublishedSource(label) {
     const sourceCapabilities = capabilitiesFor(label + '-source');
     const sourceDatabase = await buildPulledDatabase(sourceCapabilities, 'the held snapshot holds this');
     await publishHeldSnapshot(receiverCapabilities, sourceDatabase);
-    return { receiverCapabilities, sourceDatabase };
+    return { receiverCapabilities, sourceCapabilities, sourceDatabase };
+}
+
+/**
+ * Replace the held snapshot on the remote host branch with a new commit.
+ *
+ * `change` receives the checkpoint work tree after it has been cleared of the previous
+ * snapshot's rendered files, and writes whatever the new commit should hold.
+ *
+ * @param {object} capabilities - The receiver's capabilities, which own the remote.
+ * @param {(workTree: string) => Promise<void>} change
+ * @returns {Promise<void>}
+ */
+async function republishHeldSnapshot(capabilities, change) {
+    const remotePath = capabilities.environment.generatorsRepository();
+    const workTree = await capabilities.creator.createTemporaryDirectory();
+    const git = (/** @type {Array<string>} */ ...args) => capabilities.git.call(
+        "-C", workTree, "-c", "user.name=volodyslav", "-c", "user.email=volodyslav", ...args
+    );
+    try {
+        await capabilities.git.call("clone", "--quiet", "--branch", "source-host-main", "--", remotePath, workTree);
+        await change(workTree);
+        await git("add", "--all");
+        await git("commit", "--quiet", "-m", "republish held snapshot");
+        await git("push", "--quiet", "origin", "source-host-main");
+    } finally {
+        await capabilities.deleter.deleteDirectory(workTree);
+    }
+}
+
+/**
+ * Render `sourceDatabase`'s active replica as the whole held snapshot of `workTree`.
+ *
+ * @param {object} capabilities
+ * @param {object} sourceDatabase
+ * @param {string} workTree
+ * @returns {Promise<void>}
+ */
+async function renderHeldSnapshot(capabilities, sourceDatabase, workTree) {
+    const rendered = path.join(workTree, DATABASE_SUBPATH, 'r');
+    fs.rmSync(rendered, { recursive: true, force: true });
+    await renderToFilesystem(capabilities, sourceDatabase, rendered, sourceDatabase.currentReplicaName());
+}
+
+/**
+ * Delete the receiver's own last retained record, as a host which lost the tail of its
+ * own writer history would.
+ *
+ * @param {object} capabilities
+ * @returns {Promise<void>}
+ */
+async function dropLastOwnRecord(capabilities) {
+    const db = await getRootDatabase(capabilities);
+    try {
+        const prefix = 'record|' + db.getFingerprint() + '|';
+        const journal = db.getSchemaStorage().journal;
+        /** @type {Array<string>} */
+        const own = [];
+        for await (const key of journal.keys()) {
+            if (String(key).startsWith(prefix)) own.push(String(key));
+        }
+        own.sort();
+        const last = own[own.length - 1];
+        if (last === undefined) throw new Error('the receiver retains no own record');
+        await journal.del(last);
+    } finally {
+        await db.close();
+    }
+}
+
+/**
+ * The error a synchronization raises, or `undefined` when it succeeds.
+ *
+ * @param {() => Promise<void>} run
+ * @returns {Promise<unknown>}
+ */
+async function failureOf(run) {
+    try {
+        await run();
+        return undefined;
+    } catch (error) {
+        return error;
+    }
 }
 
 /**
@@ -372,6 +454,89 @@ describe('a host branch the receiver already incorporated is not transferred aga
     });
 });
 
+describe('the incorporation skip falls back to the ordinary synchronization when it cannot vouch', () => {
+    test('a receiver that lost part of its own history is reported, not skipped', async () => {
+        const ordinary = await receiverWithPublishedSource('lost-ordinary');
+        await ordinary.sourceDatabase.close();
+        await productionSync(ordinary.receiverCapabilities);
+        await dropLastOwnRecord(ordinary.receiverCapabilities);
+        const ordinaryFailure = await failureOf(() => synchronizeNoLock(
+            ordinary.receiverCapabilities, { journalSync: syncJournalReceiverToSource }
+        ));
+
+        const skipping = await receiverWithPublishedSource('lost-skipping');
+        await skipping.sourceDatabase.close();
+        await productionSync(skipping.receiverCapabilities);
+        await dropLastOwnRecord(skipping.receiverCapabilities);
+        const worktreeAdds = instrumentWorktreeAdds(skipping.receiverCapabilities);
+        const skippingFailure = await failureOf(() => productionSync(skipping.receiverCapabilities));
+
+        // Both receivers fail the same way; only their fingerprints differ.
+        const anonymous = (/** @type {unknown} */ failure) => String(failure).replace(/[a-z]{16}/g, 'W');
+        expect(ordinaryFailure).toBeDefined();
+        expect(worktreeAdds()).toBe(1);
+        expect(anonymous(skippingFailure)).toBe(anonymous(ordinaryFailure));
+    });
+
+    test('a host branch whose committed writer state cannot be read is checked out again', async () => {
+        const { receiverCapabilities, sourceDatabase } = await receiverWithPublishedSource('unreadable');
+        await sourceDatabase.close();
+        await productionSync(receiverCapabilities);
+        await republishHeldSnapshot(receiverCapabilities, async (workTree) => {
+            const replica = path.join(workTree, DATABASE_SUBPATH, 'r');
+            const statePath = fs.readdirSync(replica, { recursive: true })
+                .map((entry) => path.join(replica, String(entry)))
+                .find((entry) => /journal[/\\]state$/.test(entry));
+            if (statePath === undefined) throw new Error('the held snapshot has no journal state file');
+            fs.rmSync(statePath);
+        });
+        const worktreeAdds = instrumentWorktreeAdds(receiverCapabilities);
+
+        // The skip cannot read the host's committed frontier, so it does not decide; the
+        // ordinary synchronization checks the host out and judges the snapshot itself.
+        await failureOf(() => productionSync(receiverCapabilities));
+        expect(worktreeAdds()).toBe(1);
+    });
+
+    test('a host that advances after being incorporated is imported again', async () => {
+        const { receiverCapabilities, sourceCapabilities, sourceDatabase } =
+            await receiverWithPublishedSource('advances');
+        await sourceDatabase.close();
+        await productionSync(receiverCapabilities);
+        const afterFirst = await getRootDatabase(receiverCapabilities);
+        const recordsAfterFirst = await retainedIdsOf(afterFirst);
+        await afterFirst.close();
+
+        const source = await getRootDatabase(sourceCapabilities);
+        try {
+            const graph = await makeRealGraph(sourceCapabilities, source, 'the held snapshot changed this');
+            await graph.invalidate("all_events");
+            await graph.pull("event_context");
+            await republishHeldSnapshot(
+                receiverCapabilities,
+                (workTree) => renderHeldSnapshot(sourceCapabilities, source, workTree)
+            );
+        } finally {
+            await source.close();
+        }
+        const issued = instrumentBatches(receiverCapabilities);
+        const worktreeAdds = instrumentWorktreeAdds(receiverCapabilities);
+
+        await productionSync(receiverCapabilities);
+
+        expect(worktreeAdds()).toBe(1);
+        expect(graphAndJournalBatches(issued)).toHaveLength(1);
+        const afterSecond = await getRootDatabase(receiverCapabilities);
+        try {
+            const recordsAfterSecond = await retainedIdsOf(afterSecond);
+            expect(recordsAfterSecond.length).toBeGreaterThan(recordsAfterFirst.length);
+            expect(recordsAfterSecond).toEqual(expect.arrayContaining(recordsAfterFirst));
+        } finally {
+            await afterSecond.close();
+        }
+    });
+});
+
 describe('isSourceSnapshotIncorporated', () => {
     /**
      * A receiver which has synchronized from the source, and the source's summary.
@@ -394,6 +559,7 @@ describe('isSourceSnapshotIncorporated', () => {
     async function check(receiver, summary) {
         return await isSourceSnapshotIncorporated({
             receiverStorage: receiver.getSchemaStorage(),
+            receiverJournal: receiver.replicaJournalSublevel(receiver.currentReplicaName()),
             receiverFingerprint: receiver.getFingerprint(),
             source: summary,
         });
