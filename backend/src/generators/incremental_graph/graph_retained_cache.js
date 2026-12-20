@@ -9,6 +9,7 @@ const {
     keepRetainedState,
     maintainedRetainedState,
     serializeWriterState,
+    persistedShardIntegrity,
     takeRetainedState,
 } = require("./journal_store");
 
@@ -39,7 +40,9 @@ function makeRetainedPublicationCache(fingerprint, currentInputKeysOfNode, scope
             // Taking the copy removes it, so a publication which fails after this point
             // leaves no copy that has run ahead of the disk (`retained_registry.js`).
             const scope = await scopeOf(activeReplica);
-            const cached = takeRetainedState(fingerprint, activeReplica, scope, oldStamp);
+            const cached = takeRetainedState(
+                fingerprint, activeReplica, scope, oldStamp, await persistedShardIntegrity(journal)
+            );
             if (cached !== undefined) {
                 cached.currentInputKeysOfNode = currentInputKeysOfNode;
             }

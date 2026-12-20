@@ -52,6 +52,7 @@ const {
     readRetainedReplayState,
     retainedStateScope,
     serializeWriterState,
+    persistedShardIntegrity,
     takeRetainedState,
 } = require('../journal_store');
 
@@ -328,8 +329,9 @@ async function syncJournalReceiverToSource(request) {
  * stages into the inactive replica. The import is judged from the two committed
  * frontiers before anything is read; the changed nodes are counted as synchronization
  * resolves them, and it stops at the cut which crosses the bound. The answer is also
- * `undefined` when the snapshot does not hold what its committed state names
- * (`heldSnapshotHoldsItsCommittedState`), so the ordinary path reports that.
+ * `undefined` when the snapshot's committed writer state is missing or malformed, or
+ * when the snapshot does not hold what that state names
+ * (`heldSnapshotHoldsItsCommittedState`), so the ordinary path reports why.
  *
  * @param {HeldJournalSyncRequest} request
  * @returns {Promise<HeldJournalSyncResult | undefined>}
@@ -344,7 +346,12 @@ async function syncJournalReceiverFromHeld(request) {
         snapshot.fingerprint,
         'held synchronization source snapshot fingerprint'
     );
-    if (snapshot.committed instanceof Error || !heldSnapshotRetainsRecords(snapshot.committed)) {
+    if (snapshot.committed instanceof Error) {
+        // A missing or malformed committed writer state is the ordinary path's to read
+        // and report: it tells a pre-Journal checkpoint apart from a damaged Journal one.
+        return undefined;
+    }
+    if (!heldSnapshotRetainsRecords(snapshot.committed)) {
         throw new SyncSourceIsNotAJournalSnapshotError(sourceFingerprint);
     }
     const sourceCommitted = snapshot.committed;
@@ -395,7 +402,13 @@ async function syncJournalReceiverFromHeld(request) {
     // published.
     const committedText = JSON.stringify(serializeWriterState(committed));
     const retainedScope = retainedStateScope(receiverVersion, receiverGraphScheme);
-    const inMemory = takeRetainedState(receiverFingerprint, receiverReplica, retainedScope, committedText);
+    const inMemory = takeRetainedState(
+        receiverFingerprint,
+        receiverReplica,
+        retainedScope,
+        committedText,
+        await persistedShardIntegrity(receiverStorage.journal)
+    );
     if (inMemory !== undefined) {
         inMemory.currentInputKeysOfNode = currentInputKeysOfNode;
     }

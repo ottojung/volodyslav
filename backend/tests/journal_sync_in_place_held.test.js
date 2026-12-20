@@ -314,7 +314,7 @@ async function scenario(label, size, added) {
     await remote.dispose();
 
     const reopened = await getRootDatabase(receiverCapabilities);
-    return { reopened, first, second, worktrees, receiverReplica, sourceFingerprint: source.getFingerprint() };
+    return { reopened, first, second, worktrees, receiverReplica, sourceFingerprint: source.getFingerprint(), receiverCapabilities };
 }
 
 describe("held in-place synchronization", () => {
@@ -630,17 +630,61 @@ const sourceDamages = [
         state.committedFrontier.sort((/** @type {[string]} */ a, /** @type {[string]} */ b) => (a[0] < b[0] ? -1 : 1));
         await journal.put(JOURNAL_STATE_KEY, stringToJournalText(JSON.stringify(state)));
     }],
+    ['has no committed writer state', async (journal) => {
+        await journal.del(JOURNAL_STATE_KEY);
+    }],
+    ['has a malformed committed writer state', async (journal) => {
+        await journal.put(JOURNAL_STATE_KEY, stringToJournalText('{not json'));
+    }],
 ];
 
-describe("a held source that does not hold what its committed state names", () => {
+describe("a damaged held source", () => {
     for (const [description, damage] of sourceDamages) {
         test(`is refused in place as by the ordinary path when it ${description}`, async () => {
             const ordinary = await syncFromDamagedSource("damaged-ordinary", damage, { importBound: 0 });
             const inPlace = await syncFromDamagedSource("damaged-in-place", damage, {});
             expect(ordinary.failure).toBeDefined();
             expect(inPlace.failure).toBeDefined();
+            // Both report the same error; only the hosts' fingerprints and paths differ.
+            const anonymous = (/** @type {unknown} */ failure) =>
+                String(failure).replace(/[a-z]{16}/g, "W").replace(/\/tmp\/\S*/g, "P");
+            expect(anonymous(inPlace.failure)).toBe(anonymous(ordinary.failure));
             expect(ordinary.writers).toBe(1);
             expect(inPlace.writers).toBe(1);
         });
     }
+});
+
+describe("a held synchronization persists no transport locator", () => {
+    test("no raw key, and no render bookkeeping value, names a host, a branch or a commit", async () => {
+        const { reopened, second, receiverCapabilities } = await scenario("locator", 4, 2);
+        try {
+            expect(second[0].deferred).toBe(false);
+            await checkpointDatabase(receiverCapabilities, "after the held synchronization", reopened);
+            const hostname = receiverCapabilities.environment.hostname();
+            const locators = [hostname, "source-host", "_h_"];
+            /** @type {Array<string>} */
+            const keys = [];
+            /** @type {Array<string>} */
+            const bookkeepingValues = [];
+            // The whole LevelDB instance, render bookkeeping included, which the
+            // database's own raw enumeration leaves out.
+            for await (const [key, value] of reopened.db.iterator({ keyEncoding: "utf8", valueEncoding: "utf8" })) {
+                const text = String(key);
+                keys.push(text);
+                if (text.startsWith("!_render_")) bookkeepingValues.push(String(value));
+            }
+            expect(bookkeepingValues.length).toBeGreaterThan(0);
+            for (const value of bookkeepingValues) {
+                for (const locator of locators) expect(value.includes(locator)).toBe(false);
+                expect(/[0-9a-f]{40}/.test(value)).toBe(false);
+            }
+            expect(keys.some((key) => key === "!_render_state!base")).toBe(true);
+            for (const key of keys) {
+                for (const locator of locators) expect(key.includes(locator)).toBe(false);
+            }
+        } finally {
+            await reopened.close();
+        }
+    });
 });

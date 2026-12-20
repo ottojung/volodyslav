@@ -10,7 +10,7 @@
  *
  * Each scenario is one a mutation of the in-place publication survived the rest of the
  * suite with: a receiver-only dependent of a node the source invalidates, a peer's new
- * dependent of nodes the receiver holds unchanged, and an import exactly at its bound.
+ * dependent of nodes the receiver holds unchanged, and an import or a change exactly at its bound.
  */
 const fs = require("fs");
 const path = require("path");
@@ -33,6 +33,7 @@ const {
 } = require("../src/generators/incremental_graph");
 const {
     keepRetainedState,
+    persistedShardIntegrity,
     readCommittedWriterState,
     readRetainedJournal,
     readRetainedReplayState,
@@ -169,7 +170,7 @@ async function memoryVsDisk(db) {
     const text = JSON.stringify(serializeWriterState(committed));
     const replica = db.currentReplicaName();
     const scope = retainedStateScope(await storage.global.get("version"), await storage.global.get(GRAPH_SCHEME_KEY));
-    const memory = takeRetainedState(fingerprint, replica, scope, text);
+    const memory = takeRetainedState(fingerprint, replica, scope, text, await persistedShardIntegrity(storage.journal));
     if (memory === undefined) return ["the process keeps no retained state for the committed cut"];
     keepRetainedState(fingerprint, replica, scope, text, memory);
     const template = makeCurrentInputKeysOfNode(parseGraphScheme(await storage.global.get(GRAPH_SCHEME_KEY)));
@@ -224,11 +225,11 @@ function makeHosts(n) {
     return { remote, hosts };
 }
 const runs = [];
-const OPTIONS = (bound) => ({
+const OPTIONS = (bound, nodeBound) => ({
     journalSync: syncJournalReceiverToSource,
     journalSourceIncorporated: isSourceSnapshotIncorporated,
     journalSyncFromHeld: async (request) => {
-        const r = await syncJournalReceiverFromHeld({ ...request, importBound: bound });
+        const r = await syncJournalReceiverFromHeld({ ...request, importBound: bound, changedNodeBound: nodeBound });
         runs.push(r === undefined ? "deferred" : r.changed ? { stats: r.stats, keys: request.held.requestCount() } : "unchanged");
         return r;
     },
@@ -248,9 +249,9 @@ async function withGraph(host, fn) {
     const db = await getRootDatabase(host.capabilities);
     try { return await fn(await graphOf(host.capabilities, db, host.world), db); } finally { await db.close(); }
 }
-async function sync(host, bound) {
+async function sync(host, bound, nodeBound) {
     host.capabilities.datetime.advanceByDuration(fromMinutes(1));
-    await synchronizeNoLock(host.capabilities, OPTIONS(bound));
+    await synchronizeNoLock(host.capabilities, OPTIONS(bound, nodeBound));
 }
 async function problemsOf(host) {
     const db = await getRootDatabase(host.capabilities);
@@ -472,5 +473,90 @@ describe("in-place synchronization scenarios", () => {
         expect(out["-1"].runs[0]).toBe("deferred");
         expect(out["0"].problems).toEqual([]);
         expect(out["-1"].problems.filter((p) => !p.startsWith("the process keeps no"))).toEqual([]);
+    });
+
+    test("a change of exactly the changed-node bound goes in place, and one over goes the ordinary way", async () => {
+        /** @param {number | undefined} nodeBound */
+        async function run(nodeBound) {
+            const [S, R] = await setup(2);
+            await withGraph(S, async (g) => { for (const k of ["a", "b", "c"]) await g.pull("wrap", [k]); });
+            await sync(S);
+            runs.length = 0;
+            await sync(R, undefined, nodeBound);
+            return { runs: [...runs], problems: await problemsOf(R) };
+        }
+        const free = await run(undefined);
+        const changed = free.runs[0].stats.changedNodes;
+        expect(changed).toBeGreaterThan(1);
+        const exact = await run(changed);
+        const under = await run(changed - 1);
+        expect(exact.runs[0].stats.changedNodes).toBe(changed);
+        expect(under.runs[0]).toBe("deferred");
+        expect(exact.problems).toEqual([]);
+        expect(under.problems.filter((p) => !p.startsWith("the process keeps no"))).toEqual([]);
+    });
+});
+
+/**
+ * What a process that starts now reads from the persisted retained summary.
+ *
+ * @param {object} host
+ * @returns {Promise<string>}
+ */
+async function freshProcessRead(host) {
+    const db = await getRootDatabase(host.capabilities);
+    try {
+        const storage = db.getSchemaStorage();
+        const fingerprint = db.getFingerprint();
+        const committed = await readCommittedWriterState(storage.journal, fingerprint, true);
+        if (committed instanceof Error) return "ERROR " + committed.message;
+        const scope = retainedStateScope(await storage.global.get("version"), await storage.global.get(GRAPH_SCHEME_KEY));
+        // A new process holds no copy; taking it with no integrity drops it.
+        takeRetainedState(fingerprint, db.currentReplicaName(), scope, JSON.stringify(serializeWriterState(committed)), undefined);
+        const template = makeCurrentInputKeysOfNode(parseGraphScheme(await storage.global.get(GRAPH_SCHEME_KEY)));
+        const disk = await readRetainedReplayState(storage.journal, {
+            localWriter: makeJournalAuthor(fingerprint),
+            currentInputKeysOfNode: (k) => template(k) ?? [],
+        });
+        return disk instanceof Error ? "ERROR " + disk.message : disk === undefined ? "absent" : "loads";
+    } finally {
+        await db.close();
+    }
+}
+
+describe("the process's retained state after a replica is rebuilt to the same committed state", () => {
+    /**
+     * Delete and re-create a node, then rebuild the replica twice by migrations that keep
+     * every node, so the committed writer state is unchanged but the shards are rebuilt.
+     *
+     * @param {object} host
+     */
+    async function rebuildToTheSameState(host) {
+        await withGraph(host, (g) => g.pull("pair", ["a"]));
+        await migrate(host, "a");
+        await withGraph(host, (g) => g.pull("pair", ["a"]));
+        await migrate(host, undefined);
+        await migrate(host, undefined);
+    }
+
+    test("is not reused by the next local publication", async () => {
+        const [, R] = await setup(2);
+        await rebuildToTheSameState(R);
+        await withGraph(R, (g) => g.pull("wrap", ["b"]));
+        expect(await freshProcessRead(R)).toBe("loads");
+        await withGraph(R, (g) => g.pull("wrap", ["c"]));
+        expect(await freshProcessRead(R)).toBe("loads");
+    });
+
+    test("is not reused by the next in-place synchronization", async () => {
+        const [S, R] = await setup(2);
+        await rebuildToTheSameState(R);
+        await withGraph(S, (g) => g.pull("wrap", ["b"]));
+        await sync(S);
+        runs.length = 0;
+        await sync(R);
+        expect(inPlaceRuns()).toContain("in place");
+        expect(await freshProcessRead(R)).toBe("loads");
+        await sync(R);
     });
 });

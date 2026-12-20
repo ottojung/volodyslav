@@ -17,6 +17,13 @@
  * state, keyed by everything that state depends on, so a missing or dropped entry costs
  * one read of the shards and never changes a result.
  *
+ * The key also holds the persisted shard integrity of the summary, its node count and
+ * node digest (`retained_shard_writer.js`). A replica can be cleared and rebuilt into the
+ * same name with the same committed writer state, for instance by two migrations that
+ * author nothing; the rebuilt shards are then a different incarnation of the summary,
+ * and the integrity the caller reads from disk tells the two apart. The same check
+ * covers a database restored from a copy.
+ *
  * Taking an entry removes it. A caller which maintains the state in place and then fails
  * to publish therefore never leaves a copy that has run ahead of the disk behind; it puts
  * the state back only after its publication's batch has succeeded, under the committed
@@ -25,6 +32,10 @@
  */
 
 /** @typedef {import('../journal_retained').RetainedReplayState} RetainedReplayState */
+/** @typedef {import('../database/root_database').JournalDatabase} JournalDatabase */
+
+const { journalTextToString } = require('../database');
+const { META_KEY } = require('./retained_shard_writer');
 
 /** A process holds one database; tests hold a few at a time. */
 const MAXIMUM_ENTRIES = 4;
@@ -40,16 +51,56 @@ const entries = new Map();
  * @param {string} scope - `retainedStateScope` of the replica's version and graph scheme.
  * @param {string} committedText - The committed writer state just read from disk,
  *   serialized as `serializeWriterState` serializes it.
+ * @param {string | undefined} persistedIntegrity - `persistedShardIntegrity` of the same
+ *   replica's journal, just read from disk.
  * @returns {RetainedReplayState | undefined}
  */
-function takeRetainedState(fingerprint, replica, scope, committedText) {
+function takeRetainedState(fingerprint, replica, scope, committedText, persistedIntegrity) {
     const entry = entries.get(fingerprint);
     entries.delete(fingerprint);
     if (entry === undefined || entry.replica !== replica || entry.scope !== scope ||
-        entry.committedText !== committedText) {
+        entry.committedText !== committedText || persistedIntegrity === undefined ||
+        integrityOf(entry.retained) !== persistedIntegrity) {
         return undefined;
     }
     return entry.retained;
+}
+
+/**
+ * The shard integrity an in-memory retained state would persist.
+ *
+ * @param {RetainedReplayState} retained
+ * @returns {string | undefined}
+ */
+function integrityOf(retained) {
+    if (retained.shardDigests === undefined || retained.shardAccumulator === undefined) {
+        return undefined;
+    }
+    return JSON.stringify([retained.shardDigests.size, retained.shardAccumulator]);
+}
+
+/**
+ * The shard integrity the replica's persisted retained summary records: one read of its
+ * metadata key. `undefined` when the summary is absent or its metadata is malformed.
+ *
+ * @param {JournalDatabase} journalDatabase
+ * @returns {Promise<string | undefined>}
+ */
+async function persistedShardIntegrity(journalDatabase) {
+    const raw = await journalDatabase.get(META_KEY);
+    if (raw === undefined) return undefined;
+    /** @type {unknown} */
+    let metadata;
+    try {
+        metadata = JSON.parse(journalTextToString(raw));
+    } catch {
+        return undefined;
+    }
+    if (typeof metadata !== 'object' || metadata === null ||
+        !('nodeCount' in metadata) || !('nodeDigest' in metadata)) {
+        return undefined;
+    }
+    return JSON.stringify([metadata.nodeCount, metadata.nodeDigest]);
 }
 
 /**
@@ -85,6 +136,7 @@ function retainedStateScope(version, graphScheme) {
 
 module.exports = {
     keepRetainedState,
+    persistedShardIntegrity,
     retainedStateScope,
     takeRetainedState,
 };
