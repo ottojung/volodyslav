@@ -1,5 +1,5 @@
 const { resolvePath } = require("./resolve_executable_path");
-const { callSubprocess } = require("./call");
+const { callSubprocess, callSubprocessWithInput } = require("./call");
 
 /**
  * @typedef {CommandClass} Command
@@ -26,6 +26,18 @@ class CommandClass {
     async call(...args) {
         const commandPath = await resolvePath(this.command);
         return callSubprocess(commandPath, args);
+    }
+
+    /**
+     * Executes the command with `input` on its standard input.
+     *
+     * @param {string} input - The text written to the command's standard input.
+     * @param {string[]} args - The arguments to pass to the command.
+     * @returns {Promise<{ stdout: Buffer, stderr: string }>} - The raw standard output.
+     */
+    async callWithInput(input, ...args) {
+        const commandPath = await resolvePath(this.command);
+        return callSubprocessWithInput(commandPath, args, input);
     }
 
     /**

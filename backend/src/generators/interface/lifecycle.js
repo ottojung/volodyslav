@@ -30,6 +30,7 @@ const {
     makeIdentityJournalFormatCodec,
     isJournalVersionCompatibilityError,
     LIVE_DATABASE_WORKING_PATH,
+    syncJournalReceiverFromHeld,
     syncJournalReceiverToSource,
     isSourceSnapshotIncorporated,
     resetJournalReceiverToSnapshot,
@@ -58,7 +59,7 @@ const { allEvents, config, diarySummary, ontology } = require("../individual");
  * front.
  *
  * @param {{ resetToHostname?: string } | undefined} options
- * @returns {{ resetToHostname?: string, journalReset?: import('../incremental_graph/journal_publish').ResetReceiverToSnapshot, journalSync?: import('../incremental_graph/journal_publish').SyncReceiverToSource, journalSourceIncorporated?: import('../incremental_graph/journal_publish').SourceIncorporatedCheck } | undefined}
+ * @returns {{ resetToHostname?: string, journalReset?: import('../incremental_graph/journal_publish').ResetReceiverToSnapshot, journalSync?: import('../incremental_graph/journal_publish').SyncReceiverToSource, journalSyncFromHeld?: import('../incremental_graph/journal_publish').SyncReceiverFromHeld, journalSourceIncorporated?: import('../incremental_graph/journal_publish').SourceIncorporatedCheck } | undefined}
  */
 function withJournalSync(options) {
     if (options?.resetToHostname !== undefined) {
@@ -67,6 +68,7 @@ function withJournalSync(options) {
     return {
         ...options,
         journalSync: syncJournalReceiverToSource,
+        journalSyncFromHeld: syncJournalReceiverFromHeld,
         journalSourceIncorporated: isSourceSnapshotIncorporated,
     };
 }

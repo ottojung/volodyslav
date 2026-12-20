@@ -122,13 +122,18 @@ class SyncOutcomeClass {
      * @param {Projection} projection
      * @param {boolean} stateAdvancing
      * @param {RetainedReplayState} retainedState
+     * @param {ReadonlySet<string>} [changedNodes] - Every node whose projection this
+     *   synchronization may have changed: the union of the affected closures each
+     *   projection cut resolved. A node outside it keeps its occurrence, freshness and
+     *   certificate, so a publication may leave its rows as they are.
      */
-    constructor(recordGrowth, publication, projection, stateAdvancing, retainedState) {
+    constructor(recordGrowth, publication, projection, stateAdvancing, retainedState, changedNodes = new Set()) {
         this.recordGrowth = recordGrowth;
         this.publication = publication;
         this.projection = projection;
         this.stateAdvancing = stateAdvancing;
         this.retainedState = retainedState;
+        this.changedNodes = changedNodes;
     }
 }
 
@@ -316,7 +321,13 @@ async function synchronizeRetainedJournal(request) {
      * closure.
      * @returns {Projection | {error: JournalError}}
      */
-    const cut = () => projectRetainedReplay(staged);
+    /** @type {Set<string>} */
+    const changedNodes = new Set();
+    const cut = () => {
+        const projected = projectRetainedReplay(staged);
+        for (const node of staged.lastAffected) changedNodes.add(node);
+        return projected;
+    };
 
     // Phase 1 is allocated first, because its records are what makes the union
     // projectable: a raw union whose selected heads are not dependency-closed has
@@ -385,7 +396,8 @@ async function synchronizeRetainedJournal(request) {
             new SyncPublicationClass(authored, state),
             afterPhaseOne,
             importedCount > 0 || authored.length > 0,
-            retainedState
+            retainedState,
+            changedNodes
         ),
     };
 }

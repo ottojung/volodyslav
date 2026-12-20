@@ -1,12 +1,15 @@
 /**
  * The ordinary publication's retained replay summary is cached per replica
- * and committed writer cut. Failed publications abandon the cache before
+ * and committed writer cut, in the process-wide registry a synchronization shares
+ * (`journal_store/retained_registry.js`). Failed publications abandon the cache before
  * mutating any state; only successful atomic batches may install a new cut.
  */
 const {
     appendJournalPublicationOps,
+    keepRetainedState,
     maintainedRetainedState,
     serializeWriterState,
+    takeRetainedState,
 } = require("./journal_store");
 
 /** @typedef {import('./journal_retained').RetainedReplayState} RetainedReplayState */
@@ -17,12 +20,6 @@ const {
 
 /** @param {string} fingerprint @param {CurrentInputKeysOfNode} currentInputKeysOfNode */
 function makeRetainedPublicationCache(fingerprint, currentInputKeysOfNode) {
-    /** @type {RetainedReplayState | undefined} */
-    let retained;
-    /** @type {string | undefined} */
-    let replica;
-    /** @type {string | undefined} */
-    let committedText;
     return {
         /**
          * @param {JournalDatabase} journal
@@ -33,11 +30,12 @@ function makeRetainedPublicationCache(fingerprint, currentInputKeysOfNode) {
          */
         async stage(journal, operations, publication, previous, activeReplica) {
             const oldStamp = JSON.stringify(serializeWriterState(previous));
-            const cached = retained !== undefined && replica === activeReplica &&
-                committedText === oldStamp ? retained : undefined;
-            retained = undefined;
-            replica = undefined;
-            committedText = undefined;
+            // Taking the copy removes it, so a publication which fails after this point
+            // leaves no copy that has run ahead of the disk (`retained_registry.js`).
+            const cached = takeRetainedState(fingerprint, activeReplica, oldStamp);
+            if (cached !== undefined) {
+                cached.currentInputKeysOfNode = currentInputKeysOfNode;
+            }
             const next = await maintainedRetainedState(
                 journal, fingerprint, currentInputKeysOfNode, publication.records, cached
             );
@@ -56,9 +54,7 @@ function makeRetainedPublicationCache(fingerprint, currentInputKeysOfNode) {
          */
         published(result, activeReplica) {
             if (result === undefined) return;
-            retained = result.retained;
-            committedText = result.committedText;
-            replica = activeReplica;
+            keepRetainedState(fingerprint, activeReplica, result.committedText, result.retained);
         },
     };
 }

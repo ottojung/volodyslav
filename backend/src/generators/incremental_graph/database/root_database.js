@@ -5,6 +5,12 @@
  * Each RootDatabase instance tracks the active replica via `_meta/current_replica`.
  */
 
+const {
+    RENDER_BASE_KEY,
+    RENDER_DIRTY_SUBLEVEL,
+    RENDER_STATE_SUBLEVEL,
+    isReplicaRawKey,
+} = require('./render');
 const { getVersion } = require('../../../version');
 const random = require('../../../random');
 const { makeTypedDatabase } = require('./typed_database');
@@ -852,6 +858,9 @@ class RootDatabaseClass {
     async clearReplicaStorage(name) {
         const namespaceSublevel = this.replicaNamespaceSublevel(name);
         const globalSublevel = this.replicaGlobalSublevel(name);
+        // A range clear bypasses the write hook that records changed keys, so the next
+        // checkpoint must reconcile the whole replica.
+        await this._deleteRenderBase();
         await namespaceSublevel.clear();
         if (this.currentReplicaName() === name) {
             this._computed = {
@@ -970,6 +979,53 @@ class RootDatabaseClass {
     }
 
     /**
+     * Every replica key written since the checkpoint render last accounted for it.
+     * @returns {Promise<string[]>}
+     */
+    async _renderDirtyKeys() {
+        const dirty = this.db.sublevel(RENDER_DIRTY_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
+        /** @type {string[]} */
+        const keys = [];
+        for await (const key of dirty.keys()) {
+            keys.push(String(key));
+        }
+        return keys;
+    }
+
+    /**
+     * @param {ReadonlyArray<string>} keys
+     * @returns {Promise<void>}
+     */
+    async _deleteRenderDirtyKeys(keys) {
+        const dirty = this.db.sublevel(RENDER_DIRTY_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
+        for (let start = 0; start < keys.length; start += RAW_BATCH_CHUNK_SIZE) {
+            await dirty.batch(keys.slice(start, start + RAW_BATCH_CHUNK_SIZE).map(renderDirtyDeleteOp));
+        }
+    }
+
+    /** @returns {Promise<string | undefined>} */
+    async _renderBase() {
+        const state = this.db.sublevel(RENDER_STATE_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
+        const value = await state.get(RENDER_BASE_KEY);
+        return value === undefined ? undefined : String(value);
+    }
+
+    /**
+     * @param {string} text
+     * @returns {Promise<void>}
+     */
+    async _putRenderBase(text) {
+        const state = this.db.sublevel(RENDER_STATE_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
+        await state.put(RENDER_BASE_KEY, text);
+    }
+
+    /** @returns {Promise<void>} */
+    async _deleteRenderBase() {
+        const state = this.db.sublevel(RENDER_STATE_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
+        await state.del(RENDER_BASE_KEY);
+    }
+
+    /**
      * Read a single raw value from a named sublevel by its inner key.
      * The innerKey is the portion of the raw LevelDB key after the
      * "!{sublevelName}!" prefix.  Returns undefined if not found.
@@ -998,11 +1054,19 @@ class RootDatabaseClass {
      * way, so every value is read as text and decoded with the encoding its own
      * sublevel was declared with.
      *
+     * The checkpoint renderer's own bookkeeping (`render/incremental.js`) records which
+     * keys changed since the last checkpoint. It describes the database rather than
+     * being part of it, so it is not yielded.
+     *
      * @returns {AsyncIterable<[string, unknown]>}
      */
     async *_rawEntries() {
+        const bookkeeping = ['!' + RENDER_DIRTY_SUBLEVEL + '!', '!' + RENDER_STATE_SUBLEVEL + '!'];
         for await (const [key, value] of this.db.iterator({ valueEncoding: TEXT_VALUE_ENCODING })) {
             const rawKey = String(key);
+            if (bookkeeping.some((prefix) => rawKey.startsWith(prefix))) {
+                continue;
+            }
             yield [rawKey, decodeRawValue(rawKey, String(value))];
         }
     }
@@ -1037,8 +1101,14 @@ class RootDatabaseClass {
         // AbstractPutOptions property and satisfies the weak-type check without
         // changing runtime behaviour.
         const { valueEncoding, value: storedValue } = encodeRawValue(key, value);
-        const opts = { sync: false, keyEncoding: undefined, valueEncoding };
-        await this.db.put(unsafeStringToNodeIdentifier(key), storedValue, opts);
+        // The encoding travels on the operation itself rather than on the call's options:
+        // with a prewrite hook installed (`installRenderDirtyHook`) LevelDB turns a `put`
+        // into a one-operation batch, and an operation's own encoding is the one setting
+        // no layer between here and the store can drop.
+        await this.db.batch(
+            [{ type: 'put', key: unsafeStringToNodeIdentifier(key), value: storedValue, valueEncoding }],
+            { sync: false, keyEncoding: undefined }
+        );
     }
 
     /**
@@ -1056,8 +1126,10 @@ class RootDatabaseClass {
     async _rawDel(key) {
         // Pass sync:false to avoid per-write fsyncs during bulk unification.
         // See _rawPut() for the keyEncoding:undefined weak-type-check workaround.
-        const opts = { sync: false, keyEncoding: undefined };
-        await this.db.del(unsafeStringToNodeIdentifier(key), opts);
+        await this.db.batch(
+            [{ type: 'del', key: unsafeStringToNodeIdentifier(key) }],
+            { sync: false, keyEncoding: undefined }
+        );
     }
 
     /**
@@ -1167,6 +1239,40 @@ class RootDatabaseClass {
  * @property {import('../../../random/seed').NonDeterministicSeed} seed - Random seed capability for fingerprint generation.
  */
 
+
+/**
+ * @param {string} key
+ * @returns {{ type: 'del', key: string }}
+ */
+function renderDirtyDeleteOp(key) {
+    return { type: 'del', key };
+}
+
+/**
+ * Record every replica key a write touches, atomically with the write.
+ *
+ * The hook runs inside the batch LevelDB is about to commit, so the record of a changed
+ * key is durable exactly when the change is (`render/incremental.js`).
+ *
+ * @param {RootLevelType} db
+ * @returns {void}
+ */
+function installRenderDirtyHook(db) {
+    const dirty = db.sublevel(RENDER_DIRTY_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
+    const dirtyPrefix = dirty.prefix;
+    db.hooks.prewrite.add((operation, batch) => {
+        const prefix = operation.sublevel === undefined || operation.sublevel === null ? '' : operation.sublevel.prefix;
+        if (prefix === dirtyPrefix) {
+            return;
+        }
+        const rawKey = prefix + String(operation.key);
+        if (!isReplicaRawKey(rawKey)) {
+            return;
+        }
+        batch.add({ type: 'put', key: unsafeStringToNodeIdentifier(rawKey), value: '1', sublevel: dirty });
+    });
+}
+
 /**
  * Factory function to create a RootDatabase instance.
  *
@@ -1186,6 +1292,9 @@ async function makeRootDatabase(capabilities, databasePath) {
     const version = stringToVersion(await getVersion(capabilities));
     /** @type {RootLevelType} */
     const db = capabilities.levelDatabase.initialize(databasePath);
+    // Every write of a replica key also records the key, so a checkpoint can render only
+    // the keys that changed (`render/incremental.js`).
+    installRenderDirtyHook(db);
 
     // Try several times to open the database.
     for (const attempt of [1, 2, 3, 4, 5]) {

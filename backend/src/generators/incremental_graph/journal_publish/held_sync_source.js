@@ -1,0 +1,231 @@
+/**
+ * A held synchronization source read key by key from a host's Git snapshot.
+ *
+ * `incremental-graph-journal-sync.md` §Purpose has the receiver import every missing
+ * foreign-writer suffix from one stable held `JournalSnapshot`. The snapshot is defined
+ * by its committed writer state: its committed frontier names exactly the records the
+ * snapshot's Journal holds. This module builds the `JournalSource` that frontier
+ * describes over a `HeldGitSnapshot`, so a record is read only when synchronization
+ * pulls it, and a positioned suffix reader opens at the first missing coordinate
+ * without reading the retained prefix before it. Nothing of the host's projection is
+ * read.
+ */
+
+const {
+    compareJournalSequence,
+    journalAuthorToString,
+    makeJournalAuthor,
+    makeJournalFrontier,
+    makeJournalSourceReadError,
+    readerOverRecordSupply,
+    requireSuccessorJournalSequence,
+    tryDecodeJournalRecord,
+    ZERO_JOURNAL_SEQUENCE,
+} = require('../journal');
+const {
+    GRAPH_SCHEME_KEY,
+    isJournalText,
+    journalKeyToString,
+    journalTextToString,
+} = require('../database');
+const {
+    deserializeWriterState,
+    makeJournalRecordKey,
+} = require('../journal_store');
+
+/** @typedef {import('../database/held_git_snapshot').HeldGitSnapshot} HeldGitSnapshot */
+/** @typedef {import('../journal/oracle/record_source').JournalSource} JournalSource */
+/** @typedef {import('../journal/oracle/record_source').PrefixReader} PrefixReader */
+/** @typedef {import('../journal/types').JournalAuthor} JournalAuthor */
+/** @typedef {import('../journal/types').JournalSequence} JournalSequence */
+/** @typedef {import('../journal/emission').CommittedWriterState} CommittedWriterState */
+
+/** The most records one read of a writer's suffix asks the snapshot for. */
+const RECORD_READ_CHUNK = 512;
+
+/**
+ * The held snapshot as synchronization reads it.
+ *
+ * @typedef {object} HeldSyncSnapshot
+ * @property {unknown} fingerprint
+ * @property {unknown} version
+ * @property {unknown} graphScheme
+ * @property {CommittedWriterState | Error} committed - The snapshot's committed writer
+ *   state, or the reason it cannot be read.
+ * @property {JournalSource} source - The snapshot's Journal, bounded by `committed`.
+ */
+
+/**
+ * A reader over `[from, claimed]` of one writer, fetching bounded chunks on demand.
+ *
+ * @param {HeldGitSnapshot} held
+ * @param {JournalAuthor} author
+ * @param {JournalSequence} claimed
+ * @param {JournalSequence} from
+ * @param {JournalSequence | undefined} startSequence
+ * @returns {PrefixReader}
+ */
+function heldRangeReader(held, author, claimed, from, startSequence) {
+    const name = journalAuthorToString(author);
+    /** @type {Array<unknown>} */
+    let buffered = [];
+    /** @type {Array<string>} */
+    let bufferedKeys = [];
+    /** @type {JournalSequence | undefined} */
+    let next = compareJournalSequence(from, claimed) > 0 ? undefined : from;
+    const fill = async () => {
+        /** @type {Array<string>} */
+        const keys = [];
+        while (next !== undefined && keys.length < RECORD_READ_CHUNK) {
+            const key = makeJournalRecordKey(author, next);
+            if (key instanceof Error) {
+                return key;
+            }
+            keys.push(journalKeyToString(key));
+            next = compareJournalSequence(next, claimed) >= 0
+                ? undefined
+                : requireSuccessorJournalSequence(next);
+        }
+        buffered = await held.readValues(keys.map((key) => ({ sublevel: 'journal', key })));
+        bufferedKeys = keys;
+        return undefined;
+    };
+    return readerOverRecordSupply(name, async () => {
+        if (buffered.length === 0) {
+            if (next === undefined) {
+                return undefined;
+            }
+            const failure = await fill();
+            if (failure !== undefined) {
+                return failure;
+            }
+        }
+        const value = buffered.shift();
+        const key = bufferedKeys.shift();
+        if (value === undefined) {
+            return makeJournalSourceReadError(
+                'the held snapshot commits record ' + String(key) + ' but does not hold it'
+            );
+        }
+        if (!isJournalText(value)) {
+            return makeJournalSourceReadError('the held snapshot record ' + String(key) + ' is not text');
+        }
+        const record = tryDecodeJournalRecord(journalTextToString(value));
+        if (record instanceof Error) {
+            return record;
+        }
+        const expected = makeJournalRecordKey(author, record.id.sequence);
+        if (expected instanceof Error || journalKeyToString(expected) !== key) {
+            return makeJournalSourceReadError(
+                'the held snapshot key ' + String(key) + ' disagrees with the record it stores'
+            );
+        }
+        return record;
+    }, claimed, startSequence);
+}
+
+/**
+ * The `JournalSource` a committed frontier describes over a held snapshot.
+ *
+ * @param {HeldGitSnapshot} held
+ * @param {Iterable<[JournalAuthor, JournalSequence]>} frontier - The committed
+ *   frontier, one coordinate per writer.
+ * @returns {JournalSource}
+ */
+function makeHeldJournalSource(held, frontier) {
+    /** @type {Map<string, JournalSequence>} */
+    const lengths = new Map();
+    for (const [author, sequence] of frontier) {
+        if (compareJournalSequence(sequence, ZERO_JOURNAL_SEQUENCE) > 0) {
+            lengths.set(journalAuthorToString(author), sequence);
+        }
+    }
+    /** @type {Array<JournalAuthor>} */
+    const writers = [];
+    for (const name of [...lengths.keys()].sort()) {
+        const author = makeJournalAuthor(name);
+        if (!(author instanceof Error)) {
+            writers.push(author);
+        }
+    }
+    const first = requireSuccessorJournalSequence(ZERO_JOURNAL_SEQUENCE);
+    return {
+        writers: () => writers,
+        retainedLengthOf(author) {
+            return lengths.get(journalAuthorToString(author));
+        },
+        prefixReaderOf(author) {
+            const claimed = lengths.get(journalAuthorToString(author));
+            if (claimed === undefined) {
+                return readerOverRecordSupply(journalAuthorToString(author), async () => undefined, ZERO_JOURNAL_SEQUENCE);
+            }
+            return heldRangeReader(held, author, claimed, first, undefined);
+        },
+        suffixReaderOf(author, fromSequence) {
+            const claimed = lengths.get(journalAuthorToString(author));
+            if (claimed === undefined) {
+                return readerOverRecordSupply(
+                    journalAuthorToString(author), async () => undefined, ZERO_JOURNAL_SEQUENCE, fromSequence
+                );
+            }
+            return heldRangeReader(held, author, claimed, fromSequence, fromSequence);
+        },
+    };
+}
+
+/**
+ * Read the held snapshot's metadata and committed writer state, and build its source.
+ *
+ * Costs one Git call for the four metadata keys; records are read later, only as
+ * synchronization pulls them.
+ *
+ * @param {HeldGitSnapshot} held
+ * @returns {Promise<HeldSyncSnapshot>}
+ */
+async function readHeldSyncSnapshot(held) {
+    const [fingerprint, version, graphScheme, stateText] = await held.readValues([
+        { sublevel: 'global', key: 'fingerprint' },
+        { sublevel: 'global', key: 'version' },
+        { sublevel: 'global', key: GRAPH_SCHEME_KEY },
+        { sublevel: 'journal', key: 'state' },
+    ]);
+    /** @type {CommittedWriterState | Error} */
+    let committed;
+    if (!isJournalText(stateText) || typeof fingerprint !== 'string') {
+        committed = makeJournalSourceReadError(
+            'the held snapshot has no committed writer state, so it is not a Journal snapshot'
+        );
+    } else {
+        try {
+            committed = deserializeWriterState(JSON.parse(journalTextToString(stateText)), fingerprint);
+        } catch (error) {
+            committed = makeJournalSourceReadError(
+                'the held snapshot writer state is malformed: ' +
+                    (error instanceof Error ? error.message : String(error))
+            );
+        }
+    }
+    const empty = makeJournalFrontier([]);
+    const frontier = committed instanceof Error ? empty : committed.committedFrontier;
+    const source = makeHeldJournalSource(held, frontier instanceof Error ? [] : frontier);
+    return { fingerprint, version, graphScheme, committed, source };
+}
+
+/**
+ * Whether the held snapshot commits at least one record.
+ *
+ * @param {CommittedWriterState} committed
+ * @returns {boolean}
+ */
+function heldSnapshotRetainsRecords(committed) {
+    for (const [, sequence] of committed.committedFrontier) {
+        if (compareJournalSequence(sequence, ZERO_JOURNAL_SEQUENCE) > 0) return true;
+    }
+    return false;
+}
+
+module.exports = {
+    heldSnapshotRetainsRecords,
+    makeHeldJournalSource,
+    readHeldSyncSnapshot,
+};

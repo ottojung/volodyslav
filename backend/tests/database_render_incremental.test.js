@@ -1,0 +1,163 @@
+/**
+ * A checkpoint renders only the keys written since the last checkpoint.
+ *
+ * `render/incremental.js` records every replica key a write touches, atomically with the
+ * write, and a checkpoint whose work tree is still at the commit the last checkpoint made
+ * renders only those keys. These tests check that the incremental render leaves exactly
+ * the tree a full render would, that it examines only the changed keys, and that the
+ * cases it cannot vouch for fall back to the full render.
+ */
+
+const fs = require("fs");
+const path = require("path");
+const os = require("os");
+const {
+    checkpointDatabase,
+    CHECKPOINT_WORKING_PATH,
+    DATABASE_SUBPATH,
+    getRootDatabase,
+    renderToFilesystem,
+} = require("../src/generators/incremental_graph/database");
+const { getMockedRootCapabilities } = require("./spies");
+const { stubEnvironment, stubDatetime, stubLogger } = require("./stubs");
+
+jest.setTimeout(60000);
+
+function getTestCapabilities() {
+    const capabilities = getMockedRootCapabilities();
+    stubEnvironment(capabilities);
+    stubDatetime(capabilities);
+    stubLogger(capabilities);
+    return capabilities;
+}
+
+/** @param {string} dir @returns {Map<string, string>} */
+function treeOf(dir) {
+    const files = new Map();
+    for (const entry of fs.readdirSync(dir, { recursive: true })) {
+        const full = path.join(dir, String(entry));
+        if (fs.statSync(full).isFile()) files.set(String(entry), fs.readFileSync(full, "utf8"));
+    }
+    return files;
+}
+
+/** The rendered tree of the checkpoint work tree. */
+function renderedTree(capabilities) {
+    return treeOf(path.join(
+        capabilities.environment.workingDirectory(), CHECKPOINT_WORKING_PATH, DATABASE_SUBPATH, "r"
+    ));
+}
+
+/** What a full render of the active replica writes into a fresh directory. */
+async function fullRenderOf(capabilities, db) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "full-render-"));
+    await renderToFilesystem(capabilities, db, dir, db.currentReplicaName());
+    const tree = treeOf(dir);
+    fs.rmSync(dir, { recursive: true, force: true });
+    return tree;
+}
+
+/** How many keys the last incremental checkpoint render examined, if it was incremental. */
+function lastIncrementalCount(capabilities) {
+    const calls = capabilities.logger.logDebug.mock.calls.filter(
+        ([, message]) => message === "Rendered only the changed keys for checkpoint"
+    );
+    const last = calls[calls.length - 1];
+    return last === undefined ? undefined : last[0].rendered;
+}
+
+/** @param {number} n */
+async function seeded(capabilities, n) {
+    const db = await getRootDatabase(capabilities);
+    for (let i = 0; i < n; i += 1) {
+        await db._rawPut(`!x!!values!{"head":"event","args":["e${i}"]}`, { index: i });
+    }
+    return db;
+}
+
+describe("incremental checkpoint render", () => {
+    test("renders only the changed keys and leaves the tree a full render would", async () => {
+        for (const size of [10, 200]) {
+            const capabilities = getTestCapabilities();
+            const db = await seeded(capabilities, size);
+            try {
+                await checkpointDatabase(capabilities, "first", db);
+                expect(lastIncrementalCount(capabilities)).toBeUndefined();
+
+                await db._rawPut('!x!!values!{"head":"event","args":["e1"]}', { index: "changed" });
+                await db._rawDel('!x!!values!{"head":"event","args":["e2"]}');
+                await db._rawPut('!x!!values!{"head":"event","args":["new"]}', { index: "new" });
+                await checkpointDatabase(capabilities, "second", db);
+
+                expect(lastIncrementalCount(capabilities)).toBe(3);
+                expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+
+                // Nothing written: nothing examined, and the tree is unchanged.
+                await checkpointDatabase(capabilities, "third", db);
+                expect(lastIncrementalCount(capabilities)).toBe(0);
+                expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+            } finally {
+                await db.close();
+            }
+        }
+    });
+
+    test("writes through every storage interface are recorded", async () => {
+        const capabilities = getTestCapabilities();
+        const db = await seeded(capabilities, 3);
+        try {
+            await checkpointDatabase(capabilities, "first", db);
+            const storage = db.getSchemaStorage();
+            await storage.batch([storage.global.putOp("last_node_index", 42)]);
+            await storage.global.put("some_marker", "written directly");
+            await checkpointDatabase(capabilities, "second", db);
+            expect(lastIncrementalCount(capabilities)).toBe(2);
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("a cleared replica and a reopened database fall back or continue correctly", async () => {
+        const capabilities = getTestCapabilities();
+        let db = await seeded(capabilities, 5);
+        try {
+            await checkpointDatabase(capabilities, "first", db);
+            await db.close();
+            db = await getRootDatabase(capabilities);
+            await db._rawPut('!x!!values!{"head":"event","args":["after-reopen"]}', { index: 1 });
+            await checkpointDatabase(capabilities, "second", db);
+            expect(lastIncrementalCount(capabilities)).toBe(1);
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+
+            capabilities.logger.logDebug.mockClear();
+            await db.clearReplicaStorage(db.currentReplicaName());
+            await db._rawPut('!x!!values!{"head":"event","args":["only"]}', { index: 2 });
+            await checkpointDatabase(capabilities, "third", db);
+            expect(lastIncrementalCount(capabilities)).toBeUndefined();
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("a work tree at another commit falls back to the full render", async () => {
+        const capabilities = getTestCapabilities();
+        const db = await seeded(capabilities, 5);
+        try {
+            await checkpointDatabase(capabilities, "first", db);
+            const workDir = path.join(capabilities.environment.workingDirectory(), CHECKPOINT_WORKING_PATH);
+            await capabilities.git.call(
+                "-C", workDir, "-c", "user.name=v", "-c", "user.email=v",
+                "commit", "--quiet", "--allow-empty", "-m", "someone else"
+            );
+            capabilities.logger.logDebug.mockClear();
+            await db._rawPut('!x!!values!{"head":"event","args":["e0"]}', { index: "moved" });
+            await checkpointDatabase(capabilities, "second", db);
+            expect(lastIncrementalCount(capabilities)).toBeUndefined();
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+        } finally {
+            await db.close();
+        }
+    });
+});

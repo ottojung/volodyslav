@@ -167,6 +167,9 @@ function commitRetainedReplayState(target, fork) {
     target.writers = fork.writers;
     target.admittedLengths = fork.admittedLengths;
     target.lastNodeIndex = fork.lastNodeIndex;
+    // The local dependents index is derived from the heads it was built over, so it is
+    // rebuilt on demand rather than carried across a change of heads.
+    target.localIndex = undefined;
     return target;
 }
 

@@ -67,17 +67,33 @@ The Git transport reads that metadata with `git show` from the peer's branch, wi
 
 Routine open asks the canonical bootstrap gate whether pre-Journal bootstrap is still pending. A database which already retains Journal keys is past bootstrap, which one bounded key read decides, so the gate does not read the pre-Journal source state (every materialized value, timestamp, freshness flag and edge).
 
+### A peer's snapshot is read key by key from its Git commit
+
+A Journal receiver does not check a peer's branch out or scan its tree. It pins the branch to one commit and reads the peer's metadata, its committed writer state and then only the records of the foreign suffixes it is missing, as synchronization pulls them, with `git cat-file --batch`. The peer's committed frontier defines its Journal, so a record beyond it is never read, and nothing of the peer's projection is read. A read of many keys of one rendered directory lists that directory once and reads each value by object id, so a first synchronization which imports a whole history does not pay a directory scan per record.
+
+### A synchronization publishes into the receiver's own replica
+
+The receiver keeps its active replica. Imported foreign records are streamed in bounded chunks into the active Journal sublevel; they lie beyond the committed frontier, and every reader of a replica's Journal reads it through its committed writer state (`readJournalSource`, `readRetainedJournal`), so they are not part of the Journal until the cutover commits the frontier which names them. One cutover batch then writes the receiver-authored records, the graph rows, occurrence entries, validity rows and retained-state shards of exactly the nodes in the union of the affected closures the synchronization's projection cuts resolved, the identifier map and the committed writer state. A node outside that union keeps its selected occurrence, freshness and certificate, so its rows are already `project(Jfinal)`'s rows. An interrupted synchronization leaves records beyond the frontier, which a retry overwrites with the same bytes.
+
+### The process keeps the retained replay state between publications
+
+Both an ordinary publication and a synchronization maintain the retained replay state incrementally. The process keeps the state in memory under the database fingerprint, the replica and the committed writer state it was published with, and hands it out only to a caller whose freshly read committed writer state is the same. Taking the copy removes it, and it is put back only after a publication's batch has succeeded, so a copy never runs ahead of the disk. The shards are therefore read once per process rather than once per synchronization.
+
+### A checkpoint renders only the keys written since the last checkpoint
+
+Every write of a replica key also records the key in the `_render_dirty` root sublevel, in the same batch, through a LevelDB prewrite hook, so no write path can miss it. When the checkpoint work tree is at the commit the last checkpoint produced and the replica is still the active one, the checkpoint renders only the recorded keys; otherwise, and after a range clear of a replica, it reconciles the whole replica as before. Neither the change log nor the render base is part of any replica or of the rendered snapshot.
+
 ## Known gaps
 
 The following ordinary paths still exceed the design targets. Each is a candidate for #1607 work:
 
-- the first local publication after a process start, replica switch or failed publication loads every node's retained proof-summary shard;
+- the first publication or synchronization after a process start, replica switch or failed publication loads every node's retained proof-summary shard;
 - each node's retained proof-summary shard keeps every certificate ever admitted for it and is rewritten whole on each change;
-- local projection re-resolves the transitive dependents of touched nodes rather than their direct dependents;
-- the identifier map is one key rewritten whenever a node is created;
+- a synchronization's projection cut sorts every head and derives freshness over every node, in memory, and its publication rebuilds the identifier map from the whole projection;
+- the identifier map is one key, rewritten (and re-rendered as one file) whenever a node is created or a synchronization changes the node set;
 - each semantic record stores a full W-wide context;
-- a state-advancing synchronization normalizes by visiting every node and publishes by rebuilding the inactive replica from the receiver's whole history and projection; and
-- the Git transport renders every database key to a file on each synchronization and checks out and scans the whole tree of each peer that is not already incorporated.
+- the rendered snapshot keeps one flat directory per sublevel, so Git's own work per commit, per changed path lookup and per pushed tree grows with the number of keys in a directory, at Git's native speed; and
+- a reset, a bootstrap, an absent-state restoration and a pre-Journal receiver still check a peer out and scan its whole tree.
 
 ## Tests
 
@@ -85,4 +101,7 @@ Bounds are pinned by counting storage operations at two history or graph sizes a
 
 - `backend/tests/journal_sync_retained_state.test.js` — retained closure reads do not grow with the claimed writer's retained past;
 - `backend/tests/journal_sync_incorporated_host.test.js` — an incorporated host is not checked out again, a non-advancing synchronization issues no cutover, and the incorporation predicate's conservative cases;
-- `backend/tests/journal_routine_open_history_independence.test.js` — the bootstrap gate reads no materialized row of a database which already retains a Journal.
+- `backend/tests/journal_routine_open_history_independence.test.js` — the bootstrap gate reads no materialized row of a database which already retains a Journal;
+- `backend/tests/journal_sync_in_place_held.test.js` — a synchronization reads the same number of peer keys, rewrites the same number of nodes and issues a cutover of the same size at 8 and at 64 source nodes; its result equals the full lowering of the receiver's Journal row for row; and a fault before the cutover leaves the previous cut;
+- `backend/tests/database_render_incremental.test.js` — a checkpoint examines exactly the changed keys at 10 and at 200 keys, leaves the tree a full render would, and falls back to a full render when it cannot vouch for the work tree;
+- `backend/tests/database_held_git_snapshot.test.js` — key-by-key and listed reads of a peer's commit answer exactly what its files hold.

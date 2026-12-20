@@ -117,9 +117,9 @@ function instrumentBatches(capabilities) {
     capabilities.levelDatabase.initialize = (databasePath) => {
         const level = initialize(databasePath);
         const batch = level.batch.bind(level);
-        level.batch = (operations) => {
+        level.batch = (operations, options) => {
             issued.push(operations.map((operation) => String(operation.key)));
-            return batch(operations);
+            return batch(operations, options);
         };
         return level;
     };
@@ -144,11 +144,15 @@ function isRecordBatch(keys) {
  * @returns {Array<Array<string>>}
  */
 function graphAndJournalBatches(issued) {
-    return issued.filter(
-        (keys) =>
-            keys.some((key) => key.includes("journal")) &&
-            keys.some((key) => key.includes("values") || key.includes("timestamps"))
-    );
+    // The checkpoint renderer's change log (`render/incremental.js`) names replica keys
+    // too, but it is bookkeeping about the database rather than a write of it.
+    return issued
+        .map((keys) => keys.filter((key) => !key.startsWith("!_render_")))
+        .filter(
+            (keys) =>
+                keys.some((key) => key.includes("journal")) &&
+                keys.some((key) => key.includes("values") || key.includes("timestamps"))
+        );
 }
 
 /**
@@ -324,7 +328,7 @@ describe("the production front imports a foreign suffix longer than the chunk si
         capabilities.levelDatabase.initialize = (databasePath) => {
             const level = initialize(databasePath);
             const batch = level.batch.bind(level);
-            level.batch = (operations) => {
+            level.batch = (operations, options) => {
                 const keys = operations.map((operation) => String(operation.key));
                 // Reject the first full-size record-only chunk. The receiver's own
                 // retained records are a small first chunk; this is the first imported
@@ -332,7 +336,7 @@ describe("the production front imports a foreign suffix longer than the chunk si
                 if (rejectGrowthChunk && isRecordBatch(keys) && keys.length === RAW_BATCH_CHUNK_SIZE) {
                     return Promise.reject(new Error("injected growth staging failure"));
                 }
-                return batch(operations);
+                return batch(operations, options);
             };
             return level;
         };
@@ -363,12 +367,12 @@ describe("the production front imports a foreign suffix longer than the chunk si
         capabilities.levelDatabase.initialize = (databasePath) => {
             const level = initialize(databasePath);
             const batch = level.batch.bind(level);
-            level.batch = (operations) => {
+            level.batch = (operations, options) => {
                 const keys = operations.map((operation) => String(operation.key));
                 if (rejectGrowthChunk && isRecordBatch(keys) && keys.length === RAW_BATCH_CHUNK_SIZE) {
                     return Promise.reject(new Error("injected growth staging failure"));
                 }
-                return batch(operations);
+                return batch(operations, options);
             };
             return level;
         };

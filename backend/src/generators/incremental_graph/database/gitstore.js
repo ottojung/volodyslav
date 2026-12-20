@@ -28,7 +28,7 @@
 const path = require('path');
 const gitstore = require('../../../gitstore');
 const { checkpointSession } = gitstore;
-const { renderToFilesystem } = require('./render');
+const { recordRenderBase, renderChangedKeys, renderToFilesystem } = require('./render');
 
 /** @typedef {import('../../../gitstore/transaction_retry').RemoteLocation} RemoteLocation */
 /** @typedef {import('./root_database').RootDatabase} RootDatabase */
@@ -110,6 +110,25 @@ function pathToLiveDatabase(capabilities) {
 }
 
 /**
+ * The commit the checkpoint work tree is at, or `undefined` for an unborn branch.
+ *
+ * @param {{ git: Command }} capabilities
+ * @param {string} workDir
+ * @returns {Promise<string | undefined>}
+ */
+async function headCommitOf(capabilities, workDir) {
+    try {
+        const { stdout } = await capabilities.git.call(
+            '-C', workDir, '-c', 'safe.directory=*', 'rev-parse', '--verify', '--quiet', 'HEAD'
+        );
+        const commit = stdout.trim();
+        return commit === '' ? undefined : commit;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
  * Record the current rendered state of the database as a git commit.
  *
  * The rendered snapshot is written into `generators-database/rendered/` inside
@@ -157,14 +176,35 @@ async function checkpointDatabase(
             async ({ workDir, commit }) => {
                 capabilities.logger.logDebug({ message }, "Rendering database snapshot for checkpoint");
                 const activeReplica = database.currentReplicaName();
-                await renderToFilesystem(
+                const outputDir = path.join(workDir, DATABASE_SUBPATH, 'r');
+                // Render only the keys written since the last checkpoint when the work tree
+                // is still at the commit that checkpoint produced; otherwise reconcile the
+                // whole replica (`render/incremental.js`).
+                const changed = await renderChangedKeys(
                     capabilities,
                     database,
-                    path.join(workDir, DATABASE_SUBPATH, 'r'),
-                    activeReplica
+                    outputDir,
+                    activeReplica,
+                    await headCommitOf(capabilities, workDir)
                 );
+                /** @type {ReadonlyArray<string>} */
+                let processed;
+                if (changed === undefined) {
+                    processed = await database._renderDirtyKeys();
+                    await renderToFilesystem(capabilities, database, outputDir, activeReplica);
+                } else {
+                    processed = changed.processed;
+                    capabilities.logger.logDebug(
+                        { message, rendered: changed.rendered },
+                        "Rendered only the changed keys for checkpoint"
+                    );
+                }
                 capabilities.logger.logDebug({ message }, "Rendered database snapshot for checkpoint, committing");
                 await commit(message);
+                const committed = await headCommitOf(capabilities, workDir);
+                if (committed !== undefined) {
+                    await recordRenderBase(database, activeReplica, committed, processed);
+                }
                 capabilities.logger.logDebug({ message }, "Checkpoint committed");
             }
         );
