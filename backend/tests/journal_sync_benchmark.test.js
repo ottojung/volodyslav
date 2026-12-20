@@ -141,7 +141,7 @@ async function pullAll(capabilities, keys) {
         row.gitCallsB = gitB.calls;
         row.openAndAddNodeAfterSyncMs = await timed(() => pullAll(hostB, ["own2"]));
 
-        // A second change of the same size: the first in-place synchronization after the
+        // A second change of the same size: the first held synchronization after the
         // ordinary path loads the retained state, and this one reuses it.
         await pullAll(hostA, ["n3", "n4", "n5"]);
         row.secondChangeSyncA = await timed(() => synchronizeNoLock(hostA, OPTIONS));

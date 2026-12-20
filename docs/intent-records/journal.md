@@ -260,6 +260,8 @@ Implementation-owned persistent IncrementalGraph state MUST NOT store or referen
 
 This does not prohibit application/computor-defined graph data from containing a hostname or other transport-looking string when user code deliberately chooses to store one. Such keys and payloads are opaque application data and are outside IncrementalGraph's control.
 
+This also does not prohibit implementation-owned state from holding an opaque random token that only transport/lifecycle code can resolve, such as the token the checkpoint render records on both sides of a render: the token carries no transport identity, the transport-owned side holds the commit it pairs with, and nothing in database meaning depends on it.
+
 Transport mechanisms may carry or persist Journal/database snapshots without their own identities participating in database meaning. Journal 3 does not require changing the existing Git transport protocol; such transport changes, if ever desired, are separate work.
 
 ---

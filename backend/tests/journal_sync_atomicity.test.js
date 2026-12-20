@@ -9,9 +9,9 @@
  * Every test here drives the ordinary publication, which stages into the inactive replica —
  * `synchronizeNoLock` with a `journalSync` callback and no held synchronization over a real
  * checkpoint repository, against a receiver whose records were published by the production
- * `pull` — and observes the receiver afterwards through its own readers. The publication
- * into the receiver's own replica, which production tries first, has its own atomicity
- * test in `journal_sync_in_place_held.test.js`:
+ * `pull` — and observes the receiver afterwards through its own readers. The held
+ * publication, which production tries first and which stages only the change, has its own
+ * atomicity test in `journal_sync_staged_held.test.js`:
  *
  * - the receiver retains its own history instead of replacing it, so `Jsync` names both
  *   writers;

@@ -48,6 +48,7 @@ const {
 const { decodeRecordCoordinate } = require("./record_coordinate_key");
 
 const { makeJournalOccurrenceKeyOfCanonical } = require("./occurrence_index");
+const { shardKeyText: retainedShardKeyText } = require("./retained_shard_codec");
 
 const {
     keepRetainedState,
@@ -91,6 +92,7 @@ module.exports = {
     reconcileRetainedWriterHead,
     recordRangeOf,
     retainedLengthTexts,
+    retainedShardKeyText,
     serializeWriterState,
     takeRetainedState,
 };

@@ -1,16 +1,19 @@
 /**
- * In-place synchronization scenarios run through a real remote, each checked against
- * three oracles after the synchronization:
+ * Staged synchronization scenarios run through a real remote, each checked against four
+ * oracles after the synchronization:
  *
  * - the stored rows equal the full lowering of the receiver's own retained Journal
  *   (`planSyncPublication` over `projectRetainedJournal`);
  * - the retained replay state the process keeps in memory equals what its shards hold,
- *   and is present, so the next synchronization does not reload the shards; and
- * - an incremental checkpoint render equals a full render of the replica.
+ *   and is present, so the next synchronization does not reload the shards;
+ * - an incremental checkpoint render equals a full render of the replica; and
+ * - bringing the inactive replica up to the active one by the Journal records between
+ *   them, on a copy of the database, leaves the two replicas byte for byte the same.
  *
- * Each scenario is one a mutation of the in-place publication survived the rest of the
+ * Each scenario is one a mutation of the change-only publication survived the rest of the
  * suite with: a receiver-only dependent of a node the source invalidates, a peer's new
- * dependent of nodes the receiver holds unchanged, and an import or a change exactly at its bound.
+ * dependent of nodes the receiver holds unchanged, a peer's migration that removes nodes,
+ * and a dependency left validated by nothing.
  */
 const fs = require("fs");
 const path = require("path");
@@ -42,7 +45,8 @@ const {
     takeRetainedState,
 } = require("../src/generators/incremental_graph/journal_store");
 const { planSyncPublication } = require("../src/generators/incremental_graph/journal_publish");
-const { pendingForeignRecords } = require("../src/generators/incremental_graph/journal_publish/sync_in_place");
+const { bringInactiveReplicaUpToActive } = require("../src/generators/incremental_graph/journal_publish/replica_catch_up");
+const { makeRootDatabase } = require("../src/generators/incremental_graph/database/root_database");
 const { makeCurrentInputKeysOfNode } = require("../src/generators/incremental_graph/journal_bootstrap_startup");
 const {
     makeJournalAuthor,
@@ -68,7 +72,7 @@ function hostCapabilities(hostname, remote) {
 }
 
 async function seedRemote(capabilities, remote, hostname) {
-    const workTree = fs.mkdtempSync(path.join(os.tmpdir(), "in-place-seed-"));
+    const workTree = fs.mkdtempSync(path.join(os.tmpdir(), "staged-seed-"));
     const git = (...args) => capabilities.git.call("-C", workTree, "-c", "user.name=v", "-c", "user.email=v", ...args);
     try {
         await capabilities.git.call("init", "--quiet", "--initial-branch", hostname + "-main", "--", workTree);
@@ -199,10 +203,57 @@ function treeOf(dir) {
     return files;
 }
 
+/** What the last `catchUpMismatches` did, for scenarios that check which way it went. */
+const catchUps = [];
+
+/**
+ * Bring the inactive replica up to the active one on a copy of the host's database, and
+ * answer every key in which the two replicas then differ.
+ *
+ * @param {object} host
+ * @returns {Promise<string[]>}
+ */
+async function catchUpMismatches(host) {
+    const live = path.join(host.capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
+    const copy = fs.mkdtempSync(path.join(os.tmpdir(), "staged-catch-up-"));
+    fs.cpSync(live, copy, { recursive: true });
+    const db = await makeRootDatabase(host.capabilities, copy);
+    try {
+        const storage = db.getSchemaStorage();
+        const fingerprint = db.getFingerprint();
+        const template = makeCurrentInputKeysOfNode(parseGraphScheme(await storage.global.get(GRAPH_SCHEME_KEY)));
+        const currentInputKeysOfNode = (k) => template(k) ?? [];
+        const retained = await readRetainedReplayState(storage.journal, {
+            localWriter: makeJournalAuthor(fingerprint),
+            currentInputKeysOfNode,
+        });
+        if (retained === undefined || retained instanceof Error) return ["retained: " + String(retained)];
+        catchUps.push(await bringInactiveReplicaUpToActive({
+            database: db, fingerprint, nodeKeyStrings: retained.heads.keys(), currentInputKeysOfNode,
+        }));
+        const contents = async (replica) => {
+            const out = new Map();
+            for await (const [key, value] of db.db.sublevel(replica, { valueEncoding: "utf8" }).iterator()) {
+                out.set(String(key), String(value));
+            }
+            return out;
+        };
+        const active = await contents(db.currentReplicaName());
+        const inactive = await contents(db.otherReplicaName());
+        const out = [];
+        for (const [key, value] of active) if (inactive.get(key) !== value) out.push("inactive replica differs at " + key);
+        for (const key of inactive.keys()) if (!active.has(key)) out.push("inactive replica extra " + key);
+        return out;
+    } finally {
+        await db.close();
+        fs.rmSync(copy, { recursive: true, force: true });
+    }
+}
+
 async function renderMismatches(capabilities, db) {
     await checkpointDatabase(capabilities, "review checkpoint", db);
     const work = treeOf(path.join(capabilities.environment.workingDirectory(), CHECKPOINT_WORKING_PATH, DATABASE_SUBPATH, "r"));
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "in-place-full-"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "staged-full-"));
     await renderToFilesystem(capabilities, db, dir, db.currentReplicaName());
     const full = treeOf(dir);
     fs.rmSync(dir, { recursive: true, force: true });
@@ -214,7 +265,7 @@ async function renderMismatches(capabilities, db) {
 
 
 function makeHosts(n) {
-    const remote = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "in-place-remote-")), "remote.git");
+    const remote = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "staged-remote-")), "remote.git");
     const hosts = [];
     for (let h = 0; h < n; h += 1) {
         const name = "host-" + String.fromCharCode(97 + h);
@@ -225,11 +276,11 @@ function makeHosts(n) {
     return { remote, hosts };
 }
 const runs = [];
-const OPTIONS = (bound, nodeBound) => ({
+const OPTIONS = () => ({
     journalSync: syncJournalReceiverToSource,
     journalSourceIncorporated: isSourceSnapshotIncorporated,
     journalSyncFromHeld: async (request) => {
-        const r = await syncJournalReceiverFromHeld({ ...request, importBound: bound, changedNodeBound: nodeBound });
+        const r = await syncJournalReceiverFromHeld(request);
         runs.push(r === undefined ? "deferred" : r.changed ? { stats: r.stats, keys: request.held.requestCount() } : "unchanged");
         return r;
     },
@@ -249,11 +300,12 @@ async function withGraph(host, fn) {
     const db = await getRootDatabase(host.capabilities);
     try { return await fn(await graphOf(host.capabilities, db, host.world), db); } finally { await db.close(); }
 }
-async function sync(host, bound, nodeBound) {
+async function sync(host) {
     host.capabilities.datetime.advanceByDuration(fromMinutes(1));
-    await synchronizeNoLock(host.capabilities, OPTIONS(bound, nodeBound));
+    await synchronizeNoLock(host.capabilities, OPTIONS());
 }
 async function problemsOf(host) {
+    const catchUp = await catchUpMismatches(host);
     const db = await getRootDatabase(host.capabilities);
     try {
         return [
@@ -261,13 +313,18 @@ async function problemsOf(host) {
             ...await occurrenceProblems(db),
             ...await memoryVsDisk(db),
             ...await renderMismatches(host.capabilities, db),
+            ...catchUp,
         ];
     } finally { await db.close(); }
 }
 
-/** The in-place runs since the last reset, as `deferred`, `unchanged` or their stats. */
-function inPlaceRuns() {
-    return runs.map((run) => typeof run === "string" ? run : "in place");
+/**
+ * The held runs since the last reset: `deferred`, `unchanged`, or how the staging brought
+ * the inactive replica up (`journal` from the records between the replicas, `whole` as a
+ * whole copy).
+ */
+function stagedRuns() {
+    return runs.map((run) => typeof run === "string" ? run : run.stats.catchUp.whole ? "whole" : "journal");
 }
 function defsOf(world) {
     return [
@@ -364,7 +421,7 @@ describe("the held path answers a damaged receiver as the ordinary path does", (
     test("a receiver restored from an older copy of its own database", async () => {
         const [held, ordinary] = await bothPathFailures(async ([S, R]) => {
             const live = path.join(R.capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
-            const backup = fs.mkdtempSync(path.join(os.tmpdir(), "in-place-backup-"));
+            const backup = fs.mkdtempSync(path.join(os.tmpdir(), "staged-backup-"));
             fs.cpSync(live, backup, { recursive: true });
             await withGraph(R, (g) => g.pull("wrap", ["b"]));
             await sync(R);
@@ -379,7 +436,7 @@ describe("the held path answers a damaged receiver as the ordinary path does", (
     });
 });
 
-describe("in-place synchronization scenarios", () => {
+describe("staged synchronization scenarios", () => {
     test("a receiver-only dependent of a node the source invalidates becomes stale", async () => {
         const [S, R] = await setup(2);
         await withGraph(S, (g) => g.pull("wrap", ["a"]));
@@ -393,8 +450,11 @@ describe("in-place synchronization scenarios", () => {
         await sync(S);
         runs.length = 0;
         await sync(R);
-        expect(inPlaceRuns()).toContain("in place");
+        // The receiver's inactive replica was the one its previous synchronization left,
+        // so it was brought up from the Journal records between the two replicas.
+        expect(stagedRuns()).toEqual(["journal"]);
         expect(await problemsOf(R)).toEqual([]);
+        expect(catchUps[catchUps.length - 1].whole).toBe(false);
         // The source then imports the receiver's normalization.
         await sync(S);
         expect(await problemsOf(S)).toEqual([]);
@@ -409,7 +469,7 @@ describe("in-place synchronization scenarios", () => {
         await sync(R);
         runs.length = 0;
         await sync(S);
-        expect(inPlaceRuns()).toContain("in place");
+        expect(stagedRuns().some((run) => run === "journal" || run === "whole")).toBe(true);
         expect(await problemsOf(S)).toEqual([]);
     });
 
@@ -426,7 +486,7 @@ describe("in-place synchronization scenarios", () => {
         await sync(S);
         runs.length = 0;
         await sync(R);
-        expect(inPlaceRuns()).toContain("in place");
+        expect(stagedRuns().some((run) => run === "journal" || run === "whole")).toBe(true);
         expect(await problemsOf(R)).toEqual([]);
     });
 
@@ -442,58 +502,8 @@ describe("in-place synchronization scenarios", () => {
         await sync(S);
         runs.length = 0;
         await sync(R);
-        expect(inPlaceRuns()).toContain("in place");
+        expect(stagedRuns().some((run) => run === "journal" || run === "whole")).toBe(true);
         expect(await problemsOf(R)).toEqual([]);
-    });
-
-    test("an import of exactly the bound goes in place, and one over goes the ordinary way", async () => {
-        /** @type {Record<string, {pending: number, runs: Array<unknown>, problems: string[]}>} */
-        const out = {};
-        for (const delta of [0, -1]) {
-            const [S, R] = await setup(2);
-            await withGraph(S, async (g) => { for (const k of ["a", "b", "c"]) await g.pull("wrap", [k]); });
-            await sync(S);
-            const sourceDb = await getRootDatabase(S.capabilities);
-            const sourceCommitted = await readCommittedWriterState(sourceDb.getSchemaStorage().journal, sourceDb.getFingerprint(), true);
-            await sourceDb.close();
-            const receiverDb = await getRootDatabase(R.capabilities);
-            const receiverCommitted = await readCommittedWriterState(receiverDb.getSchemaStorage().journal, receiverDb.getFingerprint(), true);
-            const pending = Number(pendingForeignRecords(
-                makeJournalAuthor(receiverDb.getFingerprint()),
-                receiverCommitted.committedFrontier,
-                sourceCommitted.committedFrontier
-            ));
-            await receiverDb.close();
-            runs.length = 0;
-            await sync(R, pending + delta);
-            out[String(delta)] = { pending, runs: [...runs], problems: await problemsOf(R) };
-        }
-        expect(out["0"].pending).toBeGreaterThan(0);
-        expect(out["0"].runs[0].stats.importedRecords).toBe(out["0"].pending);
-        expect(out["-1"].runs[0]).toBe("deferred");
-        expect(out["0"].problems).toEqual([]);
-        expect(out["-1"].problems.filter((p) => !p.startsWith("the process keeps no"))).toEqual([]);
-    });
-
-    test("a change of exactly the changed-node bound goes in place, and one over goes the ordinary way", async () => {
-        /** @param {number | undefined} nodeBound */
-        async function run(nodeBound) {
-            const [S, R] = await setup(2);
-            await withGraph(S, async (g) => { for (const k of ["a", "b", "c"]) await g.pull("wrap", [k]); });
-            await sync(S);
-            runs.length = 0;
-            await sync(R, undefined, nodeBound);
-            return { runs: [...runs], problems: await problemsOf(R) };
-        }
-        const free = await run(undefined);
-        const changed = free.runs[0].stats.changedNodes;
-        expect(changed).toBeGreaterThan(1);
-        const exact = await run(changed);
-        const under = await run(changed - 1);
-        expect(exact.runs[0].stats.changedNodes).toBe(changed);
-        expect(under.runs[0]).toBe("deferred");
-        expect(exact.problems).toEqual([]);
-        expect(under.problems.filter((p) => !p.startsWith("the process keeps no"))).toEqual([]);
     });
 });
 
@@ -548,14 +558,14 @@ describe("the process's retained state after a replica is rebuilt to the same co
         expect(await freshProcessRead(R)).toBe("loads");
     });
 
-    test("is not reused by the next in-place synchronization", async () => {
+    test("is not reused by the next staged synchronization", async () => {
         const [S, R] = await setup(2);
         await rebuildToTheSameState(R);
         await withGraph(S, (g) => g.pull("wrap", ["b"]));
         await sync(S);
         runs.length = 0;
         await sync(R);
-        expect(inPlaceRuns()).toContain("in place");
+        expect(stagedRuns().some((run) => run === "journal" || run === "whole")).toBe(true);
         expect(await freshProcessRead(R)).toBe("loads");
         await sync(R);
     });

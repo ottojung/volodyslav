@@ -2,10 +2,11 @@
  * Merging one remote host branch into a Journal receiver without a worktree.
  *
  * The receiver reads the host's rendered snapshot key by key from its Git commit
- * (`held_git_snapshot.js`) and the Journal layer publishes the synchronization into the
- * receiver's own active replica, so the merge reads only the host's metadata and the
- * records the receiver is missing, and writes only what changed. An import too large to
- * publish in place is left to the ordinary worktree merge.
+ * (`held_git_snapshot.js`) and the Journal layer stages the synchronization into the
+ * receiver's inactive replica and moves the replica pointer, so the merge reads only the
+ * host's metadata and the records the receiver is missing, and writes only what changed.
+ * An import larger than the held bound, and a host commit whose committed writer state is
+ * missing, malformed or not held, are left to the ordinary worktree merge.
  */
 
 const { openHeldGitSnapshot } = require('./held_git_snapshot');
@@ -18,8 +19,8 @@ const { DATABASE_SUBPATH } = require('./gitstore');
 /** @typedef {import('../journal_publish').SyncReceiverFromHeld} SyncReceiverFromHeld */
 
 /**
- * Merge `remoteBranch` in place when the receiver retains Journal state and a held
- * synchronization is supplied.
+ * Merge `remoteBranch` from its Git commit when the receiver retains Journal state and a
+ * held synchronization is supplied.
  *
  * @param {Capabilities} capabilities
  * @param {{ rootDatabase: RootDatabase, journalSyncFromHeld?: SyncReceiverFromHeld }} state
@@ -30,7 +31,7 @@ const { DATABASE_SUBPATH } = require('./gitstore');
  * @returns {Promise<boolean>} Whether this path handled the host, successfully or not;
  *   false when the caller must merge the host through the ordinary path.
  */
-async function mergeHeldHostInPlace(capabilities, state, workDir, remoteBranch, hostname, recordHostFailure) {
+async function mergeHeldHostFromCommit(capabilities, state, workDir, remoteBranch, hostname, recordHostFailure) {
     if (state.journalSyncFromHeld === undefined || !await carriesJournalState(
         state.rootDatabase.schemaStorageForReplica(state.rootDatabase.currentReplicaName())
     )) {
@@ -52,7 +53,7 @@ async function mergeHeldHostInPlace(capabilities, state, workDir, remoteBranch, 
         if (result === undefined) {
             capabilities.logger.logInfo(
                 { hostname, keysRead: held.requestCount() },
-                'Host branch imports too many records to merge in place; merging it in full'
+                'Host branch imports too many records, or is damaged, to merge from its commit; merging it from a worktree'
             );
             return false;
         }
@@ -75,4 +76,4 @@ async function mergeHeldHostInPlace(capabilities, state, workDir, remoteBranch, 
     return true;
 }
 
-module.exports = { mergeHeldHostInPlace };
+module.exports = { mergeHeldHostFromCommit };

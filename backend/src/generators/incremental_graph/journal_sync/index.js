@@ -61,15 +61,12 @@ const {
     RecordGrowthClass,
 } = require("./record_growth");
 const {
-    ChangedNodeBoundExceededError,
-    isChangedNodeBoundExceededError,
     isSyncOutcome,
     synchronizeRetainedJournal,
     SyncOutcomeClass,
 } = require("./synchronize");
 
 module.exports = {
-    ChangedNodeBoundExceededError,
     ImportedSuffixClass,
     ImportPlanClass,
     RecordGrowthClass,
@@ -79,7 +76,6 @@ module.exports = {
     assertCompatibleIdentity,
     finalizeSyncRecords,
     importedSourceOf,
-    isChangedNodeBoundExceededError,
     isClosureRemoval,
     isImportPlan,
     isRecordGrowth,

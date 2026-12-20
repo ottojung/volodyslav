@@ -36,7 +36,7 @@ const {
 } = require('./sync_merge');
 const { makeDbToDbAdapter, unifyStores } = require('./unification');
 const { readHeldSourceSummary } = require('./held_source_summary');
-const { mergeHeldHostInPlace } = require('./held_host_merge');
+const { mergeHeldHostFromCommit } = require('./held_host_merge');
 
 /** @typedef {import('../../../filesystem/checker').FileChecker} FileChecker */
 /** @typedef {import('../../../filesystem/mover').FileMover} FileMover */
@@ -187,7 +187,7 @@ async function mergeRemoteHostBranches(capabilities, state) {
         // A Journal receiver reads a held snapshot key by key from the host's Git commit
         // and publishes the synchronization into its own replica, so it neither checks the
         // host branch out nor scans the host's whole tree.
-        if (await mergeHeldHostInPlace(capabilities, state, workDir, remoteBranch, hostname, recordHostFailure)) {
+        if (await mergeHeldHostFromCommit(capabilities, state, workDir, remoteBranch, hostname, recordHostFailure)) {
             continue;
         }
 

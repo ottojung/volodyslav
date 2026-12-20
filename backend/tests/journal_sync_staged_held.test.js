@@ -1,20 +1,23 @@
 /**
- * A Journal receiver synchronizes from a host's Git snapshot in place, and the work is
- * bounded by the change rather than by the graph or the history.
+ * A Journal receiver synchronizes from a host's Git snapshot by staging only the change
+ * into its inactive replica, and the work is bounded by the change rather than by the
+ * graph or the history.
  *
  * The production synchronization reads the host's snapshot key by key from its Git commit
- * (`openHeldGitSnapshot`) and publishes into the receiver's own active replica
- * (`publishSyncInPlace`). These tests drive `synchronizeNoLock` over a real checkpoint
- * repository and check three things:
+ * (`openHeldGitSnapshot`), brings the inactive replica up to the active one by the Journal
+ * records between them, stages the synchronization into it and moves the replica pointer
+ * (`publishSyncStaged`). These tests drive `synchronizeNoLock` over a real checkpoint
+ * repository and check that:
  *
  * - the receiver's rows are exactly what the oracle projection of its own retained journal
  *   lowers to, so writing only the changed rows is a correct lowering;
- * - the keys read from the host, the nodes rewritten and the size of the cutover batch do
- *   not grow with the size of the graph when the change stays the same;
- * - a fault at the cutover batch leaves the receiver at its previous cut with nothing
+ * - the keys read from the host, the keys copied to bring the inactive replica up, the
+ *   nodes rewritten and the operations staged do not grow with the size of the graph when
+ *   the change stays the same;
+ * - a fault while staging leaves the active replica at its previous cut with nothing
  *   beyond it, so its next checkpoint is one installation recovery accepts, and a retry
- *   completes the synchronization;
- * - an import too large to carry in the cutover batch is merged through the ordinary path.
+ *   completes the synchronization after making the inactive replica a whole copy;
+ * - an import larger than the held bound is merged through the ordinary path.
  */
 
 const fs = require("fs");
@@ -62,7 +65,7 @@ jest.setTimeout(300000);
 
 /** @param {string} label */
 function capabilitiesFor(label) {
-    fs.mkdtempSync(path.join(os.tmpdir(), `journal-sync-in-place-${label}-`));
+    fs.mkdtempSync(path.join(os.tmpdir(), `journal-sync-staged-${label}-`));
     const capabilities = getMockedRootCapabilities();
     stubLogger(capabilities);
     stubEnvironment(capabilities);
@@ -177,11 +180,13 @@ async function makeRemote(receiverCapabilities) {
 /**
  * Run the production synchronization, recording what each held synchronization did.
  *
- * A held synchronization whose import is larger than `importBound` declines, and the
- * host is merged through the ordinary path; such a run is recorded as `deferred`.
+ * With `ordinary`, no held synchronization is supplied, so every host is merged through
+ * the ordinary worktree path. A held synchronization whose import is larger than
+ * `importBound` declines, and the host is merged through the ordinary path; such a run is
+ * recorded as `deferred`.
  *
  * @param {object} capabilities
- * @param {{importBound?: number, changedNodeBound?: number}} [options]
+ * @param {{ordinary?: boolean, importBound?: number}} [options]
  * @returns {Promise<Array<{deferred: boolean, changed: boolean, keysRead: number, stats: object | undefined}>>}
  */
 async function synchronize(capabilities, options = {}) {
@@ -189,12 +194,8 @@ async function synchronize(capabilities, options = {}) {
     await synchronizeNoLock(capabilities, {
         journalSync: syncJournalReceiverToSource,
         journalSourceIncorporated: isSourceSnapshotIncorporated,
-        journalSyncFromHeld: async (request) => {
-            const result = await syncJournalReceiverFromHeld({
-                ...request,
-                importBound: options.importBound,
-                changedNodeBound: options.changedNodeBound,
-            });
+        journalSyncFromHeld: options.ordinary === true ? undefined : async (request) => {
+            const result = await syncJournalReceiverFromHeld({ ...request, importBound: options.importBound });
             runs.push({
                 deferred: result === undefined,
                 changed: result?.changed ?? false,
@@ -236,7 +237,7 @@ function countWorktreeAdds(capabilities) {
 
 /**
  * Every row the full lowering of the oracle projection would write, checked against the
- * receiver's stored rows: in-place publication must leave the receiver exactly where a
+ * receiver's stored rows: staging only the change must leave the receiver exactly where a
  * whole-replica rebuild would.
  */
 async function expectStoredEqualsFullLowering(db) {
@@ -312,7 +313,9 @@ function countRetainedShardScans(capabilities) {
 
 /**
  * Build a source with `size` wrapped nodes and a receiver with one of its own, sync once,
- * then add `added` nodes on the source and sync again.
+ * then twice more after adding `added` nodes on the source each time. The third
+ * synchronization is the measured one: the inactive replica it stages into lags the active
+ * one by exactly the second synchronization's change.
  */
 async function scenario(label, size, added) {
     const receiverCapabilities = capabilitiesFor(label + "-receiver");
@@ -335,27 +338,41 @@ async function scenario(label, size, added) {
 
     for (let i = size; i < size + added; i += 1) await sourceGraph.pull("wrap", ["k" + i]);
     await remote.publish(sourceCapabilities, source);
-    const scansBeforeSecond = shardScans();
     const second = await synchronize(receiverCapabilities);
-    const secondShardScans = shardScans() - scansBeforeSecond;
+
+    for (let i = size + added; i < size + 2 * added; i += 1) await sourceGraph.pull("wrap", ["k" + i]);
+    await remote.publish(sourceCapabilities, source);
+    const scansBeforeThird = shardScans();
+    const third = await synchronize(receiverCapabilities);
+    const thirdShardScans = shardScans() - scansBeforeThird;
     await source.close();
     await remote.dispose();
 
     const reopened = await getRootDatabase(receiverCapabilities);
-    return { reopened, first, second, secondShardScans, worktrees, receiverReplica, sourceFingerprint: source.getFingerprint(), receiverCapabilities };
+    return { reopened, first, second, third, thirdShardScans, worktrees, receiverReplica, sourceFingerprint: source.getFingerprint(), receiverCapabilities };
 }
 
-describe("held in-place synchronization", () => {
-    test("publishes exactly the full lowering of the receiver's journal, in its own replica", async () => {
-        const { reopened, first, second, worktrees, receiverReplica, sourceFingerprint } =
-            await scenario("lowering", 6, 2);
+describe("held staged synchronization", () => {
+    test("publishes exactly the full lowering of the receiver's journal, through the inactive replica", async () => {
+        const { reopened, first, second, third, worktrees, receiverReplica, sourceFingerprint } =
+            await scenario("lowering", 6, 1);
         try {
             expect(first).toHaveLength(1);
             expect(first[0].changed).toBe(true);
             expect(second).toHaveLength(1);
             expect(second[0].changed).toBe(true);
+            expect(third[0].changed).toBe(true);
             expect(worktrees.adds).toBe(0);
-            expect(reopened.currentReplicaName()).toBe(receiverReplica);
+            // Each synchronization moved the pointer, so after three the receiver is on the
+            // replica it did not start on.
+            expect(reopened.currentReplicaName()).not.toBe(receiverReplica);
+            // The first staged synchronization made the inactive replica a whole copy, the
+            // pointer having never moved before; the later ones brought it up from the
+            // Journal records between the two replicas.
+            expect(first[0].stats.catchUp.whole).toBe(true);
+            expect(second[0].stats.catchUp.whole).toBe(false);
+            expect(third[0].stats.catchUp.whole).toBe(false);
+            expect(third[0].stats.catchUp.records).toBeGreaterThan(0);
             const retained = await readRetainedJournal(reopened.getSchemaStorage().journal);
             if (retained instanceof Error) throw retained;
             const authors = new Set([...retained.values()].flat().map((r) => journalAuthorToString(r.id.author)));
@@ -377,8 +394,8 @@ describe("held in-place synchronization", () => {
         try {
             await expectStoredEqualsFullLowering(small.reopened);
             await expectStoredEqualsFullLowering(large.reopened);
-            const { second: s } = small;
-            const { second: l } = large;
+            const { third: s } = small;
+            const { third: l } = large;
             expect(s[0].changed && l[0].changed).toBe(true);
             // Keys read from the host's Git snapshot: its metadata, the new records and the
             // one key past its head.
@@ -388,19 +405,25 @@ describe("held in-place synchronization", () => {
             // the check for a record past the peer's head reads one key more.
             expect(l[0].keysRead).toBe(4 + l[0].stats.importedRecords + 1);
             expect(l[0].stats.changedNodes).toBe(s[0].stats.changedNodes);
-            expect(l[0].stats.cutoverOperations).toBe(s[0].stats.cutoverOperations);
+            expect(l[0].stats.stagedOperations).toBe(s[0].stats.stagedOperations);
             // Six new nodes (three leaves, three wraps).
             expect(l[0].stats.changedNodes).toBe(6);
+            // Bringing the inactive replica up read the second synchronization's records
+            // and copied the keys they reach, the same at both sizes.
+            expect(l[0].stats.catchUp.whole).toBe(false);
+            expect(l[0].stats.catchUp.records).toBe(s[0].stats.catchUp.records);
+            expect(l[0].stats.catchUp.nodes).toBe(s[0].stats.catchUp.nodes);
+            expect(l[0].stats.catchUp.copiedKeys).toBe(s[0].stats.catchUp.copiedKeys);
             // The first synchronization of the larger graph read proportionally more.
             expect(large.first[0].keysRead).toBeGreaterThan(small.first[0].keysRead);
-            // The second synchronization takes the retained state the first one left in
+            // The third synchronization takes the retained state the second one left in
             // the process instead of reading every node's shard.
-            expect(small.secondShardScans).toBe(0);
-            expect(large.secondShardScans).toBe(0);
-            // And the checkpoint after it renders only the keys the cutover wrote.
+            expect(small.thirdShardScans).toBe(0);
+            expect(large.thirdShardScans).toBe(0);
+            // And the checkpoint after it renders only the keys written since the last one.
             for (const run of [small, large]) {
                 run.receiverCapabilities.logger.logDebug.mockClear();
-                await checkpointDatabase(run.receiverCapabilities, "after the second synchronization", run.reopened);
+                await checkpointDatabase(run.receiverCapabilities, "after the third synchronization", run.reopened);
                 const incremental = run.receiverCapabilities.logger.logDebug.mock.calls.filter(
                     (/** @type {Array<any>} */ call) => call[1] === "Rendered only the changed keys for checkpoint"
                 );
@@ -408,14 +431,15 @@ describe("held in-place synchronization", () => {
                 run.rendered = incremental[0][0].rendered;
             }
             expect(large.rendered).toBe(small.rendered);
-            expect(large.rendered).toBeLessThanOrEqual(l[0].stats.cutoverOperations);
+            // The catch-up's copies of keys the work tree already shows are not rendered again.
+            expect(large.rendered).toBeLessThanOrEqual(l[0].stats.stagedOperations);
         } finally {
             await small.reopened.close();
             await large.reopened.close();
         }
     });
 
-    test("a fault at the cutover leaves the previous cut, nothing beyond it, and a recoverable checkpoint", async () => {
+    test("a fault while staging leaves the previous cut, nothing beyond it, and a recoverable checkpoint", async () => {
         const receiverCapabilities = capabilitiesFor("fault-receiver");
         const receiver = await getRootDatabase(receiverCapabilities);
         await (await makeGraph(receiverCapabilities, receiver)).pull("wrap", ["own"]);
@@ -429,30 +453,32 @@ describe("held in-place synchronization", () => {
         await remote.publish(sourceCapabilities, source);
         await source.close();
 
-        // The cutover is the one batch which writes both the committed writer state and
-        // graph rows of the active replica. The checkpoint's bookkeeping of rendered keys
-        // also names the state key, under its own sublevel, and must not trip this.
-        let failCutover = true;
-        let cutoversRefused = 0;
+        // The last staging batch writes the staged committed writer state with graph rows
+        // of the inactive replica; the records it imports went out in an earlier batch of
+        // the same staging. The checkpoint's bookkeeping of rendered keys also names the
+        // state key, under its own sublevel, and must not trip this.
+        let failStaging = true;
+        let stagingsRefused = 0;
         const initialize = receiverCapabilities.levelDatabase.initialize;
         receiverCapabilities.levelDatabase.initialize = (databasePath) => {
             const level = initialize(databasePath);
             const batch = level.batch.bind(level);
             level.batch = (operations, options) => {
                 const keys = operations.map((operation) => String(operation.key)).filter((key) => !key.startsWith("!_render_"));
-                const isCutover = keys.some((key) => key.endsWith("!journal!state")) &&
-                    keys.some((key) => key.includes("!values!"));
-                if (failCutover && isCutover) {
-                    cutoversRefused += 1;
-                    return Promise.reject(new Error("injected cutover failure"));
+                const isStaging = keys.some((key) => key.endsWith("!journal!state")) &&
+                    keys.some((key) => key.includes("!values!")) &&
+                    keys.some((key) => key.includes("!journal!occurrence|"));
+                if (failStaging && isStaging) {
+                    stagingsRefused += 1;
+                    return Promise.reject(new Error("injected staging failure"));
                 }
                 return batch(operations, options);
             };
             return level;
         };
-        await expect(synchronize(receiverCapabilities)).rejects.toThrow("injected cutover failure");
-        expect(cutoversRefused).toBe(1);
-        failCutover = false;
+        await expect(synchronize(receiverCapabilities)).rejects.toThrow("injected staging failure");
+        expect(stagingsRefused).toBe(1);
+        failStaging = false;
 
         const before = await getRootDatabase(receiverCapabilities);
         try {
@@ -464,7 +490,7 @@ describe("held in-place synchronization", () => {
             expect(await foreignRecordKeys(before)).toEqual([]);
             await expectStoredEqualsFullLowering(before);
             // So the next checkpoint renders a branch installation recovery accepts.
-            await checkpointDatabase(receiverCapabilities, "checkpoint after a failed cutover", before);
+            await checkpointDatabase(receiverCapabilities, "checkpoint after a failed staging", before);
         } finally {
             await before.close();
         }
@@ -479,6 +505,9 @@ describe("held in-place synchronization", () => {
         const retry = await synchronize(receiverCapabilities);
         await remote.dispose();
         expect(retry[0].changed).toBe(true);
+        // The failed staging wrote the inactive replica, so the retry could not vouch for
+        // it and made it a whole copy of the active one before staging again.
+        expect(retry[0].stats.catchUp.whole).toBe(true);
         const after = await getRootDatabase(receiverCapabilities);
         try {
             await expectStoredEqualsFullLowering(after);
@@ -490,7 +519,7 @@ describe("held in-place synchronization", () => {
         }
     });
 
-    test("an import larger than the in-place bound is merged through the ordinary path", async () => {
+    test("an import larger than the held bound is merged through the ordinary path", async () => {
         const receiverCapabilities = capabilitiesFor("bound-receiver");
         const receiver = await getRootDatabase(receiverCapabilities);
         await (await makeGraph(receiverCapabilities, receiver)).pull("wrap", ["own"]);
@@ -524,40 +553,6 @@ describe("held in-place synchronization", () => {
             await after.close();
         }
     });
-    test("a change wider than the changed-node bound is merged through the ordinary path", async () => {
-        const receiverCapabilities = capabilitiesFor("changed-bound-receiver");
-        const receiver = await getRootDatabase(receiverCapabilities);
-        await (await makeGraph(receiverCapabilities, receiver)).pull("wrap", ["own"]);
-        await receiver.close();
-
-        const sourceCapabilities = capabilitiesFor("changed-bound-source");
-        const source = await getRootDatabase(sourceCapabilities);
-        const sourceGraph = await makeGraph(sourceCapabilities, source);
-        for (let i = 0; i < 4; i += 1) await sourceGraph.pull("wrap", ["k" + i]);
-        const remote = await makeRemote(receiverCapabilities);
-        await remote.publish(sourceCapabilities, source);
-        await source.close();
-        const worktrees = countWorktreeAdds(receiverCapabilities);
-
-        const runs = await synchronize(receiverCapabilities, { changedNodeBound: 1 });
-        await remote.dispose();
-
-        // The import is within its bound, but it changes more than one node, so the held
-        // synchronization stopped without writing and the ordinary merge imported the host.
-        expect(runs).toHaveLength(1);
-        expect(runs[0].deferred).toBe(true);
-        expect(worktrees.adds).toBe(1);
-        const after = await getRootDatabase(receiverCapabilities);
-        try {
-            await expectStoredEqualsFullLowering(after);
-            const committed = await readCommittedWriterState(after.getSchemaStorage().journal, after.getFingerprint(), true);
-            if (committed instanceof Error) throw committed;
-            expect(committed.committedFrontier.size).toBe(2);
-        } finally {
-            await after.close();
-        }
-    });
-
     test("shared nodes changed on both sides still publish exactly the full lowering", async () => {
         const expectReceiverLowering = async () => {
             const db = await getRootDatabase(receiverCapabilities);
@@ -623,7 +618,7 @@ describe("held in-place synchronization", () => {
  *
  * @param {string} label
  * @param {(journal: object, source: object, receiverFingerprint: string) => Promise<void>} damage
- * @param {{importBound?: number}} options
+ * @param {{ordinary?: boolean}} options
  */
 async function syncFromDamagedSource(label, damage, options) {
     const receiverCapabilities = capabilitiesFor(label + "-receiver");
@@ -684,9 +679,9 @@ const sourceDamages = [
 
 describe("a damaged held source", () => {
     for (const [description, damage] of sourceDamages) {
-        test(`is refused in place as by the ordinary path when it ${description}`, async () => {
-            const ordinary = await syncFromDamagedSource("damaged-ordinary", damage, { importBound: 0 });
-            const inPlace = await syncFromDamagedSource("damaged-in-place", damage, {});
+        test(`is refused from its commit as by the ordinary path when it ${description}`, async () => {
+            const ordinary = await syncFromDamagedSource("damaged-ordinary", damage, { ordinary: true });
+            const inPlace = await syncFromDamagedSource("damaged-held", damage, {});
             expect(ordinary.failure).toBeDefined();
             expect(inPlace.failure).toBeDefined();
             // Both report the same error; only the hosts' fingerprints and paths differ.

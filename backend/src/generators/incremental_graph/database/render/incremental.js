@@ -284,15 +284,25 @@ async function renderChangedKeys(capabilities, rootDatabase, workDir, outputDir,
     }
     const processed = await rootDatabase._renderDirtyKeys();
     const replicaPrefix = '!' + replica + '!';
-    let rendered = 0;
+    // A key written in either replica since the base was recorded is rendered from the
+    // active one. Keys of the other replica matter once the pointer has moved under a
+    // carried base (`carriedRenderBase`): the replica now active differs from the one
+    // rendered only in keys written to either of them since.
+    /** @type {Set<string>} */
+    const innerKeys = new Set();
     for (const rawKey of processed) {
-        if (!rawKey.startsWith(replicaPrefix)) {
-            continue;
+        const prefix = REPLICA_PREFIXES.find((candidate) => rawKey.startsWith(candidate));
+        if (prefix !== undefined) {
+            innerKeys.add(rawKey.slice(prefix.length));
         }
+    }
+    let rendered = 0;
+    for (const innerKey of innerKeys) {
+        const rawKey = replicaPrefix + innerKey;
         rendered += 1;
         const relativePath = keyToRelativePath(rawKey).slice(replica.length + 1);
         const absolutePath = path.join(outputDir, ...relativePath.split('/'));
-        const value = await rootDatabase._rawGetInSublevel(replica, rawKey.slice(replicaPrefix.length));
+        const value = await rootDatabase._rawGetInSublevel(replica, innerKey);
         if (value === undefined) {
             if (await capabilities.checker.fileExists(absolutePath)) {
                 await capabilities.deleter.deleteFile(absolutePath);
@@ -348,6 +358,37 @@ async function recordRenderBase(capabilities, rootDatabase, workDir, replica, pr
 }
 
 /**
+ * The render base to record when the pointer moves from `from` to `to`, or `undefined`
+ * when the next checkpoint must render in full.
+ *
+ * The work tree renders `from` as it stood when the base was recorded. The caller moves
+ * the pointer only once `to` holds what `from` holds except in keys written to `to` since
+ * the base was recorded: a synchronization brings the inactive replica up to the active
+ * one by writing the keys the Journal records between them name, and then stages its own
+ * change by writing it (`journal_publish/replica_catch_up.js`). Every key in which `to`
+ * now differs from the rendered tree was therefore written to one of the two replicas
+ * since, and the change log recorded it; `renderChangedKeys` renders the keys written to
+ * either. The base is carried only if it renders `from` and `from` carries no write the
+ * hook missed (`journalStateAccounted`); its Journal state stays the rendered one, which
+ * `to`'s own recorded state accounts for at the next checkpoint.
+ *
+ * @param {RootDatabase} rootDatabase
+ * @param {string} from
+ * @param {string} to
+ * @returns {Promise<string | undefined>}
+ */
+async function carriedRenderBase(rootDatabase, from, to) {
+    const base = await readRenderBase(rootDatabase);
+    if (base === undefined || base.replica !== from) {
+        return undefined;
+    }
+    if (!await journalStateAccounted(rootDatabase, from, base.journalState)) {
+        return undefined;
+    }
+    return JSON.stringify({ token: base.token, replica: to, journalState: base.journalState });
+}
+
+/**
  * Drop the render base when the database was written without the hook since the base
  * was recorded, as an older build the installation was rolled back to writes it.
  *
@@ -383,6 +424,7 @@ async function journalStateBeforeRender(rootDatabase, replica) {
 }
 
 module.exports = {
+    carriedRenderBase,
     dropRenderBaseAfterUnrecordedWrites,
     renderDirtyMark,
     DIRTY_SUBLEVEL,

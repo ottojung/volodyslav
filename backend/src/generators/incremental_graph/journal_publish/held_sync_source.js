@@ -14,6 +14,8 @@
 const {
     compareJournalSequence,
     journalAuthorToString,
+    journalSequenceAtFrontier,
+    journalSequenceToString,
     makeJournalAuthor,
     makeJournalFrontier,
     makeJournalSourceReadError,
@@ -231,7 +233,7 @@ async function readHeldSyncSnapshot(held) {
  * Journal-metadata part of the reconciliation the ordinary path runs on a scanned source
  * (`readJournalSource`): the last record of every writer its committed frontier names
  * must be present, and the record of its own writer at the sequence after its committed
- * head must be absent. A snapshot that fails either is not imported in place; the
+ * head must be absent. A snapshot that fails either is not imported from its commit; the
  * ordinary path then reads it and reports the real error. One read of W + 1 keys.
  *
  * Own-writer records further past the head with none at the next sequence are not
@@ -274,7 +276,42 @@ function heldSnapshotRetainsRecords(committed) {
     return false;
 }
 
+/**
+ * The most foreign records a synchronization reads from a host's commit. Git finds each
+ * key by its path in the commit, scanning the key's directory, and the synchronization
+ * reads an imported record more than once, so the snapshot's value cache
+ * (`database/held_git_snapshot.js`) must hold the whole import for each record to cost one
+ * lookup. A larger import, such as a first synchronization with a host's whole history,
+ * is merged from a worktree checkout instead, which reads the host's tree once.
+ */
+const HELD_IMPORT_BOUND = 4096;
+
+/**
+ * How many foreign records a synchronization would import: for every writer other than
+ * the receiver's own, how far the source's committed frontier is ahead of the
+ * receiver's. One coordinate per writer, read from the two committed writer states.
+ *
+ * @param {import('../journal/types').JournalAuthor} localWriter
+ * @param {import('../journal/types').JournalFrontier} receiverFrontier
+ * @param {import('../journal/types').JournalFrontier} sourceFrontier
+ * @returns {bigint}
+ */
+function pendingForeignRecords(localWriter, receiverFrontier, sourceFrontier) {
+    const local = journalAuthorToString(localWriter);
+    let pending = BigInt(0);
+    for (const [author, sequence] of sourceFrontier) {
+        if (journalAuthorToString(author) === local) continue;
+        const retained = journalSequenceAtFrontier(receiverFrontier, author);
+        if (compareJournalSequence(sequence, retained) > 0) {
+            pending += BigInt(journalSequenceToString(sequence)) - BigInt(journalSequenceToString(retained));
+        }
+    }
+    return pending;
+}
+
 module.exports = {
+    HELD_IMPORT_BOUND,
+    pendingForeignRecords,
     heldSnapshotHoldsItsCommittedState,
     heldSnapshotRetainsRecords,
     makeHeldJournalSource,

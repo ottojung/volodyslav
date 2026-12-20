@@ -22,14 +22,11 @@ const {
 } = require('../database');
 const { greatestObservedHighWater } = require('./observed_high_water');
 const { installSyncOutcome } = require('./sync_publication');
+const { publishSyncStaged } = require('./sync_staged');
 const {
-    IN_PLACE_CHANGED_BOUND,
-    IN_PLACE_IMPORT_BOUND,
-    pendingForeignRecords,
-    publishSyncInPlace,
-} = require('./sync_in_place');
-const {
+    HELD_IMPORT_BOUND,
     heldSnapshotHoldsItsCommittedState,
+    pendingForeignRecords,
     heldSnapshotRetainsRecords,
     readHeldSyncSnapshot,
 } = require('./held_sync_source');
@@ -40,7 +37,6 @@ const {
 } = require('../journal');
 const {
     SnapshotIdentityClass,
-    isChangedNodeBoundExceededError,
     synchronizeRetainedJournal,
 } = require('../journal_sync');
 const { makeCurrentInputKeysOfNode } = require('../journal_bootstrap_startup');
@@ -299,39 +295,35 @@ async function syncJournalReceiverToSource(request) {
  * @property {Capabilities} capabilities
  * @property {import('./held_sync_source').HeldKeyReader} held - The host's rendered
  *   snapshot, read key by key.
- * @property {number} [importBound] - The most foreign records this synchronization may
- *   import in place; `IN_PLACE_IMPORT_BOUND` when omitted.
- * @property {number} [changedNodeBound] - The most nodes whose rows this synchronization
- *   may rewrite in place; `IN_PLACE_CHANGED_BOUND` when omitted.
+ * @property {number} [importBound] - The most foreign records this synchronization reads
+ *   from the commit; `HELD_IMPORT_BOUND` when omitted.
  */
 
 /**
  * @typedef {object} HeldJournalSyncResult
  * @property {boolean} changed - Whether the receiver's active replica changed.
- * @property {import('./sync_in_place').InPlacePublicationStats | undefined} stats
+ * @property {import('./sync_staged').StagedPublicationStats | undefined} stats
  */
 
 /**
- * Synchronize a Journal 3 receiver from a host snapshot held in Git, in place.
+ * Synchronize a Journal 3 receiver from a host snapshot held in Git, staging only the
+ * change.
  *
  * This is `syncJournalReceiverToSource` without the transport's whole-snapshot copy and
  * without the whole-replica rebuild. The source is read straight from the host's Git
  * commit: its metadata and committed writer state first, then only the records of the
  * foreign suffixes the receiver is missing, as synchronization pulls them. The outcome
- * is published into the receiver's own active replica by `publishSyncInPlace`, which
- * writes the imported records and only the rows of the nodes the synchronization may
- * have changed. The replica pointer never moves.
+ * is staged into the receiver's inactive replica by `publishSyncStaged`, which first
+ * brings that replica up to the active one by the Journal records between them and then
+ * writes the imported records and only the rows of the nodes the synchronization may have
+ * changed, after which the replica pointer moves to it.
  *
- * The publication carries the imported records and the rows of the changed nodes in its
- * one cutover batch, so it takes an import of at most `importBound` records which
- * changes at most `changedNodeBound` nodes. Otherwise the answer is `undefined` and
- * nothing has been written: the caller synchronizes through the ordinary path, which
- * stages into the inactive replica. The import is judged from the two committed
- * frontiers before anything is read; the changed nodes are counted as synchronization
- * resolves them, and it stops at the cut which crosses the bound. The answer is also
- * `undefined` when the snapshot's committed writer state is missing or malformed, or
- * when the snapshot does not hold what that state names
- * (`heldSnapshotHoldsItsCommittedState`), so the ordinary path reports why.
+ * The answer is `undefined`, with nothing written, when the import is larger than
+ * `importBound` records, which the two committed frontiers decide before any record is
+ * read (`HELD_IMPORT_BOUND` says why the commit is not read for it), when the snapshot's
+ * committed writer state is missing or malformed, or when the snapshot does not hold what
+ * that state names (`heldSnapshotHoldsItsCommittedState`): the caller then synchronizes
+ * through the ordinary path, which reads the host's tree once and reports any damage.
  *
  * @param {HeldJournalSyncRequest} request
  * @returns {Promise<HeldJournalSyncResult | undefined>}
@@ -381,7 +373,7 @@ async function syncJournalReceiverFromHeld(request) {
         committed.committedFrontier,
         sourceCommitted.committedFrontier
     );
-    if (pending > BigInt(request.importBound ?? IN_PLACE_IMPORT_BOUND)) {
+    if (pending > BigInt(request.importBound ?? HELD_IMPORT_BOUND)) {
         return undefined;
     }
     if (!await heldSnapshotHoldsItsCommittedState(held, sourceCommitted)) {
@@ -427,33 +419,21 @@ async function syncJournalReceiverFromHeld(request) {
         throw retained;
     }
 
-    /** @type {Awaited<ReturnType<typeof synchronizeRetainedJournal>>} */
-    let result;
-    try {
-        result = await synchronizeRetainedJournal({
-            receiver,
-            retainedState: retained,
-            source: snapshot.source,
-            localWriter,
-            committed,
-            observedHighWater: greatestObservedHighWater(
-                committed.authorityHighWater,
-                sourceCommitted.authorityHighWater
-            ),
-            publicationInstant: capabilities.datetime.now().toMillis(),
-            currentInputKeysOfNode,
-            receiverIdentity: new SnapshotIdentityClass(receiverVersion, receiverGraphScheme),
-            sourceIdentity: new SnapshotIdentityClass(sourceVersion, sourceGraphScheme),
-            changedNodeBound: request.changedNodeBound ?? IN_PLACE_CHANGED_BOUND,
-        });
-    } catch (error) {
-        if (!isChangedNodeBoundExceededError(error)) {
-            throw error;
-        }
-        // The in-memory copy was taken out of the registry above and is not put back:
-        // the ordinary publication which follows reads the persisted shards.
-        return undefined;
-    }
+    const result = await synchronizeRetainedJournal({
+        receiver,
+        retainedState: retained,
+        source: snapshot.source,
+        localWriter,
+        committed,
+        observedHighWater: greatestObservedHighWater(
+            committed.authorityHighWater,
+            sourceCommitted.authorityHighWater
+        ),
+        publicationInstant: capabilities.datetime.now().toMillis(),
+        currentInputKeysOfNode,
+        receiverIdentity: new SnapshotIdentityClass(receiverVersion, receiverGraphScheme),
+        sourceIdentity: new SnapshotIdentityClass(sourceVersion, sourceGraphScheme),
+    });
     if ('error' in result) {
         throw result.error;
     }
@@ -461,15 +441,16 @@ async function syncJournalReceiverFromHeld(request) {
         keepRetainedState(receiverFingerprint, receiverReplica, retainedScope, committedText, result.outcome.retainedState);
         return { changed: false, stats: undefined };
     }
-    const stats = await publishSyncInPlace({
-        storage: receiverStorage,
+    const stats = await publishSyncStaged({
+        database,
+        fingerprint: receiverFingerprint,
         localWriter,
         outcome: result.outcome,
         currentInputKeysOfNode,
     });
     keepRetainedState(
         receiverFingerprint,
-        receiverReplica,
+        database.currentReplicaName(),
         retainedScope,
         JSON.stringify(serializeWriterState(result.outcome.publication.writerState)),
         result.outcome.retainedState
