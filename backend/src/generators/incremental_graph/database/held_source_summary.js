@@ -3,7 +3,8 @@
  * Git branch, without checking the branch out or scanning its tree.
  *
  * These four files, together with a check that the branch holds the last record of each
- * writer its committed frontier names, are all the Journal layer needs to recognize an
+ * writer its committed frontier names and no record of its own writer beyond its head,
+ * are all the Journal layer needs to recognize an
  * already-incorporated host (`journal_publish/incorporated_source.js`) without a
  * worktree or a scan of the branch's tree. Every read answers from one commit, which
  * the branch is resolved to first, so the reads describe one cut of the host.
@@ -99,6 +100,24 @@ async function readHeldSourceSummary(capabilities, workDir, remoteBranch, render
         }
         return true;
     };
+    /**
+     * Whether the commit definitely holds no rendered file for this journal key. A Git
+     * failure answers `false`, because it does not show that the file is absent.
+     *
+     * @param {string} key
+     * @returns {Promise<boolean>}
+     */
+    const lacksJournalKey = async (key) => {
+        try {
+            const { stdout } = await capabilities.git.call(
+                '-C', workDir, '-c', 'safe.directory=*',
+                'ls-tree', '--name-only', commit, '--', pathOf('journal', key)
+            );
+            return stdout.trim() === '';
+        } catch {
+            return false;
+        }
+    };
     try {
         const fingerprint = await readValue('global', 'fingerprint');
         const version = await readValue('global', 'version');
@@ -108,7 +127,7 @@ async function readHeldSourceSummary(capabilities, workDir, remoteBranch, render
             return undefined;
         }
         const committedState = JSON.parse(journalTextToString(stateText));
-        return { fingerprint, version, graphScheme, committedState, holdsJournalKeys };
+        return { fingerprint, version, graphScheme, committedState, holdsJournalKeys, lacksJournalKey };
     } catch {
         return undefined;
     }

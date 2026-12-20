@@ -35,6 +35,7 @@ const { readRetainedJournal } = require("../src/generators/incremental_graph/jou
 const { journalAuthorToString } = require("../src/generators/incremental_graph/journal");
 const { journalTextToString } = require("../src/generators/incremental_graph/database/types");
 const { keyToRelativePath } = require("../src/generators/incremental_graph/database/encoding");
+const { stringToJournalText } = require("../src/generators/incremental_graph/database/types");
 
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
 const metaEventsComputor = require("../src/generators/individual/meta_events/wrapper").computor;
@@ -289,6 +290,7 @@ async function summaryOf(db) {
         committedState: JSON.parse(journalTextToString(stateText)),
         holdsJournalKeys: async (/** @type {ReadonlyArray<string>} */ keys) =>
             keys.every((key) => journalKeys.has(key)),
+        lacksJournalKey: async (/** @type {string} */ key) => !journalKeys.has(key),
     };
 }
 
@@ -309,6 +311,39 @@ async function lastOwnRecordKey(db) {
     const last = own[own.length - 1];
     if (last === undefined) throw new Error('the database retains no own record');
     return last;
+}
+
+/**
+ * Run `action` against the database of `capabilities`, opened for the call.
+ *
+ * @template T
+ * @param {object} capabilities
+ * @param {(db: object) => Promise<T>} action
+ * @returns {Promise<T>}
+ */
+async function withDatabase(capabilities, action) {
+    const db = await getRootDatabase(capabilities);
+    try {
+        return await action(db);
+    } finally {
+        await db.close();
+    }
+}
+
+/**
+ * The journal key of the record that follows `writerHead` under a record-key prefix.
+ *
+ * @param {string} prefix - `record|<writer>|`.
+ * @param {string} writerHead
+ * @returns {Promise<string>}
+ */
+async function nextOwnRecordKeyOf(prefix, writerHead) {
+    const { makeJournalRecordKey } = require("../src/generators/incremental_graph/journal_store");
+    const { makeJournalAuthor, makeJournalSequence } = require("../src/generators/incremental_graph/journal");
+    const { journalKeyToString } = require("../src/generators/incremental_graph/database");
+    const writer = prefix.slice('record|'.length, -1);
+    const key = makeJournalRecordKey(makeJournalAuthor(writer), makeJournalSequence(String(BigInt(writerHead) + BigInt(1))));
+    return journalKeyToString(key);
 }
 
 /**
@@ -547,6 +582,50 @@ describe('the incorporation skip falls back to the ordinary synchronization when
         expect(worktreeAdds()).toBe(1);
     });
 
+    test('a host branch holding an own-writer record past its committed head is checked out again', async () => {
+        const { receiverCapabilities, sourceDatabase } = await receiverWithPublishedSource('beyond');
+        const headKey = await lastOwnRecordKey(sourceDatabase);
+        const committed = (await summaryOf(sourceDatabase)).committedState;
+        await sourceDatabase.close();
+        await productionSync(receiverCapabilities);
+        // The key of the record one past the committed head: the head key's own
+        // writer, with the coordinate the record-key encoding gives the next sequence.
+        const prefix = headKey.slice(0, headKey.lastIndexOf('|') + 1);
+        const nextKey = (await nextOwnRecordKeyOf(prefix, committed.writerHead));
+        await republishHeldSnapshot(receiverCapabilities, async (workTree) => {
+            const replica = path.join(workTree, DATABASE_SUBPATH, 'r');
+            const headPath = path.join(replica, keyToRelativePath('!x!!journal!' + headKey).slice(2));
+            const nextPath = path.join(replica, keyToRelativePath('!x!!journal!' + nextKey).slice(2));
+            fs.copyFileSync(headPath, nextPath);
+        });
+        const worktreeAdds = instrumentWorktreeAdds(receiverCapabilities);
+
+        // The ordinary path refuses a source whose retained writer runs past its committed
+        // head, so the skip must not vouch for it.
+        const failure = await failureOf(() => productionSync(receiverCapabilities));
+        expect(worktreeAdds()).toBe(1);
+        expect(failure).toBeDefined();
+    });
+
+    for (const variant of ['malformed', 'stale']) {
+        test(`a receiver whose retained-state summary is ${variant} is checked out again`, async () => {
+            const { receiverCapabilities, sourceDatabase } = await receiverWithPublishedSource('summary-' + variant);
+            await sourceDatabase.close();
+            const before = await withDatabase(receiverCapabilities, (db) => db.getSchemaStorage().journal.get('retained_state'));
+            await productionSync(receiverCapabilities);
+            await withDatabase(receiverCapabilities, (db) => db.getSchemaStorage().journal.put(
+                'retained_state',
+                variant === 'malformed' ? stringToJournalText('{not json') : before
+            ));
+            const worktreeAdds = instrumentWorktreeAdds(receiverCapabilities);
+
+            // The ordinary path refuses such a summary, so the skip must not vouch for it.
+            const failure = await failureOf(() => productionSync(receiverCapabilities));
+            expect(worktreeAdds()).toBe(1);
+            expect(failure).toBeDefined();
+        });
+    }
+
     test('an incorporation check that throws falls back to the ordinary synchronization', async () => {
         const { receiverCapabilities, sourceDatabase } = await receiverWithPublishedSource('throws');
         await sourceDatabase.close();
@@ -716,6 +795,28 @@ describe('isSourceSnapshotIncorporated', () => {
                     expect(keys.some((key) => key.startsWith('record|' + writer + '|'))).toBe(true);
                 }
             }
+        } finally {
+            await pair.receiver.close();
+        }
+    });
+
+    test('answers false for a source whose committed frontier names no record', async () => {
+        const pair = await incorporatedPair('empty-frontier');
+        try {
+            const empty = {
+                ...pair.summary,
+                committedState: {
+                    ...structuredClone(pair.summary.committedState),
+                    committedFrontier: [],
+                    writerHead: '0',
+                },
+                // A fresh host which has authored nothing holds no record at all.
+                holdsJournalKeys: async () => true,
+                lacksJournalKey: async () => true,
+            };
+            // The ordinary path refuses a source that retains no record, so an empty
+            // frontier is not vouched for either.
+            expect(await check(pair.receiver, empty)).toBe(false);
         } finally {
             await pair.receiver.close();
         }
