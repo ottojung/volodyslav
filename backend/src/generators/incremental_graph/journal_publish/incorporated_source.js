@@ -129,11 +129,13 @@ function frontierCovers(covering, covered) {
 /**
  * Whether the held source is already incorporated by the receiver.
  *
- * The cost is constant in retained history and in graph size and linear in the number
- * of writers: it reads the receiver's version, graph scheme, committed writer state and
+ * It makes a number of reads constant in retained history and in graph size and linear
+ * in the number of writers: it reads the receiver's version, graph scheme, committed writer state and
  * summary key, reconciles that state with the last retained record of each writer,
  * compares two frontiers of one coordinate per writer, and asks the source for the last
- * record of each of its writers.
+ * record of each of its writers. On the Git transport each of those path lookups costs
+ * Git time that grows with the size of the rendered journal directory (performance doc,
+ * Known gaps).
  *
  * @param {IncorporatedSourceRequest} request
  * @returns {Promise<boolean>}
