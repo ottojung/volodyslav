@@ -103,6 +103,7 @@ async function remoteSnapshotIncorporated(capabilities, rootDatabase, workDir, r
     try {
         return await check({
             receiverStorage: rootDatabase.schemaStorageForReplica(replica),
+            receiverJournal: rootDatabase.replicaJournalSublevel(replica),
             receiverFingerprint: rootDatabase.getFingerprint(),
             source: summary,
         });

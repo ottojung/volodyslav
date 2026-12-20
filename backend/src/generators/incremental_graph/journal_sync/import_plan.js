@@ -50,9 +50,11 @@
  * per-writer running maximum of the admitted records together with positioned
  * reads of the claimed retained coordinates. A coordinate the change set does
  * not hold is a retained-prefix coordinate whose context and authority are
- * resolved by reading that coordinate (and transitively what it observed) from
- * the receiver, one positioned read per observed coordinate, never by
- * rescanning unrelated retained history. `incremental-graph-journal-
+ * resolved by reading the nearest retained semantic event at or below that
+ * coordinate from the receiver, one positioned read per claimed coordinate,
+ * never by rescanning unrelated retained history. Nothing below that event is
+ * read: a retained event is part of a supported state, so its own context is
+ * already closed (`$id-6158827469032147`). `incremental-graph-journal-
  * theorems.md` Laws 8 and 8a prove shared-prefix identity — no writer forks — for
  * compatible supported inputs; they do not prove context closure, so closure is
  * checked here rather than assumed. The positioned retained reads are the
