@@ -22,21 +22,34 @@
  *
  * Neither side's committed metadata is trusted on its own. The ordinary synchronization
  * reconciles each side's committed writer state with the records that side actually
- * holds, and refuses a receiver with no persisted retained replay summary; that is how a
- * damaged host is reported. The predicate answers `true` only when the same checks pass
- * at one read per writer: the receiver's committed state reconciles with its retained
- * records, its summary is present, and the source snapshot holds the last record of every
- * writer its committed frontier names. Otherwise the ordinary synchronization runs and
- * reports what it finds.
+ * holds, and refuses a receiver whose persisted retained replay summary is missing,
+ * unreadable or describes other retained lengths; that is how a damaged host is
+ * reported. The predicate answers `true` only when the Journal-metadata part of those
+ * checks passes at one read per writer:
+ *
+ * - the receiver's committed state reconciles with its retained records;
+ * - its summary metadata parses, names the receiver's own writer, and admits exactly
+ *   the length the receiver retains of every writer;
+ * - the source's committed frontier names at least one record, the source snapshot holds
+ *   the last record of every writer that frontier names, and it holds no record of its
+ *   own writer beyond its committed head.
+ *
+ * It does not read the rest of either side. A covered host whose tree is damaged
+ * elsewhere, for example a malformed rendered file or a corrupt node shard, is
+ * therefore reported only once the host advances and the ordinary synchronization reads
+ * it, or, on the receiver, at the next publication that loads the shards.
  */
 
 const { GRAPH_SCHEME_KEY } = require('../database');
 const {
     compareJournalSequence,
+    journalAuthorToString,
     journalSequenceAtFrontier,
+    journalSequenceToString,
+    successorJournalSequence,
     ZERO_JOURNAL_SEQUENCE,
 } = require('../journal');
-const { journalKeyToString } = require('../database');
+const { isJournalText, journalKeyToString, journalTextToString } = require('../database');
 const {
     JOURNAL_RETAINED_STATE_KEY,
     deserializeWriterState,
@@ -62,6 +75,8 @@ const {
  *   from its persisted journal `state` text.
  * @property {(keys: ReadonlyArray<string>) => Promise<boolean>} holdsJournalKeys - Whether
  *   the snapshot holds a record under every one of these journal keys.
+ * @property {(key: string) => Promise<boolean>} lacksJournalKey - Whether the snapshot
+ *   definitely holds nothing under this journal key; `false` when that cannot be told.
  */
 
 /**
@@ -76,7 +91,9 @@ const {
 /**
  * The properties that this type carries are:
  * - calling it answers `true` only for a source whose synchronization by the ordinary
- *   path would import nothing, author nothing and report no error;
+ *   path would import nothing and author nothing, and only when the Journal-metadata
+ *   reconciliations the ordinary path runs on both sides pass (this module's header
+ *   lists them and what is not read);
  * - it changes nothing, so answering `false` is always safe: the caller then runs the
  *   ordinary synchronization.
  *
@@ -143,10 +160,15 @@ async function isSourceSnapshotIncorporated(request) {
     if (receiverCommitted instanceof Error) {
         return false;
     }
-    if (await readJournalSource(receiverJournal, receiverCommitted) instanceof Error) {
+    const receiverSource = await readJournalSource(receiverJournal, receiverCommitted);
+    if (receiverSource instanceof Error) {
         return false;
     }
-    if (await receiverStorage.journal.get(JOURNAL_RETAINED_STATE_KEY) === undefined) {
+    if (!summaryDescribes(
+        await receiverStorage.journal.get(JOURNAL_RETAINED_STATE_KEY),
+        receiverSource,
+        receiverFingerprint
+    )) {
         return false;
     }
     const sourceCommitted = deserializeWriterState(source.committedState, source.fingerprint);
@@ -157,7 +179,61 @@ async function isSourceSnapshotIncorporated(request) {
         return false;
     }
     const heads = frontierHeadKeys(sourceCommitted.committedFrontier);
-    return heads !== undefined && await source.holdsJournalKeys(heads);
+    if (heads === undefined || heads.length === 0 || !await source.holdsJournalKeys(heads)) {
+        return false;
+    }
+    const next = successorJournalSequence(sourceCommitted.writerHead);
+    if (next instanceof Error) {
+        return false;
+    }
+    const beyond = makeJournalRecordKey(sourceCommitted.localWriter, next);
+    return !(beyond instanceof Error) && await source.lacksJournalKey(journalKeyToString(beyond));
+}
+
+/**
+ * Whether the receiver's persisted summary metadata names its own writer and admits
+ * exactly the length it retains of every writer: the length part of
+ * `refuseStaleRetainedState`, read from the metadata alone, without the node shards.
+ *
+ * @param {unknown} raw - The persisted `retained_state` value.
+ * @param {{writers: () => Iterable<import('../journal/types').JournalAuthor>, retainedLengthOf: (author: import('../journal/types').JournalAuthor) => import('../journal/types').JournalSequence | undefined}} receiver
+ * @param {string} receiverFingerprint
+ * @returns {boolean}
+ */
+function summaryDescribes(raw, receiver, receiverFingerprint) {
+    if (!isJournalText(raw)) {
+        return false;
+    }
+    /** @type {unknown} */
+    let metadata;
+    try {
+        metadata = JSON.parse(journalTextToString(raw));
+    } catch {
+        return false;
+    }
+    if (typeof metadata !== 'object' || metadata === null ||
+        !('localWriter' in metadata) || metadata.localWriter !== receiverFingerprint ||
+        !('admittedLengths' in metadata) || !Array.isArray(metadata.admittedLengths)) {
+        return false;
+    }
+    /** @type {Map<string, string>} */
+    const admitted = new Map();
+    for (const entry of metadata.admittedLengths) {
+        if (!Array.isArray(entry) || typeof entry[0] !== 'string' || typeof entry[1] !== 'string') {
+            return false;
+        }
+        admitted.set(entry[0], entry[1]);
+    }
+    let writers = 0;
+    for (const author of receiver.writers()) {
+        writers += 1;
+        const retained = receiver.retainedLengthOf(author);
+        const length = admitted.get(journalAuthorToString(author));
+        if (retained === undefined || length !== journalSequenceToString(retained)) {
+            return false;
+        }
+    }
+    return writers === admitted.size;
 }
 
 /**

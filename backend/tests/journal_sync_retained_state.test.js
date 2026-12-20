@@ -946,6 +946,26 @@ describe("synchronizeRetainedJournal, the retained closure it checks one level d
         if (!("error" in result)) return;
         expect(result.error.message).toContain("authority does not extend the observed retained predecessor");
     });
+
+    test("a claim on a writer-state record is checked against the semantic event below it", async () => {
+        // A publication which allocates nodes ends with a writer-state record, so a
+        // writer's head, which peers claim in their contexts, is often one. The check
+        // then compares the peer's record with the nearest semantic event below the
+        // claimed coordinate, LOCAL:124 with authority 124, and the peer's authority 101
+        // does not extend it.
+        const chain = [...receiverChain(), ...localLeafHistory(5, 60)];
+        const head = String(chain.length + 1);
+        const receiver = [...chain, made(makeWriterStateRecord(WRITER_LOCAL + ":" + head, 3))];
+        const result = await synchronize({
+            receiver,
+            source: peerAddsC(head),
+            authorityPhysical: 9000,
+        });
+
+        expect("error" in result).toBe(true);
+        if (!("error" in result)) return;
+        expect(result.error.message).toContain("authority does not extend the observed retained predecessor");
+    });
 });
 
 describe("forkRetainedReplayState, the containers it hands the fold", () => {
