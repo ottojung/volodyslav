@@ -5,8 +5,8 @@
  * result law item 6 make a synchronization against an already incorporated source a
  * semantic no-op. Two parts of the production path act on that:
  *
- * - the transport reads the host branch's constant-size committed metadata with
- *   `git show` and, when `isSourceSnapshotIncorporated` answers that the receiver
+ * - the transport reads the host branch's committed metadata with `git show`, checks
+ *   that the branch holds the last record of each writer it names, and, when `isSourceSnapshotIncorporated` answers that the receiver
  *   covers it, skips the worktree checkout, the whole-tree scan and the
  *   synchronization; and
  * - a synchronization which is not state-advancing publishes nothing and keeps the
@@ -34,6 +34,7 @@ const {
 const { readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
 const { journalAuthorToString } = require("../src/generators/incremental_graph/journal");
 const { journalTextToString } = require("../src/generators/incremental_graph/database/types");
+const { keyToRelativePath } = require("../src/generators/incremental_graph/database/encoding");
 
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
 const metaEventsComputor = require("../src/generators/individual/meta_events/wrapper").computor;
@@ -276,12 +277,38 @@ async function retainedIdsOf(db) {
 async function summaryOf(db) {
     const storage = db.getSchemaStorage();
     const stateText = await storage.journal.get('state');
+    /** @type {Set<string>} */
+    const journalKeys = new Set();
+    for await (const key of storage.journal.keys()) {
+        journalKeys.add(String(key));
+    }
     return {
         fingerprint: await storage.global.get('fingerprint'),
         version: await storage.global.get('version'),
         graphScheme: await storage.global.get('graph_scheme'),
         committedState: JSON.parse(journalTextToString(stateText)),
+        holdsJournalKeys: async (/** @type {ReadonlyArray<string>} */ keys) =>
+            keys.every((key) => journalKeys.has(key)),
     };
+}
+
+/**
+ * The journal key of a database's own last record.
+ *
+ * @param {object} db
+ * @returns {Promise<string>}
+ */
+async function lastOwnRecordKey(db) {
+    const prefix = 'record|' + db.getFingerprint() + '|';
+    /** @type {Array<string>} */
+    const own = [];
+    for await (const key of db.getSchemaStorage().journal.keys()) {
+        if (String(key).startsWith(prefix)) own.push(String(key));
+    }
+    own.sort();
+    const last = own[own.length - 1];
+    if (last === undefined) throw new Error('the database retains no own record');
+    return last;
 }
 
 /**
@@ -414,7 +441,8 @@ describe('a host branch the receiver already incorporated is not transferred aga
         await productionSync(receiverCapabilities);
 
         // The host branch has not moved and the receiver covers its committed frontier,
-        // so the second synchronization reads four small files from it and stops there.
+        // so the second synchronization reads four small files and one record per writer
+        // from it and stops there.
         expect(worktreeAdds()).toBe(1);
         expect(graphAndJournalBatches(issued)).toHaveLength(0);
 
@@ -495,6 +523,42 @@ describe('the incorporation skip falls back to the ordinary synchronization when
         // The skip cannot read the host's committed frontier, so it does not decide; the
         // ordinary synchronization checks the host out and judges the snapshot itself.
         await failureOf(() => productionSync(receiverCapabilities));
+        expect(worktreeAdds()).toBe(1);
+    });
+
+    test('a host branch missing the last record its committed state names is checked out again', async () => {
+        const { receiverCapabilities, sourceDatabase } = await receiverWithPublishedSource('headless');
+        const headKey = await lastOwnRecordKey(sourceDatabase);
+        await sourceDatabase.close();
+        await productionSync(receiverCapabilities);
+        await republishHeldSnapshot(receiverCapabilities, async (workTree) => {
+            // The renderer's path for the key, relative to the rendered replica.
+            const relative = keyToRelativePath('!x!!journal!' + headKey).slice(2);
+            const recordPath = path.join(workTree, DATABASE_SUBPATH, 'r', relative);
+            if (!fs.existsSync(recordPath)) throw new Error('the held snapshot has no file at ' + relative);
+            fs.rmSync(recordPath);
+        });
+        const worktreeAdds = instrumentWorktreeAdds(receiverCapabilities);
+
+        // The committed metadata still says the receiver covers the host, but the branch
+        // no longer holds what that metadata describes, so the skip does not vouch for it;
+        // the ordinary synchronization checks the host out and judges the snapshot.
+        await failureOf(() => productionSync(receiverCapabilities));
+        expect(worktreeAdds()).toBe(1);
+    });
+
+    test('an incorporation check that throws falls back to the ordinary synchronization', async () => {
+        const { receiverCapabilities, sourceDatabase } = await receiverWithPublishedSource('throws');
+        await sourceDatabase.close();
+        await productionSync(receiverCapabilities);
+        const worktreeAdds = instrumentWorktreeAdds(receiverCapabilities);
+
+        await synchronizeNoLock(receiverCapabilities, {
+            journalSync: syncJournalReceiverToSource,
+            journalSourceIncorporated: async () => {
+                throw new Error('the check could not decide');
+            },
+        });
         expect(worktreeAdds()).toBe(1);
     });
 
@@ -590,7 +654,7 @@ describe('isSourceSnapshotIncorporated', () => {
     test('answers false when the source is ahead of any writer the receiver retains', async () => {
         const pair = await incorporatedPair('ahead');
         try {
-            const sourceAhead = structuredClone(pair.summary);
+            const sourceAhead = ({ ...pair.summary, committedState: structuredClone(pair.summary.committedState) });
             const own = sourceAhead.committedState.committedFrontier.find(
                 (entry) => entry[0] === sourceAhead.committedState.localWriter
             );
@@ -601,7 +665,7 @@ describe('isSourceSnapshotIncorporated', () => {
             // A source which has seen more of the receiver's own writer than the
             // receiver retains is not covered either, so the ordinary path still
             // reports the receiver as behind its own writer.
-            const ownAhead = structuredClone(pair.summary);
+            const ownAhead = ({ ...pair.summary, committedState: structuredClone(pair.summary.committedState) });
             const receiverWriter = pair.receiver.getFingerprint();
             const existing = ownAhead.committedState.committedFrontier.find(
                 (entry) => entry[0] === receiverWriter
@@ -612,6 +676,46 @@ describe('isSourceSnapshotIncorporated', () => {
                 existing[1] = '999';
             }
             expect(await check(pair.receiver, ownAhead)).toBe(false);
+        } finally {
+            await pair.receiver.close();
+        }
+    });
+
+    test('answers false when the receiver has no retained-state summary', async () => {
+        const pair = await incorporatedPair('no-summary');
+        try {
+            expect(await check(pair.receiver, pair.summary)).toBe(true);
+            await pair.receiver.getSchemaStorage().journal.del('retained_state');
+            expect(await check(pair.receiver, pair.summary)).toBe(false);
+        } finally {
+            await pair.receiver.close();
+        }
+    });
+
+    test('asks the source for the last record of every writer its frontier names', async () => {
+        const pair = await incorporatedPair('heads');
+        try {
+            /** @type {Array<ReadonlyArray<string>>} */
+            const asked = [];
+            const answering = (/** @type {boolean} */ answer) => ({
+                ...pair.summary,
+                holdsJournalKeys: async (/** @type {ReadonlyArray<string>} */ keys) => {
+                    asked.push(keys);
+                    return answer;
+                },
+            });
+            expect(await check(pair.receiver, answering(false))).toBe(false);
+            expect(await check(pair.receiver, answering(true))).toBe(true);
+            const writers = pair.summary.committedState.committedFrontier
+                .filter((/** @type {[string, string]} */ entry) => entry[1] !== '0')
+                .map((/** @type {[string, string]} */ entry) => entry[0]);
+            expect(writers.length).toBeGreaterThan(0);
+            for (const keys of asked) {
+                expect(keys).toHaveLength(writers.length);
+                for (const writer of writers) {
+                    expect(keys.some((key) => key.startsWith('record|' + writer + '|'))).toBe(true);
+                }
+            }
         } finally {
             await pair.receiver.close();
         }

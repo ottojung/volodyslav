@@ -928,6 +928,26 @@ describe("synchronizeRetainedJournal, the retained history it does not re-read",
         expect(countedReceiver.retainedLengthCalls()).toBe(admittedWriters);
     });
 });
+describe("synchronizeRetainedJournal, the retained closure it checks one level deep", () => {
+    test("a peer record whose authority does not extend the retained event it observes is refused", async () => {
+        // The receiver's own writer retains LOCAL:1 to LOCAL:124, whose authority
+        // grows with the sequence, so LOCAL:124 carries authority 124. The peer's
+        // record claims LOCAL:124 in its context but carries authority 101, below
+        // what it observed (well-formedness.md §Transitive closure).
+        const receiver = [...receiverChain(), ...localLeafHistory(5, 60)];
+        const head = String(receiver.length);
+        const result = await synchronize({
+            receiver,
+            source: peerAddsC(head),
+            authorityPhysical: 9000,
+        });
+
+        expect("error" in result).toBe(true);
+        if (!("error" in result)) return;
+        expect(result.error.message).toContain("authority does not extend the observed retained predecessor");
+    });
+});
+
 describe("forkRetainedReplayState, the containers it hands the fold", () => {
     /**
      * Every `Map` and `Set` reachable from a value, as one comparable list.

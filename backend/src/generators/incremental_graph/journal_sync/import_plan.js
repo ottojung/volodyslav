@@ -56,8 +56,8 @@
  * read: a retained event is part of a supported state, so its own context is
  * already closed (`$id-6158827469032147`). `incremental-graph-journal-
  * theorems.md` Laws 8 and 8a prove shared-prefix identity — no writer forks — for
- * compatible supported inputs; they do not prove context closure, so closure is
- * checked here rather than assumed. The positioned retained reads are the
+ * compatible supported inputs; they do not prove context closure, so the closure
+ * of the admitted records is checked here rather than assumed. The positioned retained reads are the
  * "retained context summaries/indexes" evidence that `sync.md` §Final replay
  * and validation requires and the "as needed" retained evidence that
  * `storage.md` §Synchronization/reset validation permits; the read count scales

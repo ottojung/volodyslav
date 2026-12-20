@@ -83,8 +83,10 @@ async function runCanonicalBootstrapGate(request) {
     }
     // An installation which already retains Journal records is past bootstrap. Answer
     // that from one bounded key read before reading the pre-Journal source state, which
-    // loads every materialized row: routine open must not pay for the whole graph
-    // merely to learn that there is nothing to bootstrap (`$id-7429043816351276`).
+    // loads every materialized row. `$id-7429043816351276` permits current-graph
+    // work on routine open, so this is an optimisation rather than a requirement:
+    // routine open need not pay for the whole graph merely to learn that there is
+    // nothing to bootstrap.
     if (await journalRecordsRetained(storage)) {
         return { status: "no-pre-journal-state" };
     }
