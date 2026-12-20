@@ -10,10 +10,12 @@ The bounds are stated in counts of storage operations (keys read, keys written, 
 
 ```text
 H  retained authoritative Journal records
-N  materialized graph nodes (current-state size G in $id-7429043816351276)
+N  materialized graph nodes
+G  current materialized graph state plus current-state metadata bounded by it ($id-7429043816351276)
 W  writers named by the committed frontier
 B  records one ordinary local publication authors, plus its projection delta
-C  records one synchronization/reset newly admits or authors
+C  history/state one synchronization/reset newly admits or semantically affects: imported records,
+   receiver-authored normalization/reset records, and affected projection/index work ($id-6845129073418625)
 A  nodes whose projected state one synchronization/reset actually changes
 P  payload bytes that genuinely have to move
 d  direct inputs of one node
@@ -25,7 +27,7 @@ These follow from current Intent Records and are normative.
 
 | Operation | Bound | Owner |
 | --- | --- | --- |
-| Routine open of an already-current database | O(1 + N), independent of H | `$id-7429043816351276`, `incremental-graph-journal-storage.md` §Startup validation |
+| Journal-specific routine open of an already-current database | O(1 + G), independent of H | `$id-7429043816351276`, `incremental-graph-journal-storage.md` §Startup validation |
 | Historical validation of one ordinary local publication | O(B), O(1) in H | `$id-6845129073418625` |
 | Historical validation of one synchronization/reset | O(C), never rescanning unrelated retained history | `$id-6845129073418625` |
 | Streaming of transferred and replayed records | bounded buffers, no complete history/suffix/changed-node set in RAM | `$id-4924739474925738` |
@@ -84,5 +86,5 @@ The following ordinary paths still exceed the design targets. Each is a candidat
 Bounds are pinned by counting storage operations at two history or graph sizes and requiring the counts to match where the bound is independent of that size. The tests for the mechanisms above are:
 
 - `backend/tests/journal_sync_retained_state.test.js` — retained closure reads do not grow with the claimed writer's retained past, and a record whose authority does not extend the retained event it observes is refused, also when the claimed coordinate is a writer-state record;
-- `backend/tests/journal_sync_incorporated_host.test.js` — an incorporated host is not checked out again, a non-advancing synchronization issues no cutover, the incorporation predicate's conservative cases, the receiver's own summary and the source's frontier-head records are required and an empty source frontier is not vouched for, and the transport falls back to the ordinary synchronization for a receiver that lost part of its own history (also when its summary agrees with what remains) or whose summary is malformed, stale, names another local writer, admits another length or admits an extra writer, for a host branch whose committed writer state cannot be read, which lacks a record its committed state names or which holds an own-writer record at the sequence after its head, for a Git failure while looking for that record, for a check that throws, and for a host that advanced after being incorporated; and the skip's Git calls do not grow with the host's history;
+- `backend/tests/journal_sync_incorporated_host.test.js` — an incorporated host is not checked out again, a non-advancing synchronization issues no cutover, the incorporation predicate's conservative cases, the receiver's own summary and the source's frontier-head records are required and an empty source frontier is not vouched for, and the transport falls back to the ordinary synchronization for a receiver that lost part of its own history (also when its summary agrees with what remains) or whose summary is malformed, stale, names another local writer, admits another length or admits an extra writer, for a host branch whose committed writer state cannot be read, which lacks a record its committed state names or which holds an own-writer record at the sequence after its head, for a Git failure while looking for that record, for a check that throws, and for a host that advanced after being incorporated; a source ahead on a writer its frontier names after the first is not covered, and every writer's head is looked for; the skip's Git calls do not grow with the host's history; and the shipped `Interface.synchronizeDatabase` skips an incorporated host;
 - `backend/tests/journal_routine_open_history_independence.test.js` — the bootstrap gate reads no materialized row of a database which already retains a Journal.

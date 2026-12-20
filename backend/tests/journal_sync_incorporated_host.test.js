@@ -31,8 +31,15 @@ const {
     isSourceSnapshotIncorporated,
     syncJournalReceiverToSource,
 } = require("../src/generators/incremental_graph");
-const { readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
-const { journalAuthorToString } = require("../src/generators/incremental_graph/journal");
+const { makeJournalRecordKey, readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
+const {
+    journalAuthorToString,
+    makeJournalAuthor,
+    makeJournalSequence,
+} = require("../src/generators/incremental_graph/journal");
+const { journalKeyToString } = require("../src/generators/incremental_graph/database");
+const { readHeldSourceSummary } = require("../src/generators/incremental_graph/database/held_source_summary");
+const { makeInterface } = require("../src/generators/interface");
 const { journalTextToString } = require("../src/generators/incremental_graph/database/types");
 const { keyToRelativePath } = require("../src/generators/incremental_graph/database/encoding");
 const { stringToJournalText } = require("../src/generators/incremental_graph/database/types");
@@ -567,6 +574,21 @@ describe('a host branch the receiver already incorporated is not transferred aga
         expect(first).toEqual({ show: 4, 'cat-file': 1, 'ls-tree': 1 });
         expect(later).toEqual(first);
     });
+
+    test('the shipped synchronization entry point skips an incorporated host', async () => {
+        const { receiverCapabilities, sourceDatabase } = await receiverWithPublishedSource('shipped');
+        await sourceDatabase.close();
+        const iface = makeInterface(() => receiverCapabilities);
+        await iface.synchronizeDatabase();
+        const skipped = () => receiverCapabilities.logger.logInfo.mock.calls.filter(
+            (/** @type {Array<unknown>} */ call) => call[1] === 'Host branch is already incorporated; skipping merge'
+        ).length;
+        expect(skipped()).toBe(0);
+        await iface.synchronizeDatabase();
+        // `Interface.synchronizeDatabase` wires the check in; without it the second
+        // synchronization would check the host out again.
+        expect(skipped()).toBe(1);
+    });
 });
 
 describe('the incorporation skip falls back to the ordinary synchronization when it cannot vouch', () => {
@@ -965,6 +987,43 @@ describe('isSourceSnapshotIncorporated', () => {
             expect(await check(pair.receiver, { ...pair.summary, fingerprint: 'someone-else' })).toBe(false);
         } finally {
             await pair.receiver.close();
+        }
+    });
+
+    test('answers false for a source ahead on a writer that is not the first its frontier names', async () => {
+        const pair = await incorporatedPair('second-writer');
+        try {
+            const state = structuredClone(pair.summary.committedState);
+            // A writer sorting after every real fingerprint, which the receiver does not retain.
+            state.committedFrontier.push(['zzzzzzzzzzzzzzzz', '1']);
+            const ahead = { ...pair.summary, committedState: state, holdsJournalKeys: async () => true };
+            expect(await check(pair.receiver, ahead)).toBe(false);
+        } finally {
+            await pair.receiver.close();
+        }
+    });
+
+    test('the host branch summary holds the head of every writer asked for, not only the first', async () => {
+        const { receiverCapabilities, sourceDatabase } = await receiverWithPublishedSource('every-head');
+        await sourceDatabase.close();
+        await productionSync(receiverCapabilities);
+        const db = await getRootDatabase(receiverCapabilities);
+        try {
+            const summary = await readHeldSourceSummary(
+                receiverCapabilities,
+                path.join(receiverCapabilities.environment.workingDirectory(), 'generators-database'),
+                'origin/source-host-main',
+                path.posix.join(DATABASE_SUBPATH, 'r'),
+                db.currentReplicaName()
+            );
+            if (summary === undefined) throw new Error('the host branch has no readable summary');
+            const own = summary.committedState.committedFrontier.find((/** @type {[string, string]} */ entry) => entry[1] !== '0');
+            const present = journalKeyToString(makeJournalRecordKey(makeJournalAuthor(own[0]), makeJournalSequence(own[1])));
+            const absent = journalKeyToString(makeJournalRecordKey(makeJournalAuthor('zzzzzzzzzzzzzzzz'), makeJournalSequence('1')));
+            expect(await summary.holdsJournalKeys([present])).toBe(true);
+            expect(await summary.holdsJournalKeys([present, absent])).toBe(false);
+        } finally {
+            await db.close();
         }
     });
 });
