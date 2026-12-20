@@ -9,19 +9,19 @@
  * That costs the receiver's whole history and graph on every synchronization, however
  * small the change.
  *
- * This publication keeps the receiver's replica and writes only the change:
+ * This publication keeps the receiver's replica and writes only the change, in one
+ * cutover batch: the imported foreign records, the receiver-authored records, the graph
+ * rows of exactly the nodes whose projection the synchronization may have changed, their
+ * occurrence-index entries and validity rows, the retained-state shards of those nodes,
+ * the identifier map, and the committed writer state. Nothing reaches the active replica
+ * before that batch, so a synchronization which fails at any point leaves the replica,
+ * and every checkpoint rendered from it, exactly as it was.
  *
- * - the imported foreign records are streamed, in bounded chunks, into the active
- *   Journal sublevel. They lie beyond the receiver's committed frontier, and every
- *   reader of a replica's Journal reads it through its committed writer state
- *   (`readJournalSource(journal, committed)`), so a streamed record is not part of the
- *   receiver's Journal until the cutover batch commits the frontier which names it. An
- *   abandoned stream leaves records beyond the frontier which a retry overwrites with
- *   the same bytes, because a foreign coordinate names one immutable record;
- * - the one cutover batch then carries the receiver-authored records, the graph rows of
- *   exactly the nodes whose projection the synchronization may have changed, their
- *   occurrence-index entries and validity rows, the retained-state shards of those
- *   nodes, the identifier map, and the committed writer state.
+ * Carrying the imported records in the batch bounds its size by the import, so this
+ * publication is used only for an import of at most `IN_PLACE_IMPORT_BOUND` records,
+ * which the caller decides from the two committed frontiers before synchronizing. A
+ * larger import, such as a first synchronization with a host's whole history, goes
+ * through the ordinary publication, which stages into the inactive replica.
  *
  * A node outside the changed set has the same selected occurrence, the same freshness
  * and the same certificate as before the synchronization, because the changed set is
@@ -42,9 +42,12 @@ const {
     stringToNodeKeyString,
 } = require('../database');
 const {
+    compareJournalSequence,
     encodeJournalRecord,
     isJournalError,
     journalAuthorToString,
+    journalSequenceAtFrontier,
+    journalSequenceToString,
 } = require('../journal');
 const {
     JOURNAL_STATE_KEY,
@@ -55,7 +58,6 @@ const {
     makeJournalRecordKey,
     serializeWriterState,
 } = require('../journal_store');
-const { BoundedBatchWriter } = require('./staged_records');
 
 /** @typedef {import('../database/root_database').SchemaStorage} SchemaStorage */
 /** @typedef {import('../database/types').NodeIdentifier} NodeIdentifier */
@@ -91,10 +93,36 @@ function isSyncInPlacePublicationError(object) {
  * The work an in-place publication did, for tests which bound it.
  *
  * @typedef {object} InPlacePublicationStats
- * @property {number} streamedRecords - Foreign records streamed before the cutover.
+ * @property {number} importedRecords - Foreign records the cutover batch imported.
  * @property {number} changedNodes - Nodes whose rows the cutover rewrote or removed.
  * @property {number} cutoverOperations - Operations in the one cutover batch.
  */
+
+/** The most foreign records one in-place publication imports in its cutover batch. */
+const IN_PLACE_IMPORT_BOUND = 4096;
+
+/**
+ * How many foreign records a synchronization would import: for every writer other than
+ * the receiver's own, how far the source's committed frontier is ahead of the
+ * receiver's. One coordinate per writer, read from the two committed writer states.
+ *
+ * @param {JournalAuthor} localWriter
+ * @param {import('../journal/types').JournalFrontier} receiverFrontier
+ * @param {import('../journal/types').JournalFrontier} sourceFrontier
+ * @returns {bigint}
+ */
+function pendingForeignRecords(localWriter, receiverFrontier, sourceFrontier) {
+    const local = journalAuthorToString(localWriter);
+    let pending = BigInt(0);
+    for (const [author, sequence] of sourceFrontier) {
+        if (journalAuthorToString(author) === local) continue;
+        const retained = journalSequenceAtFrontier(receiverFrontier, author);
+        if (compareJournalSequence(sequence, retained) > 0) {
+            pending += BigInt(journalSequenceToString(sequence)) - BigInt(journalSequenceToString(retained));
+        }
+    }
+    return pending;
+}
 
 /**
  * The receiver's identifier map before this publication.
@@ -228,24 +256,28 @@ async function planChangedRows(request, changed) {
 async function publishSyncInPlace(request) {
     const { storage, outcome, localWriter } = request;
     const local = journalAuthorToString(localWriter);
-    const writer = new BoundedBatchWriter(storage);
-    let streamedRecords = 0;
+    /** @type {Array<*>} */
+    const operations = [];
+    let importedRecords = 0;
     await outcome.recordGrowth.forEachRecord(async (record) => {
         if (journalAuthorToString(record.id.author) === local) {
             return;
+        }
+        importedRecords += 1;
+        if (importedRecords > IN_PLACE_IMPORT_BOUND) {
+            throw new SyncInPlacePublicationError(
+                'the synchronization imports more than ' + String(IN_PLACE_IMPORT_BOUND) +
+                    ' records, which an in-place publication does not carry'
+            );
         }
         const key = makeJournalRecordKey(record.id.author, record.id.sequence);
         if (key instanceof Error) {
             throw new SyncInPlacePublicationError('record ' + key.message + ' has no storage key');
         }
-        await writer.push(storage.journal.putOp(key, stringToJournalText(encodeJournalRecord(record))));
-        streamedRecords += 1;
+        operations.push(storage.journal.putOp(key, stringToJournalText(encodeJournalRecord(record))));
     });
-    await writer.flush();
 
     const changed = outcome.changedNodes;
-    /** @type {Array<*>} */
-    const operations = [];
     for (const record of outcome.publication.records) {
         const key = makeJournalRecordKey(record.id.author, record.id.sequence);
         if (key instanceof Error) {
@@ -264,11 +296,13 @@ async function publishSyncInPlace(request) {
         stringToJournalText(JSON.stringify(serializeWriterState(outcome.publication.writerState)))
     ));
     await storage.batch(operations);
-    return { streamedRecords, changedNodes: changed.size, cutoverOperations: operations.length };
+    return { importedRecords, changedNodes: changed.size, cutoverOperations: operations.length };
 }
 
 module.exports = {
+    IN_PLACE_IMPORT_BOUND,
     SyncInPlacePublicationError,
+    pendingForeignRecords,
     isSyncInPlacePublicationError,
     publishSyncInPlace,
 };

@@ -743,6 +743,10 @@ class RootDatabaseClass {
             assertNeverReplicaName(name);
         }
         try {
+            // The rendered checkpoint shows the replica the pointer named; once it names
+            // another, the keys written since the last checkpoint no longer describe the
+            // difference, so the next checkpoint renders in full.
+            await this._deleteRenderBase();
             const namespaceSublevel = this.replicaNamespaceSublevel(name);
             const globalSublevel = this.replicaGlobalSublevel(name);
             const schemaStorage = buildSchemaStorage(namespaceSublevel, globalSublevel, this.version);
@@ -1271,6 +1275,41 @@ function installRenderDirtyHook(db) {
         }
         batch.add({ type: 'put', key: unsafeStringToNodeIdentifier(rawKey), value: '1', sublevel: dirty });
     });
+    // A range clear removes keys without passing through the write hook, so it cannot
+    // record them. Every clear of a sublevel is forwarded to the root database's
+    // `clear`, so a clear which may reach a replica key first drops the render base, and
+    // the next checkpoint renders in full. Dropping the base before clearing keeps a
+    // crash between the two safe: the next checkpoint renders in full either way.
+    const state = db.sublevel(RENDER_STATE_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
+    const clear = db.clear.bind(db);
+    /** @type {typeof db.clear} */
+    const clearing = async (/** @type {Parameters<typeof clear>[0]} */ options = {}) => {
+        if (clearMayReachReplica(options)) {
+            await state.del(RENDER_BASE_KEY);
+        }
+        return await clear(options);
+    };
+    db.clear = clearing;
+}
+
+/**
+ * Whether a root-level clear may remove a replica key, judged from its lower bound.
+ *
+ * Only a clear bounded below inside the render bookkeeping sublevels is known not to.
+ *
+ * @param {unknown} options
+ * @returns {boolean}
+ */
+function clearMayReachReplica(options) {
+    if (typeof options !== 'object' || options === null) {
+        return true;
+    }
+    const lower = 'gte' in options ? options.gte : 'gt' in options ? options.gt : undefined;
+    if (lower === undefined || lower === null) {
+        return true;
+    }
+    const text = String(lower);
+    return !(text.startsWith('!' + RENDER_DIRTY_SUBLEVEL + '!') || text.startsWith('!' + RENDER_STATE_SUBLEVEL + '!'));
 }
 
 /**

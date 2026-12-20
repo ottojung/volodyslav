@@ -22,7 +22,7 @@ const {
 } = require('../database');
 const { greatestObservedHighWater } = require('./observed_high_water');
 const { installSyncOutcome } = require('./sync_publication');
-const { publishSyncInPlace } = require('./sync_in_place');
+const { IN_PLACE_IMPORT_BOUND, pendingForeignRecords, publishSyncInPlace } = require('./sync_in_place');
 const { heldSnapshotRetainsRecords, readHeldSyncSnapshot } = require('./held_sync_source');
 const {
     isJournalError,
@@ -283,6 +283,8 @@ async function syncJournalReceiverToSource(request) {
  * @property {Capabilities} capabilities
  * @property {import('../database/held_git_snapshot').HeldGitSnapshot} held - The host's
  *   rendered snapshot, read key by key from its Git commit.
+ * @property {number} [importBound] - The most foreign records this synchronization may
+ *   import in place; `IN_PLACE_IMPORT_BOUND` when omitted.
  */
 
 /**
@@ -302,8 +304,13 @@ async function syncJournalReceiverToSource(request) {
  * writes the imported records and only the rows of the nodes the synchronization may
  * have changed. The replica pointer never moves.
  *
+ * The publication carries the imported records in its one cutover batch, so it takes an
+ * import of at most `importBound` records. For a larger import the answer is
+ * `undefined` and nothing has been written: the caller synchronizes through the ordinary
+ * path, which stages into the inactive replica.
+ *
  * @param {HeldJournalSyncRequest} request
- * @returns {Promise<HeldJournalSyncResult>}
+ * @returns {Promise<HeldJournalSyncResult | undefined>}
  */
 async function syncJournalReceiverFromHeld(request) {
     const { database, capabilities, held } = request;
@@ -339,6 +346,14 @@ async function syncJournalReceiverFromHeld(request) {
     const localWriter = makeJournalAuthor(receiverFingerprint);
     if (isJournalError(localWriter)) {
         throw localWriter;
+    }
+    const pending = pendingForeignRecords(
+        localWriter,
+        committed.committedFrontier,
+        sourceCommitted.committedFrontier
+    );
+    if (pending > BigInt(request.importBound ?? IN_PLACE_IMPORT_BOUND)) {
+        return undefined;
     }
     const receiver = await readJournalSource(
         database.replicaJournalSublevel(receiverReplica),

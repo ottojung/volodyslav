@@ -1,0 +1,19 @@
+#! /bin/sh
+#
+# Time Journal synchronization between two hosts through a real Git remote.
+#
+# Usage: scripts/bench-journal-sync [SIZES] [OUT]
+#   SIZES  comma-separated graph sizes, in wrapped pairs (default: 200,800,3200)
+#   OUT    a file to append one JSON line per size to (optional)
+#
+# Each size N builds about 2N nodes on one host, lets both hosts settle, then times
+# the synchronization of a six-node change. See backend/tests/journal_sync_benchmark.test.js.
+
+set -e
+
+cd -- "${0%/*}"/..
+
+VOLODYSLAV_SYNC_BENCH=1 \
+VOLODYSLAV_SYNC_BENCH_SIZES="${1:-200,800,3200}" \
+VOLODYSLAV_SYNC_BENCH_OUT="${2:-}" \
+    npx jest backend/tests/journal_sync_benchmark.test.js

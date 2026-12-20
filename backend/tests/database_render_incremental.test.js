@@ -161,3 +161,53 @@ describe("incremental checkpoint render", () => {
         }
     });
 });
+
+describe("a range clear or a replica switch leaves the next checkpoint exact", () => {
+    test("a sublevel clear removes the cleared keys' files at the next checkpoint", async () => {
+        const capabilities = getTestCapabilities();
+        const db = await seeded(capabilities, 3);
+        try {
+            await db._rawPut('!x!!valid!' + '1-abcdefghijklmnop', ["2-abcdefghijklmnop"]);
+            await checkpointDatabase(capabilities, "first", db);
+            expect([...renderedTree(capabilities).keys()].some((key) => key.startsWith("valid"))).toBe(true);
+            // A clear does not pass through the write hook, as `rebuildMergedValidity`'s does not.
+            await db.schemaStorageForReplica("x").valid.clear();
+            await checkpointDatabase(capabilities, "second", db);
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+            expect([...renderedTree(capabilities).keys()].some((key) => key.startsWith("valid"))).toBe(false);
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("a clear of the inactive replica between two switches is not missed", async () => {
+        const capabilities = getTestCapabilities();
+        const db = await seeded(capabilities, 3);
+        try {
+            const storage = db.schemaStorageForReplica("x");
+            await db._rawPut('!x!!valid!' + '1-abcdefghijklmnop', ["2-abcdefghijklmnop"]);
+            await checkpointDatabase(capabilities, "first", db);
+            await db.setCurrentReplicaPointer("y");
+            await storage.valid.clear();
+            await db.setCurrentReplicaPointer("x");
+            await checkpointDatabase(capabilities, "second", db);
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("a replica switch makes the next checkpoint render in full", async () => {
+        const capabilities = getTestCapabilities();
+        const db = await seeded(capabilities, 3);
+        try {
+            await checkpointDatabase(capabilities, "first", db);
+            await db._rawPut(`!y!!values!{"head":"event","args":["only-in-y"]}`, { index: 9 });
+            await db.setCurrentReplicaPointer("y");
+            await checkpointDatabase(capabilities, "second", db);
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+        } finally {
+            await db.close();
+        }
+    });
+});

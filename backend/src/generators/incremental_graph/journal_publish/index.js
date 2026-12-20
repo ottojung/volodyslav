@@ -28,7 +28,7 @@
 /** @typedef {import('./sync_publish').PublishableOutcome} PublishableOutcome */
 /** @typedef {import('./sync_receiver').JournalSyncRequest} JournalSyncRequest */
 /** @typedef {import('./sync_receiver').SyncReceiverToSource} SyncReceiverToSource */
-/** @typedef {(request: import('./sync_receiver').HeldJournalSyncRequest) => Promise<import('./sync_receiver').HeldJournalSyncResult>} SyncReceiverFromHeld */
+/** @typedef {(request: import('./sync_receiver').HeldJournalSyncRequest) => Promise<import('./sync_receiver').HeldJournalSyncResult | undefined>} SyncReceiverFromHeld */
 /** @typedef {import('./sync_publication').SyncPublicationRequest} SyncPublicationRequest */
 /** @typedef {import('./incorporated_source').SourceIncorporatedCheck} SourceIncorporatedCheck */
 /** @typedef {import('./incorporated_source').HeldSourceSummary} HeldSourceSummary */
