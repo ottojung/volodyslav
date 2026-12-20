@@ -511,6 +511,62 @@ describe('a host branch the receiver already incorporated is not transferred aga
             await afterSecond.close();
         }
     });
+
+    test('the skip asks Git the same small questions however long the host history grows', async () => {
+        const { receiverCapabilities, sourceCapabilities, sourceDatabase } = await receiverWithPublishedSource('cost');
+        await sourceDatabase.close();
+        await productionSync(receiverCapabilities);
+
+        /**
+         * Count the Git subcommands of one synchronization.
+         * @returns {Promise<Record<string, number>>}
+         */
+        async function gitCallsOfOneSync() {
+            /** @type {Record<string, number>} */
+            const counts = {};
+            const original = receiverCapabilities.git;
+            const counting = Object.create(original);
+            counting.call = (/** @type {Array<string>} */ ...args) => {
+                for (const subcommand of ['show', 'cat-file', 'ls-tree', 'worktree', 'ls-files']) {
+                    if (args.includes(subcommand)) counts[subcommand] = (counts[subcommand] ?? 0) + 1;
+                }
+                if (args.includes('ls-tree') && (args.includes('-r') || !args.includes('--'))) {
+                    counts['whole-tree listing'] = (counts['whole-tree listing'] ?? 0) + 1;
+                }
+                return original.call(...args);
+            };
+            receiverCapabilities.git = counting;
+            try {
+                await productionSync(receiverCapabilities);
+            } finally {
+                receiverCapabilities.git = original;
+            }
+            return counts;
+        }
+
+        const first = await gitCallsOfOneSync();
+        for (const change of ['a first change', 'a second change', 'a third change']) {
+            const source = await getRootDatabase(sourceCapabilities);
+            try {
+                const graph = await makeRealGraph(sourceCapabilities, source, change);
+                await graph.invalidate("all_events");
+                await graph.pull("event_context");
+                await republishHeldSnapshot(
+                    receiverCapabilities,
+                    (workTree) => renderHeldSnapshot(sourceCapabilities, source, workTree)
+                );
+            } finally {
+                await source.close();
+            }
+            await productionSync(receiverCapabilities);
+        }
+        const later = await gitCallsOfOneSync();
+
+        // Four small metadata files, the last record of the one writer the host's
+        // frontier names, and one path lookup for a record past its head.
+        expect(first).toEqual({ show: 4, 'cat-file': 1, 'ls-tree': 1 });
+        expect(later).toEqual(first);
+    });
 });
 
 describe('the incorporation skip falls back to the ordinary synchronization when it cannot vouch', () => {
@@ -621,6 +677,87 @@ describe('the incorporation skip falls back to the ordinary synchronization when
             expect(failure).toBeDefined();
         });
     }
+
+    /**
+     * Rewrite the receiver's persisted retained-state summary metadata.
+     *
+     * @param {object} capabilities
+     * @param {(metadata: {localWriter: string, admittedLengths: Array<[string, string]>}, own: string) => void} edit
+     * @returns {Promise<void>}
+     */
+    async function editSummary(capabilities, edit) {
+        await withDatabase(capabilities, async (db) => {
+            const journal = db.getSchemaStorage().journal;
+            const metadata = JSON.parse(journalTextToString(await journal.get('retained_state')));
+            edit(metadata, db.getFingerprint());
+            await journal.put('retained_state', stringToJournalText(JSON.stringify(metadata)));
+        });
+    }
+
+    /** @type {Array<[string, (metadata: {localWriter: string, admittedLengths: Array<[string, string]>}, own: string) => void]>} */
+    const summaryEdits = [
+        ['names another local writer', (metadata) => {
+            metadata.localWriter = 'abcdefghijklmnop';
+        }],
+        ['admits another length of one writer', (metadata, own) => {
+            const entry = metadata.admittedLengths.find((candidate) => candidate[0] !== own) ??
+                metadata.admittedLengths[0];
+            if (entry === undefined) throw new Error('the summary admits no writer');
+            entry[1] = String(BigInt(entry[1]) + BigInt(1));
+        }],
+        ['admits a writer the receiver does not retain', (metadata) => {
+            metadata.admittedLengths.push(['zzzzzzzzzzzzzzzz', '1']);
+        }],
+    ];
+    for (const [description, edit] of summaryEdits) {
+        test(`a receiver whose retained-state summary ${description} is checked out again`, async () => {
+            const { receiverCapabilities, sourceDatabase } = await receiverWithPublishedSource('summary-edit');
+            await sourceDatabase.close();
+            await productionSync(receiverCapabilities);
+            await editSummary(receiverCapabilities, edit);
+            const worktreeAdds = instrumentWorktreeAdds(receiverCapabilities);
+
+            // Each of these is one axis of the ordinary path's stale-summary refusal.
+            const failure = await failureOf(() => productionSync(receiverCapabilities));
+            expect(worktreeAdds()).toBe(1);
+            expect(failure).toBeDefined();
+        });
+    }
+
+    test('a receiver that lost its own tail is reported even when its summary agrees with what remains', async () => {
+        const { receiverCapabilities, sourceDatabase } = await receiverWithPublishedSource('lost-consistent');
+        await sourceDatabase.close();
+        await productionSync(receiverCapabilities);
+        await editSummary(receiverCapabilities, (metadata, own) => {
+            const entry = metadata.admittedLengths.find((candidate) => candidate[0] === own);
+            if (entry === undefined) throw new Error('the summary does not admit the receiver');
+            entry[1] = String(BigInt(entry[1]) - BigInt(1));
+        });
+        await dropLastOwnRecord(receiverCapabilities);
+        const worktreeAdds = instrumentWorktreeAdds(receiverCapabilities);
+
+        // Only the reconciliation of the receiver's committed state with its retained
+        // records notices this: the committed state still names the dropped record.
+        const failure = await failureOf(() => productionSync(receiverCapabilities));
+        expect(worktreeAdds()).toBe(1);
+        expect(failure).toBeDefined();
+    });
+
+    test('a Git failure while looking for a record past the host head is not read as its absence', async () => {
+        const { receiverCapabilities, sourceDatabase } = await receiverWithPublishedSource('ls-tree-fails');
+        await sourceDatabase.close();
+        await productionSync(receiverCapabilities);
+        const original = receiverCapabilities.git;
+        const failing = Object.create(original);
+        failing.call = (/** @type {Array<string>} */ ...args) => args.includes('ls-tree')
+            ? Promise.reject(new Error('a transient Git failure'))
+            : original.call(...args);
+        receiverCapabilities.git = failing;
+        const worktreeAdds = instrumentWorktreeAdds(receiverCapabilities);
+
+        await failureOf(() => productionSync(receiverCapabilities));
+        expect(worktreeAdds()).toBe(1);
+    });
 
     test('an incorporation check that throws falls back to the ordinary synchronization', async () => {
         const { receiverCapabilities, sourceDatabase } = await receiverWithPublishedSource('throws');
