@@ -277,6 +277,8 @@ describe("held in-place synchronization", () => {
             // Keys read from the host's Git snapshot: its metadata and the new records only.
             expect(l[0].keysRead).toBe(s[0].keysRead);
             expect(l[0].stats.streamedRecords).toBe(s[0].stats.streamedRecords);
+            // Each new record is read from Git once, however many passes read it.
+            expect(l[0].keysRead).toBe(4 + l[0].stats.streamedRecords);
             expect(l[0].stats.changedNodes).toBe(s[0].stats.changedNodes);
             expect(l[0].stats.cutoverOperations).toBe(s[0].stats.cutoverOperations);
             // Six new nodes (three leaves, three wraps).

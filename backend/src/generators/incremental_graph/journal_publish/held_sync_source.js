@@ -73,10 +73,16 @@ function heldRangeReader(held, author, claimed, from, startSequence) {
     let bufferedKeys = [];
     /** @type {JournalSequence | undefined} */
     let next = compareJournalSequence(from, claimed) > 0 ? undefined : from;
+    // A positioned reader is often asked for one record only, so the first read asks for
+    // one record and each later read for twice as many, up to the chunk bound: a stream
+    // of k records costs O(log k) Git calls and never reads more than twice what it uses.
+    let chunk = 1;
     const fill = async () => {
         /** @type {Array<string>} */
         const keys = [];
-        while (next !== undefined && keys.length < RECORD_READ_CHUNK) {
+        const want = chunk;
+        chunk = Math.min(chunk * 2, RECORD_READ_CHUNK);
+        while (next !== undefined && keys.length < want) {
             const key = makeJournalRecordKey(author, next);
             if (key instanceof Error) {
                 return key;

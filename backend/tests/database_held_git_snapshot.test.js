@@ -37,7 +37,65 @@ function journalPath(key) {
     return path.posix.join("rendered", "r", keyToRelativePath("!x!!journal!" + key).slice(2));
 }
 
+/** Record the standard input of every `git cat-file --batch` call. */
+function recordCatFileInputs(capabilities) {
+    /** @type {Array<string>} */
+    const inputs = [];
+    const original = capabilities.git;
+    const wrapped = Object.create(original);
+    wrapped.callWithInput = (input, ...args) => {
+        if (args.includes("cat-file")) inputs.push(input);
+        return original.callWithInput(input, ...args);
+    };
+    capabilities.git = wrapped;
+    return inputs;
+}
+
 describe("openHeldGitSnapshot", () => {
+    test("reads a key from Git once, and answers later reads with an equal fresh value", async () => {
+        const capabilities = getMockedRootCapabilities();
+        stubEnvironment(capabilities);
+        stubLogger(capabilities);
+        const files = new Map([[path.posix.join("rendered", "r", "global", "object"), JSON.stringify({ a: [1] })]]);
+        const dir = await repositoryWith(capabilities, files);
+        const catFileInputs = recordCatFileInputs(capabilities);
+        try {
+            const held = await openHeldGitSnapshot(capabilities, dir, "host-main", "rendered/r", "x");
+            const request = { sublevel: "global", key: "object" };
+            const [first] = await held.readValues([request, request]);
+            first.a.push(2);
+            const [second] = await held.readValues([request]);
+            expect(second).toEqual({ a: [1] });
+            expect(catFileInputs).toHaveLength(1);
+            expect(held.requestCount()).toBe(1);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test("lists a directory whose listing runs past a megabyte", async () => {
+        const capabilities = getMockedRootCapabilities();
+        stubEnvironment(capabilities);
+        stubLogger(capabilities);
+        const files = new Map();
+        const count = 7000;
+        const pad = "p".repeat(150);
+        for (let i = 0; i < count; i += 1) files.set(journalPath("record|" + pad + "|" + i), String(i));
+        const dir = await repositoryWith(capabilities, files);
+        const catFileInputs = recordCatFileInputs(capabilities);
+        try {
+            const held = await openHeldGitSnapshot(capabilities, dir, "host-main", "rendered/r", "x");
+            const requests = [];
+            for (let i = 0; i < count; i += 1) requests.push({ sublevel: "journal", key: "record|" + pad + "|" + i });
+            const values = await held.readValues(requests);
+            for (let i = 0; i < count; i += 1) expect(String(values[i])).toBe(String(i));
+            // Every key was resolved from the listing, none by a path lookup.
+            expect(catFileInputs.join("").includes(":")).toBe(false);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     for (const count of [5, 300]) {
         test(`answers ${count} keys exactly, and missing keys as undefined`, async () => {
             const capabilities = getMockedRootCapabilities();
@@ -49,6 +107,7 @@ describe("openHeldGitSnapshot", () => {
             }
             files.set(path.posix.join("rendered", "r", "global", "version"), JSON.stringify("1.2.3", null, 2));
             const dir = await repositoryWith(capabilities, files);
+            const catFileInputs = recordCatFileInputs(capabilities);
             try {
                 const held = await openHeldGitSnapshot(capabilities, dir, "host-main", "rendered/r", "x");
                 const requests = [{ sublevel: "global", key: "version" }];
@@ -63,6 +122,10 @@ describe("openHeldGitSnapshot", () => {
                 expect(values[count + 1]).toBeUndefined();
                 expect(values[count + 2]).toBeUndefined();
                 expect(held.requestCount()).toBe(count + 3);
+                // Past the listing threshold every present journal key is read by object id,
+                // and only the absent one is still asked for by its path.
+                const pathLookups = catFileInputs.join("").split("\n").filter((line) => line.includes("journal/record"));
+                expect(pathLookups).toHaveLength(count >= 256 ? 1 : count + 1);
             } finally {
                 fs.rmSync(dir, { recursive: true, force: true });
             }
