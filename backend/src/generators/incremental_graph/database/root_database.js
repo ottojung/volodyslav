@@ -928,8 +928,8 @@ class RootDatabaseClass {
     async clearReplicaStorage(name) {
         const namespaceSublevel = this.replicaNamespaceSublevel(name);
         const globalSublevel = this.replicaGlobalSublevel(name);
-        // A range clear bypasses the write hook that records changed keys, so the next
-        // checkpoint must reconcile the whole replica.
+        // A range clear removes keys without a Journal record, so the next checkpoint
+        // must reconcile the whole replica.
         await this._deleteRenderBase();
         await namespaceSublevel.clear();
         if (this.currentReplicaName() === name) {
