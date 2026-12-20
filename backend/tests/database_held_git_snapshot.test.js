@@ -73,7 +73,7 @@ describe("openHeldGitSnapshot", () => {
         }
     });
 
-    test("lists a directory whose listing runs past a megabyte", async () => {
+    test("reads many keys of one large directory without listing it", async () => {
         const capabilities = getMockedRootCapabilities();
         stubEnvironment(capabilities);
         stubLogger(capabilities);
@@ -89,8 +89,10 @@ describe("openHeldGitSnapshot", () => {
             for (let i = 0; i < count; i += 1) requests.push({ sublevel: "journal", key: "record|" + pad + "|" + i });
             const values = await held.readValues(requests);
             for (let i = 0; i < count; i += 1) expect(String(values[i])).toBe(String(i));
-            // Every key was resolved from the listing, none by a path lookup.
-            expect(catFileInputs.join("").includes(":")).toBe(false);
+            // Every key is named by its path; nothing lists the directory into memory.
+            const lines = catFileInputs.join("").split("\n").filter((line) => line !== "");
+            expect(lines).toHaveLength(count);
+            expect(lines.every((line) => line.includes(":rendered/r/journal/"))).toBe(true);
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
         }
@@ -122,10 +124,9 @@ describe("openHeldGitSnapshot", () => {
                 expect(values[count + 1]).toBeUndefined();
                 expect(values[count + 2]).toBeUndefined();
                 expect(held.requestCount()).toBe(count + 3);
-                // Past the listing threshold every present journal key is read by object id,
-                // and only the absent one is still asked for by its path.
+                // Every journal key, present or absent, is asked for by its path.
                 const pathLookups = catFileInputs.join("").split("\n").filter((line) => line.includes("journal/record"));
-                expect(pathLookups).toHaveLength(count >= 256 ? 1 : count + 1);
+                expect(pathLookups).toHaveLength(count + 1);
             } finally {
                 fs.rmSync(dir, { recursive: true, force: true });
             }

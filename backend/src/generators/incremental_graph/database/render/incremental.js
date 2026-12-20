@@ -25,7 +25,9 @@
  *
  * The Journal-state condition catches writes made without the hook, such as those of an
  * older build the installation was rolled back to: every publication rewrites the
- * Journal state, so an older build's publication changes it without recording it. A
+ * Journal state, so an older build's publication changes it without recording it. It is
+ * checked when the database opens (`dropRenderBaseAfterUnrecordedWrites`), before this
+ * build writes and records the state key itself, and again at the checkpoint. A
  * write which changes no Journal state and bypasses the hook is not detected; this build
  * makes none (a range `clear`, the one write that bypasses the hook, drops the database's
  * half of the base, so the next checkpoint is a full one).
@@ -251,7 +253,8 @@ async function renderChangedKeys(capabilities, rootDatabase, workDir, outputDir,
  * @param {RootDatabase} rootDatabase
  * @param {string} workDir - The checkpoint work tree, already committed.
  * @param {string} replica
- * @param {ReadonlyArray<string>} processed
+ * @param {ReadonlyArray<string> | 'all'} processed - The dirty keys the render accounted
+ *   for, or `'all'` after a full render, which accounts for every key.
  * @param {string | null} journalStateBefore - `journalStateBeforeRender`'s answer.
  * @returns {Promise<void>}
  */
@@ -269,10 +272,39 @@ async function recordRenderBase(capabilities, rootDatabase, workDir, replica, pr
     // the next checkpoint a full one, and a dirty key rendered twice is rendered to the
     // same bytes.
     const token = rootDatabase._newRenderToken();
-    await rootDatabase._deleteRenderDirtyKeys(processed);
+    if (processed === 'all') {
+        await rootDatabase._clearRenderDirty();
+    } else {
+        await rootDatabase._deleteRenderDirtyKeys(processed);
+    }
     const file = await capabilities.creator.createFile(basePath);
     await capabilities.writer.writeFile(file, JSON.stringify({ token, commit }));
     await rootDatabase._putRenderBase(JSON.stringify({ token, replica, journalState }));
+}
+
+/**
+ * Drop the render base when the database was written without the hook since the base
+ * was recorded, as an older build the installation was rolled back to writes it.
+ *
+ * Called when the database opens, before this build writes anything: the Journal state
+ * of the rendered replica then differs from the base's only if a write that bypassed the
+ * hook changed it, unless the hook recorded the state key itself. Checking at the
+ * checkpoint alone is not enough, because the first publication this build makes after
+ * reopening records the state key and would hide the older build's unrecorded writes.
+ *
+ * @param {RootDatabase} rootDatabase
+ * @returns {Promise<void>}
+ */
+async function dropRenderBaseAfterUnrecordedWrites(rootDatabase) {
+    const base = await readRenderBase(rootDatabase);
+    if (base === undefined) {
+        return;
+    }
+    const stateKey = '!' + base.replica + '!' + JOURNAL_STATE_INNER_KEY;
+    if (await journalStateText(rootDatabase, base.replica) !== base.journalState &&
+        !await rootDatabase._renderDirtyHas(stateKey)) {
+        await rootDatabase._deleteRenderBase();
+    }
 }
 
 /**
@@ -288,6 +320,7 @@ async function journalStateBeforeRender(rootDatabase, replica) {
 }
 
 module.exports = {
+    dropRenderBaseAfterUnrecordedWrites,
     DIRTY_SUBLEVEL,
     STATE_SUBLEVEL,
     BASE_KEY,

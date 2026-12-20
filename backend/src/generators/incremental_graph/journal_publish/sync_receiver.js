@@ -292,8 +292,8 @@ async function syncJournalReceiverToSource(request) {
  * @typedef {object} HeldJournalSyncRequest
  * @property {RootDatabase} database
  * @property {Capabilities} capabilities
- * @property {import('../database/held_git_snapshot').HeldGitSnapshot} held - The host's
- *   rendered snapshot, read key by key from its Git commit.
+ * @property {import('./held_sync_source').HeldKeyReader} held - The host's rendered
+ *   snapshot, read key by key.
  * @property {number} [importBound] - The most foreign records this synchronization may
  *   import in place; `IN_PLACE_IMPORT_BOUND` when omitted.
  * @property {number} [changedNodeBound] - The most nodes whose rows this synchronization

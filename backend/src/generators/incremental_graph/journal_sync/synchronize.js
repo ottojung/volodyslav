@@ -174,8 +174,9 @@ function isSyncOutcome(value) {
  *   found, and a successful one leaves it describing `Jfinal`.
  * @property {number} [changedNodeBound] - When given, the most nodes whose projection
  *   this synchronization may change. A synchronization which reaches more stops at the
- *   cut that crossed the bound and throws `ChangedNodeBoundExceededError`, so a caller
- *   which can only publish a bounded change never holds an unbounded changed-node set.
+ *   cut that crossed the bound and throws `ChangedNodeBoundExceededError`. The union of
+ *   changed nodes then holds at most the bound plus that one cut's affected closure,
+ *   which the cut materializes whether or not a bound is given.
  */
 
 /**

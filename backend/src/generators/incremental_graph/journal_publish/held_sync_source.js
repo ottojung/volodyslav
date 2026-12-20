@@ -5,7 +5,7 @@
  * foreign-writer suffix from one stable held `JournalSnapshot`. The snapshot is defined
  * by its committed writer state: its committed frontier names exactly the records the
  * snapshot's Journal holds. This module builds the `JournalSource` that frontier
- * describes over a `HeldGitSnapshot`, so a record is read only when synchronization
+ * describes over a held snapshot's key reader, so a record is read only when synchronization
  * pulls it, and a positioned suffix reader opens at the first missing coordinate
  * without reading the retained prefix before it. Nothing of the host's projection is
  * read.
@@ -33,7 +33,15 @@ const {
     makeJournalRecordKey,
 } = require('../journal_store');
 
-/** @typedef {import('../database/held_git_snapshot').HeldGitSnapshot} HeldGitSnapshot */
+/**
+ * The one capability the Journal layer needs of a held snapshot: reading named keys of
+ * its rendered replica. It names no transport, commit or path, so the Journal layer stays
+ * transport-neutral (`$id-4373538486707762`, journal-sync §Semantic API); the Git
+ * transport's `HeldGitSnapshot` is one such reader.
+ *
+ * @typedef {object} HeldKeyReader
+ * @property {(requests: ReadonlyArray<{sublevel: string, key: string}>) => Promise<Array<unknown>>} readValues
+ */
 /** @typedef {import('../journal/oracle/record_source').JournalSource} JournalSource */
 /** @typedef {import('../journal/oracle/record_source').PrefixReader} PrefixReader */
 /** @typedef {import('../journal/types').JournalAuthor} JournalAuthor */
@@ -58,7 +66,7 @@ const RECORD_READ_CHUNK = 512;
 /**
  * A reader over `[from, claimed]` of one writer, fetching bounded chunks on demand.
  *
- * @param {HeldGitSnapshot} held
+ * @param {HeldKeyReader} held
  * @param {JournalAuthor} author
  * @param {JournalSequence} claimed
  * @param {JournalSequence} from
@@ -133,7 +141,7 @@ function heldRangeReader(held, author, claimed, from, startSequence) {
 /**
  * The `JournalSource` a committed frontier describes over a held snapshot.
  *
- * @param {HeldGitSnapshot} held
+ * @param {HeldKeyReader} held
  * @param {Iterable<[JournalAuthor, JournalSequence]>} frontier - The committed
  *   frontier, one coordinate per writer.
  * @returns {JournalSource}
@@ -185,7 +193,7 @@ function makeHeldJournalSource(held, frontier) {
  * Costs one Git call for the four metadata keys; records are read later, only as
  * synchronization pulls them.
  *
- * @param {HeldGitSnapshot} held
+ * @param {HeldKeyReader} held
  * @returns {Promise<HeldSyncSnapshot>}
  */
 async function readHeldSyncSnapshot(held) {

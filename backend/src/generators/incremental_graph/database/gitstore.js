@@ -174,10 +174,13 @@ async function checkpointDatabase(
                     outputDir,
                     activeReplica
                 );
-                /** @type {ReadonlyArray<string>} */
+                /** @type {ReadonlyArray<string> | 'all'} */
                 let processed;
                 if (changed === undefined) {
-                    processed = await database._renderDirtyKeys();
+                    // A full render accounts for every recorded key, so the log is
+                    // cleared afterwards rather than read into memory, which after an
+                    // ordinary synchronization would hold a key per staged record.
+                    processed = 'all';
                     await renderToFilesystem(capabilities, database, outputDir, activeReplica);
                 } else {
                     processed = changed.processed;

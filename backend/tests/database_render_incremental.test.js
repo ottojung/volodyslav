@@ -215,6 +215,36 @@ describe("the render base stores no transport locator, and notices writes it did
         }
     });
 
+    test("unrecorded writes are noticed even when this build publishes before its next checkpoint", async () => {
+        const capabilities = getTestCapabilities();
+        let db = await seeded(capabilities, 3);
+        await db._rawPut("!x!!journal!state", "the state the first checkpoint renders");
+        await checkpointDatabase(capabilities, "first", db);
+        await db.close();
+
+        // An older build publishes without recording the keys it changed.
+        const level = capabilities.levelDatabase.initialize(
+            path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH)
+        );
+        await level.open();
+        await level.put("!x!!journal!state", "a state an older build published", { valueEncoding: "utf8" });
+        await level.put('!x!!values!{"head":"event","args":["older"]}', JSON.stringify({ index: "older" }), { valueEncoding: "utf8" });
+        await level.close();
+
+        db = await getRootDatabase(capabilities);
+        try {
+            // This build publishes once, which records the Journal state key, and only
+            // then checkpoints.
+            await db._rawPut("!x!!journal!state", "a state this build published");
+            capabilities.logger.logDebug.mockClear();
+            await checkpointDatabase(capabilities, "second", db);
+            expect(lastIncrementalCount(capabilities)).toBeUndefined();
+            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+        } finally {
+            await db.close();
+        }
+    });
+
     test("a write during the render leaves no base, so the next checkpoint is a full one", async () => {
         const capabilities = getTestCapabilities();
         const db = await seeded(capabilities, 3);

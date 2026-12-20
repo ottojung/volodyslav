@@ -103,9 +103,11 @@ const IN_PLACE_IMPORT_BOUND = 4096;
 
 /**
  * The most nodes whose rows one in-place publication rewrites. The changed-node set is
- * held in memory until the cutover, so it is bounded like the import
- * (`$id-4924739474925738` permits bounded buffers); a synchronization which changes
- * more nodes goes through the ordinary publication instead.
+ * held in memory until the cutover, so it is bounded like the import: synchronization
+ * stops at the projection cut that crosses the bound, so the union holds at most the bound
+ * plus one cut's affected closure, and that synchronization goes through the ordinary
+ * publication instead. The closure of one cut is held by every synchronization, in place
+ * or not.
  */
 const IN_PLACE_CHANGED_BOUND = 4096;
 

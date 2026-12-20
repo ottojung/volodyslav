@@ -6,6 +6,7 @@
  */
 
 const {
+    dropRenderBaseAfterUnrecordedWrites,
     RENDER_BASE_KEY,
     RENDER_DIRTY_SUBLEVEL,
     RENDER_STATE_SUBLEVEL,
@@ -1015,6 +1016,25 @@ class RootDatabaseClass {
         return random.basicString({ seed: this._seed });
     }
 
+    /**
+     * Whether the change log records this raw replica key.
+     * @param {string} rawKey
+     * @returns {Promise<boolean>}
+     */
+    async _renderDirtyHas(rawKey) {
+        const dirty = this.db.sublevel(RENDER_DIRTY_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
+        return await dirty.get(rawKey) !== undefined;
+    }
+
+    /**
+     * Forget every recorded key, after a full render accounted for all of them.
+     * @returns {Promise<void>}
+     */
+    async _clearRenderDirty() {
+        const dirty = this.db.sublevel(RENDER_DIRTY_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
+        await dirty.clear();
+    }
+
     /** @returns {Promise<string | undefined>} */
     async _renderBase() {
         const state = this.db.sublevel(RENDER_STATE_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
@@ -1368,6 +1388,7 @@ async function makeRootDatabase(capabilities, databasePath) {
         // Construct the RootDatabase before writing anything so _computed
         // has the correct sublevel handles for the fresh replica.
         const rootDatabase = new RootDatabaseClass(db, version, replicaName, capabilities.seed);
+        await dropRenderBaseAfterUnrecordedWrites(rootDatabase);
         const hasVersion = await rootDatabase.getGlobalVersion();
         if (hasVersion === undefined) {
             // Write all active-replica metadata first, then write the
@@ -1392,6 +1413,9 @@ async function makeRootDatabase(capabilities, databasePath) {
     }
 
     const rootDatabase = new RootDatabaseClass(db, version, storedReplica, capabilities.seed);
+    // Before this build writes anything, notice writes an older build made without
+    // recording them (`render/incremental.js`).
+    await dropRenderBaseAfterUnrecordedWrites(rootDatabase);
     await rootDatabase.initializeActiveIdentifierLookup();
     return rootDatabase;
 }

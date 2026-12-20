@@ -49,6 +49,7 @@ const {
     projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal");
 const { fromMinutes } = require("../src/datetime/duration");
+const { runMigration } = require("../src/generators/incremental_graph/migration_runner");
 const { LIVE_DATABASE_WORKING_PATH } = require("../src/generators/incremental_graph/database");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
@@ -254,13 +255,57 @@ async function sync(host, bound) {
 async function problemsOf(host) {
     const db = await getRootDatabase(host.capabilities);
     try {
-        return [...await loweringMismatches(db), ...await memoryVsDisk(db), ...await renderMismatches(host.capabilities, db)];
+        return [
+            ...await loweringMismatches(db),
+            ...await occurrenceProblems(db),
+            ...await memoryVsDisk(db),
+            ...await renderMismatches(host.capabilities, db),
+        ];
     } finally { await db.close(); }
 }
 
 /** The in-place runs since the last reset, as `deferred`, `unchanged` or their stats. */
 function inPlaceRuns() {
     return runs.map((run) => typeof run === "string" ? run : "in place");
+}
+function defsOf(world) {
+    return [
+        { output: "leaf(x)", inputs: [], computor: async (_i, _o, b) => ({ type: "entry_description", description: "leaf " + b[0] + "=" + String(world[b[0]]) }), isDeterministic: false, hasSideEffects: false },
+        { output: "wrap(x)", inputs: ["leaf(x)"], computor: async (i) => ({ type: "entry_description", description: "wrap " + String(i[0]?.description) }), isDeterministic: true, hasSideEffects: false },
+        { output: "pair(x)", inputs: ["wrap(x)", "leaf(x)"], computor: async (i) => ({ type: "entry_description", description: "pair " + String(i[0]?.description) + "/" + String(i[1]?.description) }), isDeterministic: true, hasSideEffects: false },
+    ];
+}
+/** Run a migration on `host` that deletes the nodes whose argument is `deleteArg`. */
+async function migrate(host, deleteArg) {
+    let db = await getRootDatabase(host.capabilities);
+    const v = await db.getSchemaStorage().global.get("version");
+    await db.getSchemaStorage().global.put("version", "1");
+    await db.close();
+    db = await getRootDatabase(host.capabilities);
+    try {
+        await runMigration(host.capabilities, db, defsOf(host.world), async (storage) => {
+            for await (const identifier of storage.listMaterializedNodes()) {
+                const key = await storage.resolveNodeKey(identifier);
+                if (deleteArg !== undefined && key && JSON.stringify(key.args) === JSON.stringify([deleteArg])) {
+                    await storage.delete(identifier);
+                } else {
+                    await storage.keep(identifier);
+                }
+            }
+        });
+    } finally { await db.close(); }
+    return v;
+}
+/** The occurrence index holds one entry per projected node, and no more. */
+async function occurrenceProblems(db) {
+    const storage = db.getSchemaStorage();
+    const lookup = await storage.global.get("identifiers_keys_map");
+    const out = [];
+    let count = 0;
+    for await (const key of storage.journal.keys()) { if (String(key).startsWith("occurrence|")) count++; }
+    const present = Array.isArray(lookup) ? lookup.length : -1;
+    if (count !== present) out.push(`occurrence entries ${count} but projected nodes ${present}`);
+    return out;
 }
 const ORDINARY = { journalSync: syncJournalReceiverToSource, journalSourceIncorporated: isSourceSnapshotIncorporated };
 
@@ -365,6 +410,39 @@ describe("in-place synchronization scenarios", () => {
         await sync(S);
         expect(inPlaceRuns()).toContain("in place");
         expect(await problemsOf(S)).toEqual([]);
+    });
+
+    test("a peer's migration that removes nodes the receiver holds dependents of", async () => {
+        const [S, R] = await setup(2);
+        await withGraph(S, (g) => g.pull("wrap", ["a"]));
+        await sync(S);
+        await sync(R);
+        await withGraph(R, (g) => g.pull("pair", ["a"]));
+        await sync(R);
+        await sync(S);
+        await migrate(R, undefined);
+        await migrate(S, "a");
+        await sync(S);
+        runs.length = 0;
+        await sync(R);
+        expect(inPlaceRuns()).toContain("in place");
+        expect(await problemsOf(R)).toEqual([]);
+    });
+
+    test("a peer's invalidation that leaves a dependency validated by nothing", async () => {
+        const [S, R] = await setup(2);
+        await withGraph(S, (g) => g.pull("wrap", ["a"]));
+        await sync(S);
+        await sync(R);
+        // The source recomputes `leaf(a)` to a new value and leaves `wrap(a)`, the only
+        // dependent that validated against it, outdated.
+        S.world.a = "changed";
+        await withGraph(S, async (g) => { await g.invalidate("leaf", ["a"]); await g.pull("leaf", ["a"]); });
+        await sync(S);
+        runs.length = 0;
+        await sync(R);
+        expect(inPlaceRuns()).toContain("in place");
+        expect(await problemsOf(R)).toEqual([]);
     });
 
     test("an import of exactly the bound goes in place, and one over goes the ordinary way", async () => {

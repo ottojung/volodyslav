@@ -55,22 +55,10 @@ const READ_CHUNK_SIZE = 2000;
  *
  * Synchronization passes over the records it imports more than once (staging, replay and
  * publication each read the suffixes), and a value of the pinned commit never changes.
- * A small change is read from Git once; an import larger than the bound is still correct
- * and its later passes read by object id from the directory listing.
+ * A change within the in-place import bound is read from Git once; a larger read is
+ * still correct, and its later passes read Git again.
  */
 const VALUE_CACHE_SIZE = 4096;
-
-/**
- * How many keys of one directory the reads of one snapshot must ask for before the
- * directory's listing is read once and later keys are resolved from it.
- *
- * Git resolves `<commit>:<path>` by scanning the path's directory object, and a
- * rendered directory holds one file per key, so each lookup costs that directory's size.
- * A synchronization that reads a few keys pays that per key, which is cheaper than
- * listing the directory. One that reads many, such as a first synchronization importing a
- * host's whole history, lists the directory once and then reads each value by object id.
- */
-const LISTING_THRESHOLD = 256;
 
 class HeldSnapshotReadError extends Error {
     /** @param {string} message */
@@ -148,10 +136,6 @@ async function openHeldGitSnapshot(capabilities, workDir, remoteBranch, rendered
         throw new HeldSnapshotReadError('cannot resolve ' + remoteBranch + ' to a commit');
     }
     let requested = 0;
-    /** @type {Map<string, Map<string, string>>} */
-    const listings = new Map();
-    /** @type {Map<string, number>} */
-    const askedPerDirectory = new Map();
     /** @type {Map<string, string | undefined>} */
     const cache = new Map();
     /**
@@ -167,48 +151,6 @@ async function openHeldGitSnapshot(capabilities, workDir, remoteBranch, rendered
             if (!oldest.done) cache.delete(oldest.value);
         }
         cache.set(rawKey, value);
-    };
-
-    /**
-     * The object id of every file directly in `directory`, read once per snapshot.
-     *
-     * @param {string} directory - Relative to the repository root.
-     * @returns {Promise<Map<string, string>>}
-     */
-    const listingOf = async (directory) => {
-        const known = listings.get(directory);
-        if (known !== undefined) return known;
-        /** @type {Map<string, string>} */
-        const listing = new Map();
-        // The pathspec form exits cleanly with no entries for a directory the snapshot
-        // does not hold, so any failure here is a real read error and is not swallowed.
-        // The listing of a large directory runs to megabytes, so it is read as a stream
-        // rather than through a call whose output buffer is bounded.
-        const prefix = directory + '/';
-        let output;
-        try {
-            ({ stdout: output } = await capabilities.git.callWithInput(
-                '',
-                '-C', workDir, '-c', 'safe.directory=*', '--literal-pathspecs',
-                'ls-tree', '-z', '--full-tree', commit, '--', prefix
-            ));
-        } catch (error) {
-            throw new HeldSnapshotReadError(
-                'cannot list ' + directory + ' of ' + commit + ': ' +
-                    (error instanceof Error ? error.message : String(error))
-            );
-        }
-        for (const entry of output.toString('utf8').split('\0')) {
-            const tab = entry.indexOf('\t');
-            if (tab < 0) continue;
-            const [, type, oid] = entry.slice(0, tab).split(' ');
-            const entryPath = entry.slice(tab + 1);
-            if (type === 'blob' && oid !== undefined && entryPath.startsWith(prefix)) {
-                listing.set(entryPath.slice(prefix.length), oid);
-            }
-        }
-        listings.set(directory, listing);
-        return listing;
     };
 
     /**
@@ -246,22 +188,11 @@ async function openHeldGitSnapshot(capabilities, workDir, remoteBranch, rendered
             for (let start = 0; start < misses.length; start += READ_CHUNK_SIZE) {
                 const chunk = misses.slice(start, start + READ_CHUNK_SIZE);
                 requested += chunk.length;
-                for (const entry of chunk) {
-                    askedPerDirectory.set(entry.directory, (askedPerDirectory.get(entry.directory) ?? 0) + 1);
-                }
-                /** @type {Array<string>} */
-                const objectNames = [];
-                for (const entry of chunk) {
-                    const listed = listings.has(entry.directory) ||
-                        (askedPerDirectory.get(entry.directory) ?? 0) >= LISTING_THRESHOLD;
-                    if (listed) {
-                        const oid = (await listingOf(entry.directory)).get(entry.name);
-                        // An absent key is asked for by a name Git answers as missing.
-                        objectNames.push(oid ?? commit + ':' + entry.directory + '/' + entry.name);
-                    } else {
-                        objectNames.push(commit + ':' + entry.directory + '/' + entry.name);
-                    }
-                }
+                // Each key is named by its path in the pinned commit. Git resolves the
+                // path by scanning its rendered directory, which costs Git time per key
+                // but holds nothing of the directory in this process, so memory stays
+                // bounded by the chunk (`$id-4924739474925738`).
+                const objectNames = chunk.map((entry) => commit + ':' + entry.directory + '/' + entry.name);
                 const input = objectNames.map((name) => name + '\n').join('');
                 const { stdout: output } = await capabilities.git.callWithInput(
                     input,
