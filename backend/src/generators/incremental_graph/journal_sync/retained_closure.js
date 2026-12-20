@@ -248,9 +248,11 @@ async function verifyClaimedObservation(event, author, sequence, index, receiver
     // §Startup validation, `$id-6158827469032147`). Every way history enters a
     // supported state keeps that true: local emission names the committed frontier,
     // and a writer's stream is monotone in context; an imported record passed this
-    // same check when it was admitted; bootstrap, absent restoration
-    // (`database-lifecycle.md` §4) and Journal-aware migration validate their own
-    // source against the same contract. So `nearest`'s context is already closed over
+    // same check when it was admitted; bootstrap and Journal-aware migration validate
+    // their own source against the same contract; and absent restoration retains the
+    // history of a held snapshot of a supported state (`database-lifecycle.md` §4.2),
+    // which it trusts rather than re-proves, as routine open does (storage.md §Startup
+    // validation). So `nearest`'s context is already closed over
     // everything it observes, and its authority already extends every observation.
     // Comparing `event` against `nearest` one level deep is therefore exactly the
     // transitive check. Descending into `nearest`'s own past would only re-prove

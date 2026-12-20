@@ -32,10 +32,12 @@
  *   the length the receiver retains of every writer;
  * - the source's committed frontier names at least one record, the source snapshot holds
  *   the last record of every writer that frontier names, and it holds no record of its
- *   own writer beyond its committed head.
+ *   own writer at the sequence after its committed head.
  *
  * It does not read the rest of either side. A covered host whose tree is damaged
- * elsewhere, for example a malformed rendered file or a corrupt node shard, is
+ * elsewhere, for example a malformed rendered file, a corrupt node shard, or own-writer
+ * records further past its head with none at the next sequence (which the ordinary
+ * path finds by reading the writer's greatest retained key), is
  * therefore reported only once the host advances and the ordinary synchronization reads
  * it, or, on the receiver, at the next publication that loads the shards.
  */
