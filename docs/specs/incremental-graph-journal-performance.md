@@ -104,6 +104,7 @@ The following ordinary paths still exceed the design targets. Each is a candidat
 - the first held synchronization after a migration (whose replicas differ in version), a bootstrap, a reset that does not extend the inactive replica's Journal, a staging that stopped partway, or a pointer move made by a build that does not record it makes the inactive replica a whole copy of the active one, and the checkpoint after it renders every key that copy wrote;
 - bringing the inactive replica up takes its downstream closure over a map of every node's dependents built in memory, and reads the inactive replica's identifier map whole;
 - the changed-node set of one synchronization is held in memory until it is staged, like the projection it is drawn from;
+- the counts of copied and staged keys are constant, but one of those keys, the identifier map, grows with the graph: a held synchronization parses the inactive replica's copy and writes the whole map twice, once when bringing the inactive replica up and once when staging;
 - local projection re-resolves the transitive dependents of touched nodes rather than their direct dependents;
 - in the production graph one new event changes and imports about one node and one record per existing event, because every event's context depends on the whole event list, so a synchronization's change grows with the number of events until that fan-out is removed;
 - opening a database reads about five keys per node, and the render hook doubles the operations of every write;
