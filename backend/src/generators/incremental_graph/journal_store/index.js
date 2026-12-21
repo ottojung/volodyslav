@@ -52,6 +52,7 @@ const { shardKeyText: retainedShardKeyText } = require("./retained_shard_codec")
 
 const {
     keepRetainedState,
+    peekRetainedState,
     persistedShardIntegrity,
     retainedStateScope,
     takeRetainedState,
@@ -71,6 +72,7 @@ module.exports = {
     forEachRetainedRecord,
     journalRetainsRecords,
     keepRetainedState,
+    peekRetainedState,
     persistedShardIntegrity,
     retainedStateScope,
     maintainedRetainedState,

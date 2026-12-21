@@ -163,37 +163,32 @@ async function checkpointDatabase(
                 capabilities.logger.logDebug({ message }, "Rendering database snapshot for checkpoint");
                 const activeReplica = database.currentReplicaName();
                 const outputDir = path.join(workDir, DATABASE_SUBPATH, 'r');
-                // Render only the keys written since the last checkpoint when the work tree
+                // Render only the keys the Journal records since the last checkpoint reach when the work tree
                 // is still at the commit that checkpoint produced; otherwise reconcile the
                 // whole replica (`render/incremental.js`).
                 const journalStateBefore = await journalStateBeforeRender(database, activeReplica);
+                // Lazy require for the same reason as `getRootDatabase` above: the Journal
+                // publication front requires the database barrel.
+                const { keysChangedSinceRender } = require('../journal_publish');
                 const changed = await renderChangedKeys(
                     capabilities,
                     database,
                     workDir,
                     outputDir,
-                    activeReplica
+                    activeReplica,
+                    keysChangedSinceRender
                 );
-                /** @type {ReadonlyArray<string> | 'all'} */
-                let processed;
                 if (changed === undefined) {
-                    // A full render accounts for every recorded key, so the log is
-                    // cleared afterwards rather than read into memory, which after an
-                    // ordinary synchronization would hold a key per staged record.
-                    processed = 'all';
                     await renderToFilesystem(capabilities, database, outputDir, activeReplica);
                 } else {
-                    processed = changed.processed;
                     capabilities.logger.logDebug(
-                        { message, rendered: changed.rendered },
+                        { message, rendered: changed.rendered, records: changed.records, nodes: changed.nodes },
                         "Rendered only the changed keys for checkpoint"
                     );
                 }
                 capabilities.logger.logDebug({ message }, "Rendered database snapshot for checkpoint, committing");
                 await commit(message);
-                await recordRenderBase(
-                    capabilities, database, workDir, activeReplica, processed, journalStateBefore
-                );
+                await recordRenderBase(capabilities, database, workDir, activeReplica, journalStateBefore);
                 capabilities.logger.logDebug({ message }, "Checkpoint committed");
             }
         );

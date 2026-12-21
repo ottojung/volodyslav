@@ -6,13 +6,10 @@
  */
 
 const {
-    dropRenderBaseAfterUnrecordedWrites,
     RENDER_BASE_KEY,
-    RENDER_DIRTY_SUBLEVEL,
     RENDER_STATE_SUBLEVEL,
     carriedRenderBase,
     isReplicaRawKey,
-    renderDirtyMark,
 } = require('./render');
 const {
     MIRROR_KEY,
@@ -763,10 +760,10 @@ class RootDatabaseClass {
      * so it is a faithful projection of its own Journal until something writes it.
      *
      * With `carryRenderBase`, the caller asserts that the replica the pointer moves to
-     * differs from the one it leaves only in keys whose writes the change log recorded,
-     * which a synchronization staged by `stageSynchronizationIntoInactive` ensures; the
-     * render base then follows the pointer (`render/incremental.js`
-     * `carriedRenderBase`). Otherwise the next checkpoint renders in full.
+     * is the projection of a Journal that extends the one the replica it leaves holds,
+     * which a synchronization staged by `publishSyncStaged` ensures; the render base then
+     * follows the pointer (`render/incremental.js` `carriedRenderBase`). Otherwise the
+     * next checkpoint renders in full.
      * @param {ReplicaName} name
      * @param {{carryRenderBase?: boolean}} [options]
      * @returns {Promise<void>}
@@ -782,7 +779,7 @@ class RootDatabaseClass {
         try {
             const leaving = this._computed.replicaName;
             // The rendered checkpoint shows the replica the pointer named; once it names
-            // another, the keys written since the last checkpoint no longer describe the
+            // another, the Journal records since the render no longer vouch for the
             // difference, so the next checkpoint renders in full, unless the caller
             // vouches that they still do.
             const carried = options.carryRenderBase === true && leaving !== name
@@ -931,8 +928,8 @@ class RootDatabaseClass {
     async clearReplicaStorage(name) {
         const namespaceSublevel = this.replicaNamespaceSublevel(name);
         const globalSublevel = this.replicaGlobalSublevel(name);
-        // A range clear bypasses the write hook that records changed keys, so the next
-        // checkpoint must reconcile the whole replica.
+        // A range clear removes keys without a Journal record, so the next checkpoint
+        // must reconcile the whole replica.
         await this._deleteRenderBase();
         await namespaceSublevel.clear();
         if (this.currentReplicaName() === name) {
@@ -1052,48 +1049,11 @@ class RootDatabaseClass {
     }
 
     /**
-     * Every replica key written since the checkpoint render last accounted for it.
-     * @returns {Promise<string[]>}
-     */
-    async _renderDirtyKeys() {
-        const dirty = this.db.sublevel(RENDER_DIRTY_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
-        /** @type {string[]} */
-        const keys = [];
-        for await (const key of dirty.keys()) {
-            keys.push(String(key));
-        }
-        return keys;
-    }
-
-    /**
-     * @param {ReadonlyArray<string>} keys
-     * @returns {Promise<void>}
-     */
-    async _deleteRenderDirtyKeys(keys) {
-        const dirty = this.db.sublevel(RENDER_DIRTY_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
-        for (let start = 0; start < keys.length; start += RAW_BATCH_CHUNK_SIZE) {
-            await dirty.batch(keys.slice(start, start + RAW_BATCH_CHUNK_SIZE).map(renderDirtyDeleteOp));
-        }
-    }
-
-    /**
      * A fresh opaque token naming one recorded checkpoint render.
      * @returns {string}
      */
     _newRenderToken() {
         return random.basicString({ seed: this._seed });
-    }
-
-    /**
-     * What the change log records for this raw replica key, if anything
-     * (`render/incremental.js` `renderDirtyMark`).
-     * @param {string} rawKey
-     * @returns {Promise<string | undefined>}
-     */
-    async _renderDirtyMark(rawKey) {
-        const dirty = this.db.sublevel(RENDER_DIRTY_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
-        const mark = await dirty.get(rawKey);
-        return mark === undefined ? undefined : String(mark);
     }
 
     /**
@@ -1153,8 +1113,8 @@ class RootDatabaseClass {
     /**
      * Copy raw replica keys from one replica to the other, byte for byte: each named
      * inner key is put with the source's stored text, or deleted where the source has
-     * none. Writes go through the root database, so the change log records them and the
-     * `mirror` marker of the target is dropped.
+     * none. Writes go through the root database, so the `mirror` marker of the target is
+     * dropped.
      *
      * @param {ReplicaName} from
      * @param {ReplicaName} to
@@ -1184,39 +1144,7 @@ class RootDatabaseClass {
         if (batch.length > 0) {
             await this.db.batch(batch);
         }
-        await this._forgetRenderedCopies(from, to, keys);
         return copied;
-    }
-
-    /**
-     * Drop the change-log entries a copy from the rendered replica made for keys the
-     * rendered replica has not changed since its render: the copied value is then the one
-     * the work tree already shows, so a checkpoint after the pointer moves to `to` need not
-     * render it again. Only while the render base renders `from`; otherwise the next
-     * checkpoint renders in full anyway.
-     *
-     * @param {ReplicaName} from
-     * @param {ReplicaName} to
-     * @param {Iterable<string>} innerKeys
-     * @returns {Promise<void>}
-     */
-    async _forgetRenderedCopies(from, to, innerKeys) {
-        const base = await this._renderBase();
-        if (base === undefined || renderedReplicaOf(base) !== from) {
-            return;
-        }
-        /** @type {Array<string>} */
-        let forget = [];
-        for (const innerKey of innerKeys) {
-            if (await this._renderDirtyMark('!' + from + '!' + innerKey) === undefined) {
-                forget.push('!' + to + '!' + innerKey);
-            }
-            if (forget.length >= REPLICA_COPY_BATCH_SIZE) {
-                await this._deleteRenderDirtyKeys(forget);
-                forget = [];
-            }
-        }
-        await this._deleteRenderDirtyKeys(forget);
     }
 
     /**
@@ -1232,11 +1160,8 @@ class RootDatabaseClass {
         const source = this.db.sublevel(from, { valueEncoding: TEXT_VALUE_ENCODING });
         /** @type {Array<*>} */
         let batch = [];
-        /** @type {Array<string>} */
-        const innerKeys = [];
         let copied = 0;
         for await (const [innerKey, text] of source.iterator()) {
-            innerKeys.push(String(innerKey));
             batch.push({
                 type: 'put',
                 key: unsafeStringToNodeIdentifier('!' + to + '!' + String(innerKey)),
@@ -1252,17 +1177,7 @@ class RootDatabaseClass {
         if (batch.length > 0) {
             await this.db.batch(batch);
         }
-        await this._forgetRenderedCopies(from, to, innerKeys);
         return copied;
-    }
-
-    /**
-     * Forget every recorded key, after a full render accounted for all of them.
-     * @returns {Promise<void>}
-     */
-    async _clearRenderDirty() {
-        const dirty = this.db.sublevel(RENDER_DIRTY_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
-        await dirty.clear();
     }
 
     /** @returns {Promise<string | undefined>} */
@@ -1316,14 +1231,14 @@ class RootDatabaseClass {
      * way, so every value is read as text and decoded with the encoding its own
      * sublevel was declared with.
      *
-     * The checkpoint renderer's own bookkeeping (`render/incremental.js`) records which
-     * keys changed since the last checkpoint. It describes the database rather than
-     * being part of it, so it is not yielded.
+     * The checkpoint renderer's own bookkeeping (`render/incremental.js`) records what
+     * the last checkpoint rendered. It describes the database rather than being part of
+     * it, so it is not yielded.
      *
      * @returns {AsyncIterable<[string, unknown]>}
      */
     async *_rawEntries() {
-        const bookkeeping = ['!' + RENDER_DIRTY_SUBLEVEL + '!', '!' + RENDER_STATE_SUBLEVEL + '!'];
+        const bookkeeping = ['!' + RENDER_STATE_SUBLEVEL + '!'];
         for await (const [key, value] of this.db.iterator({ valueEncoding: TEXT_VALUE_ENCODING })) {
             const rawKey = String(key);
             if (bookkeeping.some((prefix) => rawKey.startsWith(prefix))) {
@@ -1364,7 +1279,7 @@ class RootDatabaseClass {
         // changing runtime behaviour.
         const { valueEncoding, value: storedValue } = encodeRawValue(key, value);
         // The encoding travels on the operation itself rather than on the call's options:
-        // with a prewrite hook installed (`installRenderDirtyHook`) LevelDB turns a `put`
+        // with a prewrite hook installed (`installReplicaWriteHook`) LevelDB turns a `put`
         // into a one-operation batch, and an operation's own encoding is the one setting
         // no layer between here and the store can drop.
         await this.db.batch(
@@ -1503,48 +1418,29 @@ class RootDatabaseClass {
 
 
 /**
- * @param {string} key
- * @returns {{ type: 'del', key: string }}
- */
-function renderDirtyDeleteOp(key) {
-    return { type: 'del', key };
-}
-
-/**
- * Record every replica key a write touches, atomically with the write.
+ * Watch every write of a replica, atomically with the write.
  *
- * The hook runs inside the batch LevelDB is about to commit, so the record of a changed
- * key is durable exactly when the change is (`render/incremental.js`). A write of the
- * replica the `mirror` marker names also deletes the marker in the same batch, because
- * that replica is then no longer what it was when the pointer left it
- * (`replica_mirror.js`).
+ * The hook runs inside the batch LevelDB is about to commit. A write of the replica the
+ * `mirror` marker names deletes the marker in the same batch, because that replica is
+ * then no longer what it was when the pointer left it (`replica_mirror.js`). Nothing
+ * else is recorded: a checkpoint learns what changed from the Journal
+ * (`render/incremental.js`).
  *
  * @param {RootLevelType} db
  * @param {import('./replica_mirror').MirrorWatch} mirrorWatch
  * @returns {void}
  */
-function installRenderDirtyHook(db, mirrorWatch) {
-    const dirty = db.sublevel(RENDER_DIRTY_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
-    const dirtyPrefix = dirty.prefix;
+function installReplicaWriteHook(db, mirrorWatch) {
     const meta = db.sublevel('_meta', { valueEncoding: declaredValueEncodingForSublevelName('_meta') });
     db.hooks.prewrite.add((operation, batch) => {
+        if (mirrorWatch.replica === undefined) {
+            return;
+        }
         const prefix = operation.sublevel === undefined || operation.sublevel === null ? '' : operation.sublevel.prefix;
-        if (prefix === dirtyPrefix) {
-            return;
-        }
         const rawKey = prefix + String(operation.key);
-        if (!isReplicaRawKey(rawKey)) {
-            return;
-        }
-        batch.add({
-            type: 'put',
-            key: unsafeStringToNodeIdentifier(rawKey),
-            value: renderDirtyMark(rawKey, operation),
-            sublevel: dirty,
-        });
         // The watch is not cleared here: a batch that fails leaves the marker on disk,
         // and every later write of that replica must still delete it.
-        if (mirrorWatch.replica !== undefined && rawKey.startsWith('!' + mirrorWatch.replica + '!')) {
+        if (isReplicaRawKey(rawKey) && rawKey.startsWith('!' + mirrorWatch.replica + '!')) {
             batch.add({ type: 'del', key: MIRROR_KEY, sublevel: meta });
         }
     });
@@ -1553,10 +1449,9 @@ function installRenderDirtyHook(db, mirrorWatch) {
     // `clear`, so a clear which may reach the rendered replica first drops the render
     // base (the next checkpoint renders in full) and a clear which may reach the replica
     // the `mirror` marker names drops the marker. Dropping them before clearing keeps a
-    // crash between the two safe. Clearing the other replica leaves the base: a key it
-    // removes without a record is one the rendered replica does not hold either once the
-    // pointer moves there, because the pointer moves only to a replica brought up to the
-    // rendered one key by key (`render/incremental.js` `carriedRenderBase`).
+    // crash between the two safe. Clearing the other replica leaves the base: the base
+    // follows the pointer there only once that replica is the projection of a Journal
+    // extending the rendered one (`render/incremental.js` `carriedRenderBase`).
     const state = db.sublevel(RENDER_STATE_SUBLEVEL, { valueEncoding: TEXT_VALUE_ENCODING });
     const clear = db.clear.bind(db);
     /** @type {typeof db.clear} */
@@ -1637,11 +1532,10 @@ async function makeRootDatabase(capabilities, databasePath) {
     const version = stringToVersion(await getVersion(capabilities));
     /** @type {RootLevelType} */
     const db = capabilities.levelDatabase.initialize(databasePath);
-    // Every write of a replica key also records the key, so a checkpoint can render only
-    // the keys that changed (`render/incremental.js`), and drops the `mirror` marker of
-    // the replica it writes (`replica_mirror.js`).
+    // Every write of a replica key drops the `mirror` marker of the replica it writes
+    // (`replica_mirror.js`). A checkpoint learns what changed from the Journal.
     const mirrorWatch = makeMirrorWatch();
-    installRenderDirtyHook(db, mirrorWatch);
+    installReplicaWriteHook(db, mirrorWatch);
 
     // Try several times to open the database.
     for (const attempt of [1, 2, 3, 4, 5]) {
@@ -1668,7 +1562,6 @@ async function makeRootDatabase(capabilities, databasePath) {
         // Construct the RootDatabase before writing anything so _computed
         // has the correct sublevel handles for the fresh replica.
         const rootDatabase = new RootDatabaseClass(db, version, replicaName, capabilities.seed, mirrorWatch);
-        await dropRenderBaseAfterUnrecordedWrites(rootDatabase);
         const hasVersion = await rootDatabase.getGlobalVersion();
         if (hasVersion === undefined) {
             // Write all active-replica metadata first, then write the
@@ -1693,9 +1586,8 @@ async function makeRootDatabase(capabilities, databasePath) {
     }
 
     const rootDatabase = new RootDatabaseClass(db, version, storedReplica, capabilities.seed, mirrorWatch);
-    // Before this build writes anything, notice writes an older build made without
-    // recording them (`render/incremental.js`, `replica_mirror.js`).
-    await dropRenderBaseAfterUnrecordedWrites(rootDatabase);
+    // Before this build writes anything, notice a write an older build made to the
+    // inactive replica without the hook (`replica_mirror.js`).
     await rootDatabase._watchFaithfulInactiveReplica();
     await rootDatabase.initializeActiveIdentifierLookup();
     return rootDatabase;

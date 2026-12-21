@@ -144,8 +144,8 @@ function isRecordBatch(keys) {
  * @returns {Array<Array<string>>}
  */
 function graphAndJournalBatches(issued) {
-    // The checkpoint renderer's change log (`render/incremental.js`) names replica keys
-    // too, but it is bookkeeping about the database rather than a write of it.
+    // These batches can also write or drop the checkpoint's render base
+    // (`render/incremental.js`), which is bookkeeping about the database, not a write of it.
     return issued
         .map((keys) => keys.filter((key) => !key.startsWith("!_render_")))
         .filter(

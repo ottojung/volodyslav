@@ -420,7 +420,7 @@ describe("held staged synchronization", () => {
             // the process instead of reading every node's shard.
             expect(small.thirdShardScans).toBe(0);
             expect(large.thirdShardScans).toBe(0);
-            // And the checkpoint after it renders only the keys written since the last one.
+            // And the checkpoint after it renders only the keys the records since the last one reach.
             for (const run of [small, large]) {
                 run.receiverCapabilities.logger.logDebug.mockClear();
                 await checkpointDatabase(run.receiverCapabilities, "after the third synchronization", run.reopened);
@@ -431,7 +431,7 @@ describe("held staged synchronization", () => {
                 run.rendered = incremental[0][0].rendered;
             }
             expect(large.rendered).toBe(small.rendered);
-            // The catch-up's copies of keys the work tree already shows are not rendered again.
+            // The catch-up's copies are not rendered: they are what the work tree already shows.
             expect(large.rendered).toBeLessThanOrEqual(l[0].stats.stagedOperations);
         } finally {
             await small.reopened.close();
@@ -455,8 +455,7 @@ describe("held staged synchronization", () => {
 
         // The last staging batch writes the staged committed writer state with graph rows
         // of the inactive replica; the records it imports went out in an earlier batch of
-        // the same staging. The checkpoint's bookkeeping of rendered keys also names the
-        // state key, under its own sublevel, and must not trip this.
+        // the same staging.
         let failStaging = true;
         let stagingsRefused = 0;
         const initialize = receiverCapabilities.levelDatabase.initialize;
@@ -464,7 +463,7 @@ describe("held staged synchronization", () => {
             const level = initialize(databasePath);
             const batch = level.batch.bind(level);
             level.batch = (operations, options) => {
-                const keys = operations.map((operation) => String(operation.key)).filter((key) => !key.startsWith("!_render_"));
+                const keys = operations.map((operation) => String(operation.key));
                 const isStaging = keys.some((key) => key.endsWith("!journal!state")) &&
                     keys.some((key) => key.includes("!values!")) &&
                     keys.some((key) => key.includes("!journal!occurrence|"));
