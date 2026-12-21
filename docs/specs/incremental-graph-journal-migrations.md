@@ -713,7 +713,7 @@ Repeated `keep`, `invalidate`, or `delete` of the same source node is idempotent
 
 `create(K,...)` is target-keyed and does not decide a source node. Two creates for the same target key conflict. A create whose target key equals `rewriteNodeKey(Ks)` for any materialized source Ks fails `CreateExistingNodeError`, even if Ks is explicitly deleted; changing an existing semantic node uses `replace`, not delete-plus-create.
 
-`keep`, `invalidate`, and `replace` require the transported target key to exist with compatible functor/arity in the target schema. A source node incompatible with the target schema may only be deleted. `create` likewise requires a compatible target-schema node. Violations fail `SchemaCompatibilityError`.
+`keep`, `invalidate`, and `replace` require the transported target key to exist with compatible functor/arity in the target schema. A changed direct-input list is not an incompatibility: §11a.2 and §11a.4 decide what such a decision means. A source node incompatible with the target schema may only be deleted. `create` likewise requires a compatible target-schema node. Violations fail `SchemaCompatibilityError`.
 
 After structural delete propagation below, every source materialization must have either an explicit decision or a propagated delete. Any remaining undecided source node fails `UndecidedNodesError`.
 

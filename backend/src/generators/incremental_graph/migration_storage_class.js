@@ -17,7 +17,6 @@ const {
 } = require("./migration_errors");
 const {
     checkSchemaCompatibility,
-    assertKeepInputPositionsCompatible,
     resolveSourceNodeKeyFromIndex,
 } = require("./migration_storage_schema");
 const {
@@ -110,7 +109,6 @@ class MigrationStorageClass {
         this._nextIndex = lastNodeIndex + 1;
         this._identifiersKeysIndex = targetKeyView.index;
         this._sourceIdentifiersKeysIndex = buildIdentifiersKeysIndex(oldLookup);
-        this._transport = targetKeyView.nodeKeyString;
         this.oldGraphScheme = oldGraphScheme;
         this.newGraphScheme = newGraphScheme;
         this.oldLookup = oldLookup;
@@ -125,16 +123,6 @@ class MigrationStorageClass {
      */
     _getIdentifiersKeysIndex() {
         return this._identifiersKeysIndex;
-    }
-
-    /**
-     * Return the source key index, pre-built from the source replica's identifier
-     * lookup as that replica persists it.
-     * @private
-     * @returns {Map<string, string>}
-     */
-    _getSourceIdentifiersKeysIndex() {
-        return this._sourceIdentifiersKeysIndex;
     }
 
     /**
@@ -176,14 +164,6 @@ class MigrationStorageClass {
         }
         const identifiersKeysIndex = this._getIdentifiersKeysIndex();
         await checkSchemaCompatibility(nodeKey, this.newHeadIndex, identifiersKeysIndex, this.decisions);
-        await assertKeepInputPositionsCompatible(
-            nodeKey,
-            identifiersKeysIndex,
-            this._getSourceIdentifiersKeysIndex(),
-            this.oldGraphScheme,
-            this.newGraphScheme,
-            this._transport
-        );
         const existing = this.decisions.get(nodeKey);
         if (existing !== undefined) {
             if (existing.kind === "keep") return;
@@ -218,14 +198,6 @@ class MigrationStorageClass {
         }
         const identifiersKeysIndex = this._getIdentifiersKeysIndex();
         await checkSchemaCompatibility(nodeKey, this.newHeadIndex, identifiersKeysIndex, this.decisions);
-        await assertKeepInputPositionsCompatible(
-            nodeKey,
-            identifiersKeysIndex,
-            this._getSourceIdentifiersKeysIndex(),
-            this.oldGraphScheme,
-            this.newGraphScheme,
-            this._transport
-        );
         const existing = this.decisions.get(nodeKey);
         if (existing !== undefined) {
             throw makeDecisionConflictError(nodeKey, existing.kind, "replace");

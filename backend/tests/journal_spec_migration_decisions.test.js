@@ -10,7 +10,8 @@
  * materialized. So a target-schema edge addition whose input does not exist in
  * S (and is not created) fails the whole migration with
  * InvalidMigrationDecisionError instead of propagating delete to an undecided
- * dependent, and reports the wrong category for an explicit keep.
+ * dependent, and reports the wrong category for an explicit keep. Both are fixed;
+ * this file now checks the rule.
  */
 const { makeMigrationStorage: makeMigrationStorageBase } = require("../src/generators/incremental_graph/migration_storage");
 const { compileNodeDef } = require("../src/generators/incremental_graph/compiled_node");
@@ -77,13 +78,9 @@ describe("Journal spec: §11a.2 target-absent required input that was never mate
         expect(decisions.get(B)?.kind).toBe("delete");
     });
 
-    // KNOWN DEPARTURE, pending a spec decision: `keep` across a target-schema edge
-    // change is refused earlier with SchemaCompatibilityError
-    // (`migration_storage_schema.js` assertKeepInputPositionsCompatible), while §11a.1
-    // asks only for functor/arity compatibility and §11a.4 describes what such a keep
-    // means. Declared `test.failing` until the spec settles which rule holds; change it
-    // to `test` then.
-    test.failing("an explicitly kept dependent fails DecisionConflictError (not SchemaCompatibilityError)", async () => {
+    // §11a.1 asks only for functor/arity compatibility, so keep across the added edge
+    // is accepted, and §11a.2 then refuses it because its new input is target-absent.
+    test("an explicitly kept dependent fails DecisionConflictError (not SchemaCompatibilityError)", async () => {
         const ms = await storageWithOnlyB();
         const error = await (async () => { await ms.keep(B); await ms.finalize(); })().catch((e) => e);
         expect(isDecisionConflict(error)).toBe(true);
