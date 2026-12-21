@@ -36,6 +36,7 @@ const {
 } = require('./sync_merge');
 const { makeDbToDbAdapter, unifyStores } = require('./unification');
 const { readHeldSourceSummary } = require('./held_source_summary');
+const { mergeHeldHostFromCommit } = require('./held_host_merge');
 
 /** @typedef {import('../../../filesystem/checker').FileChecker} FileChecker */
 /** @typedef {import('../../../filesystem/mover').FileMover} FileMover */
@@ -54,6 +55,7 @@ const { readHeldSourceSummary } = require('./held_source_summary');
 /** @typedef {import('./root_database').RootDatabase} RootDatabase */
 /** @typedef {import('../journal_publish').ResetReceiverToSnapshot} ResetReceiverToSnapshot */
 /** @typedef {import('../journal_publish').SourceIncorporatedCheck} SourceIncorporatedCheck */
+/** @typedef {import('../journal_publish').SyncReceiverFromHeld} SyncReceiverFromHeld */
 
 /**
  * @typedef {object} Capabilities
@@ -120,7 +122,7 @@ async function remoteSnapshotIncorporated(capabilities, rootDatabase, workDir, r
 
 /**
  * @param {Capabilities} capabilities
- * @param {{ rootDatabase: RootDatabase, journalSync?: import('../journal_publish').SyncReceiverToSource, journalSourceIncorporated?: SourceIncorporatedCheck }} state
+ * @param {{ rootDatabase: RootDatabase, journalSync?: import('../journal_publish').SyncReceiverToSource, journalSyncFromHeld?: SyncReceiverFromHeld, journalSourceIncorporated?: SourceIncorporatedCheck }} state
  * @returns {Promise<void>}
  */
 async function mergeRemoteHostBranches(capabilities, state) {
@@ -179,6 +181,13 @@ async function mergeRemoteHostBranches(capabilities, state) {
                 { hostname },
                 'Host branch is already incorporated; skipping merge'
             );
+            continue;
+        }
+
+        // A Journal receiver reads a held snapshot key by key from the host's Git commit
+        // and publishes the synchronization into its own replica, so it neither checks the
+        // host branch out nor scans the host's whole tree.
+        if (await mergeHeldHostFromCommit(capabilities, state, workDir, remoteBranch, hostname, recordHostFailure)) {
             continue;
         }
 
@@ -313,7 +322,7 @@ async function mergeRemoteHostBranches(capabilities, state) {
  * under no records.
  *
  * @param {Capabilities} capabilities
- * @param {{ resetToHostname?: string, journalReset?: ResetReceiverToSnapshot, journalSync?: import('../journal_publish').SyncReceiverToSource, journalSourceIncorporated?: SourceIncorporatedCheck }} [options]
+ * @param {{ resetToHostname?: string, journalReset?: ResetReceiverToSnapshot, journalSync?: import('../journal_publish').SyncReceiverToSource, journalSyncFromHeld?: SyncReceiverFromHeld, journalSourceIncorporated?: SourceIncorporatedCheck }} [options]
  * @return {Promise<void>}
  * @throws {import('../../../gitstore/working_repository').WorkingRepositoryError} If git sync fails
  * @throws {JournalResetFrontMissingError} If a Journal receiver is reset without a Journal reset
@@ -362,6 +371,7 @@ async function synchronizeNoLock(capabilities, options) {
         const state = {
             rootDatabase,
             journalSync: options?.journalSync,
+            journalSyncFromHeld: options?.journalSyncFromHeld,
             journalSourceIncorporated: options?.journalSourceIncorporated,
         };
         try {

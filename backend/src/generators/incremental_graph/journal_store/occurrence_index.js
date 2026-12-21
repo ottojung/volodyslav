@@ -37,7 +37,17 @@ const OCCURRENCE_KEY_PREFIX = "occurrence|";
  * @returns {JournalKey}
  */
 function makeJournalOccurrenceKey(node) {
-    const digest = createHash("sha256").update(nodeKeyToCanonicalString(node), "utf8").digest("hex");
+    return makeJournalOccurrenceKeyOfCanonical(nodeKeyToCanonicalString(node));
+}
+
+/**
+ * The occurrence-index key of a node named by its canonical string, for a caller
+ * which holds only that string, such as a publication removing a node's occurrence.
+ * @param {string} canonicalNodeKey
+ * @returns {JournalKey}
+ */
+function makeJournalOccurrenceKeyOfCanonical(canonicalNodeKey) {
+    const digest = createHash("sha256").update(canonicalNodeKey, "utf8").digest("hex");
     return stringToJournalKey(OCCURRENCE_KEY_PREFIX + digest);
 }
 
@@ -140,6 +150,7 @@ async function checkOccurrenceIndexCollisions(journalDatabase, records) {
 }
 
 module.exports = {
+    makeJournalOccurrenceKeyOfCanonical,
     checkOccurrenceIndexCollisions,
     decodeJournalOccurrenceText,
     makeJournalOccurrenceKey,

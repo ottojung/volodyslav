@@ -22,18 +22,34 @@ const {
 } = require('../database');
 const { greatestObservedHighWater } = require('./observed_high_water');
 const { installSyncOutcome } = require('./sync_publication');
+const { publishSyncStaged } = require('./sync_staged');
+const {
+    HELD_IMPORT_BOUND,
+    heldSnapshotHoldsItsCommittedState,
+    pendingForeignRecords,
+    heldSnapshotRetainsRecords,
+    readHeldSyncSnapshot,
+} = require('./held_sync_source');
 const {
     isJournalError,
     makeJournalAuthor,
     makeJournalProjectionError,
 } = require('../journal');
-const { SnapshotIdentityClass, synchronizeRetainedJournal } = require('../journal_sync');
+const {
+    SnapshotIdentityClass,
+    synchronizeRetainedJournal,
+} = require('../journal_sync');
 const { makeCurrentInputKeysOfNode } = require('../journal_bootstrap_startup');
 const {
     journalRetainsRecords,
+    keepRetainedState,
     readCommittedWriterState,
     readJournalSource,
     readRetainedReplayState,
+    retainedStateScope,
+    serializeWriterState,
+    persistedShardIntegrity,
+    takeRetainedState,
 } = require('../journal_store');
 
 /** @typedef {import('../database/synchronize').Capabilities} Capabilities */
@@ -273,7 +289,177 @@ async function syncJournalReceiverToSource(request) {
     return true;
 }
 
+/**
+ * @typedef {object} HeldJournalSyncRequest
+ * @property {RootDatabase} database
+ * @property {Capabilities} capabilities
+ * @property {import('./held_sync_source').HeldKeyReader} held - The host's rendered
+ *   snapshot, read key by key.
+ * @property {number} [importBound] - The most foreign records this synchronization reads
+ *   from the commit; `HELD_IMPORT_BOUND` when omitted.
+ */
+
+/**
+ * @typedef {object} HeldJournalSyncResult
+ * @property {boolean} changed - Whether the receiver's active replica changed.
+ * @property {import('./sync_staged').StagedPublicationStats | undefined} stats
+ */
+
+/**
+ * Synchronize a Journal 3 receiver from a host snapshot held in Git, staging only the
+ * change.
+ *
+ * This is `syncJournalReceiverToSource` without the transport's whole-snapshot copy and
+ * without the whole-replica rebuild. The source is read straight from the host's Git
+ * commit: its metadata and committed writer state first, then only the records of the
+ * foreign suffixes the receiver is missing, as synchronization pulls them. The outcome
+ * is staged into the receiver's inactive replica by `publishSyncStaged`, which first
+ * brings that replica up to the active one by the Journal records between them and then
+ * writes the imported records and only the rows of the nodes the synchronization may have
+ * changed, after which the replica pointer moves to it.
+ *
+ * The answer is `undefined`, with nothing written, when the import is larger than
+ * `importBound` records, which the two committed frontiers decide before any record is
+ * read (`HELD_IMPORT_BOUND` says why the commit is not read for it), when the snapshot's
+ * committed writer state is missing or malformed, or when the snapshot does not hold what
+ * that state names (`heldSnapshotHoldsItsCommittedState`): the caller then synchronizes
+ * through the ordinary path, which reads the host's tree once and reports any damage.
+ *
+ * @param {HeldJournalSyncRequest} request
+ * @returns {Promise<HeldJournalSyncResult | undefined>}
+ */
+async function syncJournalReceiverFromHeld(request) {
+    const { database, capabilities, held } = request;
+    const receiverReplica = database.currentReplicaName();
+    const receiverStorage = database.schemaStorageForReplica(receiverReplica);
+
+    const snapshot = await readHeldSyncSnapshot(held);
+    const sourceFingerprint = requireValidFingerprint(
+        snapshot.fingerprint,
+        'held synchronization source snapshot fingerprint'
+    );
+    if (snapshot.committed instanceof Error) {
+        // A missing or malformed committed writer state is the ordinary path's to read
+        // and report: it tells a pre-Journal checkpoint apart from a damaged Journal one.
+        return undefined;
+    }
+    if (!heldSnapshotRetainsRecords(snapshot.committed)) {
+        throw new SyncSourceIsNotAJournalSnapshotError(sourceFingerprint);
+    }
+    const sourceCommitted = snapshot.committed;
+
+    const receiverFingerprint = database.getFingerprint();
+    const receiverVersion = requireText(await receiverStorage.global.get('version'), 'version');
+    const receiverGraphScheme = requireText(
+        await receiverStorage.global.get(GRAPH_SCHEME_KEY),
+        'graph scheme'
+    );
+    const currentInputKeysOfNode = currentInputKeysOfGraphScheme(
+        parseGraphScheme(receiverGraphScheme)
+    );
+    const sourceVersion = requireText(snapshot.version, 'source version');
+    const sourceGraphScheme = requireText(snapshot.graphScheme, 'source graph scheme');
+
+    const committed = await readCommittedWriterState(receiverStorage.journal, receiverFingerprint, true);
+    if (isJournalError(committed)) {
+        throw committed;
+    }
+    const localWriter = makeJournalAuthor(receiverFingerprint);
+    if (isJournalError(localWriter)) {
+        throw localWriter;
+    }
+    const pending = pendingForeignRecords(
+        localWriter,
+        committed.committedFrontier,
+        sourceCommitted.committedFrontier
+    );
+    if (pending > BigInt(request.importBound ?? HELD_IMPORT_BOUND)) {
+        return undefined;
+    }
+    if (!await heldSnapshotHoldsItsCommittedState(held, sourceCommitted)) {
+        // The ordinary path reconciles a scanned source the same way and reports why.
+        return undefined;
+    }
+    const receiver = await readJournalSource(
+        database.replicaJournalSublevel(receiverReplica),
+        committed
+    );
+    if (receiver instanceof Error) {
+        throw receiver;
+    }
+    // The open database keeps the retained state in memory between publications, so a
+    // synchronization which follows another publication through it reads none of it from
+    // its shards (`journal_store/retained_registry.js`). Taking the copy removes it; it
+    // is put back only once this synchronization has published, under the cut it
+    // published.
+    const committedText = JSON.stringify(serializeWriterState(committed));
+    const retainedScope = retainedStateScope(receiverVersion, receiverGraphScheme);
+    const inMemory = takeRetainedState(
+        receiverFingerprint,
+        receiverReplica,
+        retainedScope,
+        committedText,
+        await persistedShardIntegrity(receiverStorage.journal)
+    );
+    if (inMemory !== undefined) {
+        inMemory.currentInputKeysOfNode = currentInputKeysOfNode;
+    }
+    const retained = inMemory ?? await readRetainedReplayState(receiverStorage.journal, {
+        localWriter,
+        currentInputKeysOfNode,
+    });
+    if (retained === undefined) {
+        throw makeJournalProjectionError(
+            'the receiver retains a Journal but has no persisted change-bounded proof summary, ' +
+                'which requires explicit rebuild/maintenance rather than a synchronization',
+            ''
+        );
+    }
+    if (retained instanceof Error) {
+        throw retained;
+    }
+
+    const result = await synchronizeRetainedJournal({
+        receiver,
+        retainedState: retained,
+        source: snapshot.source,
+        localWriter,
+        committed,
+        observedHighWater: greatestObservedHighWater(
+            committed.authorityHighWater,
+            sourceCommitted.authorityHighWater
+        ),
+        publicationInstant: capabilities.datetime.now().toMillis(),
+        currentInputKeysOfNode,
+        receiverIdentity: new SnapshotIdentityClass(receiverVersion, receiverGraphScheme),
+        sourceIdentity: new SnapshotIdentityClass(sourceVersion, sourceGraphScheme),
+    });
+    if ('error' in result) {
+        throw result.error;
+    }
+    if (!result.outcome.stateAdvancing) {
+        keepRetainedState(receiverFingerprint, receiverReplica, retainedScope, committedText, result.outcome.retainedState);
+        return { changed: false, stats: undefined };
+    }
+    const stats = await publishSyncStaged({
+        database,
+        fingerprint: receiverFingerprint,
+        localWriter,
+        outcome: result.outcome,
+        currentInputKeysOfNode,
+    });
+    keepRetainedState(
+        receiverFingerprint,
+        database.currentReplicaName(),
+        retainedScope,
+        JSON.stringify(serializeWriterState(result.outcome.publication.writerState)),
+        result.outcome.retainedState
+    );
+    return { changed: true, stats };
+}
+
 module.exports = {
+    syncJournalReceiverFromHeld,
     SyncSourceIsNotAJournalSnapshotError,
     isSyncSourceIsNotAJournalSnapshotError,
     syncJournalReceiverToSource,

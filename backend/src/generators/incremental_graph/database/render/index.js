@@ -9,6 +9,18 @@
 const { keyToRelativePath, relativePathToKey, serializeValue, parseValue } = require('../encoding');
 const { renderToFilesystem } = require('./render');
 const { scanFromFilesystem, isScanInputDirMissingError } = require('./scan');
+const {
+    BASE_KEY: RENDER_BASE_KEY,
+    DIRTY_SUBLEVEL: RENDER_DIRTY_SUBLEVEL,
+    STATE_SUBLEVEL: RENDER_STATE_SUBLEVEL,
+    carriedRenderBase,
+    dropRenderBaseAfterUnrecordedWrites,
+    isReplicaRawKey,
+    journalStateBeforeRender,
+    recordRenderBase,
+    renderChangedKeys,
+    renderDirtyMark,
+} = require('./incremental');
 
 module.exports = {
     keyToRelativePath,
@@ -18,4 +30,14 @@ module.exports = {
     renderToFilesystem,
     scanFromFilesystem,
     isScanInputDirMissingError,
+    RENDER_BASE_KEY,
+    RENDER_DIRTY_SUBLEVEL,
+    RENDER_STATE_SUBLEVEL,
+    carriedRenderBase,
+    dropRenderBaseAfterUnrecordedWrites,
+    isReplicaRawKey,
+    renderDirtyMark,
+    journalStateBeforeRender,
+    recordRenderBase,
+    renderChangedKeys,
 };

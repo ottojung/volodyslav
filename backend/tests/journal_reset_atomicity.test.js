@@ -187,9 +187,9 @@ function instrumentBatches(capabilities) {
     capabilities.levelDatabase.initialize = (databasePath) => {
         const level = initialize(databasePath);
         const batch = level.batch.bind(level);
-        level.batch = (operations) => {
+        level.batch = (operations, options) => {
             issued.push(operations.map((operation) => String(operation.key)));
-            return batch(operations);
+            return batch(operations, options);
         };
         return level;
     };
@@ -204,11 +204,15 @@ function instrumentBatches(capabilities) {
  * @returns {Array<Array<string>>}
  */
 function graphAndJournalBatches(issued) {
-    return issued.filter(
-        (keys) =>
-            keys.some((key) => key.includes('journal')) &&
-            keys.some((key) => key.includes('values') || key.includes('timestamps'))
-    );
+    // The checkpoint renderer's change log (`render/incremental.js`) names replica keys
+    // too, but it is bookkeeping about the database rather than a write of it.
+    return issued
+        .map((keys) => keys.filter((key) => !key.startsWith('!_render_')))
+        .filter(
+            (keys) =>
+                keys.some((key) => key.includes('journal')) &&
+                keys.some((key) => key.includes('values') || key.includes('timestamps'))
+        );
 }
 
 /**
@@ -345,12 +349,12 @@ describe('reset exposes Jreset + project(Jreset) in one write', () => {
         receiverCapabilities.levelDatabase.initialize = (databasePath) => {
             const level = initialize(databasePath);
             const batch = level.batch.bind(level);
-            level.batch = (operations) => {
+            level.batch = (operations, options) => {
                 const keys = operations.map((operation) => String(operation.key));
                 if (graphAndJournalBatches([keys]).length > 0) {
                     return Promise.reject(new Error('injected publication failure'));
                 }
-                return batch(operations);
+                return batch(operations, options);
             };
             return level;
         };

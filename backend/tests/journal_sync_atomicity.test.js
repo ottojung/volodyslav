@@ -6,9 +6,12 @@
  * `Jsync + project(Jsync)` and never a split or intermediate state, and a failure before
  * cutover leaves the previous supported receiver active.
  *
- * Every test here drives the production path — `synchronizeNoLock` with a `journalSync`
- * callback over a real checkpoint repository, against a receiver whose records were published
- * by the production `pull` — and observes the receiver afterwards through its own readers:
+ * Every test here drives the ordinary publication, which stages into the inactive replica —
+ * `synchronizeNoLock` with a `journalSync` callback and no held synchronization over a real
+ * checkpoint repository, against a receiver whose records were published by the production
+ * `pull` — and observes the receiver afterwards through its own readers. The held
+ * publication, which production tries first and which stages only the change, has its own
+ * atomicity test in `journal_sync_staged_held.test.js`:
  *
  * - the receiver retains its own history instead of replacing it, so `Jsync` names both
  *   writers;
@@ -208,9 +211,9 @@ function instrumentBatches(capabilities) {
     capabilities.levelDatabase.initialize = (databasePath) => {
         const level = initialize(databasePath);
         const batch = level.batch.bind(level);
-        level.batch = (operations) => {
+        level.batch = (operations, options) => {
             issued.push(operations.map((operation) => String(operation.key)));
-            return batch(operations);
+            return batch(operations, options);
         };
         return level;
     };
@@ -225,11 +228,15 @@ function instrumentBatches(capabilities) {
  * @returns {Array<Array<string>>}
  */
 function graphAndJournalBatches(issued) {
-    return issued.filter(
-        (keys) =>
-            keys.some((key) => key.includes('journal')) &&
-            keys.some((key) => key.includes('values') || key.includes('timestamps'))
-    );
+    // The checkpoint renderer's change log (`render/incremental.js`) names replica keys
+    // too, but it is bookkeeping about the database rather than a write of it.
+    return issued
+        .map((keys) => keys.filter((key) => !key.startsWith('!_render_')))
+        .filter(
+            (keys) =>
+                keys.some((key) => key.includes('journal')) &&
+                keys.some((key) => key.includes('values') || key.includes('timestamps'))
+        );
 }
 
 /**
@@ -367,7 +374,7 @@ describe('sync exposes Jsync + project(Jsync) in one write', () => {
         receiverCapabilities.levelDatabase.initialize = (databasePath) => {
             const level = initialize(databasePath);
             const batch = level.batch.bind(level);
-            level.batch = (operations) => {
+            level.batch = (operations, options) => {
                 const keys = operations.map((operation) => String(operation.key));
                 // A staging chunk writes only retained Journal records; rejecting it
                 // injects a fault before the cutover batch ever runs.
@@ -375,7 +382,7 @@ describe('sync exposes Jsync + project(Jsync) in one write', () => {
                 if (syncPhase && isRecordOnly) {
                     return Promise.reject(new Error('injected staging failure'));
                 }
-                return batch(operations);
+                return batch(operations, options);
             };
             return level;
         };
@@ -421,12 +428,12 @@ describe('sync exposes Jsync + project(Jsync) in one write', () => {
         receiverCapabilities.levelDatabase.initialize = (databasePath) => {
             const level = initialize(databasePath);
             const batch = level.batch.bind(level);
-            level.batch = (operations) => {
+            level.batch = (operations, options) => {
                 const keys = operations.map((operation) => String(operation.key));
                 if (syncPhase && graphAndJournalBatches([keys]).length > 0) {
                     return Promise.reject(new Error('injected publication failure'));
                 }
-                return batch(operations);
+                return batch(operations, options);
             };
             return level;
         };

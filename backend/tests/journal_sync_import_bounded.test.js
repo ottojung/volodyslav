@@ -271,9 +271,9 @@ describe("a foreign suffix longer than the work-queue limit", () => {
         capabilities.levelDatabase.initialize = (databasePath) => {
             const level = initialize(databasePath);
             const batch = level.batch.bind(level);
-            level.batch = (operations) => {
+            level.batch = (operations, options) => {
                 issued.push(operations.map((operation) => String(operation.key)));
-                return batch(operations);
+                return batch(operations, options);
             };
             return level;
         };
@@ -325,12 +325,12 @@ describe("a foreign suffix longer than the work-queue limit", () => {
         capabilities.levelDatabase.initialize = (databasePath) => {
             const level = initialize(databasePath);
             const batch = level.batch.bind(level);
-            level.batch = (operations) => {
+            level.batch = (operations, options) => {
                 const keys = operations.map((operation) => String(operation.key));
                 if (failOn !== undefined && failOn(keys)) {
                     return Promise.reject(new Error("injected growth staging failure"));
                 }
-                return batch(operations);
+                return batch(operations, options);
             };
             return level;
         };

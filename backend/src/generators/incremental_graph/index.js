@@ -66,6 +66,7 @@ const { makeIdentityJournalFormatCodec } = require('./migration_codec');
 const {
     isSourceSnapshotIncorporated,
     resetJournalReceiverToSnapshot,
+    syncJournalReceiverFromHeld,
     syncJournalReceiverToSource,
 } = require('./journal_publish');
 const {
@@ -150,6 +151,7 @@ module.exports = {
     synchronizeNoLock,
     prepareIncrementalGraphStorage,
     resetJournalReceiverToSnapshot,
+    syncJournalReceiverFromHeld,
     syncJournalReceiverToSource,
     isSourceSnapshotIncorporated,
     runCanonicalBootstrapGate,

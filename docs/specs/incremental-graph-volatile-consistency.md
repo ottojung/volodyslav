@@ -72,7 +72,12 @@ It mirrors the persisted state:
 | `lastNodeIndex` | `number` | Greatest durably-retired allocation index. |
 | `fingerprint` | `string` | Machine-local database fingerprint. |
 
-All replica-derived runtime state lives in `_computed`. No other long-lived field of
+All replica-derived runtime state lives in `_computed`, except the retained replay state the
+process keeps between publications, which lives in a process-wide cache keyed by the database
+fingerprint, the replica, the stored version and graph scheme, the committed writer state and
+the persisted shard integrity, so it is handed out only for the persisted state it was kept for
+(`incremental-graph-journal-performance.md` §The process keeps the retained replay state between
+publications). No other long-lived field of
 `RootDatabase` may hold replica-derived state. Short-lived local variables that do not persist
 across `await` boundaries and are not shared between concurrent call chains are exempt.
 

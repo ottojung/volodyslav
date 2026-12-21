@@ -1,4 +1,4 @@
-const { execFile } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
 const { promisify } = require("node:util");
 
 class ProcessFailedError extends Error {
@@ -58,8 +58,55 @@ async function callShellSubprocess(expression) {
     }
 }
 
+
+/**
+ * Runs a command with `input` written to its standard input, and returns its
+ * standard output as raw bytes.
+ *
+ * A caller which feeds a long-running batch protocol, such as
+ * `git cat-file --batch`, needs both: the requests go to standard input, and
+ * the answers carry byte lengths, so they must be split as bytes rather than
+ * as decoded text.
+ *
+ * @param {string} command - The resolved executable path.
+ * @param {string[]} args
+ * @param {string} input
+ * @returns {Promise<{ stdout: Buffer, stderr: string }>}
+ */
+function callSubprocessWithInput(command, args, input) {
+    return new Promise((resolve, reject) => {
+        const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
+        /** @type {Buffer[]} */
+        const out = [];
+        /** @type {Buffer[]} */
+        const err = [];
+        child.stdout.on("data", (chunk) => out.push(chunk));
+        child.stderr.on("data", (chunk) => err.push(chunk));
+        child.on("error", (error) => {
+            const qcommand = JSON.stringify(command);
+            reject(new ProcessFailedError(`Failed to execute subprocess ${qcommand}: ${error.message}`, error));
+        });
+        child.on("close", (code) => {
+            const stderr = Buffer.concat(err).toString("utf8");
+            if (code !== 0) {
+                const qcommand = JSON.stringify(command);
+                const error = new Error(`exit code ${String(code)}: ${stderr}`);
+                reject(new ProcessFailedError(`Failed to execute subprocess ${qcommand}: ${error.message}`, error));
+                return;
+            }
+            resolve({ stdout: Buffer.concat(out), stderr });
+        });
+        child.stdin.on("error", () => {
+            // A child which exits before reading its whole input reports the
+            // failure through its exit code, which `close` handles.
+        });
+        child.stdin.end(input);
+    });
+}
+
 module.exports = {
     callSubprocess,
+    callSubprocessWithInput,
     callShellSubprocess,
     isProcessFailedError,
 };

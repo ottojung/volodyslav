@@ -179,13 +179,13 @@ function instrumentBatches(capabilities) {
     capabilities.levelDatabase.initialize = (databasePath) => {
         const level = initialize(databasePath);
         const batch = level.batch.bind(level);
-        level.batch = (operations) => {
+        level.batch = (operations, options) => {
             const keys = operations.map((operation) => String(operation.key));
             if (failure !== undefined && failure(keys)) {
                 return Promise.reject(new Error("injected staging failure"));
             }
             issued.push(keys);
-            return batch(operations);
+            return batch(operations, options);
         };
         return level;
     };
