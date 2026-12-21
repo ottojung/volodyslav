@@ -44,9 +44,23 @@ The pre-Journal historical ValueEvent conversion exception remains owned by the 
 
 Deterministic ordering extends semantic constraints: value before validation, referenced same-publication input before certificate, cause before propagated invalidation/deletion, and no forward reference.
 
-## Existing graph telescope/nighttime behavior
+## Ordinary operation boundaries
 
-Journal 3 does not weaken existing invalidation/recomputation race protection. Existing telescope/nighttime/darkroom rules determine the legitimate graph transition; Journal finalization records it.
+The unit of ordinary publication is one **operation**: one `pull()` of one concrete node, or one `invalidate()`. Each operation has its own transaction and publishes graph + Journal in one atomic write.
+
+A dependency pull made from inside a computor is its own operation (`incremental-graph-volatile-consistency.md` P11, `incremental-graph-locking-design.md` §pull). It runs under the dependency's telescope, and it commits, with its Journal records, before the telescope is released and before the parent computor receives the value. Therefore:
+
+- a failing parent computor publishes nothing of its own, and does not undo its dependencies' committed operations;
+- a concurrent pull of the same node waits on that node's telescope and then reads the committed result, so no operation recomputes a node from committed state another open operation has already superseded;
+- the input occurrences a parent's validation basis names (`incremental-graph-journal-emission.md` §Validation basis finalization) are the committed occurrences its computor received.
+
+Telescope/nighttime/darkroom rules determine the legitimate graph transition; Journal finalization records it.
+
+## Journal completeness
+
+Every write to a replica's graph sublevels (`values`, `freshness`, `valid`, `timestamps`) is made by a supported transition whose Journal records describe it, in the same atomic write. A code path which writes graph sublevels without the records that describe the write is a defect, whatever its caller.
+
+The only replica keys a transition may write without a describing record are the **constant record-less keys**: the identifier map and `last_node_index` in `global`, the committed writer state and retained-state metadata derived from the Journal, and the version, graph-scheme and fingerprint metadata owned by migration and lifecycle. Their number does not grow with the graph or with history. Mechanisms which derive a set of changed keys from the Journal (`incremental-graph-journal-sync.md` §Staged publication) must include every constant record-less key.
 
 ## Synchronization
 

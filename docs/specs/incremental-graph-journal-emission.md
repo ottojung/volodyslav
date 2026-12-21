@@ -16,7 +16,7 @@ An API call which produces no persisted semantic graph change need not append a 
 
 ## Staging and serialized finalization
 
-Computors may run before final publication and may stage semantic intents. Durable Journal coordinates are allocated only inside the serialized graph finalization boundary.
+Computors may run before final publication and may stage semantic intents. Durable Journal coordinates are allocated only inside the serialized graph finalization boundary. The finalization procedure and its ordering are owned by `incremental-graph-journal-locking.md` §Ordinary graph operations; the list below restates it for emission and does not redefine it.
 
 Finalization:
 

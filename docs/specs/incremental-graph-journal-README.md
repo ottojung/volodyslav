@@ -41,9 +41,9 @@ Each semantic rule has one normative owner. Other Journal documents may summariz
 - well-formedness, context/reference legality, and record/basis validity: `incremental-graph-journal-well-formedness.md`;
 - replay, certificate eligibility and selection, effective proof, freshness/validity projection: `incremental-graph-journal-replay.md`;
 - ordinary-operation Journal emission: `incremental-graph-journal-emission.md`;
-- publication finalization, atomic graph+Journal cutover, and locking ownership: `incremental-graph-journal-locking.md`;
+- publication finalization, atomic graph+Journal cutover, ordinary operation boundaries, Journal completeness and the constant record-less keys, and locking ownership: `incremental-graph-journal-locking.md`;
 - semantic API/snapshot/source boundaries: `incremental-graph-journal-api.md`;
-- pairwise synchronization import, normalization, convergence, and the host-count settling construction: `incremental-graph-journal-sync.md`;
+- pairwise synchronization import, normalization, convergence, the host-count settling construction, and staged publication on the inactive replica: `incremental-graph-journal-sync.md`;
 - lifecycle fault model, established-writer rollback boundary, and absent-installation restoration: `database-lifecycle.md`;
 - shipped/pre-Journal migration API semantics: `migration.md`;
 - pre-Journal bootstrap, including canonical-source decision and publication arbitration: `incremental-graph-journal-migrations.md` Part I (§§1–8), with §4 owning the arbitration procedure;
