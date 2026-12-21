@@ -35,6 +35,7 @@ const {
     carriesJournalState,
 } = require('./sync_merge');
 const { makeDbToDbAdapter, unifyStores } = require('./unification');
+const { readHeldSourceSummary } = require('./held_source_summary');
 
 /** @typedef {import('../../../filesystem/checker').FileChecker} FileChecker */
 /** @typedef {import('../../../filesystem/mover').FileMover} FileMover */
@@ -52,6 +53,7 @@ const { makeDbToDbAdapter, unifyStores } = require('./unification');
 /** @typedef {import('../../../generators/interface').Interface} Interface */
 /** @typedef {import('./root_database').RootDatabase} RootDatabase */
 /** @typedef {import('../journal_publish').ResetReceiverToSnapshot} ResetReceiverToSnapshot */
+/** @typedef {import('../journal_publish').SourceIncorporatedCheck} SourceIncorporatedCheck */
 
 /**
  * @typedef {object} Capabilities
@@ -73,8 +75,52 @@ const { makeDbToDbAdapter, unifyStores } = require('./unification');
  */
 
 /**
+ * Whether the remote host's branch holds a Journal snapshot the receiver has already
+ * incorporated, decided from the branch's committed metadata without checking it out.
+ *
  * @param {Capabilities} capabilities
- * @param {{ rootDatabase: RootDatabase, journalSync?: import('../journal_publish').SyncReceiverToSource }} state
+ * @param {RootDatabase} rootDatabase
+ * @param {string} workDir
+ * @param {string} remoteBranch
+ * @param {SourceIncorporatedCheck | undefined} check
+ * @returns {Promise<boolean>}
+ */
+async function remoteSnapshotIncorporated(capabilities, rootDatabase, workDir, remoteBranch, check) {
+    if (check === undefined) {
+        return false;
+    }
+    const replica = rootDatabase.currentReplicaName();
+    const summary = await readHeldSourceSummary(
+        capabilities,
+        workDir,
+        remoteBranch,
+        path.posix.join(DATABASE_SUBPATH, 'r'),
+        replica
+    );
+    if (summary === undefined) {
+        return false;
+    }
+    try {
+        return await check({
+            receiverStorage: rootDatabase.schemaStorageForReplica(replica),
+            receiverJournal: rootDatabase.replicaJournalSublevel(replica),
+            receiverFingerprint: rootDatabase.getFingerprint(),
+            source: summary,
+        });
+    } catch (error) {
+        // The check is only a shortcut: when it cannot decide, the ordinary
+        // synchronization below decides and reports any real failure.
+        capabilities.logger.logDebug(
+            { remoteBranch, error },
+            'Could not decide whether a host branch is incorporated; synchronizing it'
+        );
+        return false;
+    }
+}
+
+/**
+ * @param {Capabilities} capabilities
+ * @param {{ rootDatabase: RootDatabase, journalSync?: import('../journal_publish').SyncReceiverToSource, journalSourceIncorporated?: SourceIncorporatedCheck }} state
  * @returns {Promise<void>}
  */
 async function mergeRemoteHostBranches(capabilities, state) {
@@ -116,6 +162,23 @@ async function mergeRemoteHostBranches(capabilities, state) {
     for (const remoteBranch of remoteBranches) {
         const hostname = parseRemoteHostnameBranch(remoteBranch);
         if (hostname === null || remoteBranch === `origin/${ourBranch}`) {
+            continue;
+        }
+
+        // A host whose committed Journal frontier this receiver already covers has
+        // nothing to contribute: skip the worktree checkout, the whole-tree scan and the
+        // synchronization, whose outcome would be a semantic no-op.
+        if (await remoteSnapshotIncorporated(
+            capabilities,
+            state.rootDatabase,
+            workDir,
+            remoteBranch,
+            state.journalSourceIncorporated
+        )) {
+            capabilities.logger.logInfo(
+                { hostname },
+                'Host branch is already incorporated; skipping merge'
+            );
             continue;
         }
 
@@ -250,7 +313,7 @@ async function mergeRemoteHostBranches(capabilities, state) {
  * under no records.
  *
  * @param {Capabilities} capabilities
- * @param {{ resetToHostname?: string, journalReset?: ResetReceiverToSnapshot, journalSync?: import('../journal_publish').SyncReceiverToSource }} [options]
+ * @param {{ resetToHostname?: string, journalReset?: ResetReceiverToSnapshot, journalSync?: import('../journal_publish').SyncReceiverToSource, journalSourceIncorporated?: SourceIncorporatedCheck }} [options]
  * @return {Promise<void>}
  * @throws {import('../../../gitstore/working_repository').WorkingRepositoryError} If git sync fails
  * @throws {JournalResetFrontMissingError} If a Journal receiver is reset without a Journal reset
@@ -296,7 +359,11 @@ async function synchronizeNoLock(capabilities, options) {
             { ...options, mergeHostBranches: false }
         );
 
-        const state = { rootDatabase, journalSync: options?.journalSync };
+        const state = {
+            rootDatabase,
+            journalSync: options?.journalSync,
+            journalSourceIncorporated: options?.journalSourceIncorporated,
+        };
         try {
             await mergeRemoteHostBranches(capabilities, state);
         } finally {

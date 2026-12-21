@@ -29,6 +29,8 @@
 /** @typedef {import('./sync_receiver').JournalSyncRequest} JournalSyncRequest */
 /** @typedef {import('./sync_receiver').SyncReceiverToSource} SyncReceiverToSource */
 /** @typedef {import('./sync_publication').SyncPublicationRequest} SyncPublicationRequest */
+/** @typedef {import('./incorporated_source').SourceIncorporatedCheck} SourceIncorporatedCheck */
+/** @typedef {import('./incorporated_source').HeldSourceSummary} HeldSourceSummary */
 
 const {
     planSyncPublication,
@@ -41,6 +43,8 @@ const {
     resetJournalReceiverToSnapshot,
 } = require("./reset_receiver");
 
+const { isSourceSnapshotIncorporated } = require("./incorporated_source");
+
 const {
     SyncSourceIsNotAJournalSnapshotError,
     isSyncSourceIsNotAJournalSnapshotError,
@@ -48,6 +52,7 @@ const {
 } = require("./sync_receiver");
 
 module.exports = {
+    isSourceSnapshotIncorporated,
     ResetSourceIsNotAJournalSnapshotError,
     SyncSourceIsNotAJournalSnapshotError,
     isResetSourceIsNotAJournalSnapshotError,

@@ -20,6 +20,7 @@ Journal 3 is split by semantic responsibility. For a first implementation pass, 
 16. `incremental-graph-journal-user-contract.md` — observable expectations.
 17. `incremental-graph-journal-testing.md` — verification strategy.
 18. `incremental-graph-journal-checklist.md` — implementation acceptance checklist.
+19. `incremental-graph-journal-performance.md` — cost model: required bounds, #1607 design targets and the mechanisms which meet them.
 
 Surrounding lifecycle specs:
 
@@ -54,7 +55,7 @@ Each semantic rule has one normative owner. Other Journal documents may summariz
 - user-visible operation consequences: `incremental-graph-journal-user-contract.md`, without redefining underlying algorithms;
 - regression/property inventory: `incremental-graph-journal-testing.md`.
 
-`incremental-graph-journal-theorems.md` states proof obligations derived from these definitions; `incremental-graph-journal-properties.md` explains algebraic consequences; `incremental-graph-journal-examples.md` supplies explanatory traces; and `incremental-graph-journal-checklist.md` is an implementation checklist. None of those files is a competing definition of an owned semantic rule.
+`incremental-graph-journal-theorems.md` states proof obligations derived from these definitions; `incremental-graph-journal-properties.md` explains algebraic consequences; `incremental-graph-journal-examples.md` supplies explanatory traces; `incremental-graph-journal-checklist.md` is an implementation checklist; and `incremental-graph-journal-performance.md` is a consolidated cost model, which restates complexity bounds owned by the Intent Records without redefining them and records design targets and cost mechanisms that are not normative. None of those files is a competing definition of an owned semantic rule.
 
 ## Scope boundary
 
@@ -67,4 +68,4 @@ Also outside core correctness:
 - destructive compaction (none required);
 - persisted checkpoint format;
 - high-level history UI/grouping;
-- the future end-to-end change-sensitive synchronization running-time guarantee owned by #1607.
+- the future end-to-end change-sensitive synchronization running-time guarantee owned by #1607, whose design targets are recorded in `incremental-graph-journal-performance.md`.

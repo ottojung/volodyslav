@@ -119,15 +119,17 @@ function currentInputKeysOfGraphScheme(graphScheme) {
  * The properties that this type carries are:
  * - calling it synchronizes a receiver which retains Journal records and returns whether
  *   the receiver's exposed replica changed;
- * - it publishes the whole synchronization into the inactive replica in one batch and moves
- *   the replica pointer only after that batch has succeeded, so the receiver is never
- *   observed holding a journal which disagrees with its own graph.
+ * - a synchronization which imports and authors nothing publishes nothing and answers
+ *   `false`; any other publishes the whole synchronization into the inactive replica in
+ *   one batch and moves the replica pointer only after that batch has succeeded, so the
+ *   receiver is never observed holding a journal which disagrees with its own graph.
  *
  * The proof of those properties is guaranteed by:
  * - This typedef cannot enforce the properties by construction.
  * - Therefore the function which returns it is part of the proof, and there is exactly
  *   one such function:
- *   - `syncJournalReceiverToSource`: it installs the outcome through
+ *   - `syncJournalReceiverToSource`: it returns `false` before any write when the outcome
+ *     is not state-advancing; otherwise it installs the outcome through
  *     `installSyncOutcome`, which batches every operation of the publication and moves
  *     the replica pointer after the batch, and it reports the receiver as changed only
  *     when the synchronization completed.
@@ -146,7 +148,8 @@ function currentInputKeysOfGraphScheme(graphScheme) {
  * namespace becomes the receiver.
  *
  * @param {JournalSyncRequest} request
- * @returns {Promise<boolean>} Whether the active replica pointer changed.
+ * @returns {Promise<boolean>} Whether the active replica pointer changed: false exactly
+ *   when the synchronization was not state-advancing and nothing was published.
  */
 async function syncJournalReceiverToSource(request) {
     const { database, capabilities, receiver: receiverReplica, source: sourceReplica } = request;
@@ -244,6 +247,15 @@ async function syncJournalReceiverToSource(request) {
     });
     if ('error' in result) {
         throw result.error;
+    }
+
+    // A synchronization which imported nothing new and authored no normalization
+    // record leaves Jfinal equal to the receiver's own committed journal, whose
+    // projection is already the active replica. Such a synchronization is the semantic
+    // no-op of `incremental-graph-journal-sync.md` §Pairwise result law item 6, so the
+    // receiver keeps its active replica and publishes nothing.
+    if (!result.outcome.stateAdvancing) {
+        return false;
     }
 
     await installSyncOutcome({

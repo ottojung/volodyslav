@@ -148,22 +148,50 @@ function interceptLevel(capabilities) {
     };
 }
 
-async function buildReceiverWithHeldSnapshot(capabilities) {
+/**
+ * Build a receiver and a held snapshot of a separately fingerprinted database which ran
+ * the same graph, scanned into the receiver's inactive replica.
+ *
+ * The held snapshot's records are a genuine foreign writer's suffix, so synchronizing
+ * from it is state-advancing and reaches the staging and cutover path. A snapshot of the
+ * receiver's own replica would be a semantic no-op, which publishes nothing.
+ *
+ * @param {object} capabilities
+ * @returns {Promise<{database: object, receiver: string, source: string}>}
+ */
+async function buildReceiverWithForeignHeldSnapshot(capabilities) {
     const database = await getRootDatabase(capabilities);
     const graph = await makeRealGraph(capabilities, database, "the receiver wrote this");
     await graph.pull("event_context");
 
-    const receiver = database.currentReplicaName();
-    const source = database.otherReplicaName();
-    const workTree = await capabilities.creator.createTemporaryDirectory();
+    const sourceCapabilities = testCapabilities();
+    const sourceDatabase = await getRootDatabase(sourceCapabilities);
     try {
-        const replicaDirectory = path.join(workTree, "r");
-        await renderToFilesystem(capabilities, database, replicaDirectory, receiver);
-        await scanFromFilesystem(capabilities, database, replicaDirectory, source);
+        const sourceGraph = await makeRealGraph(sourceCapabilities, sourceDatabase, "the source wrote this");
+        await sourceGraph.pull("event_context");
+        if (sourceDatabase.getFingerprint() === database.getFingerprint()) {
+            throw new Error("the fixture's source must be a different writer");
+        }
+
+        const receiver = database.currentReplicaName();
+        const source = database.otherReplicaName();
+        const workTree = await capabilities.creator.createTemporaryDirectory();
+        try {
+            const replicaDirectory = path.join(workTree, "r");
+            await renderToFilesystem(
+                sourceCapabilities,
+                sourceDatabase,
+                replicaDirectory,
+                sourceDatabase.currentReplicaName()
+            );
+            await scanFromFilesystem(capabilities, database, replicaDirectory, source);
+        } finally {
+            await capabilities.deleter.deleteDirectory(workTree);
+        }
+        return { database, receiver, source };
     } finally {
-        await capabilities.deleter.deleteDirectory(workTree);
+        await sourceDatabase.close();
     }
-    return { database, receiver, source };
 }
 
 describe("synchronization staging contains no transport locator", () => {
@@ -184,7 +212,7 @@ describe("synchronization staging contains no transport locator", () => {
     test("every raw key written by the production sync carries no hostname or _h_ prefix", async () => {
         const capabilities = testCapabilities();
         const levelOf = interceptLevel(capabilities);
-        const { database, receiver, source } = await buildReceiverWithHeldSnapshot(capabilities);
+        const { database, receiver, source } = await buildReceiverWithForeignHeldSnapshot(capabilities);
         const level = levelOf();
         /** @type {Array<string>} */
         const writtenKeys = [];
@@ -257,7 +285,7 @@ describe("synchronization staging contains no transport locator", () => {
 
     test("no _h_-prefixed or hostname-carrying key remains after production sync cutover", async () => {
         const capabilities = testCapabilities();
-        const { database, receiver, source } = await buildReceiverWithHeldSnapshot(capabilities);
+        const { database, receiver, source } = await buildReceiverWithForeignHeldSnapshot(capabilities);
         try {
             const changed = await syncJournalReceiverToSource({
                 database,

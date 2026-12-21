@@ -38,7 +38,9 @@
  *
  * `incremental-graph-journal-theorems.md` Law 8a proves shared-prefix identity —
  * no writer forks — for compatible supported inputs; it does not prove context
- * closure, so closure is checked here rather than assumed.
+ * closure, so the closure of the admitted
+ * records is checked here rather than assumed. The retained records they name are
+ * relied on to be closed already, as `retained_closure.js` explains.
  */
 
 /** @typedef {import('../journal/errors').AnyJournalError} JournalError */
