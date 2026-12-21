@@ -351,7 +351,16 @@ A sync delete defeats an already-observed selected positive occurrence that viol
 
 A sync value invalidation makes one exact occurrence persistently stale; sync normalization cannot clear it because clearing requires a later validation.
 
-With finite pre-existing positive history and a finite schema DAG, only finitely many normalization obligations arise after quiescence. Fair synchronization eventually disseminates actual authored records, participating replicas reach equivalent projections, and further synchronization is a semantic no-op.
+With finite pre-existing positive history and a finite schema DAG, only finitely many normalization obligations arise after quiescence. Fair synchronization eventually disseminates actual authored records, participating replicas reach the same retained records and equal writer frontiers and therefore the same projection, and further synchronization is a semantic no-op.
+
+Here **the same projection** means the same semantic nodes with the same selected occurrences, payloads, NodeIdentifiers, timestamps, freshness and validity edges. Only each replica's own allocator watermark (`last_node_index`, the local writer's) and physical layout may differ.
+
+The argument relies on two properties of normalization, which every normalization rule must keep:
+
+1. **Receiver independence.** The normalization obligations of a Journal (which occurrences need a sync delete or a sync value invalidation) are a function of the Journal alone, not of which writer is the receiver. Only the authorship of the records discharging them differs.
+2. **Idempotence.** A Journal which normalization has discharged has no further obligation; normalizing it again authors nothing.
+
+A future normalization rule which depends on the receiver, or which can author again for an already normalized Journal, breaks both this convergence argument and the host-count bound below.
 
 This is convergence of each actual fair execution, not counterfactual confluence between schedules that genuinely authored different normalization history.
 
@@ -366,7 +375,7 @@ For a quiescent compatible participation epoch with H >= 1 replicas, choose any 
 1. **Gather.** For each other replica R, run `Sync(C,R)` once. After at most H-1 state-advancing operations, C contains every record present on every participant at the start of the settling schedule. Each gather operation computes the complete dependency-removal closure and propagated-staleness closure before publishing, so after the final gather C is normalized for the complete gathered history.
 2. **Broadcast.** Keep C unchanged and, for each other replica R, run `Sync(R,C)` once. R has authored no history during the gather, and C already imported R's complete starting history, so R's retained Journal is a subset of C's final Journal. The raw union is therefore exactly C's Journal. Because C is already fully normalized for that history, the broadcast requires no new semantic normalization; R adopts the same retained closure and projection.
 
-After the broadcast every participant has the same retained synchronized Journal closure and equivalent projection, and further synchronization is a semantic no-op.
+After the broadcast every participant has the same retained synchronized Journal closure and the same projection (as defined above), and further synchronization is a semantic no-op.
 
 Thus settling is achievable within at most:
 

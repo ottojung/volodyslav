@@ -24,7 +24,7 @@ Finalization:
 
 1. holds existing publication/darkroom protection;
 2. observes the latest committed graph/Journal frontier;
-3. reconciles the staged transition against committed state;
+3. reconciles the staged transition against committed state: drops staged effects which did not happen, adds effects discovered during reconciliation, and constructs validation bases from the final current direct-input ValueIds;
 4. allocates one contiguous local-writer range;
 5. orders records by semantic reference/dependency constraints;
 6. assigns contexts according to `incremental-graph-journal-types.md` §Causal context from the complete committed retained frontier observed in step 2 plus earlier same-publication records;
@@ -33,6 +33,8 @@ Finalization:
 9. updates volatile allocator/index caches only after durable success.
 
 A failed ordinary operation consumes no durable Journal coordinate.
+
+This list is the one normative statement of finalization; `incremental-graph-journal-emission.md` and `incremental-graph-journal-api.md` refer to it.
 
 ## Context finalization
 

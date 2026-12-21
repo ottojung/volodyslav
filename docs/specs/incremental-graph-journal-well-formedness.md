@@ -259,7 +259,7 @@ later WriterStateRecord.lastNodeIndex
     >= earlier WriterStateRecord.lastNodeIndex
 ```
 
-Replay rejects a decreasing watermark.
+A decreasing watermark is unsupported history. Replay itself does not check for it, as it checks no well-formedness rule. A writer's own authoring never decreases it, and synchronization/reset admission rejects an imported writer stream which decreases it (§Imported-record validation), so no supported retained Journal holds one.
 
 NodeIdentifier allocation/reuse semantics are owned by `incremental-graph-journal-types.md` §NodeIdentifier uniqueness basis, including the continuation-safe absent-restoration exception in `database-lifecycle.md` §4.1.
 

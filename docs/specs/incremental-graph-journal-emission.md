@@ -16,19 +16,7 @@ An API call which produces no persisted semantic graph change need not append a 
 
 ## Staging and serialized finalization
 
-Computors may run before final publication and may stage semantic intents. Durable Journal coordinates are allocated only inside the serialized graph finalization boundary. The finalization procedure and its ordering are owned by `incremental-graph-journal-locking.md` §Ordinary graph operations; the list below restates it for emission and does not redefine it.
-
-Finalization:
-
-1. reads the latest committed local writer head/frontier and authority high-water;
-2. determines the actual settled graph transition;
-3. drops staged effects which did not happen and adds effects discovered during reconciliation;
-4. constructs validation bases from the final current direct-input ValueIds;
-5. allocates one contiguous local writer range;
-6. resolves same-publication ValueId references in semantic dependency order;
-7. assigns every semantic event's context according to `incremental-graph-journal-types.md` §Causal context, using the complete committed retained frontier observed at finalization plus earlier same-publication records;
-8. allocates authority extending every predecessor; and
-9. atomically publishes graph + Journal records together with the updated local writer head, allocator watermark, and authority high-water committed-pair metadata.
+Computors may run before final publication and may stage semantic intents. Durable Journal coordinates are allocated only inside the serialized graph finalization boundary. The finalization procedure and its ordering are stated once, in `incremental-graph-journal-locking.md` §Ordinary graph operations; this document adds only what emission must produce inside it (contexts, bases, publication order, writer state).
 
 Failed transactions consume no durable sequence coordinate.
 
@@ -131,7 +119,7 @@ The persisted validation basis describes the **actual committed** computation/pr
 
 ## Atomicity and allocator safety
 
-Graph mutation, Journal records, local writer head, allocator watermark, authority high-water, and required committed-pair/derived state become durable together. Volatile allocator/index state must not outrun durable success.
+Graph mutation, Journal records, local writer head, allocator watermark, authority high-water, and required committed-pair/derived state become durable together. Volatile allocator/index state must not outrun durable success. That state is the committed identifier lookup, the committed `last_node_index` and the retained-state cache: each changes only after the write that makes it durable. The reservation counter which mints new NodeIdentifiers may run ahead of durable success; the gaps it leaves after a failed operation are allowed (`incremental-graph-last-node-index.md`). An operation which reserved identifiers but staged no Journal record commits nothing (`incremental-graph-journal-locking.md` §Journal completeness).
 
 ## No payload-equality identity inference
 

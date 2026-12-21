@@ -92,18 +92,7 @@ JournalPublication {
 }
 ```
 
-Serialized finalization:
-
-1. reads latest committed local writer head/authority high-water;
-2. reconciles against the actual final graph transition;
-3. drops staged effects that did not occur and adds required commit-time effects;
-4. finalizes validation bases from final current input ValueIds;
-5. allocates one contiguous local sequence block;
-6. assigns IDs in deterministic semantic dependency order;
-7. assigns every semantic event's context according to `incremental-graph-journal-types.md` §Causal context, from the complete committed retained frontier at finalization plus earlier same-publication records;
-8. resolves same-publication references only to earlier records;
-9. allocates authority extending every causal predecessor; and
-10. atomically writes Journal + matching graph transition.
+Serialized finalization follows the one list in `incremental-graph-journal-locking.md` §Ordinary graph operations.
 
 Failed operations consume no durable Journal coordinate.
 
