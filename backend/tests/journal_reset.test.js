@@ -274,7 +274,7 @@ function committedAfter(records, authority) {
     return {
         localWriter: LOCAL_AUTHOR,
         writerHead: last === undefined ? makeJournalSequence("0") : last.id.sequence,
-        committedFrontier: contextOf(last === undefined ? [] : [[WRITER_LOCAL, last.id.sequence]]),
+        committedFrontier: contextOf(last === undefined ? [] : [[WRITER_LOCAL, journalSequenceToString(last.id.sequence)]]),
         authorityHighWater: authorityOf(authority),
         allocatorWatermark: 0,
     };

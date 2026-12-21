@@ -32,9 +32,12 @@
 
 const {
     allocateAuthority,
+    compareAuthorityTime,
+    compareJournalSequence,
     contextOf,
     frontierJoin,
     isJournalError,
+    journalSequenceAtFrontier,
     makeDeleteEvent,
     makeInvalidateEvent,
     makeJournalFrontier,
@@ -107,15 +110,21 @@ const {
  * - `records` is one contiguous own-writer range starting at the committed
  *   `writerHead` successor, in the order of the requests it was given, where every
  *   record's context is the complete observed frontier with the exact own-writer
- *   coordinate and whose authority is strictly increasing above the observed
- *   high-water; and
- * - `writerState` is the unique committed state after that range.
+ *   coordinate and whose authority is strictly increasing above both the observed
+ *   high-water and the committed high-water it started from; and
+ * - `writerState` is the unique committed state after that range, and it is a
+ *   readable committed state: its committed frontier names `writerHead` as the
+ *   local writer's coordinate, and its high-water is at least every authority it
+ *   started from or allocated. Both hold for an empty range too.
  *
  * The proof of those properties is guaranteed by:
- * - `finalizeResetRecords(...)`: it allocates each coordinate as the canonical
- *   successor of the previous one, builds each context from the observed frontier
- *   through `contextOf`, and advances the high-water by `allocateAuthority` before
- *   the next record.
+ * - `finalizeResetRecords(...)`: it starts from the join of the committed state it
+ *   was given with the observed frontier and high-water, refuses a start whose own
+ *   coordinate is not the committed `writerHead`, allocates each coordinate as the
+ *   canonical successor of the previous one, builds each context from that joined
+ *   frontier through `contextOf`, and advances the high-water by
+ *   `allocateAuthority` before the next record. An empty range returns that joined
+ *   start unchanged, so it neither consumes a coordinate nor moves anything back.
  *
  * @param {ReadonlyArray<JournalRecord>} records
  * @param {CommittedWriterState} writerState
@@ -143,7 +152,8 @@ function isResetPublication(value) {
 
 /**
  * @typedef {object} ResetPublicationRequest
- * @property {CommittedWriterState} committed - The receiver's committed writer state.
+ * @property {CommittedWriterState} committed - The receiver's committed writer state, or
+ *   the state the previous pass of the same reset returned.
  * @property {JournalFrontier} observedFrontier - The complete observed `J0` frontier.
  * @property {AuthorityTime} observedHighWater - The greatest authority time observed.
  * @property {number} publicationInstant - Epoch milliseconds, the authority seed.
@@ -153,8 +163,16 @@ function isResetPublication(value) {
 /**
  * Allocate the one contiguous own-writer range of receiver-authored reset records.
  *
- * An empty request list publishes no record and returns the committed state it
- * was given, so a reset which authors nothing does not consume a coordinate.
+ * `resetToSource` calls this once per pass and threads each pass's `writerState`
+ * into the next, so `committed` may already carry records an earlier pass of the
+ * same reset allocated. The start is therefore the committed state joined with
+ * the observed `J0` frontier and high-water, never the observed state alone:
+ * otherwise a later pass would pair the advanced `writerHead` with a frontier that
+ * omits it, and would allocate authority again from below what the earlier pass
+ * allocated (`incremental-graph-journal-types.md` §Ordinary authority allocation).
+ *
+ * An empty request list publishes no record and returns that start, so a reset
+ * pass which authors nothing does not consume a coordinate.
  *
  * @param {ResetPublicationRequest} request
  * @returns {ResetPublication | {error: JournalError}}
@@ -170,27 +188,34 @@ function finalizeResetRecords(request) {
     }
     const localWriter = committed.localWriter;
 
-    /**
-     * The complete observed frontier, expressed as the writer state `contextOf`
-     * reads. The observed frontier is causally closed over every coordinate it
-     * claims, which is what makes a context built from it transitively closed.
-     * @returns {{state: CommittedWriterState} | {error: JournalError}}
-     */
-    function observedState() {
-        const frontier = makeJournalFrontier([...observedFrontier]);
-        if (isJournalError(frontier)) {
-            return { error: frontier };
-        }
+    // The state this range starts from: the committed state joined with the
+    // complete observed `J0` frontier and high-water. The committed frontier is a
+    // prefix of the receiver's retained journal plus any range an earlier pass of
+    // this reset allocated, and the observed frontier covers the retained journal,
+    // so the two agree and their join is causally closed over every coordinate it
+    // claims, which is what makes a context built from it transitively closed.
+    const startFrontier = frontierJoin(observedFrontier, committed.committedFrontier);
+    if (compareJournalSequence(
+        journalSequenceAtFrontier(startFrontier, localWriter), committed.writerHead
+    ) !== 0) {
         return {
-            state: {
-                localWriter,
-                writerHead: committed.writerHead,
-                committedFrontier: frontier,
-                authorityHighWater: observedHighWater,
-                allocatorWatermark: committed.allocatorWatermark,
-            },
+            error: makeJournalPublicationError(
+                "the reset publication's observed own-writer coordinate disagrees with the committed writer head"
+            ),
         };
     }
+    const startHighWater =
+        compareAuthorityTime(committed.authorityHighWater, observedHighWater) > 0
+            ? committed.authorityHighWater
+            : observedHighWater;
+    /** @type {CommittedWriterState} */
+    const start = {
+        localWriter,
+        writerHead: committed.writerHead,
+        committedFrontier: startFrontier,
+        authorityHighWater: startHighWater,
+        allocatorWatermark: committed.allocatorWatermark,
+    };
 
     /** @type {JournalRecord[]} */
     const records = [];
@@ -200,7 +225,7 @@ function finalizeResetRecords(request) {
     }
     /** @type {JournalSequence} */
     let nextSequence = firstSequence;
-    let highWater = observedHighWater;
+    let highWater = startHighWater;
 
     /**
      * Allocate the next coordinate, context and authority for one request, and
@@ -213,15 +238,11 @@ function finalizeResetRecords(request) {
         if (isJournalError(id)) {
             return id;
         }
-        const observed = observedState();
-        if ("error" in observed) {
-            return observed.error;
-        }
         const ownPrefix = predecessorJournalSequence(nextSequence);
         if (isJournalError(ownPrefix)) {
             return ownPrefix;
         }
-        const context = contextOf(observed.state, localWriter, ownPrefix);
+        const context = contextOf(start, localWriter, ownPrefix);
         if (isJournalError(context)) {
             return context;
         }
@@ -272,17 +293,7 @@ function finalizeResetRecords(request) {
     }
 
     if (records.length === 0) {
-        const observed = observedState();
-        if ("error" in observed) {
-            return observed;
-        }
-        return new ResetPublicationClass([], {
-            localWriter,
-            writerHead: committed.writerHead,
-            committedFrontier: observed.state.committedFrontier,
-            authorityHighWater: observedHighWater,
-            allocatorWatermark: committed.allocatorWatermark,
-        });
+        return new ResetPublicationClass([], start);
     }
 
     const last = records[records.length - 1];
@@ -296,7 +307,7 @@ function finalizeResetRecords(request) {
     return new ResetPublicationClass(records, {
         localWriter,
         writerHead: last.id.sequence,
-        committedFrontier: frontierJoin(observedFrontier, advanced),
+        committedFrontier: frontierJoin(startFrontier, advanced),
         authorityHighWater: highWater,
         allocatorWatermark: committed.allocatorWatermark,
     });

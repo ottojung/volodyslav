@@ -14,6 +14,7 @@ const {
     journalAuthorToString,
     makeAuthorityTime,
     makeJournalAuthor,
+    journalSequenceToString,
     makeJournalFrontierFromText,
     makeJournalReplica,
     makeReplicaSource,
@@ -182,7 +183,7 @@ describe("reset Pass 1 chunked authoring over a threshold-sized production targe
             committed: {
                 localWriter: LOCAL_AUTHOR,
                 writerHead: lastLocal.id.sequence,
-                committedFrontier: makeJournalFrontierFromText([[WRITER_LOCAL, lastLocal.id.sequence]]),
+                committedFrontier: makeJournalFrontierFromText([[WRITER_LOCAL, journalSequenceToString(lastLocal.id.sequence)]]),
                 authorityHighWater: authorityOf(500000),
                 allocatorWatermark: 0,
             },
