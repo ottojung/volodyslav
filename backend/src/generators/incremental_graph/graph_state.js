@@ -332,23 +332,31 @@ async function publishWithdrawnProofs(storage, batch, withdrawn, tx) {
     if (withdrawn.length === 0) {
         return [];
     }
-    const seeds = withdrawn.map(proof => proof.dependent);
-    const transitioned = await propagatePotentiallyOutdated(storage, batch, seeds);
+    // Propagate one superseded dependency at a time, so every node this commit
+    // turns stale, the withdrawn dependents and every node reached through them,
+    // gets its value-scoped record caused by the dependency that started it
+    // (`incremental-graph-journal-emission.md` §Propagated persistent staleness).
+    // Reads go through the batch, so a node an earlier group already turned stale
+    // is not turned stale or recorded twice.
     /** @type {Set<string>} */
-    const transitionedStrings = new Set(transitioned.map(id => nodeIdentifierToString(id)));
+    const transitionedStrings = new Set();
+    for (const cause of groupByDependency(withdrawn)) {
+        const transitioned = await propagatePotentiallyOutdated(storage, batch, cause.dependents);
+        for (const id of transitioned) {
+            transitionedStrings.add(nodeIdentifierToString(id));
+        }
+        if (tx !== undefined && transitioned.length > 0) {
+            await stageValueInvalidations(
+                tx,
+                requireTxNodeKey(tx.identifierLookup, cause.dependency),
+                transitioned
+            );
+        }
+    }
     /** @type {Array<WithdrawnProof>} */
     const becameStale = withdrawn.filter(
         proof => transitionedStrings.has(nodeIdentifierToString(proof.dependent))
     );
-    if (tx !== undefined && becameStale.length > 0) {
-        for (const cause of groupByDependency(becameStale)) {
-            await stageValueInvalidations(
-                tx,
-                requireTxNodeKey(tx.identifierLookup, cause.dependency),
-                cause.dependents
-            );
-        }
-    }
     return becameStale;
 }
 
