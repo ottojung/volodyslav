@@ -8,6 +8,7 @@ const {
     deriveInputPositions,
     makeIdentifierLookup,
     stringToNodeKeyString,
+    nodeKeyStringToString,
     GraphSchemeError,
 } = require("./database");
 const {
@@ -162,7 +163,7 @@ async function propagateDeletes(ctx) {
  * Does the target schema give this node a concrete direct input which has no
  * planned target materialization?
  * @param {import('./database/graph_scheme').GraphScheme} graphScheme
- * @param {import('./database/types').IdentifierLookup} candidateLookup
+ * @param {import('./database/identifier_lookup').IdentifierLookup} candidateLookup
  * @param {NodeIdentifier} nodeKey
  * @returns {boolean}
  */
@@ -178,7 +179,7 @@ function requiresUnplannedInput(graphScheme, candidateLookup, nodeKey) {
         }
         throw error;
     }
-    return positions.some((inputKey) => !candidateLookup.keyToId.has(inputKey));
+    return positions.some((inputKey) => !candidateLookup.keyToId.has(nodeKeyStringToString(inputKey)));
 }
 
 module.exports = {
