@@ -1532,9 +1532,8 @@ async function makeRootDatabase(capabilities, databasePath) {
     const version = stringToVersion(await getVersion(capabilities));
     /** @type {RootLevelType} */
     const db = capabilities.levelDatabase.initialize(databasePath);
-    // Every write of a replica key also records the key, so a checkpoint can render only
-    // the keys that changed (`render/incremental.js`), and drops the `mirror` marker of
-    // the replica it writes (`replica_mirror.js`).
+    // Every write of a replica key drops the `mirror` marker of the replica it writes
+    // (`replica_mirror.js`). A checkpoint learns what changed from the Journal.
     const mirrorWatch = makeMirrorWatch();
     installReplicaWriteHook(db, mirrorWatch);
 
