@@ -1,9 +1,4 @@
 /**
- * KNOWN DEPARTURE: the test below is declared with `test.failing` because the
- * current code does not yet follow the cited spec rule. Jest reports it as passing
- * while the code still departs from the rule. When the code is fixed, Jest reports
- * it as failing: change `test.failing` to `test` then.
- *
  * Journal spec check. `incremental-graph-journal-migrations.md` §11a.2:
  * "If a planned-present source node K requires a concrete direct target input D
  * which is target-absent: if K has no explicit decision, assign propagated
@@ -76,12 +71,18 @@ async function storageWithOnlyB() {
 }
 
 describe("Journal spec: §11a.2 target-absent required input that was never materialized", () => {
-    test.failing("an undecided dependent is assigned a propagated delete", async () => {
+    test("an undecided dependent is assigned a propagated delete", async () => {
         const ms = await storageWithOnlyB();
         const decisions = await ms.finalize();
         expect(decisions.get(B)?.kind).toBe("delete");
     });
 
+    // KNOWN DEPARTURE, pending a spec decision: `keep` across a target-schema edge
+    // change is refused earlier with SchemaCompatibilityError
+    // (`migration_storage_schema.js` assertKeepInputPositionsCompatible), while §11a.1
+    // asks only for functor/arity compatibility and §11a.4 describes what such a keep
+    // means. Declared `test.failing` until the spec settles which rule holds; change it
+    // to `test` then.
     test.failing("an explicitly kept dependent fails DecisionConflictError (not SchemaCompatibilityError)", async () => {
         const ms = await storageWithOnlyB();
         const error = await (async () => { await ms.keep(B); await ms.finalize(); })().catch((e) => e);

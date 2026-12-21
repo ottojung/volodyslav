@@ -5,6 +5,7 @@
 const {
     nodeIdentifierToString,
     deriveInputEdges,
+    deriveInputPositions,
     makeIdentifierLookup,
     stringToNodeKeyString,
     GraphSchemeError,
@@ -82,9 +83,27 @@ async function propagateDeletes(ctx) {
         }
     }
 
+    const queue = [];
+
+    // §11a.2: a planned-present node whose concrete direct target input is not
+    // planned present at all (never materialized and not created) requires a
+    // target-absent input, so it is absent too.
+    for (const nodeKey of targetGraphNodes) {
+        if (!requiresUnplannedInput(newGraphScheme, candidateLookup, nodeKey)) continue;
+        const existing = decisions.get(nodeKey);
+        if (existing === undefined ||
+            (existing.kind === "invalidate" && existing.provenance === "propagated")) {
+            decisions.set(nodeKey, { kind: "delete" });
+            queue.push(nodeKey);
+            continue;
+        }
+        throw makeDecisionConflictError(nodeKey, existing.kind, "delete");
+    }
+
     /** @type {Map<string, Set<NodeIdentifier>>} */
     const structuralDependents = new Map();
     for (const nodeKey of targetGraphNodes) {
+        if (decisions.get(nodeKey)?.kind === "delete") continue;
         let record;
         try {
             record = deriveInputEdges(newGraphScheme, candidateLookup, nodeKey);
@@ -102,9 +121,9 @@ async function propagateDeletes(ctx) {
         }
     }
 
-    const queue = [];
+    const queued = new Set(queue);
     for (const [nodeKey, decision] of decisions) {
-        if (decision.kind === "delete") {
+        if (decision.kind === "delete" && !queued.has(nodeKey)) {
             queue.push(nodeKey);
         }
     }
@@ -138,6 +157,29 @@ async function propagateDeletes(ctx) {
 
 
 
+
+/**
+ * Does the target schema give this node a concrete direct input which has no
+ * planned target materialization?
+ * @param {import('./database/graph_scheme').GraphScheme} graphScheme
+ * @param {import('./database/types').IdentifierLookup} candidateLookup
+ * @param {NodeIdentifier} nodeKey
+ * @returns {boolean}
+ */
+function requiresUnplannedInput(graphScheme, candidateLookup, nodeKey) {
+    const outputKey = candidateLookup.idToKey.get(nodeIdentifierToString(nodeKey));
+    if (outputKey === undefined) return false;
+    let positions;
+    try {
+        positions = deriveInputPositions(graphScheme, outputKey);
+    } catch (error) {
+        if (error instanceof GraphSchemeError) {
+            throw makeInvalidMigrationDecisionError(error.message);
+        }
+        throw error;
+    }
+    return positions.some((inputKey) => !candidateLookup.keyToId.has(inputKey));
+}
 
 module.exports = {
     readValidDependents,
