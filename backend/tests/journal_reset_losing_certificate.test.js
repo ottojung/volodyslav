@@ -29,6 +29,7 @@ const {
     journalRecordIdToString,
     makeAuthorityTime,
     makeJournalAuthor,
+    journalSequenceToString,
     makeJournalFrontierFromText,
     makeJournalReplica,
     makeJournalSequence,
@@ -286,7 +287,7 @@ async function reset({ receiver, source, authority }) {
         committed: {
             localWriter: LOCAL_AUTHOR,
             writerHead: last === undefined ? makeJournalSequence("0") : last.id.sequence,
-            committedFrontier: contextOf(last === undefined ? [] : [[WRITER_LOCAL, last.id.sequence]]),
+            committedFrontier: contextOf(last === undefined ? [] : [[WRITER_LOCAL, journalSequenceToString(last.id.sequence)]]),
             authorityHighWater: authorityOf(physical),
             allocatorWatermark: 0,
         },

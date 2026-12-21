@@ -62,6 +62,7 @@ const {
     journalAuthorToString,
     makeAuthorityTime,
     makeJournalAuthor,
+    journalSequenceToString,
     makeJournalFrontierFromText,
     makeJournalReplica,
     makeReplicaSource,
@@ -333,7 +334,7 @@ async function runReset(receiverRecords, sourceRecords) {
         committed: {
             localWriter: LOCAL_AUTHOR,
             writerHead: lastLocal.id.sequence,
-            committedFrontier: makeJournalFrontierFromText([[WRITER_LOCAL, lastLocal.id.sequence]]),
+            committedFrontier: makeJournalFrontierFromText([[WRITER_LOCAL, journalSequenceToString(lastLocal.id.sequence)]]),
             authorityHighWater: authorityOf(500000),
             allocatorWatermark: 0,
         },
