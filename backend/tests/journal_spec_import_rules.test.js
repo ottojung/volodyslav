@@ -1,15 +1,9 @@
 /**
- * KNOWN DEPARTURE: the test below is declared with `test.failing` because the
- * current code does not yet follow the cited spec rule. Jest reports it as passing
- * while the code still departs from the rule. When the code is fixed, Jest reports
- * it as failing: change `test.failing` to `test` then.
- *
  * Journal spec check: the well-formedness rules that synchronization admission applies
  * to imported records, compared with the owning rule text.
  *
  * Each test states the rule it checks, then asserts what the owning specification
- * requires. A failing test here is a demonstrated departure of the shipped
- * admission path from the rule.
+ * requires.
  */
 
 const {
@@ -28,6 +22,8 @@ const {
 const {
     validateImportedRecord,
 } = require("../src/generators/incremental_graph/journal_sync/admission");
+const { planForeignSuffixImport } = require("../src/generators/incremental_graph/journal_sync/import_plan");
+const { makeReplicaSource } = require("../src/generators/incremental_graph/journal/oracle");
 
 const NOW = "2020-01-01T00:00:00.000Z";
 const NODE_K = { head: "event", args: [{ id: 1 }] };
@@ -89,7 +85,7 @@ function currentSchema(nodeKeyString) {
 }
 
 describe("Journal spec: synchronization admission versus well-formedness", () => {
-    test.failing("rule WF:79 / errors:96 — a historical certificate whose input set differs from the current schema is not corrupt", () => {
+    test("rule WF:79 / errors:96 — a historical certificate whose input set differs from the current schema is not corrupt", () => {
         const records = oldSchemaHistory();
         const writer = must(makeJournalAuthor("bbbbbbbbb"));
         // Whole-history well-formedness accepts it, as the rule requires.
@@ -111,7 +107,7 @@ describe("Journal spec: synchronization admission versus well-formedness", () =>
         ]);
     });
 
-    test.failing("rule WF:79 — a historical certificate on a node family the current schema removed is not corrupt", () => {
+    test("rule WF:79 — a historical certificate on a node family the current schema removed is not corrupt", () => {
         const records = oldSchemaHistory();
         // After migration the family of K is gone from the schema entirely.
         const removedFamily = () => undefined;
@@ -120,23 +116,25 @@ describe("Journal spec: synchronization admission versus well-formedness", () =>
         expect(failure === undefined ? "ok" : failure.message).toBe("ok");
     });
 
-    test.failing("rule WF:255-262 / replay:529 — import rejects a decreasing writer-state watermark", () => {
+    test("rule WF:255-262 / replay:529 — import rejects a decreasing writer-state watermark", async () => {
         const first = must(makeWriterStateRecord("bbbbbbbbb:1", 7));
         const second = must(makeWriterStateRecord("bbbbbbbbb:2", 3));
         const writer = must(makeJournalAuthor("bbbbbbbbb"));
+        const local = must(makeJournalAuthor("aaaaaaaaa"));
         // Whole-history well-formedness rejects it, as the rule requires.
         expect(
             isJournalRecordValidationError(
                 validateJournalReplica(must(makeJournalReplica([[writer, [first, second]]])))
             )
         ).toBe(true);
-        // Synchronization admission validates each imported record on its own
-        // and keeps no per-writer watermark, so the decrease is admitted.
-        const frontier = context([["bbbbbbbbb", "2"]]);
-        const rejected = [first, second].some(
-            (record) => validateImportedRecord(record, frontier, currentSchema) !== undefined
-        );
-        expect(rejected).toBe(true);
+        // Synchronization import rejects the same stream.
+        const planned = await planForeignSuffixImport({
+            receiver: makeReplicaSource(must(makeJournalReplica([]))),
+            source: makeReplicaSource(must(makeJournalReplica([[writer, [first, second]]]))),
+            localWriter: local,
+            currentInputKeysOfNode: currentSchema,
+        });
+        expect("error" in planned && isJournalRecordValidationError(planned.error)).toBe(true);
     });
 
 });
