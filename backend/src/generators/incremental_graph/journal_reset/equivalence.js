@@ -3,7 +3,8 @@
  *
  * `incremental-graph-journal-reset.md` §Reset theorem states that the committed
  * result equals the requested target semantic graph: present keys, payloads,
- * identifiers, timestamps, freshness and validity edges. The check runs after the
+ * identifiers, timestamps, freshness and validity edges, with presence compared in
+ * both directions. The check runs after the
  * last pass and against the source's committed projection, so it refuses a reset
  * whose committed occurrence state is not the target's no matter which pass
  * settled the occurrence.
@@ -34,7 +35,10 @@ function verifyTargetEquivalence(final, targetOccurrences) {
     const finalByKey = new Map(
         final.occurrences.map((occurrence) => [occurrence.nodeKeyString, occurrence])
     );
+    /** @type {Set<string>} */
+    const targetKeys = new Set();
     for (const occurrence of targetOccurrences) {
+        targetKeys.add(occurrence.nodeKeyString);
         const committed = finalByKey.get(occurrence.nodeKeyString);
         if (committed === undefined) {
             return makeJournalProjectionError(
@@ -85,6 +89,16 @@ function verifyTargetEquivalence(final, targetOccurrences) {
             return makeJournalProjectionError(
                 "the committed freshness is not the target's",
                 occurrence.nodeKeyString
+            );
+        }
+    }
+    // Presence equality is two-sided: the committed result carries no node the
+    // target lacks.
+    for (const committed of final.occurrences) {
+        if (!targetKeys.has(committed.nodeKeyString)) {
+            return makeJournalProjectionError(
+                "the committed result contains a node the target does not",
+                committed.nodeKeyString
             );
         }
     }
