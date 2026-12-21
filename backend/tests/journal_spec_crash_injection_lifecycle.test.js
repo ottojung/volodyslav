@@ -266,7 +266,8 @@ describe("Journal spec: crash injection at startup lifecycle transitions", () =>
             }
             disarm(control);
             moveFails = false;
-            await releaseHandlesOfDeadProcess(control);
+            // No handle is released here: a failed open must release its own LevelDB
+            // handle, so the in-process retry below can open the staging directory.
             if (!crashed) {
                 failures.push(label + " was not reported");
             }

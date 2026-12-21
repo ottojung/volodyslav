@@ -1575,6 +1575,27 @@ async function makeRootDatabase(capabilities, databasePath, options = {}) {
         }
     }
 
+    // Any failure after the open releases the LevelDB handle, so a later open in this
+    // process (a retried startup, a restore or the projection rebuild) is not refused
+    // by its lock. Closing an already closed handle is harmless.
+    try {
+        return await initializeOpenedRootDatabase(capabilities, db, version, mirrorWatch, options);
+    } catch (error) {
+        await db.close();
+        throw error;
+    }
+}
+
+/**
+ * The part of `makeRootDatabase` after LevelDB has opened.
+ * @param {RootDatabaseCapabilities} capabilities
+ * @param {RootLevelType} db
+ * @param {Version} version
+ * @param {ReturnType<typeof makeMirrorWatch>} mirrorWatch
+ * @param {{forProjectionRebuild?: boolean}} options
+ * @returns {Promise<RootDatabaseClass>}
+ */
+async function initializeOpenedRootDatabase(capabilities, db, version, mirrorWatch, options) {
     const rootMetaSublevel = db.sublevel('_meta', { valueEncoding: declaredValueEncodingForSublevelName('_meta') });
     const storedReplica = await rootMetaSublevel.get('current_replica');
 
@@ -1615,9 +1636,6 @@ async function makeRootDatabase(capabilities, databasePath, options = {}) {
     } catch (error) {
         const derivedDamage = isMalformedIdentifierLookupError(error) || isMissingIdentifierLookupError(error);
         if (options.forProjectionRebuild !== true || !derivedDamage) {
-            // Release the LevelDB handle, so a later open in this process (such as
-            // the projection rebuild) is not refused by its lock.
-            await db.close();
             throw error;
         }
         await rootDatabase.initializeFingerprintOnly();
