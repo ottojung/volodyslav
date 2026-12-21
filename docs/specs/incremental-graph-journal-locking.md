@@ -62,6 +62,8 @@ Every write to a replica's graph sublevels (`values`, `freshness`, `valid`, `tim
 
 The only replica keys a transition may write without a describing record are the **constant record-less keys**: the identifier map and `last_node_index` in `global`, the committed writer state and retained-state metadata derived from the Journal, and the version, graph-scheme and fingerprint metadata owned by migration and lifecycle. Their number does not grow with the graph or with history. Mechanisms which derive a set of changed keys from the Journal (`incremental-graph-journal-sync.md` §Staged publication) must include every constant record-less key.
 
+The constant record-less keys are written only alongside a transition which also stages Journal records. An ordinary user operation which reserved node identifiers but staged no Journal intent fails `JournalPublicationError` and commits nothing: its identifier-map and `last_node_index` writes would be durable with no record that explains them. Its reservations are given up as for any failed operation.
+
 ## Synchronization
 
 Synchronization may stream imported records into inactive staging. Before active publication it obtains exclusive maintenance ownership.
