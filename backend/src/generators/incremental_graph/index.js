@@ -34,6 +34,7 @@ const {
 const { makeRootDatabase, getRootDatabase, LIVE_DATABASE_WORKING_PATH, CHECKPOINT_WORKING_PATH } = require('./database');
 const { makeMigrationStorage, isMigrationStorage } = require('./migration_storage');
 const { runMigration, runMigrationUnsafe } = require('./migration_runner');
+const { rebuildProjection, isProjectionRebuildError } = require('./journal_rebuild');
 const { holidayActivity } = require('./lock');
 const {
     makeDecisionConflictError,
@@ -131,6 +132,8 @@ module.exports = {
     makeMigrationStorage,
     isMigrationStorage,
     runMigration,
+    rebuildProjection,
+    isProjectionRebuildError,
     runMigrationUnsafe,
     makeDecisionConflictError,
     isDecisionConflict,

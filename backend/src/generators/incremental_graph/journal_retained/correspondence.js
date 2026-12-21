@@ -136,7 +136,7 @@ function refuseDivergence(divergence) {
                 "the receiver's retained replay state does not describe the receiver's retained " +
                     `journal because it was built for local writer ${divergence.stateWriter} rather ` +
                     `than for local writer ${divergence.receiverWriter} (whose allocator watermark ` +
-                    "it therefore does not carry) and requires explicit rebuild/maintenance",
+                    "it therefore does not carry) and requires explicit rebuild/maintenance (`volodyslav rebuild-database`)",
                 ""
             ),
         };
@@ -151,7 +151,7 @@ function refuseDivergence(divergence) {
         error: makeJournalProjectionError(
             "the receiver's retained replay state does not describe the receiver's retained " +
                 `journal at writer ${divergence.writer} (admitted ${admitted}, retained ${retained}) ` +
-                "and requires explicit rebuild/maintenance",
+                "and requires explicit rebuild/maintenance (`volodyslav rebuild-database`)",
             ""
         ),
     };

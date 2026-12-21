@@ -230,7 +230,7 @@ async function syncJournalReceiverToSource(request) {
     if (retained === undefined) {
         throw makeJournalProjectionError(
             'the receiver retains a Journal but has no persisted change-bounded proof summary, ' +
-                'which requires explicit rebuild/maintenance rather than a synchronization',
+                'which requires explicit rebuild/maintenance (`volodyslav rebuild-database`) rather than a synchronization',
             ''
         );
     }
@@ -411,7 +411,7 @@ async function syncJournalReceiverFromHeld(request) {
     if (retained === undefined) {
         throw makeJournalProjectionError(
             'the receiver retains a Journal but has no persisted change-bounded proof summary, ' +
-                'which requires explicit rebuild/maintenance rather than a synchronization',
+                'which requires explicit rebuild/maintenance (`volodyslav rebuild-database`) rather than a synchronization',
             ''
         );
     }

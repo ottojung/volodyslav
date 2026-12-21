@@ -197,6 +197,8 @@ Reset repairs intentionally causally follow observed history. That causal-later 
 
 Administrative rebuild reconstructs graph/index state from authoritative current-format Journal history. Valid history rebuild is semantically invisible. Malformed authoritative history causes failure rather than rewriting Journal to match graph bytes.
 
+The administrative command is `volodyslav rebuild-database`, run while the server is stopped (`database-lifecycle.md` §11). Error messages for a missing or inconsistent derived index name it.
+
 ## History retention
 
 Journal 3 has no destructive replay-history compaction obligation. Derived indexes/checkpoints may be added independently, but retained Journal history remains semantic authority.

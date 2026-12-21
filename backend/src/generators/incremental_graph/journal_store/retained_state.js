@@ -170,7 +170,7 @@ async function maintainedRetainedState(journalDatabase, fingerprint, currentInpu
         if (await journalRetainsRecords(journalDatabase)) {
             throw makeJournalPublicationError(
                 "the active Journal replica retains records but has no change-bounded proof " +
-                    "summary, which requires explicit rebuild/maintenance rather than an ordinary " +
+                    "summary, which requires explicit rebuild/maintenance (`volodyslav rebuild-database`) rather than an ordinary " +
                     "publication"
             );
         }
