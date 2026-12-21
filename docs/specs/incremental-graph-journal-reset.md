@@ -44,7 +44,7 @@ Compatibility metadata must come from the same held `JournalSnapshot` used to de
 
 The shared own-writer rollback condition is defined by `database-lifecycle.md` §5. If the held source snapshot is ahead for the receiver's own writer, `resetTo()` fails `JournalWriterBehindError` before import/authorship and leaves the active receiver unchanged. If conflicting same-ID evidence is actually encountered during bounded validation or explicit maintenance, that evidence is unsupported corruption and is rejected as `JournalForkError`.
 
-An installation with no local database/writer identity uses the absent-state restoration lifecycle in `database-lifecycle.md`; `resetTo()` does not invent a local writer identity for an absent receiver.
+An explicit reset requested on an installation with no local database first creates that installation's own new writer identity, exactly as fresh creation does (`database-lifecycle.md` §4.3), and then resets that empty receiver to the source like any other receiver. It never adopts the source's writer identity: two live installations under one writer would author the same writer sequences and NodeIdentifiers for different meanings. Startup of an absent installation without an explicit reset still uses the absent-state restoration lifecycle of `database-lifecycle.md` §4, which is the only path that continues an existing writer.
 
 ## Source target
 

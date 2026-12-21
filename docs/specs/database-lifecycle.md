@@ -556,7 +556,7 @@ fails `JournalWriterBehindError` before importing/authorship. This is the same
 corrupted/unsupported lifecycle condition as §5; reset does not repair it and
 there is no existing-writer rollback-recovery transition.
 
-A completely absent installation does not use reset. Pre-Journal bootstrap
+An explicit reset requested on a completely absent installation first creates the installation's own new writer identity (§4.3) and then resets that empty receiver; it never adopts the source's writer (§14). Continuing an existing writer is only absent-state restoration (§4). Pre-Journal bootstrap
 join is also not reset: divergent bootstrap values represent pre-existing
 legacy facts and do not inherit reset's causally-later target-repair
 semantics.

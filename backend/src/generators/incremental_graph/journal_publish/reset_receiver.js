@@ -22,6 +22,7 @@ const {
     requireValidFingerprint,
 } = require('../database');
 const { readHeldResetSource } = require('./held_reset_source');
+const { makeEmptyRetainedReplayState } = require('../journal_retained');
 const { greatestObservedHighWater } = require('./observed_high_water');
 const { installResetOutcome } = require('./reset_publication');
 const {
@@ -189,7 +190,13 @@ async function resetJournalReceiverToSnapshot(request) {
         throw held.error;
     }
 
-    const committed = await readCommittedWriterState(receiverStorage.journal, receiverFingerprint, true);
+    // A receiver created for this reset retains no record yet, and its committed
+    // state is the initial one; a receiver which retains records must have its record.
+    const committed = await readCommittedWriterState(
+        receiverStorage.journal,
+        receiverFingerprint,
+        await journalRetainsRecords(receiverStorage.journal)
+    );
     if (isJournalError(committed)) {
         throw committed;
     }
@@ -213,10 +220,15 @@ async function resetJournalReceiverToSnapshot(request) {
     // records but has no summary is the missing-summary case that section reserves for
     // explicit rebuild/maintenance, and it fails closed here rather than being
     // reconstructed by traversal.
-    const retained = await readRetainedReplayState(receiverStorage.journal, {
+    const receiverRetainsRecords = await journalRetainsRecords(receiverStorage.journal);
+    const persistedRetained = await readRetainedReplayState(receiverStorage.journal, {
         localWriter,
         currentInputKeysOfNode,
     });
+    // A receiver which retains no record has the empty summary, as a fresh database does.
+    const retained = persistedRetained === undefined && !receiverRetainsRecords
+        ? makeEmptyRetainedReplayState(localWriter, currentInputKeysOfNode)
+        : persistedRetained;
     if (retained === undefined) {
         throw makeJournalProjectionError(
             'the receiver retains a Journal but has no persisted change-bounded proof summary, ' +

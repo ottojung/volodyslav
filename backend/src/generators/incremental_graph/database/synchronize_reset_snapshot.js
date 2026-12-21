@@ -81,6 +81,34 @@ function isJournalResetFrontMissingError(object) {
 }
 
 /**
+ * Give a newly created, empty receiver the starting metadata a Journal reset reads:
+ * the snapshot's version and graph scheme, an empty identifier map and a zero
+ * allocation watermark. Its writer identity is the one opening it created.
+ * @param {SchemaStorage} receiverStorage
+ * @param {SchemaStorage} sourceStorage
+ * @returns {Promise<void>}
+ */
+async function initializeAbsentReceiverMetadata(receiverStorage, sourceStorage) {
+    const version = await sourceStorage.global.get('version');
+    const graphScheme = await sourceStorage.global.get(GRAPH_SCHEME_KEY);
+    if (typeof version !== 'string' || graphScheme === undefined) {
+        throw new Error('reset snapshot retains Journal records but has no version or graph scheme');
+    }
+    if (await receiverStorage.global.get('version') === undefined) {
+        await receiverStorage.global.put('version', version);
+    }
+    if (await receiverStorage.global.get(GRAPH_SCHEME_KEY) === undefined) {
+        await receiverStorage.global.put(GRAPH_SCHEME_KEY, graphScheme);
+    }
+    if (await receiverStorage.global.get(IDENTIFIERS_KEY) === undefined) {
+        await receiverStorage.global.put(IDENTIFIERS_KEY, []);
+    }
+    if (await receiverStorage.global.get(LAST_NODE_INDEX_KEY) === undefined) {
+        await receiverStorage.global.put(LAST_NODE_INDEX_KEY, 0);
+    }
+}
+
+/**
  * @param {Capabilities} capabilities
  * @param {RootDatabase} database
  * @param {string} workTree
@@ -129,7 +157,23 @@ async function importResetSnapshotIntoDatabase(capabilities, database, workTree,
     // retains no Journal record has no retained history to retain and is a pre-Journal
     // installation, whose snapshot restoration is not a Journal 3 reset.
     const receiverStorage = database.schemaStorageForReplica(receiverReplica);
-    if (await hasAnyKey(receiverStorage.journal)) {
+    const sourceStorage = database.schemaStorageForReplica(nextReplica);
+    // A receiver with no Journal record and no graph record (one whose live database
+    // was absent and was just created with its own new writer identity, or one an
+    // earlier attempt left with only metadata) is reset through the Journal like any
+    // other receiver when the snapshot is a Journal snapshot: it gets the snapshot's
+    // version and graph scheme as its starting metadata, keeps its own writer
+    // identity, and imports the source's history rather than adopting the source's
+    // writer (database-lifecycle.md §10).
+    const absentJournalReceiver =
+        journalReset !== undefined &&
+        !(await hasAnyKey(receiverStorage.journal)) &&
+        !(await hasGraphRecords(receiverStorage)) &&
+        await hasAnyKey(sourceStorage.journal);
+    if (absentJournalReceiver) {
+        await initializeAbsentReceiverMetadata(receiverStorage, sourceStorage);
+    }
+    if (absentJournalReceiver || await hasAnyKey(receiverStorage.journal)) {
         if (journalReset === undefined) {
             throw new JournalResetFrontMissingError();
         }
@@ -168,23 +212,19 @@ async function importResetSnapshotIntoDatabase(capabilities, database, workTree,
         requireValidFingerprint(rawFingerprint, 'reset snapshot fingerprint');
         const lookup = parseIdentifierLookup(rawLookup, 'reset snapshot');
         await assertValidReplicaMaterializationState(targetStorage, lookup, 'reset snapshot');
-        // The snapshot carries the source replica's DatabaseFingerprint. When
-        // the live database already existed, the activated replica's fingerprint
-        // is rewritten to the pre-import receiver fingerprint: a reset receiver
-        // keeps its own writer identity and authors every record it writes
-        // afterwards under that writer, per docs/specs/incremental-graph-fingerprint.md.
-        // Adoption of the source writer happens if and only if the receiver is
-        // completely absent, in which case `isExistingDb` is false and this
-        // write-back does not run. Do not remove these writes as redundant: the
-        // imported fingerprint is otherwise silently adopted and the receiver
-        // authors under a foreign writer, which
-        // incremental-graph-journal-theorems.md Law 8 forbids.
-        if (isExistingDb) {
-            await targetGlobal.put(
-                'fingerprint',
-                requireValidFingerprint(preImportFingerprint, 'pre-import live database')
-            );
-        }
+        // The snapshot carries the source replica's DatabaseFingerprint. The
+        // activated replica's fingerprint is always rewritten to the receiver's own:
+        // an existing receiver keeps its writer identity, and a receiver whose live
+        // database was absent keeps the new identity that opening it just created.
+        // A reset never adopts the source's writer, so two installations never
+        // author under one writer (docs/specs/incremental-graph-fingerprint.md,
+        // incremental-graph-journal-theorems.md Law 8, database-lifecycle.md §10).
+        // Do not remove this write as redundant: the imported fingerprint is
+        // otherwise silently adopted.
+        await targetGlobal.put(
+            'fingerprint',
+            requireValidFingerprint(preImportFingerprint, isExistingDb ? 'pre-import live database' : 'new receiver database')
+        );
     }
 
     const previousReplica = database.currentReplicaName();
