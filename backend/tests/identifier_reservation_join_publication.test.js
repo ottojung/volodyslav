@@ -8,20 +8,17 @@
  * order, and the reservation unit tests cannot answer it: they drive the
  * reservation directly and never publish anything.
  *
- * These tests drive the real graph over the real root database and pin the two
- * orderings which decide what the shared node carries:
+ * These tests drive the real graph over the real root database. A shared
+ * dependency is pulled by its own nested operation under its own telescope and
+ * commits before any dependent computor runs (`incremental-graph-volatile-consistency.md`
+ * P11), so concurrent dependents that both need it for the first time see one
+ * materialisation:
  *
- * - the operation which took the reservation commits before the operation which
- *   joined it, so the joiner's write is the one that survives;
- * - the operation which took the reservation rolls back, so its uncommitted write
- *   is discarded and only the joiner's is durable.
- *
- * In both orderings the shared key must end up with exactly one mapping. The
- * rollback ordering additionally pins that the rolled-back operation gave up its
- * own hold and left the reservation standing for the operation which had joined
- * it: a third operation which needs the same fresh key after the rollback, while
- * the joiner is still running, must still find that reservation rather than mint
- * a second identifier for the key.
+ * - two concurrent dependents materialise the shared node once, under one
+ *   identifier, and both compute from that one committed value;
+ * - a dependent whose own computor fails does not take the shared node with it:
+ *   the shared node stays committed, later operations use it, and no reservation
+ *   is left behind.
  */
 
 const path = require('path');
@@ -116,23 +113,18 @@ async function readCommittedValue(persisted, key, db) {
     return await db.getSchemaStorage().values.get(identifier);
 }
 
-describe('joined reservation publication', () => {
-    test('the operation which joins a reservation and commits second is the value the shared node carries', async () => {
+describe('shared dependency publication', () => {
+    test('two concurrent dependents materialise a fresh shared dependency once', async () => {
         const capabilities = getTestCapabilities();
         try {
             const db = await getRootDatabase(capabilities);
 
             const bothEntered = makeDeferred();
-            const firstCommitted = makeDeferred();
             let entered = 0;
-            let nextZValue = 0;
-            let commits = 0;
-            let firstZValue = 0;
-            let secondZValue = 0;
+            let zComputations = 0;
+            let firstZValue = -1;
+            let secondZValue = -1;
 
-            /**
-             * @param {number} zValue
-             */
             const bothHaveEntered = () => {
                 entered += 1;
                 if (entered === 2) {
@@ -146,8 +138,8 @@ describe('joined reservation publication', () => {
                     output: 'z',
                     inputs: [],
                     computor: async () => {
-                        const value = nextZValue;
-                        nextZValue += 1;
+                        const value = zComputations;
+                        zComputations += 1;
                         return numberComputedValue(value);
                     },
                     isDeterministic: false,
@@ -170,10 +162,6 @@ describe('joined reservation publication', () => {
                     computor: async ([zValue]) => {
                         secondZValue = zValue.value;
                         await bothHaveEntered();
-                        // The joiner returns from its computor only once the operation
-                        // which took the reservation has committed, so the commit order
-                        // is decided rather than raced.
-                        await firstCommitted.promise;
                         return numberComputedValue(secondZValue);
                     },
                     isDeterministic: false,
@@ -181,30 +169,24 @@ describe('joined reservation publication', () => {
                 },
             ]);
 
-            const originalWithUserOperation = graph.storage.withUserOperation.bind(graph.storage);
-            graph.storage.withUserOperation = async (fn) => {
-                const result = await originalWithUserOperation(fn);
-                commits += 1;
-                if (commits === 1) {
-                    firstCommitted.resolve();
-                }
-                return result;
-            };
-
             await Promise.all([graph.pull('x'), graph.pull('y')]);
 
-            // The two operations computed the shared node's value independently, so
-            // "the value the shared node carries" names exactly one of them.
-            expect(firstZValue).not.toBe(secondZValue);
+            // Both dependents' computors were open at the same time, yet the shared
+            // node was computed once and both read that one committed value.
+            expect(zComputations).toBe(1);
+            expect(firstZValue).toBe(0);
+            expect(secondZValue).toBe(0);
 
             const persisted = await readPersistedLookup(db);
             expect(countMappingsFor(persisted, KEY_Z)).toBe(1);
             expect(() => makeIdentifierLookup(persisted)).not.toThrow();
-
-            // The joiner committed second, so the shared node carries the joiner's
-            // value and not the value the operation which took the reservation wrote.
             const committed = await readCommittedValue(persisted, KEY_Z, db);
-            expect(committed).toEqual(numberComputedValue(secondZValue));
+            expect(committed).toEqual(numberComputedValue(0));
+            expect(await graph.getFreshness('x')).toBe('up-to-date');
+            expect(await graph.getFreshness('y')).toBe('up-to-date');
+
+            expect(db._pendingAllocations.has(KEY_Z)).toBe(false);
+            expect(db._pendingAllocationsById.size).toBe(0);
 
             await db.close();
         } finally {
@@ -212,27 +194,32 @@ describe('joined reservation publication', () => {
         }
     });
 
-    test('the operation which joins a reservation survives the rollback of the operation which took it', async () => {
+    test('a dependent whose computor fails leaves the shared dependency committed for the others', async () => {
         const capabilities = getTestCapabilities();
         try {
             const db = await getRootDatabase(capabilities);
 
             const bothEntered = makeDeferred();
-            const thirdEntered = makeDeferred();
-            const secondCommitted = makeDeferred();
             let entered = 0;
-            let nextZValue = 0;
-            let commits = 0;
-            let abandonedZValue = 0;
-            let survivorZValue = 0;
+            let zComputations = 0;
+            let abandonedZValue = -1;
+            let survivorZValue = -1;
+
+            const bothHaveEntered = () => {
+                entered += 1;
+                if (entered === 2) {
+                    bothEntered.resolve();
+                }
+                return bothEntered.promise;
+            };
 
             const graph = await createIncrementalGraph(capabilities, db, [
                 {
                     output: 'z',
                     inputs: [],
                     computor: async () => {
-                        const value = nextZValue;
-                        nextZValue += 1;
+                        const value = zComputations;
+                        zComputations += 1;
                         return numberComputedValue(value);
                     },
                     isDeterministic: false,
@@ -243,11 +230,7 @@ describe('joined reservation publication', () => {
                     inputs: ['z'],
                     computor: async ([zValue]) => {
                         abandonedZValue = zValue.value;
-                        entered += 1;
-                        if (entered === 2) {
-                            bothEntered.resolve();
-                        }
-                        await bothEntered.promise;
+                        await bothHaveEntered();
                         throw new Error('abandoned operation');
                     },
                     isDeterministic: false,
@@ -258,17 +241,7 @@ describe('joined reservation publication', () => {
                     inputs: ['z'],
                     computor: async ([zValue]) => {
                         survivorZValue = zValue.value;
-                        entered += 1;
-                        if (entered === 2) {
-                            bothEntered.resolve();
-                        }
-                        await bothEntered.promise;
-                        // The joiner stays alive until a third operation has needed the
-                        // same fresh key, and commits only after that operation has
-                        // committed, so the rollback ordering and the third operation's
-                        // allocation are both decided rather than raced.
-                        await thirdEntered.promise;
-                        await secondCommitted.promise;
+                        await bothHaveEntered();
                         return numberComputedValue(survivorZValue);
                     },
                     isDeterministic: false,
@@ -277,46 +250,31 @@ describe('joined reservation publication', () => {
                 {
                     output: 't',
                     inputs: ['z'],
-                    computor: async ([zValue]) => {
-                        thirdEntered.resolve();
-                        return numberComputedValue(zValue.value);
-                    },
+                    computor: async ([zValue]) => numberComputedValue(zValue.value),
                     isDeterministic: false,
                     hasSideEffects: false,
                 },
             ]);
 
-            const originalWithUserOperation = graph.storage.withUserOperation.bind(graph.storage);
-            graph.storage.withUserOperation = async (fn) => {
-                const result = await originalWithUserOperation(fn);
-                commits += 1;
-                if (commits === 1) {
-                    secondCommitted.resolve();
-                }
-                return result;
-            };
-
             const abandoned = graph.pull('x');
             const survivor = graph.pull('y');
             await expect(abandoned).rejects.toThrow('abandoned operation');
+            await survivor;
+            await graph.pull('t');
 
-            // The third operation needs the same fresh key after the rolled-back
-            // operation gave up its hold and while the joiner is still running. A
-            // release which dropped the reservation instead of decrementing it would
-            // let this operation mint a second identifier for the key.
-            const third = graph.pull('t');
-            await Promise.all([survivor, third]);
-
-            expect(abandonedZValue).not.toBe(survivorZValue);
+            expect(zComputations).toBe(1);
+            expect(abandonedZValue).toBe(0);
+            expect(survivorZValue).toBe(0);
 
             const persisted = await readPersistedLookup(db);
             expect(countMappingsFor(persisted, KEY_Z)).toBe(1);
             expect(() => makeIdentifierLookup(persisted)).not.toThrow();
-
-            // The rolled-back operation's write is discarded with its batch, so the
-            // shared node carries the value the joiner computed.
             const committed = await readCommittedValue(persisted, KEY_Z, db);
-            expect(committed).toEqual(numberComputedValue(survivorZValue));
+            expect(committed).toEqual(numberComputedValue(0));
+            expect(await graph.getFreshness('z')).toBe('up-to-date');
+            expect(await graph.getFreshness('x')).toBeUndefined();
+            expect(await graph.getFreshness('y')).toBe('up-to-date');
+            expect(await graph.getFreshness('t')).toBe('up-to-date');
 
             // Nothing leaked: once every operation has ended, no reservation and no
             // reverse entry for one is left behind.

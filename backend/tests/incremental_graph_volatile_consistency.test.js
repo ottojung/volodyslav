@@ -406,11 +406,11 @@ describe("Property 6 — Disk-first ordering: no optimistic volatile writes", ()
 });
 
 // ---------------------------------------------------------------------------
-// A failed pull publishes nothing
+// A failed pull publishes nothing of its own
 // ---------------------------------------------------------------------------
 
-describe("A failed pull publishes nothing", () => {
-    test("when outer computation fails, no dependency state is durable", async () => {
+describe("A failed pull publishes nothing of its own", () => {
+    test("when outer computation fails, the dependency it pulled stays committed", async () => {
         const capabilities = getTestCapabilities();
         const db = await getRootDatabase(capabilities);
         let sourceComputations = 0;
@@ -439,18 +439,16 @@ describe("A failed pull publishes nothing", () => {
         // The pull fails because derived's computor throws.
         await expect(graph.pull("derived")).rejects.toThrow("fail-intentionally");
 
-        // source's pull ran as a dependency of derived's and computed once, but
-        // the computor runs before the serialized finalization boundary: the whole
-        // transition was abandoned, so source is materialized nowhere, durably
-        // or otherwise.
+        // source's pull ran as its own operation and committed before derived's
+        // computor ran (P11), so it survives derived's failure; derived published
+        // nothing.
         expect(sourceComputations).toBe(1);
-        expect(await graph.getFreshness("source")).toBeUndefined();
+        expect(await graph.getFreshness("source")).toBe("up-to-date");
         expect(await graph.getFreshness("derived")).toBeUndefined();
 
-        // The next pull recomputes source, which is what must happen if the failed
-        // pull left no value behind for it.
+        // The next pull answers source from the committed value.
         await expect(graph.pull("source")).resolves.toEqual(textComputedValue("good"));
-        expect(sourceComputations).toBe(2);
+        expect(sourceComputations).toBe(1);
 
         await db.close();
     });
@@ -460,7 +458,7 @@ describe("A failed pull publishes nothing", () => {
 // Property 11 — Nested pulls submit independent batches
 // ---------------------------------------------------------------------------
 
-describe("Property 11 — Nested pulls publish with the pull which pulled them", () => {
+describe("Property 11 — Nested pulls submit independent batches", () => {
     test("dependency and parent are both materialized after successful pull", async () => {
         const capabilities = getTestCapabilities();
         const db = await getRootDatabase(capabilities);
@@ -503,7 +501,7 @@ describe("Property 11 — Nested pulls publish with the pull which pulled them",
         await db.close();
     });
 
-    test("dependency and parent writes are flushed in one batch", async () => {
+    test("dependency writes are flushed in their own batch before the parent's", async () => {
         const capabilities = getTestCapabilities();
         const db = await getRootDatabase(capabilities);
         const schemaStorage = db.getSchemaStorage();
@@ -545,43 +543,37 @@ describe("Property 11 — Nested pulls publish with the pull which pulled them",
 
             await graph.pull("outer_atomic");
 
-            // A nested dependency pull joins the operation which pulled it, so
-            // the whole transition is one durable write. Anything else would let
-            // the dependency be durable without the parent which needs it.
-            expect(capturedBatches).toHaveLength(1);
-            const flush = capturedBatches[0];
+            // The nested dependency pull is its own operation: it commits its own
+            // write before the parent computor runs, and the parent commits second.
+            expect(capturedBatches).toHaveLength(2);
+            const [innerFlush, outerFlush] = capturedBatches;
+            /** @param {Array<*>} flush @param {unknown} value */
+            const writesValue = (flush, value) => flush.some(
+                (op) => op.type === "put" && op.sublevel === valuesLevel &&
+                    JSON.stringify(op.value) === JSON.stringify(value)
+            );
 
-            // That one write carries both materialized values and one identifier table.
-            expect(flush).toEqual(expect.arrayContaining([
-                expect.objectContaining({
-                    type: "put",
-                    sublevel: valuesLevel,
-                    value: textComputedValue("inner-data"),
-                }),
-                expect.objectContaining({
-                    type: "put",
-                    sublevel: valuesLevel,
-                    value: textComputedValue("outer(inner-data)"),
-                }),
-                expect.objectContaining({
-                    type: "put",
-                    sublevel: globalLevel,
-                    key: IDENTIFIERS_KEY,
-                }),
-            ]));
+            expect(writesValue(innerFlush, textComputedValue("inner-data"))).toBe(true);
+            expect(writesValue(innerFlush, textComputedValue("outer(inner-data)"))).toBe(false);
+            expect(writesValue(outerFlush, textComputedValue("outer(inner-data)"))).toBe(true);
+            expect(writesValue(outerFlush, textComputedValue("inner-data"))).toBe(false);
 
-            // It also carries the Journal records describing those materializations,
-            // so the graph side and the journal side become durable together.
-            expect(
-                flush.filter((op) => op.sublevel === journalLevel)
-            ).not.toHaveLength(0);
+            // Each write carries the identifier table and the Journal records describing
+            // its own materialization, so within each write the graph side and the
+            // journal side become durable together.
+            for (const flush of capturedBatches) {
+                expect(flush).toEqual(expect.arrayContaining([
+                    expect.objectContaining({ type: "put", sublevel: globalLevel, key: IDENTIFIERS_KEY }),
+                ]));
+                expect(flush.filter((op) => op.sublevel === journalLevel)).not.toHaveLength(0);
+            }
         } finally {
             schemaStorage.batch = originalBatch;
             await db.close();
         }
     });
 
-    test("when outer pull fails, no dependency state is durable", async () => {
+    test("when outer pull fails, the dependency state stays durable", async () => {
         const capabilities = getTestCapabilities();
         const db = await getRootDatabase(capabilities);
         let innerComputations = 0;
@@ -611,16 +603,14 @@ describe("Property 11 — Nested pulls publish with the pull which pulled them",
         await expect(graph.pull("consumer")).rejects.toThrow("consumer-fails");
         expect(innerComputations).toBe(1);
 
-        // dep's pull ran as a dependency of consumer's and computed once, but the
-        // computor runs before the serialized finalization boundary: the whole
-        // transition was abandoned, so dep is materialized nowhere.
-        expect(await graph.getFreshness("dep")).toBeUndefined();
+        // dep's pull committed before consumer's computor ran, so consumer's
+        // failure does not lose dep's progress.
+        expect(await graph.getFreshness("dep")).toBe("up-to-date");
         expect(await graph.getFreshness("consumer")).toBeUndefined();
 
-        // The next pull recomputes dep, which is what must happen if the failed
-        // pull left no value behind for it.
+        // The next pull answers dep from the committed value.
         await expect(graph.pull("dep")).resolves.toEqual(textComputedValue("dep-data"));
-        expect(innerComputations).toBe(2);
+        expect(innerComputations).toBe(1);
 
         await db.close();
     });

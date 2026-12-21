@@ -158,7 +158,7 @@ async function pullNodeWithTelescopeHeld(graph, nodeKeyStr, operation) {
     // protected by dome nighttime activity via the caller.
     const computeResult = await internalMaybeRecalculate(
         graph,
-        (nestedNodeKeyStr) => internalPullByNodeKeyDuringPull(graph, nestedNodeKeyStr, operation),
+        (nestedNodeKeyStr) => internalPullByNodeKeyDuringPull(graph, nestedNodeKeyStr),
         nodeDefinition,
         tx
     );
@@ -179,19 +179,29 @@ async function internalPull(graph, nodeName, bindings = []) {
 }
 
 /**
- * Pull by serialized key during an existing pull operation.
- * The call joins that operation's one transaction, so the dependency's writes and
- * their Journal records publish with the operation's, not before it.
+ * Pull by serialized key from inside a computor's dependency pull.
+ *
+ * The nested pull is its own user operation: it opens its own transaction inside its
+ * own telescope and commits its graph writes and their Journal records before the
+ * telescope is released and before the parent computor receives the value
+ * (`incremental-graph-volatile-consistency.md` P11, `incremental-graph-locking-design.md`
+ * §pull). Two consequences follow:
+ * - a dependency's progress survives a parent computor's failure;
+ * - a concurrent pull of the same dependency waits on its telescope and then reads the
+ *   committed result, so it never recomputes the dependency from state another open
+ *   transaction has already superseded, and the parent's validation basis names the
+ *   occurrence the parent's computor actually received.
  * @param {IncrementalGraphPullAccess} graph
  * @param {NodeKeyString} nodeKeyStr
- * @param {UserOperation} operation
  * @returns {Promise<ComputedValue>}
  */
-async function internalPullByNodeKeyDuringPull(graph, nodeKeyStr, operation) {
+async function internalPullByNodeKeyDuringPull(graph, nodeKeyStr) {
     const { value } = await telescopeActivity(
         graph.sleeper,
         nodeKeyStr,
-        () => pullNodeWithTelescopeHeld(graph, nodeKeyStr, operation)
+        () => graph.storage.withUserOperation(
+            (operation) => pullNodeWithTelescopeHeld(graph, nodeKeyStr, operation)
+        )
     );
     return value;
 }
