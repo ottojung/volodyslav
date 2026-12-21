@@ -573,6 +573,8 @@ Each chain step is a complete Journal-aware migration: whole-history codec rewri
 
 Consequently, if replicas X and Y share historical record R at v1 and both later reach v3 through supported migration, their v3 body for R is byte-identical even if X upgraded while v2 was current and Y skipped directly from the v1 application release to the v3 application release.
 
+**Current release lineage.** Every release so far uses the identity format codec, and the lineage declares one direct canonical edge from every stored version to the running version, executed by the running release's migration callback (`database-lifecycle.md` §8.1). With the identity codec, a retained record's body does not depend on the path, so the byte-identity guarantee above holds for direct edges. Different paths may still choose different semantic decisions; independent genuine replacements are reconciled as §12 describes. A release that introduces a non-identity codec must declare its canonical edges under this section before replicas take them.
+
 ## 10. One-format / total-codec invariant
 
 An active source replica is entirely source-format. The inactive target replica is entirely target-format. Journal records carry no per-record format selector.
