@@ -99,32 +99,48 @@ async function internalEnsureInitialized(interfaceInstance) {
     }
     const capabilities = interfaceInstance._getCapabilities();
     return await holidayActivity(capabilities.sleeper, async () => {
-        const liveDbPath = path.join(
-            capabilities.environment.workingDirectory(),
-            LIVE_DATABASE_WORKING_PATH
-        );
-        const liveDbExists = (await capabilities.checker.directoryExists(liveDbPath)) !== null;
-
-        capabilities.logger.logInfo(
-            { liveDbPath, liveDbExists },
-            liveDbExists
-                ? 'Bootstrap: live database directory present; proceeding to open'
-                : 'Bootstrap: live database directory absent; selecting bootstrap path'
-        );
-
-        if (!liveDbExists) {
-            await internalBootstrap(capabilities);
-        }
-
-        const ret = await internalEnsureInitializedWithMigration(interfaceInstance, runMigrationUnsafe);
-
-        capabilities.logger.logInfo(
-            {},
-            'Bootstrap: startup completed successfully'
-        );
-
-        return ret;
+        return await internalEnsureInitializedNoLock(interfaceInstance);
     });
+}
+
+/**
+ * Startup's absent-state decision and open, for a caller that already holds the
+ * holiday gate. When the live database directory is absent, the installation recovery
+ * source decides between restoring this installation's own history and fresh creation
+ * (`database-lifecycle.md` §4), before any fingerprint is generated.
+ * @param {InterfaceLifecycleAccess} interfaceInstance
+ * @returns {Promise<IncrementalGraph>}
+ */
+async function internalEnsureInitializedNoLock(interfaceInstance) {
+    if (interfaceInstance._incrementalGraph !== null) {
+        return interfaceInstance._incrementalGraph;
+    }
+    const capabilities = interfaceInstance._getCapabilities();
+    const liveDbPath = path.join(
+        capabilities.environment.workingDirectory(),
+        LIVE_DATABASE_WORKING_PATH
+    );
+    const liveDbExists = (await capabilities.checker.directoryExists(liveDbPath)) !== null;
+
+    capabilities.logger.logInfo(
+        { liveDbPath, liveDbExists },
+        liveDbExists
+            ? 'Bootstrap: live database directory present; proceeding to open'
+            : 'Bootstrap: live database directory absent; selecting bootstrap path'
+    );
+
+    if (!liveDbExists) {
+        await internalBootstrap(capabilities);
+    }
+
+    const ret = await internalEnsureInitializedWithMigration(interfaceInstance, runMigrationUnsafe);
+
+    capabilities.logger.logInfo(
+        {},
+        'Bootstrap: startup completed successfully'
+    );
+
+    return ret;
 }
 
 /**
@@ -348,6 +364,21 @@ async function internalSynchronizeDatabaseNoLock(interfaceInstance, options) {
     const diarySummaryBox = interfaceInstance._diarySummaryBox;
     const ontologyBox = interfaceInstance._ontologyBox;
     if (database === null) {
+        const liveDbPath = path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
+        if ((await capabilities.checker.directoryExists(liveDbPath)) === null) {
+            // A synchronization or reset requested before startup created the database
+            // runs startup first, so an absent installation goes through the absent-state
+            // decision (restore its own history, or fresh creation only on definite
+            // absence) rather than having a new identity created for it
+            // (`database-lifecycle.md` §4, §10).
+            capabilities.logger.logDebug({ options }, 'Synchronize: no local database yet; running startup first');
+            await internalEnsureInitializedNoLock(interfaceInstance);
+            if (interfaceInstance._database === null) {
+                throw new Error('startup completed without opening the database');
+            }
+            await internalSynchronizeDatabaseNoLock(interfaceInstance, options);
+            return;
+        }
         capabilities.logger.logDebug({ options }, 'Synchronize: interface database is not open; synchronizing directly');
         await synchronizeNoLock(capabilities, withJournalSync(options));
         return;

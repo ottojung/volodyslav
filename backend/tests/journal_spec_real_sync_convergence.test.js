@@ -23,7 +23,7 @@
  *   (`leaf` is non-deterministic: it reads the host's own mutable world map);
  * - synchronize.
  * After every step the acting host's active replica must replay to its graph. At the end the
- * hosts synchronize round-robin until a whole round changes no host's records or graph, and
+ * hosts synchronize round-robin until two whole rounds in a row change no host's records or graph, and
  * then all hosts must hold the same record set and the same graph, compared by semantic
  * node key (NodeIdentifiers are allocated by the authoring device).
  *
@@ -68,7 +68,7 @@ const ARGS = ["a", "b", "c"];
 const FAMILIES = ["leaf", "wrap", "pair"];
 const SEEDS = (process.env.CONVERGE_SEEDS ?? "1,2,3").split(",").map(Number);
 const STEPS = Number(process.env.CONVERGE_STEPS ?? 22);
-const MAX_SETTLE_ROUNDS = 6;
+const MAX_SETTLE_ROUNDS = 8;
 
 const OPTIONS = () => ({
     journalSync: syncJournalReceiverToSource,
@@ -331,9 +331,13 @@ async function runSchedule(seed, steps) {
             if (s.check !== undefined) failures.push("step " + step + ", " + host.name + " after " + action + ": " + s.check);
         }
 
-        // Settle: round-robin synchronizations until a whole round changes nothing.
+        // Settle: round-robin synchronizations until two whole rounds in a row change
+        // nothing. One quiet round is not enough: a synchronization pushes its host's
+        // branch before it merges, so a host's pushed branch can still lag what it merged
+        // during a round that changed no host locally.
         let previous = await Promise.all(hosts.map(stateOf));
         let settled = false;
+        let quietRounds = 0;
         let rounds = 0;
         while (!settled && rounds < MAX_SETTLE_ROUNDS) {
             rounds += 1;
@@ -345,7 +349,9 @@ async function runSchedule(seed, steps) {
                 }
             }
             const current = await Promise.all(hosts.map(stateOf));
-            settled = current.every((s, i) => s.signature === previous[i].signature);
+            const quiet = current.every((s, i) => s.signature === previous[i].signature);
+            quietRounds = quiet ? quietRounds + 1 : 0;
+            settled = quietRounds >= 2;
             log.push("settle round " + rounds + ": " + current.map((c, i) => hosts[i].name + " (writer " + c.writer + ") gained " +
                 ([...c.records.keys()].filter((k) => !previous[i].records.has(k)).join(",") || "nothing")).join(" | "));
             previous = current;

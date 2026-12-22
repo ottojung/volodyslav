@@ -236,4 +236,32 @@ describe("Journal spec: an absent installation reset to a live peer keeps workin
             await db.close();
         }
     });
+
+    test("a new device that syncs before authoring anything does not break its peers' sync", async () => {
+        const remote = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "new-device-remote-")), "remote.git");
+        const S = hostCapabilities("host-a", remote);
+        const N = hostCapabilities("host-n", remote);
+        N.datetime.advanceByDuration(fromMinutes(1));
+        await S.git.call("init", "--bare", "--quiet", "--", remote);
+        await seedBranch(S, remote, "host-a");
+        await withGraph(S, (g) => g.pull("wrap", ["a"]));
+        await sync(S);
+
+        // A brand-new device: a fresh database that has authored nothing, then a sync,
+        // which pushes its empty checkpoint before merging.
+        await seedBranch(N, remote, "host-n");
+        await withGraph(N, async () => undefined);
+        await sync(N);
+
+        // The peer's next sync meets that empty branch and must not fail on it.
+        await sync(S);
+        await replayCheck(S);
+
+        // Once the new device authors something, the peer imports it.
+        await withGraph(N, (g) => g.pull("wrap", ["n"]));
+        await sync(N);
+        await sync(S);
+        await replayCheck(S);
+        expect((await withGraph(S, (g) => g.getValue("wrap", ["n"])))?.description).toBe("wrap leaf n");
+    });
 });

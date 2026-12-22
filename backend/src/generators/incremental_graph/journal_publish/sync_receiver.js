@@ -154,6 +154,20 @@ function currentInputKeysOfGraphScheme(graphScheme) {
  */
 
 /**
+ * Whether a replica holds any graph row.
+ * @param {import('../database/root_database').SchemaStorage} storage
+ * @returns {Promise<boolean>}
+ */
+async function holdsGraphRows(storage) {
+    for (const sublevel of [storage.values, storage.freshness, storage.timestamps, storage.valid]) {
+        for await (const _key of sublevel.keys()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * Synchronize a Journal 3 receiver from the held snapshot a filesystem checkpoint carries.
  *
  * The snapshot is read as the one held `JournalSnapshot` synchronization targets: its
@@ -177,6 +191,13 @@ async function syncJournalReceiverToSource(request) {
         'held synchronization source snapshot fingerprint'
     );
     if (!await journalRetainsRecords(sourceStorage.journal)) {
+        // A source with no Journal record and no graph row is a fresh installation that
+        // has authored nothing yet: its projection is the empty graph, so synchronizing
+        // from it changes nothing. Only a source holding graph rows without records is a
+        // pre-Journal checkpoint.
+        if (!await holdsGraphRows(sourceStorage)) {
+            return false;
+        }
         throw new SyncSourceIsNotAJournalSnapshotError(sourceFingerprint);
     }
 
@@ -334,7 +355,7 @@ async function syncJournalReceiverFromHeld(request) {
     const receiverStorage = database.schemaStorageForReplica(receiverReplica);
 
     const snapshot = await readHeldSyncSnapshot(held);
-    const sourceFingerprint = requireValidFingerprint(
+    requireValidFingerprint(
         snapshot.fingerprint,
         'held synchronization source snapshot fingerprint'
     );
@@ -344,7 +365,10 @@ async function syncJournalReceiverFromHeld(request) {
         return undefined;
     }
     if (!heldSnapshotRetainsRecords(snapshot.committed)) {
-        throw new SyncSourceIsNotAJournalSnapshotError(sourceFingerprint);
+        // Whether a snapshot without records is a fresh installation (nothing to import)
+        // or a pre-Journal checkpoint depends on its graph rows, which the ordinary path
+        // reads and decides.
+        return undefined;
     }
     const sourceCommitted = snapshot.committed;
 
