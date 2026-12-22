@@ -579,9 +579,10 @@ class RootDatabaseClass {
       * key runs as its own operation inside that telescope (a nested dependency pull
       * included), and the reservation is released when that operation ends
       * (`withUserOperation`'s finally), before the telescope is released, so pulls
-      * of one key do not overlap reservations. A reservation can still be live when
-      * this point is reached if another kind of operation reserved the key outside
-      * a pull's telescope. That is not a locking bug, and the second operation
+      * of one key do not overlap reservations. Every production allocation happens
+      * inside a pull's telescope, so in production a reservation is never live when
+      * this point is reached. A caller outside a telescope (tests, migration tooling)
+      * may still meet one; that is not a locking bug, and the second operation
       * JOINS the reservation: it adopts the reserved identifier and joins the set of
       * its holders rather than minting a second identifier for the same key.
       *
@@ -778,8 +779,13 @@ class RootDatabaseClass {
      * which a synchronization staged by `publishSyncStaged` ensures; the render base then
      * follows the pointer (`render/incremental.js` `carriedRenderBase`). Otherwise the
      * next checkpoint renders in full.
+     *
+     * With `abandonLeftReplica`, the caller asserts that the replica the pointer leaves
+     * must never be trusted again (a projection rebuild leaves the damaged replica), so
+     * the same write drops the `mirror` marker instead of recording that replica as a
+     * faithful mirror.
      * @param {ReplicaName} name
-     * @param {{carryRenderBase?: boolean}} [options]
+     * @param {{carryRenderBase?: boolean, abandonLeftReplica?: boolean}} [options]
      * @returns {Promise<void>}
      */
     async setCurrentReplicaPointer(name, options = {}) {
@@ -843,7 +849,7 @@ class RootDatabaseClass {
             const pointerOperations = [
                 { type: 'put', sublevel: this._rootMetaSublevel, key: 'current_replica', value: name },
             ];
-            if (leaving === name) {
+            if (leaving === name || options.abandonLeftReplica === true) {
                 pointerOperations.push({ type: 'del', sublevel: this._rootMetaSublevel, key: MIRROR_KEY });
             } else {
                 pointerOperations.push({

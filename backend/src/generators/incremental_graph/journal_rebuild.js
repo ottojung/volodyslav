@@ -160,10 +160,11 @@ async function rebuildProjectionNoLock(rootDatabase) {
 
     const targetLookup = await rootDatabase.loadIdentifierLookupForReplica(targetReplica);
     await verifyTargetReplica(target, targetLookup, graphScheme, localWriter, targetReplica);
-    await rootDatabase.setCurrentReplicaPointer(targetReplica);
-    // The pointer move records the replica it left as a faithful mirror, which staged
-    // synchronization would catch up and publish again. That replica holds the damaged
-    // state, so it is cleared: the next synchronization stages from scratch.
+    // The replica the pointer leaves holds the damaged state. The pointer move drops the
+    // mirror marker in the same write rather than recording that replica as a faithful
+    // mirror, so a crash before the clear below cannot let staged synchronization catch
+    // it up and publish it again. The clear only frees the space.
+    await rootDatabase.setCurrentReplicaPointer(targetReplica, { abandonLeftReplica: true });
     await rootDatabase.clearReplicaStorage(sourceReplica);
     return {
         replica: targetReplica,

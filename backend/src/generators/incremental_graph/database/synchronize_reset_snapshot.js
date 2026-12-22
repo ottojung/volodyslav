@@ -81,34 +81,6 @@ function isJournalResetFrontMissingError(object) {
 }
 
 /**
- * Give a newly created, empty receiver the starting metadata a Journal reset reads:
- * the snapshot's version and graph scheme, an empty identifier map and a zero
- * allocation watermark. Its writer identity is the one opening it created.
- * @param {SchemaStorage} receiverStorage
- * @param {SchemaStorage} sourceStorage
- * @returns {Promise<void>}
- */
-async function initializeAbsentReceiverMetadata(receiverStorage, sourceStorage) {
-    const version = await sourceStorage.global.get('version');
-    const graphScheme = await sourceStorage.global.get(GRAPH_SCHEME_KEY);
-    if (typeof version !== 'string' || graphScheme === undefined) {
-        throw new Error('reset snapshot retains Journal records but has no version or graph scheme');
-    }
-    if (await receiverStorage.global.get('version') === undefined) {
-        await receiverStorage.global.put('version', version);
-    }
-    if (await receiverStorage.global.get(GRAPH_SCHEME_KEY) === undefined) {
-        await receiverStorage.global.put(GRAPH_SCHEME_KEY, graphScheme);
-    }
-    if (await receiverStorage.global.get(IDENTIFIERS_KEY) === undefined) {
-        await receiverStorage.global.put(IDENTIFIERS_KEY, []);
-    }
-    if (await receiverStorage.global.get(LAST_NODE_INDEX_KEY) === undefined) {
-        await receiverStorage.global.put(LAST_NODE_INDEX_KEY, 0);
-    }
-}
-
-/**
  * @param {Capabilities} capabilities
  * @param {RootDatabase} database
  * @param {string} workTree
@@ -160,19 +132,16 @@ async function importResetSnapshotIntoDatabase(capabilities, database, workTree,
     const sourceStorage = database.schemaStorageForReplica(nextReplica);
     // A receiver with no Journal record and no graph record (one whose live database
     // was absent and was just created with its own new writer identity, or one an
-    // earlier attempt left with only metadata) is reset through the Journal like any
-    // other receiver when the snapshot is a Journal snapshot: it gets the snapshot's
-    // version and graph scheme as its starting metadata, keeps its own writer
-    // identity, and imports the source's history rather than adopting the source's
-    // writer (database-lifecycle.md §10).
+    // earlier attempt left behind) is reset through the Journal like any other receiver
+    // when the snapshot is a Journal snapshot. It keeps its own writer identity and
+    // imports the source's history rather than adopting the source's writer
+    // (database-lifecycle.md §10). Nothing is written to it before the cutover; the
+    // Journal reset takes its metadata from the running release and the source.
     const absentJournalReceiver =
         journalReset !== undefined &&
         !(await hasAnyKey(receiverStorage.journal)) &&
         !(await hasGraphRecords(receiverStorage)) &&
         await hasAnyKey(sourceStorage.journal);
-    if (absentJournalReceiver) {
-        await initializeAbsentReceiverMetadata(receiverStorage, sourceStorage);
-    }
     if (absentJournalReceiver || await hasAnyKey(receiverStorage.journal)) {
         if (journalReset === undefined) {
             throw new JournalResetFrontMissingError();
@@ -182,6 +151,7 @@ async function importResetSnapshotIntoDatabase(capabilities, database, workTree,
             capabilities,
             receiver: receiverReplica,
             source: nextReplica,
+            emptyReceiver: absentJournalReceiver,
         });
     }
 

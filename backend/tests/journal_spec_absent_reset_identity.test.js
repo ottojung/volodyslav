@@ -210,4 +210,30 @@ describe("Journal spec: an absent installation reset to a live peer keeps workin
             });
         }
     });
+
+    test("refuses a source at another version and stamps nothing on the new database", async () => {
+        const { isJournalVersionCompatibilityError } = require("../src/generators/incremental_graph/journal");
+        const remote = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "absent-reset-remote-")), "remote.git");
+        const S = hostCapabilities("host-a", remote);
+        const R = hostCapabilities("host-b", remote);
+        await S.git.call("init", "--bare", "--quiet", "--", remote);
+        await seedBranch(S, remote, "host-a");
+        await withGraph(S, (g) => g.pull("wrap", ["a"]));
+        await sync(S);
+
+        // R runs another release.
+        const instantiate = R.checker.instantiate.bind(R.checker);
+        const readFileAsText = R.reader.readFileAsText.bind(R.reader);
+        R.checker.instantiate = async (p) => (String(p).endsWith("VERSION") ? { path: String(p) } : instantiate(p));
+        R.reader.readFileAsText = async (p) => (String(p).endsWith("VERSION") ? "9.9.9-other" : readFileAsText(p));
+
+        const error = await sync(R, { resetToHostname: "host-a", journalReset: resetJournalReceiverToSnapshot }).catch((e) => e);
+        expect(isJournalVersionCompatibilityError(error) || isJournalVersionCompatibilityError(error && error.cause)).toBe(true);
+        const db = await getRootDatabase(R);
+        try {
+            expect(await db.getGlobalVersion()).toBeUndefined();
+        } finally {
+            await db.close();
+        }
+    });
 });

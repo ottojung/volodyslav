@@ -59,7 +59,7 @@
 /** @typedef {import('./journal').CanonicalBootstrapCandidate} CanonicalBootstrapCandidate */
 
 const {
-    deriveInputPositions,
+    deriveCurrentInputKeys,
     nodeKeyStringToString,
     stringToNodeKeyString,
 } = require("./database");
@@ -211,7 +211,7 @@ function makeCurrentInputKeysOfNode(graphScheme) {
  */
 function schemeInputKeysOf(graphScheme, nodeKey) {
     try {
-        return deriveInputPositions(graphScheme, nodeKey);
+        return deriveCurrentInputKeys(graphScheme, nodeKey);
     } catch (error) {
         // A node the current schema does not describe has no defined input relation.
         // The consumers report that by name, so the relation is absent rather than

@@ -546,34 +546,13 @@ Representation-only selected state uses semantic `keep`; there is no second valu
 
 ## 9b. Canonical Journal migration chain
 
-Per-edge codec determinism is not enough when a replica can reach the same target version through different version paths. Immutable retained records keep their `JournalRecordId`, so every supported upgrade from one Journal version to another MUST have one canonical transition sequence.
+Immutable retained records keep their `JournalRecordId`, so two replicas which share a record and later reach the same version must hold byte-identical bodies for it, whichever path of releases each took. That is a requirement on the **format codec**: every supported transition from a stored version to the running version rewrites retained records through one canonical codec for that pair.
 
-For every supported non-current Journal version `v`, the release lineage defines at most one:
+**Current release lineage.** There is no separate database format number: the stored version is the application version, every release so far uses the identity format codec, and the lineage declares one direct edge from every stored version, older or newer, to the running version, executed by the running release's migration callback (`database-lifecycle.md` §8.1). With the identity codec, a retained record's body does not depend on the path, so the byte-identity requirement holds for every direct edge.
 
-```text
-canonicalNextJournalVersion(v)
-```
+The migration **decisions** (keep, invalidate, replace, delete, create) are the running release's callback, so two replicas which reached the same version through different releases may have made different decisions. They author different migration records, which later synchronization reconciles by ordinary conflict authority (§12). This path dependence of decisions is accepted.
 
-A supported migration from stored version `v0` to running version `vn` follows exactly:
-
-```text
-v0 -> v1 -> ... -> vn
-where vi+1 = canonicalNextJournalVersion(vi)
-```
-
-until `vn` is reached. If the complete chain is not available, that source version is unsupported and startup fails `JournalVersionCompatibilityError`.
-
-A machine may skip application releases, but it does **not** skip canonical Journal migration transitions. Thus if one replica historically migrated `v1 -> v2 -> v3`, another replica later upgrading from v1 to v3 must execute the same semantic chain `v1 -> v2 -> v3`; it must not substitute an independently defined direct `v1 -> v3` migration.
-
-Once a canonical successor edge has been used for supported Journal history, later releases which still claim support for that source version preserve **both the edge and its migration semantics**. The source/target version pair identifies a frozen canonical migration definition: its format codec, target semantic migration behavior, and any deterministic repair rules needed to reproduce that transition may not be silently changed by a later release.
-
-Therefore a release that still supports v1 through an old canonical edge v1 -> v2 must carry the canonical v1 -> v2 definition needed to reproduce what earlier replicas executed. If that definition is no longer available, v1 is no longer a supported source version. Removing an old source version from support is allowed; redefining its path or edge semantics while retaining support is not.
-
-Each chain step is a complete Journal-aware migration: whole-history codec rewrite, semantic repair, replay validation, and version cut to that intermediate version. Migration-authored records from an intermediate step are retained and are themselves rewritten by later canonical steps.
-
-Consequently, if replicas X and Y share historical record R at v1 and both later reach v3 through supported migration, their v3 body for R is byte-identical even if X upgraded while v2 was current and Y skipped directly from the v1 application release to the v3 application release.
-
-**Current release lineage.** Every release so far uses the identity format codec, and the lineage declares one direct canonical edge from every stored version to the running version, executed by the running release's migration callback (`database-lifecycle.md` §8.1). With the identity codec, a retained record's body does not depend on the path, so the byte-identity guarantee above holds for direct edges. Different paths may still choose different semantic decisions; independent genuine replacements are reconciled as §12 describes. A release that introduces a non-identity codec must declare its canonical edges under this section before replicas take them.
+A release that introduces a non-identity format codec must, before any replica takes it, declare the canonical codec for every source version it still supports, as a chain of frozen edges `v0 -> v1 -> ... -> vn` each with its own codec, so that a replica skipping releases rewrites records exactly as one which took each step. Removing an old source version from support is allowed; redefining the codec of an edge already used for supported history is not. A stored version with no declared path to the running version is unsupported and startup fails `JournalVersionCompatibilityError`.
 
 ## 10. One-format / total-codec invariant
 

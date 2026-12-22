@@ -204,4 +204,34 @@ describe("Journal spec: projection rebuild", () => {
             await db.close();
         }
     });
+
+    test("a crash after the pointer move still leaves no faithful mirror of the damaged replica", async () => {
+        const { capabilities } = await seed();
+        await damage(capabilities);
+        const probe = await getRootDatabase(capabilities);
+        const proto = Object.getPrototypeOf(probe);
+        await probe.close();
+        const clear = proto.clearReplicaStorage;
+        let calls = 0;
+        proto.clearReplicaStorage = async function (name) {
+            calls += 1;
+            // The rebuild clears the inactive replica first, then the abandoned one:
+            // the second clear is the crash point.
+            if (calls === 2) throw new Error("crash after the pointer move");
+            return await clear.call(this, name);
+        };
+        try {
+            await expect(rebuildProjection(capabilities)).rejects.toThrow("crash after the pointer move");
+        } finally {
+            proto.clearReplicaStorage = clear;
+        }
+        const db = await getRootDatabase(capabilities);
+        try {
+            expect(await db.inactiveReplicaIsFaithful()).toBe(false);
+            const graph = await createIncrementalGraph(capabilities, db, nodes({ a: 5, b: 2 }));
+            await checkGraphEqualsReplay(db, graph);
+        } finally {
+            await db.close();
+        }
+    });
 });

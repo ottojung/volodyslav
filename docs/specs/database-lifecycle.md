@@ -420,25 +420,22 @@ Detailed bootstrap/migration rules are normative in
 After reading stored database version:
 
 - matching current Journal version -> no migration;
-- supported older Journal version -> resolve and execute the canonical Journal
-  migration chain from that stored version to the running version, as defined
-  by `incremental-graph-journal-migrations.md` §9b;
-- older Journal version without a complete canonical chain to the running
-  version -> fail `JournalVersionCompatibilityError`;
+- any other Journal version, older or newer -> execute the migration path from
+  that stored version to the running version declared by
+  `incremental-graph-journal-migrations.md` §9b;
+- a Journal version with no declared path to the running version -> fail
+  `JournalVersionCompatibilityError`;
 - unsupported version -> fail;
-
-The stored version is the application version; there is no separate database
-format number. The current release lineage declares one canonical edge from
-every stored Journal version, older or newer, to the running version: the
-running release's migration callback with the identity format codec. So any
-stored version that differs from the running one, including one written by a
-newer release, is migrated in one step by the running release's callback, which
-decides what to keep, invalidate, replace, delete or create. A release that
-introduces a non-identity format codec declares its own canonical edges under
-`incremental-graph-journal-migrations.md` §9b.
-
 - supported pre-Journal state -> run the canonical-bootstrap-source decision
   below.
+
+The stored version is the application version; there is no separate database
+format number. In the current release lineage the declared path from every
+stored Journal version is one edge to the running version: the running
+release's migration callback with the identity format codec. So any stored
+version that differs from the running one, including one written by a newer
+release, is migrated in one step by the running release's callback, which
+decides what to keep, invalidate, replace, delete or create.
 
 Absence of stored version is treated as fresh only under genuine
 fresh-creation rules; it does not erase structured existing state whose
@@ -601,9 +598,11 @@ run while the server is stopped. It:
    `last_node_index`, the current-occurrence index and the change-bounded proof
    summary;
 5. verifies the inactive replica against replay of its own Journal, exactly as a
-   migration verifies its target, and only then moves the replica pointer; and
-6. clears the replica it left, which holds the damaged state, so staged
-   synchronization never treats it as a faithful mirror.
+   migration verifies its target, and only then moves the replica pointer, in a
+   write which also drops the mirror marker, so staged synchronization never
+   treats the replica it left, which holds the damaged state, as a faithful
+   mirror (`incremental-graph-journal-sync.md` §Staged publication); and
+6. clears the replica it left, which only frees its space.
 
 It never reads the damaged graph bytes. A damaged identifier map or
 `last_node_index` does not stop it opening the database, because those are

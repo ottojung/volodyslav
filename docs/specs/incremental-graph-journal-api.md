@@ -283,7 +283,7 @@ rewriteJournalFormat(
 
 The total deterministic rewrite, capability restrictions, target re-canonicalization, and global `rewriteNodeKey` injectivity contract are owned by `incremental-graph-journal-migrations.md` §9a. This API surface does not restate those codec validity rules.
 
-Journal-aware version migration follows the canonical version chain defined in `incremental-graph-journal-migrations.md` §9b. A replica which skips application releases still executes every canonical Journal migration transition stepwise.
+Journal-aware version migration follows the migration path declared in `incremental-graph-journal-migrations.md` §9b. In the current release lineage that is one edge from any stored version to the running version, with the identity format codec.
 
 Semantic repair compares the codec-transported source projection and target graph in the same target NodeKey space. A non-identity representation rewrite therefore preserves a kept occurrence's ValueId rather than appearing as a delete/create pair.
 

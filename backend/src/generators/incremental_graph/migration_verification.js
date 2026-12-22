@@ -40,7 +40,8 @@ const {
 } = require("./journal");
 
 const { readCommittedWriterState, readRetainedJournal } = require("./journal_store");
-const { deriveInputPositions, nodeIdentifierToString, nodeKeyStringToString, stringToNodeKeyString, LAST_NODE_INDEX_KEY } = require("./database");
+const {
+    deriveCurrentInputKeys, nodeIdentifierToString, nodeKeyStringToString, stringToNodeKeyString, LAST_NODE_INDEX_KEY } = require("./database");
 
 /** @typedef {import('./journal/errors').AnyJournalError} JournalError */
 /** @typedef {import('./journal/types').JournalAuthor} JournalAuthor */
@@ -67,7 +68,7 @@ function makeCurrentInputKeysOfNode(graphScheme) {
             return [];
         }
         try {
-            return deriveInputPositions(graphScheme, key).map(nodeKeyStringToString);
+            return deriveCurrentInputKeys(graphScheme, key).map(nodeKeyStringToString);
         } catch {
             return [];
         }
@@ -115,7 +116,7 @@ async function readTargetOccurrences(targetStorage, targetLookup, graphScheme) {
         }
         /** @type {Set<string>} */
         const validInputs = new Set();
-        for (const inputKey of deriveInputPositions(graphScheme, nodeKeyString)) {
+        for (const inputKey of deriveCurrentInputKeys(graphScheme, nodeKeyString)) {
             const inputIdentifier = targetLookup.keyToId.get(nodeKeyStringToString(inputKey));
             if (inputIdentifier === undefined) {
                 continue;

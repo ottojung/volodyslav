@@ -25,9 +25,9 @@
  * a prefix: its version, graph scheme or fingerprint differs, a committed state does not
  * read, the two name different local writers, a writer's frontier went back, or the
  * record at the earlier frontier is not the same record in both. The single-key metadata
- * is named whatever the records are, because a transaction which only allocates
- * identifiers rewrites the identifier map and the allocator index without a record
- * (`graph_state.js` `withUserOperation`).
+ * is named whatever the records are: these single keys are the constant record-less keys
+ * of `incremental-graph-journal-locking.md` §Journal completeness, which every
+ * publication may rewrite.
  */
 
 const {
