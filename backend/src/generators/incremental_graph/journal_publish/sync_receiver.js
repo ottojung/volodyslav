@@ -350,10 +350,15 @@ async function syncJournalReceiverFromHeld(request) {
         return undefined;
     }
     if (!heldSnapshotRetainsRecords(snapshot.committed)) {
-        // Whether a snapshot without records is a fresh installation (nothing to import)
-        // or a pre-Journal checkpoint depends on its graph rows, which the ordinary path
-        // reads and decides.
-        return undefined;
+        // A Journal snapshot whose committed writer state names no record is a peer
+        // that has authored nothing yet: its Journal is empty, so there is nothing to
+        // import and the receiver stays as it is. Like every held synchronization this
+        // trusts the snapshot's records, never its rows, so the snapshot's rows are not
+        // read. Only a state that also claims an own record past its empty head is left
+        // to the ordinary path to report.
+        return await heldSnapshotHoldsItsCommittedState(held, snapshot.committed)
+            ? { changed: false, stats: undefined }
+            : undefined;
     }
     const sourceCommitted = snapshot.committed;
 

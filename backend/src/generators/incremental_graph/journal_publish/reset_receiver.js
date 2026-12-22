@@ -20,7 +20,6 @@ const {
     GRAPH_SCHEME_KEY,
     parseGraphScheme,
     requireValidFingerprint,
-    versionToString,
 } = require('../database');
 const { readHeldResetSource } = require('./held_reset_source');
 const { makeEmptyRetainedReplayState } = require('../journal_retained');
@@ -30,7 +29,6 @@ const {
     isJournalError,
     makeJournalAuthor,
     makeJournalProjectionError,
-    makeJournalVersionCompatibilityError,
 } = require('../journal');
 const { resetToSource } = require('../journal_reset');
 const { SnapshotIdentityClass } = require('../journal_sync');
@@ -119,11 +117,6 @@ function currentInputKeysOfGraphScheme(graphScheme) {
  * @property {ReplicaName} receiver - The activated replica, which retains `JR`.
  * @property {ReplicaName} source - The replica the held snapshot was scanned into, and
  *   which the reset is published into.
- * @property {boolean} [emptyReceiver] - The receiver holds no Journal record and no
- *   graph record (its live database was absent and opening it just created it with its
- *   own new writer identity). It has no stored version or graph scheme of its own, so
- *   it takes the running release's version, which the source must also have, and the
- *   source's graph scheme. Nothing is written to it before the cutover.
  */
 
 /**
@@ -173,22 +166,11 @@ async function resetJournalReceiverToSnapshot(request) {
     }
 
     const receiverFingerprint = database.getFingerprint();
-    const receiverMetadata = request.emptyReceiver === true ? sourceStorage : receiverStorage;
-    const receiverVersion = requireText(await receiverMetadata.global.get('version'), 'version');
+    const receiverVersion = requireText(await receiverStorage.global.get('version'), 'version');
     const receiverGraphScheme = requireText(
-        await receiverMetadata.global.get(GRAPH_SCHEME_KEY),
+        await receiverStorage.global.get(GRAPH_SCHEME_KEY),
         'graph scheme'
     );
-    if (request.emptyReceiver === true) {
-        const runningVersion = versionToString(database.getVersion());
-        if (receiverVersion !== runningVersion) {
-            throw makeJournalVersionCompatibilityError(
-                'a reset of an installation with no database needs a source at the running version',
-                runningVersion,
-                receiverVersion
-            );
-        }
-    }
     const currentInputKeysOfNode = currentInputKeysOfGraphScheme(
         parseGraphScheme(receiverGraphScheme)
     );

@@ -36,6 +36,7 @@ const {
 } = require('./gitstore');
 const {
     synchronizeNoLock,
+    isJournalDatabaseNotStartedError,
     isSyncMergeAggregateError,
 } = require('./synchronize');
 const { renderToFilesystem, scanFromFilesystem, keyToRelativePath, relativePathToKey } = require('./render');
@@ -175,6 +176,7 @@ module.exports = {
     versionToString,
     stringToVersion,
     synchronizeNoLock,
+    isJournalDatabaseNotStartedError,
     isSyncMergeAggregateError,
     renderToFilesystem,
     scanFromFilesystem,

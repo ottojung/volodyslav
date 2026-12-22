@@ -564,7 +564,7 @@ fails `JournalWriterBehindError` before importing/authorship. This is the same
 corrupted/unsupported lifecycle condition as §5; reset does not repair it and
 there is no existing-writer rollback-recovery transition.
 
-An explicit reset or synchronization requested on a completely absent installation first runs the absent-state decision of §4: it restores this installation's own history when that exists, and creates a new writer identity (§4.3) only on definite absence. The reset then runs on that receiver; it never adopts the source's writer (§14). Continuing an existing writer is only absent-state restoration (§4). A lower-level reset that meets an empty receiver directly (no Journal record, no graph row) keeps the identity opening it created and needs a source at the running version. Pre-Journal bootstrap
+An explicit reset or synchronization requested on a completely absent installation first runs the absent-state decision of §4: it restores this installation's own history when that exists, and creates a new writer identity (§4.3) only on definite absence. The reset then runs on that receiver; it never adopts the source's writer (§14). Continuing an existing writer is only absent-state restoration (§4). The Journal synchronization and reset operations never stand in for that decision: asked of an installation that has not been started (no live database, or one that holds no Journal state and no graph row, such as one an interrupted attempt left behind), they refuse, and create nothing, so no identity is ever minted outside §4. Pre-Journal bootstrap
 join is also not reset: divergent bootstrap values represent pre-existing
 legacy facts and do not inherit reset's causally-later target-repair
 semantics.

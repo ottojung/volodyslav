@@ -313,6 +313,10 @@ A synchronization which is not state-advancing performs no cutover and writes ne
 
 An already-established fresh receiver may have frontier zero and import foreign writer histories using the same algorithm. That is not absent-installation restoration and does not authorize adopting a foreign writer as `localWriter`.
 
+A source whose committed writer state names no record is a peer that has authored nothing yet. Its Journal is empty, so synchronizing from it imports nothing and changes nothing; it is not an error and costs no copy of the source. A source that retains no record while its committed writer state names records it does not hold is a damaged Journal snapshot and is reported as a source read error. A source holding graph rows but no Journal state is a pre-Journal checkpoint and is reported as `SyncSourceIsNotAJournalSnapshotError`. A synchronization read from the source's held commit trusts its records, never its rows, so there an empty committed state is taken as a peer with nothing to import without reading its rows.
+
+A Journal synchronization asked of an installation that has not been started (no live database) refuses and creates nothing: whether to restore its own history or create a new identity is startup's absent-state decision (`database-lifecycle.md` §4), which the interface runs first.
+
 ## Streamability
 
 Synchronization processing MUST satisfy `$id-4924739474925738`.
