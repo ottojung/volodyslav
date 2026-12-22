@@ -221,9 +221,8 @@ describe('the shipped reset entry point resets a Journal receiver through the Jo
         const iface = makeInterface(() => capabilities);
         const outcome = await iface.synchronizeDatabase({ resetToHostname: capabilities.environment.hostname() }).catch((e) => e);
         // Only the expected schema refusal may end it, never anything earlier.
-        if (outcome !== undefined) {
-            expect(String(outcome && outcome.message)).toMatch(/graph_scheme string mismatch/);
-        }
+        const outcomeText = outcome === undefined ? 'graph_scheme string mismatch' : String(outcome && outcome.message);
+        expect(outcomeText).toMatch(/graph_scheme string mismatch/);
 
         const reopened = await getRootDatabase(capabilities);
         try {
