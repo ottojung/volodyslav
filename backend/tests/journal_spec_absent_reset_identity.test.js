@@ -235,6 +235,15 @@ describe("Journal spec: an absent installation reset to a live peer keeps workin
         const refused = await sync(R).catch((e) => e);
         expect(isJournalDatabaseNotStartedError(refused)).toBe(true);
         expect(fs.existsSync(liveDirectoryOf(R))).toBe(false);
+
+        // A directory an interrupted attempt left behind is refused too, before its
+        // checkpoint is pushed: the remote gains no branch for it.
+        const leftover = await getRootDatabase(R);
+        await leftover.close();
+        const refusedLeftover = await sync(R).catch((e) => e);
+        expect(isJournalDatabaseNotStartedError(refusedLeftover)).toBe(true);
+        const branches = await S.git.call("--git-dir", remote, "branch", "--list", "host-b-main");
+        expect(String(branches.stdout ?? branches).trim()).toBe("");
     });
 
     test("a reset to a source at another version is refused and leaves the receiver as it was", async () => {

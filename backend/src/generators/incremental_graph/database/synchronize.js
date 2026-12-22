@@ -25,6 +25,7 @@ const {
 const {
     JournalDatabaseNotStartedError,
     isJournalDatabaseNotStartedError,
+    isStartedReplica,
     JournalResetFrontMissingError,
     isJournalResetFrontMissingError,
     synchronizeResetToHostname,
@@ -368,6 +369,11 @@ async function synchronizeNoLock(capabilities, options) {
     let rootDatabase;
     try {
         rootDatabase = await getRootDatabase(capabilities);
+        if (options?.journalSync !== undefined && !(await isStartedReplica(rootDatabase.getSchemaStorage()))) {
+            // A directory an interrupted attempt left behind holds no Journal state and
+            // no graph row; it is refused before anything is checkpointed or pushed.
+            throw new JournalDatabaseNotStartedError('synchronization');
+        }
         await checkpointDatabase(
             capabilities,
             'sync checkpoint',

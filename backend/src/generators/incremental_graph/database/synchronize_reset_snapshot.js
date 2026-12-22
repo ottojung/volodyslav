@@ -43,6 +43,18 @@ async function hasGraphRecords(storage) {
 }
 
 /**
+ * Whether a replica belongs to a started installation: it holds its Journal state or
+ * graph rows. A replica with neither has had no absent-state decision recorded in it
+ * (`database-lifecycle.md` §4).
+ *
+ * @param {import('./root_database').SchemaStorage} storage
+ * @returns {Promise<boolean>}
+ */
+async function isStartedReplica(storage) {
+    return await hasAnyKey(storage.journal) || await hasGraphRecords(storage);
+}
+
+/**
  * Thrown when a Journal synchronization or reset is asked of an installation whose
  * database has not been started.
  *
@@ -132,6 +144,16 @@ async function importResetSnapshotIntoDatabase(capabilities, database, workTree,
         await capabilities.creator.createDirectory(importDirectory);
     }
 
+    // A Journal reset needs a started receiver: one that retains its Journal state or
+    // graph rows. A receiver with neither has had no absent-state decision made for it
+    // (an installation left half created by an earlier attempt), so the reset refuses,
+    // before anything is written, rather than give it an identity of its own
+    // (database-lifecycle.md §4, §10).
+    if (journalReset !== undefined
+        && !(await isStartedReplica(database.schemaStorageForReplica(database.currentReplicaName())))) {
+        throw new JournalDatabaseNotStartedError('reset');
+    }
+
     const preImportFingerprint = database.getFingerprint();
 
     await scanFromFilesystem(
@@ -158,18 +180,6 @@ async function importResetSnapshotIntoDatabase(capabilities, database, workTree,
     // retains no Journal record has no retained history to retain and is a pre-Journal
     // installation, whose snapshot restoration is not a Journal 3 reset.
     const receiverStorage = database.schemaStorageForReplica(receiverReplica);
-    const sourceStorage = database.schemaStorageForReplica(nextReplica);
-    // A Journal reset needs a started receiver: one that retains its Journal state.
-    // A receiver with no Journal state and no graph record has had no absent-state
-    // decision made for it (an installation left half created by an earlier attempt),
-    // so the reset refuses rather than give it an identity of its own
-    // (database-lifecycle.md §4, §10).
-    if (journalReset !== undefined
-        && !(await hasAnyKey(receiverStorage.journal))
-        && !(await hasGraphRecords(receiverStorage))
-        && await hasAnyKey(sourceStorage.journal)) {
-        throw new JournalDatabaseNotStartedError('reset');
-    }
     if (await hasAnyKey(receiverStorage.journal)) {
         if (journalReset === undefined) {
             throw new JournalResetFrontMissingError();
@@ -296,6 +306,7 @@ async function synchronizeResetToHostname(capabilities, remoteLocation, journalR
 module.exports = {
     JournalDatabaseNotStartedError,
     isJournalDatabaseNotStartedError,
+    isStartedReplica,
     JournalResetFrontMissingError,
     isJournalResetFrontMissingError,
     synchronizeResetToHostname,
