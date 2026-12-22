@@ -488,7 +488,8 @@ function makeGraphStorage(rootDatabase, sleeper, datetime, currentInputKeysOfNod
          * identifier table, the allocation watermark, the Journal records and the
          * Journal committed-pair metadata together. A graph transition which staged no
          * Journal intent is refused rather than published without the records that
-         * describe it.
+         * describe it, and so is an operation which only reserved node identifiers
+         * (`incremental-graph-journal-locking.md` §Journal completeness).
          *
          * @template T
          * @param {(operation: UserOperation) => Promise<T>} fn
@@ -520,11 +521,12 @@ function makeGraphStorage(rootDatabase, sleeper, datetime, currentInputKeysOfNod
                         return;
                     }
 
-                    if (hasPendingOperations && stagedIntents.length === 0) {
+                    if (stagedIntents.length === 0) {
+                        // Graph writes or identifier reservations with no intent would be
+                        // durable without the journal records that explain them.
                         throw makeJournalPublicationError(
-                            "the graph transition wrote " + operations.length +
-                                " operation(s) but staged no journal intent, so it would be " +
-                                "durable without the journal records that describe it"
+                            "the operation wrote " + operations.length + " operation(s) and reserved " +
+                                tx.identifierLookup.keyToId.size + " node identifier(s) but staged no journal intent"
                         );
                     }
 

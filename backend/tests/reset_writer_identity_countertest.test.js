@@ -101,7 +101,7 @@ describe("reset writer identity counter-test", () => {
         }
     });
 
-    test("a completely absent receiver adopts the snapshot DatabaseFingerprint", async () => {
+    test("a completely absent receiver gets its own new DatabaseFingerprint", async () => {
         const capabilities = getTestCapabilities();
         await seedInitializedSnapshot(capabilities);
 
@@ -109,7 +109,10 @@ describe("reset writer identity counter-test", () => {
 
         const reopened = await getRootDatabase(capabilities);
         try {
-            expect(reopened.getFingerprint()).toBe(SNAPSHOT_FINGERPRINT);
+            expect(reopened.getFingerprint()).not.toBe(SNAPSHOT_FINGERPRINT);
+            expect(reopened.getFingerprint()).toMatch(/^[a-z]{9,}$/);
+            // The snapshot's materialized node is still there under its own identifier.
+            expect(reopened.getActiveIdentifierLookup().idToKey.has(SNAPSHOT_NODE_ID)).toBe(true);
         } finally {
             await reopened.close();
         }

@@ -127,6 +127,15 @@ Calling the same decision twice (except for `replace` and `create`) is allowed a
 functor and arity exist in the new schema.  Incompatible nodes must be explicitly
 `delete`d.  Violation throws `SchemaCompatibilityError`.
 
+A changed input list is not an incompatibility.  When the new schema adds, removes or
+changes an input edge of a node, `keep` and `replace` are still accepted.  A kept node
+carries only the proof edges that still name the same input occurrence, so an added
+edge has no proof and the node is stale until it is recomputed; a removed edge drops
+its old proof.  A replaced node is proven against its new inputs.  Both follow
+`docs/specs/incremental-graph-journal-migrations.md` §11a.4.  A new input that is
+absent in the target still forces `DecisionConflictError` for an explicit decision
+under §11a.2.
+
 ### Operation semantics
 
 `keep` preserves the value, timestamps, and the incoming validity edges whose source occurrence survives under the occurrence-provenance rule of `docs/specs/incremental-graph-journal-migrations.md` §11a.4. An edge is carried only when its input's occurrence is preserved, the edge existed under the source schema, and the source replica persisted it. A stale occurrence keeps those unaffected edges too: staleness alone does not discard otherwise-valid proof, and only the node's freshness flag records it.

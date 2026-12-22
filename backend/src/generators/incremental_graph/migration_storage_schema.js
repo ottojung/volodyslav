@@ -5,9 +5,6 @@
 const {
     deserializeNodeKey,
     stringToNodeKeyString,
-    nodeIdentifierToString,
-    nodeKeyStringToString,
-    deriveInputPositions,
 } = require("./database");
 const { makeSchemaCompatibilityError } = require("./migration_errors");
 
@@ -104,52 +101,8 @@ async function checkSchemaCompatibility(nodeKey, newHeadIndex, identifiersKeysIn
     if (compiled.arity !== arity) throw makeSchemaCompatibilityError(nodeKey, `arity mismatch: node has ${arity} argument(s) but new schema expects ${compiled.arity}`);
 }
 
-/**
- * Verify that the input positions for a node are unchanged between the old and new graph schemes.
- *
- * Both sides are compared in the target NodeKey representation: the source positions
- * are transported through the same codec which transported the node's own key, so a
- * representation-only rename of an input is not reported as a changed position.
- *
- * @param {NodeIdentifier} nodeKey
- * @param {Map<string, string>} identifiersKeysIndex - idString -> targetNodeKeyString
- * @param {Map<string, string>} sourceIndex - idString -> sourceNodeKeyString
- * @param {import('./database/graph_scheme').GraphScheme} oldGraphScheme
- * @param {import('./database/graph_scheme').GraphScheme} newGraphScheme
- * @param {(sourceNodeKeyString: import('./database/types').NodeKeyString) => import('./database/types').NodeKeyString | import('./migration_codec').CodecRejection} transport
- * @returns {Promise<void>}
- */
-async function assertKeepInputPositionsCompatible(nodeKey, identifiersKeysIndex, sourceIndex, oldGraphScheme, newGraphScheme, transport) {
-    const identifierString = nodeIdentifierToString(nodeKey);
-    const targetKeyString = identifiersKeysIndex.get(identifierString);
-    const sourceKeyString = sourceIndex.get(identifierString);
-    if (targetKeyString === undefined || sourceKeyString === undefined) {
-        throw makeSchemaCompatibilityError(nodeKey, "cannot resolve node key via identifiers_keys_map");
-    }
-    const oldPositionKeys = deriveInputPositions(oldGraphScheme, stringToNodeKeyString(sourceKeyString));
-    /** @type {Array<import('./database/types').NodeKeyString>} */
-    const transportedPositions = [];
-    for (const position of oldPositionKeys) {
-        const transported = transport(position);
-        if (transported instanceof Error) {
-            throw makeSchemaCompatibilityError(
-                nodeKey,
-                "the source->target codec could not transport an input position of this node"
-            );
-        }
-        transportedPositions.push(transported);
-    }
-    const oldPositions = transportedPositions.map((position) => nodeKeyStringToString(position));
-    const newPositions = deriveInputPositions(newGraphScheme, stringToNodeKeyString(targetKeyString))
-        .map((position) => nodeKeyStringToString(position));
-    if (oldPositions.length !== newPositions.length || oldPositions.some((value, index) => value !== newPositions[index])) {
-        throw makeSchemaCompatibilityError(nodeKey, "input positions changed in the new schema");
-    }
-}
-
 module.exports = {
     resolveNodeKeyFromIndex,
     resolveSourceNodeKeyFromIndex,
     checkSchemaCompatibility,
-    assertKeepInputPositionsCompatible,
 };

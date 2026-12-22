@@ -82,7 +82,7 @@ fail hard instead of being silently accepted or replaced.
   `r/global/fingerprint` becomes the local allocation fingerprint.
 - On non-first-boot reset, the pre-import local fingerprint is written back
   to the target replica's global sublevel before the replica switch.
-  This rule is stated in `incremental-graph-volatile-consistency.md` §P10 — Replica cutover preserves local fingerprint during reset/import. The single completely-absent-receiver exception — there is no pre-import local fingerprint when the receiver is absent, so absent-state restoration applies instead — is stated in `incremental-graph-journal-reset.md` §Preconditions and `database-lifecycle.md` §4.
+  This rule is stated in `incremental-graph-volatile-consistency.md` §P10 — Replica cutover preserves local fingerprint during reset/import. A completely absent receiver is no exception: a reset first gives it its own new fingerprint and then preserves that one (`incremental-graph-journal-reset.md` §Preconditions, `database-lifecycle.md` §10). Only absent-state restoration at startup continues an existing writer (`database-lifecycle.md` §4).
 
 ## Render and scan
 

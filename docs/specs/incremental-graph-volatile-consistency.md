@@ -413,7 +413,8 @@ fingerprint. After cutover, assert all three fields match replica B's values exa
 When a reset/import cutover is performed into an existing live database, the pre-import local
 fingerprint is preserved by explicitly writing it into the target replica's global sublevel before
 the cutover. After the cutover, `_computed.fingerprint` reflects the local fingerprint, not the
-one from the imported snapshot.
+one from the imported snapshot. A reset requested when no live database exists first creates
+one, with its own new fingerprint, and preserves that fingerprint in the same way.
 
 *Verification:* create a live DB with fingerprint L, import a snapshot with fingerprint S,
 cut over, assert `_computed.fingerprint` is L not S.

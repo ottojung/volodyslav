@@ -573,6 +573,8 @@ Each chain step is a complete Journal-aware migration: whole-history codec rewri
 
 Consequently, if replicas X and Y share historical record R at v1 and both later reach v3 through supported migration, their v3 body for R is byte-identical even if X upgraded while v2 was current and Y skipped directly from the v1 application release to the v3 application release.
 
+**Current release lineage.** Every release so far uses the identity format codec, and the lineage declares one direct canonical edge from every stored version to the running version, executed by the running release's migration callback (`database-lifecycle.md` §8.1). With the identity codec, a retained record's body does not depend on the path, so the byte-identity guarantee above holds for direct edges. Different paths may still choose different semantic decisions; independent genuine replacements are reconciled as §12 describes. A release that introduces a non-identity codec must declare its canonical edges under this section before replicas take them.
+
 ## 10. One-format / total-codec invariant
 
 An active source replica is entirely source-format. The inactive target replica is entirely target-format. Journal records carry no per-record format selector.
@@ -713,7 +715,7 @@ Repeated `keep`, `invalidate`, or `delete` of the same source node is idempotent
 
 `create(K,...)` is target-keyed and does not decide a source node. Two creates for the same target key conflict. A create whose target key equals `rewriteNodeKey(Ks)` for any materialized source Ks fails `CreateExistingNodeError`, even if Ks is explicitly deleted; changing an existing semantic node uses `replace`, not delete-plus-create.
 
-`keep`, `invalidate`, and `replace` require the transported target key to exist with compatible functor/arity in the target schema. A source node incompatible with the target schema may only be deleted. `create` likewise requires a compatible target-schema node. Violations fail `SchemaCompatibilityError`.
+`keep`, `invalidate`, and `replace` require the transported target key to exist with compatible functor/arity in the target schema. A changed direct-input list is not an incompatibility: §11a.2 and §11a.4 decide what such a decision means. A source node incompatible with the target schema may only be deleted. `create` likewise requires a compatible target-schema node. Violations fail `SchemaCompatibilityError`.
 
 After structural delete propagation below, every source materialization must have either an explicit decision or a propagated delete. Any remaining undecided source node fails `UndecidedNodesError`.
 

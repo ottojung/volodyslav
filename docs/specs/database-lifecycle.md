@@ -426,6 +426,17 @@ After reading stored database version:
 - older Journal version without a complete canonical chain to the running
   version -> fail `JournalVersionCompatibilityError`;
 - unsupported version -> fail;
+
+The stored version is the application version; there is no separate database
+format number. The current release lineage declares one canonical edge from
+every stored Journal version, older or newer, to the running version: the
+running release's migration callback with the identity format codec. So any
+stored version that differs from the running one, including one written by a
+newer release, is migrated in one step by the running release's callback, which
+decides what to keep, invalidate, replace, delete or create. A release that
+introduces a non-identity format codec declares its own canonical edges under
+`incremental-graph-journal-migrations.md` §9b.
+
 - supported pre-Journal state -> run the canonical-bootstrap-source decision
   below.
 
@@ -556,7 +567,7 @@ fails `JournalWriterBehindError` before importing/authorship. This is the same
 corrupted/unsupported lifecycle condition as §5; reset does not repair it and
 there is no existing-writer rollback-recovery transition.
 
-A completely absent installation does not use reset. Pre-Journal bootstrap
+An explicit reset requested on a completely absent installation first creates the installation's own new writer identity (§4.3) and then resets that empty receiver; it never adopts the source's writer (§14). Continuing an existing writer is only absent-state restoration (§4). Pre-Journal bootstrap
 join is also not reset: divergent bootstrap values represent pre-existing
 legacy facts and do not inherit reset's causally-later target-repair
 semantics.
