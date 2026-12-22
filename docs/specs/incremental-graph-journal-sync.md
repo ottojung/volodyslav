@@ -285,7 +285,7 @@ No such event may be allocated after synchronization has detected a surviving lo
 
 ## Atomic publication
 
-Transfer may stream into inactive durable staging. Active state changes only at final cutover, which publishes together:
+Synchronization never writes the active replica's graph or Journal before cutover. It stages into the inactive replica, and active state changes only at final cutover, which publishes together:
 
 ```text
 Jfinal
@@ -294,7 +294,20 @@ local writer allocator/high-water state
 derived indexes/caches required by the implementation
 ```
 
-Failure before cutover leaves the previous active supported state selected.
+Cutover is the one write which moves the replica pointer. Staging writes before it may be split into batches of any size. Failure or a crash at any point before cutover leaves the previous active supported state selected; the inactive replica's contents are then unspecified and are never exposed.
+
+## Staged publication
+
+A synchronization may stage only its change into the inactive replica, provided the inactive replica is first brought up to the active one. The rules below make that sound. Their cost is described in `incremental-graph-journal-performance.md` §Mechanisms, which does not redefine them.
+
+1. **Replica pair.** The inactive replica is the one the pointer last left. While nothing else wrote it, it is the projection of a Journal which is a prefix, per writer, of the active replica's Journal.
+2. **Mirror marker.** Every pointer move records, in the same write, which replica it leaves and a digest of that replica's Journal state. Any later write of that replica, and any range clear which may reach it, drops the marker in the same write. Opening a database whose recorded digest no longer matches the replica's Journal state drops the marker. The marker is **faithful** when it names the inactive replica with its current Journal state.
+3. **Catch-up invariant.** While the marker is faithful, the two replicas agree byte for byte on every key except (a) the Journal records between the inactive replica's committed frontier and the active one's, (b) the graph rows, occurrence entries, validity rows and retained-state shards of the nodes those records name and of every node downstream of one in the current schema DAG, together with the validity rows of those nodes' inputs, and (c) the constant record-less keys (`incremental-graph-journal-locking.md` §Journal completeness). This follows from §Journal completeness and `$id-6180473925618407`.
+4. **Catch-up.** Before staging, the receiver copies exactly the keys in (a)–(c) from the active replica to the inactive one, reading only the records in (a). It does so only when the marker is faithful, both replicas have the same version, graph scheme and fingerprint, and each writer's inactive retained coordinate is no greater than the active one and names the same record. Otherwise it makes the inactive replica a whole copy of the active one. Copying a key the replicas already agree on is harmless, so the copied set may be a superset.
+5. **Change.** It then writes into the inactive replica the imported and receiver-authored records and the rows of exactly the nodes whose selected occurrence, freshness, certificate or validity the synchronization changed, plus the constant record-less keys, and performs cutover.
+6. **Allocator.** Cutover never decreases `last_node_index` (`incremental-graph-journal-storage.md` §Lifecycle-owned local persistence, `incremental-graph-last-node-index.md`).
+
+A synchronization which is not state-advancing performs no cutover and writes neither replica.
 
 ## Zero-frontier synchronization
 

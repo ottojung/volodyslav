@@ -74,9 +74,9 @@ For validation C of node K:
 5. each such input ValueEvent happened-before C;
 6. `"unknown"` is permitted only for the controlled baseline reasons allowed by the migration/reset/bootstrap specifications.
 
-A normal `compute`, `unchanged`, or `cache-revalidate` validation uses no `"unknown"` and has exactly the current direct input-key set.
+A normal `compute`, `unchanged`, or `cache-revalidate` validation uses no `"unknown"` and, when it is authored, has exactly the direct input-key set of the schema current at authoring time. This is an authoring obligation, not a well-formedness check on retained or imported history: a validator never rejects a record because its input set differs from the schema current at validation time.
 
-A historical certificate whose explicit input set no longer equals the current schema's input set remains structurally intelligible history; it simply is not current-shape-compatible proof.
+A historical certificate whose explicit input set no longer equals the current schema's input set remains structurally intelligible history; it simply is not current-shape-compatible proof. Synchronization, reset and restoration admit it, and replay treats it as ineligible positive proof (`incremental-graph-journal-replay.md` §Certificate selection).
 
 ## Value/proof-scoped InvalidateEvent rule
 
