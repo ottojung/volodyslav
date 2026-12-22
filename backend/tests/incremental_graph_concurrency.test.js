@@ -18,6 +18,7 @@ const {
     IDENTIFIERS_KEY,
     makeIdentifierLookup,
 } = require("../src/generators/incremental_graph/database");
+const { AsyncLocalStorage } = require("async_hooks");
 const { holidayActivity, nighttimeActivity, telescopeActivity, daytimeActivity } = require("../src/generators/incremental_graph/lock");
 const { getMockedRootCapabilities } = require("./spies");
 const { numberComputedValue, textComputedValue } = require("./computed_value_fixture");
@@ -2130,7 +2131,7 @@ describe("IncrementalGraph concurrency", () => {
             expect(await graph.getFreshness("y")).toBe("potentially-outdated");
         }, 15000);
 
-        test("concurrent first materialisation of a shared dependency partially withdraws the frontier it cannot vouch for and heals on the next pull", async () => {
+        test("concurrent first materialisation of a shared dependency materialises it once and proves both dependents", async () => {
             const db = new InMemoryDatabase();
             const graph = await createIncrementalGraph(testCapabilities, db, [
                 {
@@ -2156,12 +2157,10 @@ describe("IncrementalGraph concurrency", () => {
                 },
             ]);
 
-            // Two transactions materialise the shared dependency z for the first
-            // time, so both reserve it under one identifier and each publishes its
-            // own value occurrence of z. A clear of valid[z] is not scoped to an
-            // occurrence, so the second publication withdraws one of the two
-            // frontier edges the first established rather than vouching for a
-            // proof made against a value occurrence which no longer exists.
+            // Two operations need the shared dependency z for the first time. z's
+            // pull is its own operation under z's telescope and commits before either
+            // dependent computor runs, so the second operation finds z committed and
+            // both dependents validate against the one occurrence of z.
             await Promise.all([
                 graph.pull("x"),
                 graph.pull("y"),
@@ -2179,27 +2178,6 @@ describe("IncrementalGraph concurrency", () => {
             const xStr = nodeIdentifierToString(xId);
             const yStr = nodeIdentifierToString(yId);
 
-            // The conservative outcome is a partial withdrawal: exactly one of the
-            // two dependent proofs survives, and exactly one dependent is left
-            // claiming to be up to date. The complementarity is asserted as well
-            // as the count, so a withdrawn proof must also have withdrawn
-            // freshness, in either direction.
-            const validAfterConcurrent = (await graph.storage.valid.get(zId) ?? []).map(id => nodeIdentifierToString(id));
-            const freshnessAfterConcurrent = [
-                await graph.getFreshness("x"),
-                await graph.getFreshness("y"),
-            ];
-            const surviving = validAfterConcurrent.filter(id => id === xStr || id === yStr);
-            const stale = freshnessAfterConcurrent.filter(freshness => freshness === "potentially-outdated");
-            expect(surviving.length).toBe(1);
-            expect(stale.length).toBe(2 - surviving.length);
-
-            // The withdrawal costs a recomputation, not an answer: one further pull
-            // of each dependent restores both edges, both up-to-date, both values
-            // computed from the committed occurrence of z.
-            await graph.pull("x");
-            await graph.pull("y");
-
             const validAfterHealing = (await graph.storage.valid.get(zId) ?? []).map(id => nodeIdentifierToString(id));
             expect(validAfterHealing).toContain(xStr);
             expect(validAfterHealing).toContain(yStr);
@@ -2209,12 +2187,11 @@ describe("IncrementalGraph concurrency", () => {
             expect((await graph.pull("y")).value).toBe(1);
         }, 15000);
 
-        test("a clear withdraws a proof established against the occurrence the clearing transaction supersedes", async () => {
+        test("a pull which recomputes a shared dependency commits it before its own computor runs, so a concurrent pull reuses it", async () => {
             const db = new InMemoryDatabase();
 
-            // z's computor yields a different value on each materialisation, so the
-            // two concurrent re-materialisations below publish different occurrences
-            // of one node and the survivor's proof is observably false.
+            // z's computor yields a different value on each materialisation, so a
+            // second re-materialisation of z would be observable.
             let zCall = 0;
             const nextZ = () => {
                 zCall += 1;
@@ -2268,29 +2245,22 @@ describe("IncrementalGraph concurrency", () => {
             await graph.invalidate("z");
             expect(await graph.getFreshness("z")).toBe("potentially-outdated");
 
-            // op1 re-materialises z (computor call 2) and reaches x's computor,
-            // which blocks. Its transaction is uncommitted, so committed z is still
-            // potentially-outdated and the next pull re-materialises z again.
+            // op1 re-materialises z (computor call 2), commits it in z's own
+            // operation, and reaches x's computor, which blocks.
             const op1 = graph.pull("x");
             await xComputorEnteredPromise;
 
-            // op2 re-materialises z (computor call 3) and publishes before op1 does.
+            // op2 finds z committed and up to date, so it does not recompute z.
             const op2Value = await graph.pull("y");
-            expect(op2Value.value).toBe(3000);
+            expect(op2Value.value).toBe(2000);
+            expect(zCall).toBe(2);
 
-            // op1 now publishes, overwriting z with its own older occurrence and
-            // re-adding x to valid[z].
             releaseX();
             await op1;
             expect(await graph.getFreshness("z")).toBe("up-to-date");
-            // y validated against op2's occurrence of z, which op1's publication
-            // superseded, so y's proof is withdrawn and y is left stale rather than
-            // claiming to be up to date against a value occurrence that is gone.
-            expect(await graph.getFreshness("y")).toBe("potentially-outdated");
+            expect(await graph.getFreshness("x")).toBe("up-to-date");
+            expect(await graph.getFreshness("y")).toBe("up-to-date");
 
-            // op1's occurrence is the committed one, and y's proof — established
-            // against op2's occurrence of z, which no longer exists — must not
-            // survive op1's clear.
             const committedZ = await graph.pull("z");
             expect(committedZ.value).toBe(2000);
 
@@ -2301,20 +2271,21 @@ describe("IncrementalGraph concurrency", () => {
             }
             const validZ = await graph.storage.valid.get(zId) ?? [];
             const validZStrings = validZ.map(id => nodeIdentifierToString(id));
-            const yKey = JSON.stringify({ head: "y", args: [] });
-            const yId = graph.rootDatabase.nodeKeyToId(yKey);
-            if (yId === undefined) {
-                throw new Error("Expected identifier for y after pull");
+            const xId = graph.rootDatabase.nodeKeyToId(JSON.stringify({ head: "x", args: [] }));
+            const yId = graph.rootDatabase.nodeKeyToId(JSON.stringify({ head: "y", args: [] }));
+            if (xId === undefined || yId === undefined) {
+                throw new Error("Expected identifiers for x and y after pull");
             }
-            expect(validZStrings).not.toContain(nodeIdentifierToString(yId));
+            // Both dependents validated against the one committed occurrence of z.
+            expect(validZStrings).toContain(nodeIdentifierToString(xId));
+            expect(validZStrings).toContain(nodeIdentifierToString(yId));
         }, 15000);
 
-        test("a pull after a clear supersedes a committed occurrence answers the committed value", async () => {
+        test("a concurrent pull answers from the committed occurrence of a shared dependency", async () => {
             const db = new InMemoryDatabase();
 
-            // z's computor yields a different value on each materialisation, so the
-            // two concurrent re-materialisations publish different occurrences of one
-            // node and a value computed against the superseded one is observably wrong.
+            // z's computor yields a different value on each materialisation, so a value
+            // computed from anything but the committed occurrence is observably wrong.
             let zCall = 0;
             const nextZ = () => {
                 zCall += 1;
@@ -2365,24 +2336,21 @@ describe("IncrementalGraph concurrency", () => {
             await graph.pull("z");
             await graph.invalidate("z");
 
-            // op1 re-materialises z (computor call 2) and blocks inside x's computor.
-            // op2 re-materialises z (computor call 3) and publishes first, so y's
-            // value is computed against op2's occurrence of z.
+            // op1 re-materialises z (computor call 2), commits it, and blocks inside
+            // x's computor. op2 then computes y from that committed occurrence.
             const op1 = graph.pull("x");
             await xComputorEnteredPromise;
             const op2Value = await graph.pull("y");
-            expect(op2Value.value).toBe(3000);
+            expect(op2Value.value).toBe(2000);
 
-            // op1 publishes its own older occurrence of z, overwriting op2's.
             releaseX();
             await op1;
 
             const committedZ = await graph.pull("z");
             expect(committedZ.value).toBe(2000);
 
-            // y published a value against op2's occurrence, which no longer exists.
-            // The pull must not answer with it: y is a function of the committed z,
-            // so the only correct answer is the committed z's value.
+            // y is a function of the committed z, so the only correct answer is the
+            // committed z's value.
             const yAfter = await graph.pull("y");
             expect(yAfter.value).toBe(2000);
         }, 15000);
@@ -2517,9 +2485,16 @@ describe("IncrementalGraph concurrency", () => {
             let releaseCommit = () => undefined;
             const releaseCommitPromise = new Promise(resolve => { releaseCommit = resolve; });
 
+            // Only the two top-level operations are held: the nested pull of z inside
+            // each is its own operation, runs inside the top-level one's async context,
+            // and passes through unheld.
+            const insideTopLevel = new AsyncLocalStorage();
             const originalWithUserOperation = graph.storage.withUserOperation.bind(graph.storage);
             graph.storage.withUserOperation = async (fn) => {
-                return originalWithUserOperation(async (operation) => {
+                if (insideTopLevel.getStore() === true) {
+                    return originalWithUserOperation(fn);
+                }
+                return insideTopLevel.run(true, () => originalWithUserOperation(async (operation) => {
                     const result = await fn(operation);
                     bodiesFinished += 1;
                     if (bodiesFinished === 2) {
@@ -2527,7 +2502,7 @@ describe("IncrementalGraph concurrency", () => {
                     }
                     await releaseCommitPromise;
                     return result;
-                });
+                }));
             };
 
             await Promise.all([

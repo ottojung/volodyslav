@@ -575,15 +575,15 @@ class RootDatabaseClass {
       * JavaScript's single-threaded execution guarantees atomicity.
       *
       * The caller must hold the telescope lock for keyString (see pull.js), which
-      * serialises all concurrent allocation attempts for the same key. The
-      * telescope window and the reservation lifetime are therefore not nested: a
-      * reservation made by one operation is released only when that whole
-      * operation ends (`withUserOperation`'s finally), long after its telescope
-      * window for the key closed, so another operation can reach this point for a
-      * key which already carries a live reservation. That is not a locking bug, and
-      * the second operation JOINS the reservation: it adopts the reserved
-      * identifier and joins the set of its holders rather than minting a second
-      * identifier for the same key.
+      * serialises all concurrent allocation attempts for the same key. A pull of the
+      * key runs as its own operation inside that telescope (a nested dependency pull
+      * included), and the reservation is released when that operation ends
+      * (`withUserOperation`'s finally), before the telescope is released, so pulls
+      * of one key do not overlap reservations. A reservation can still be live when
+      * this point is reached if another kind of operation reserved the key outside
+      * a pull's telescope. That is not a locking bug, and the second operation
+      * JOINS the reservation: it adopts the reserved identifier and joins the set of
+      * its holders rather than minting a second identifier for the same key.
       *
       * What a joining operation shares is the identifier, not the value. The
       * joining operation computes the node's value itself and publishes it under

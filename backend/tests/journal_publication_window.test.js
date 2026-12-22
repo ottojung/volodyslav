@@ -134,7 +134,7 @@ async function makeRealGraph(capabilities, db) {
 }
 
 describe("the publication window one user-visible operation leaves open", () => {
-    test("a three-node pull issues one durable write carrying both sides of the transition", async () => {
+    test("a three-node pull issues one durable write per node, each carrying both sides of its transition", async () => {
         const capabilities = testCapabilities();
         const db = await getRootDatabase(capabilities);
         const graph = await makeRealGraph(capabilities, db);
@@ -142,25 +142,29 @@ describe("the publication window one user-visible operation leaves open", () => 
 
         await graph.pull("event_context");
 
-        // Measured: one user-visible operation, three materialized nodes, one
-        // durable write. There is no window between the two sides of the transition,
-        // because there is only one write in which both sides become durable.
-        expect(issued).toHaveLength(1);
-        expect(issued[0]).toContain("values");
-        expect(issued[0]).toContain("journal");
+        // Measured: one user-visible operation, three materialized nodes. Each nested
+        // pull is its own operation (`incremental-graph-volatile-consistency.md` P11),
+        // so each node's transition is one durable write, and within each write both
+        // sides become durable together: there is no window between them.
+        expect(issued).toHaveLength(3);
+        for (const write of issued) {
+            expect(write).toContain("values");
+            expect(write).toContain("journal");
+        }
 
-        // Measured: that one write left records describing all three graph
-        // transitions, so none of them is a graph transition whose journal side does
-        // not exist: a ValueEvent and a ValidateEvent for each of the three
-        // materialized nodes, plus the one WriterStateRecord the advanced local
-        // `last_node_index` requires.
+        // Measured: those writes left records describing all three graph transitions,
+        // so none of them is a graph transition whose journal side does not exist: a
+        // ValueEvent and a ValidateEvent for each of the three materialized nodes, plus
+        // one WriterStateRecord. The outer pulls reserve their identifiers before their
+        // dependencies run, so the first write already persists the allocator watermark
+        // covering all three, and the later writes leave it unchanged.
         const replica = await readRetainedJournal(db.getSchemaStorage().journal);
         expect(replica).not.toBeInstanceOf(Error);
         const records = [...replica.values()].flat();
-        expect(records).toHaveLength(7);
         expect(records.filter(isValueEvent)).toHaveLength(3);
         expect(records.filter(isValidateEvent)).toHaveLength(3);
         expect(records.filter(isWriterStateRecord)).toHaveLength(1);
+        expect(records).toHaveLength(7);
 
         await db.close();
     });
