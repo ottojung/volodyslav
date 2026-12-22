@@ -30,7 +30,7 @@ const { deserializeWriterState, decodeRecordCoordinate } = require('./journal_st
 const { makeContinuationSafeSnapshot, makeInstallationRecoverySource } =
     require('./journal_recovery_source');
 const {
-    deriveInputPositions,
+    deriveCurrentInputKeys,
     nodeKeyStringToString,
     parseGraphScheme,
     stringToNodeKeyString,
@@ -164,7 +164,7 @@ async function snapshotFromRenderedReplica(capabilities, replicaPath) {
                 return undefined;
             }
             try {
-                return deriveInputPositions(scheme, key).map(nodeKeyStringToString);
+                return deriveCurrentInputKeys(scheme, key).map(nodeKeyStringToString);
             } catch {
                 return undefined;
             }

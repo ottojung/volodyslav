@@ -226,9 +226,9 @@ Acceptance:
 - non-identity `Ks -> Kt` plus `keep(id(Ks))` preserves the original ValueId and authors neither replacement ValueEvent nor spurious delete;
 - non-total/throwing source->target codec fails `JournalVersionCompatibilityError` before cutover;
 - same historical record rewrites identically across replicas for each canonical transition;
-- every supported older Journal version has one complete canonical successor chain to the running version;
-- canonical edge semantics are frozen for as long as that source version remains supported; later releases carry the same codec/semantic migration definition rather than redefining an old edge;
-- skipped application releases still execute every canonical Journal edge stepwise; there is no separate direct source-to-target migration path outside the chain;
+- every supported stored Journal version has one declared migration path to the running version (§9b); in the current lineage it is one direct edge with the identity codec;
+- the format codec of an edge already used for supported history is frozen while that source version stays supported; once a non-identity codec is introduced, skipped releases still apply every declared codec edge;
+- migration decisions are the running release's callback, and decisions that differ between paths are reconciled by ordinary synchronization;
 - representation-only change uses `keep` plus the canonical codec;
 - the Journal 3 implementation must delete the complete legacy `override` representation-rewrite surface when this specification is implemented: `MigrationStorage.override()`; `OverrideDecision` and its imports/usages in `migration_storage.js`, `migration_storage_class.js`, `migration_storage_schema.js`, and `migration_storage_dependencies.js`; the `OverrideDecision` member of the `Decision` union in `migration_decisions.js`; `OverrideConflictError` plus the `index.js` exports `makeOverrideConflictError` / `isOverrideConflict`; every `override` branch in `migration_runner.js`, `migration_validity.js`, schema/dependency handling, and decision dispatch; the `CreateExistingNodeError` message must direct existing-node semantic value changes to the Journal 3 `replace` decision rather than `override`; and override-specific coverage in `migration_storage.test.js`, `migration_runner.test.js`, `migration_runner_timestamps.test.js`, and `migration_integration.test.js` must be removed or rewritten for the replacement/codec model. No compatibility flag or unreachable duplicate mechanism remains;
 - `keep` preserves occurrence ValueId/timestamps, but carries source proof/freshness only where `incremental-graph-journal-migrations.md` §11a provenance permits it; a created/replaced required input cannot be substituted into the proof of a kept dependent;
@@ -277,7 +277,7 @@ Provide actionable categories for writer fork, bootstrap fork, stream gap, causa
 
 Bootstrap incompatibility specifically includes a would-be pre-Journal target requiring semantic/time/allocator-dependent migration before Journal identity exists.
 
-Journal-aware migration incompatibility includes a format migration whose codec is not total over retained source-format history, or a stored Journal version with no complete canonical migration chain to the running version; both fail `JournalVersionCompatibilityError`.
+Journal-aware migration incompatibility includes a format migration whose codec is not total over retained source-format history, or a stored Journal version with no declared migration path to the running version; both fail `JournalVersionCompatibilityError`.
 
 ## 15. Reference model / property verification
 

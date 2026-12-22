@@ -143,7 +143,7 @@ Semantic repair is then evaluated in the codec-transported **target NodeKey spac
 
 When ValueEvent payload representation changes, this codec is the sole source of target bytes across all replicas and all selected/historical occurrences. A selected semantic occurrence whose meaning survives uses `keep`.
 
-Supported Journal version upgrades follow the canonical version chain in `incremental-graph-journal-migrations.md` §9b. Skipping an application release does not skip its canonical Journal transition; this keeps pre-existing shared record bodies byte-identical when replicas later meet at the same target version.
+Supported Journal version changes follow the migration path declared in `incremental-graph-journal-migrations.md` §9b. Its format codec keeps pre-existing shared record bodies byte-identical when replicas later meet at the same version, whichever releases each took; migration decisions may differ between paths and are reconciled by ordinary synchronization.
 
 ### Semantic occurrence identity
 

@@ -301,7 +301,7 @@ Cutover is the one write which moves the replica pointer. Staging writes before 
 A synchronization may stage only its change into the inactive replica, provided the inactive replica is first brought up to the active one. The rules below make that sound. Their cost is described in `incremental-graph-journal-performance.md` §Mechanisms, which does not redefine them.
 
 1. **Replica pair.** The inactive replica is the one the pointer last left. While nothing else wrote it, it is the projection of a Journal which is a prefix, per writer, of the active replica's Journal.
-2. **Mirror marker.** Every pointer move records, in the same write, which replica it leaves and a digest of that replica's Journal state. Any later write of that replica, and any range clear which may reach it, drops the marker in the same write. Opening a database whose recorded digest no longer matches the replica's Journal state drops the marker. The marker is **faithful** when it names the inactive replica with its current Journal state.
+2. **Mirror marker.** Every pointer move records, in the same write, which replica it leaves and a digest of that replica's Journal state, except a move that abandons the replica it leaves (projection rebuild, `database-lifecycle.md` §11), which drops the marker in that write instead. Any later write of that replica, and any range clear which may reach it, drops the marker in the same write. Opening a database whose recorded digest no longer matches the replica's Journal state drops the marker. The marker is **faithful** when it names the inactive replica with its current Journal state.
 3. **Catch-up invariant.** While the marker is faithful, the two replicas agree byte for byte on every key except (a) the Journal records between the inactive replica's committed frontier and the active one's, (b) the graph rows, occurrence entries, validity rows and retained-state shards of the nodes those records name and of every node downstream of one in the current schema DAG, together with the validity rows of those nodes' inputs, and (c) the constant record-less keys (`incremental-graph-journal-locking.md` §Journal completeness). This follows from §Journal completeness and `$id-6180473925618407`.
 4. **Catch-up.** Before staging, the receiver copies exactly the keys in (a)–(c) from the active replica to the inactive one, reading only the records in (a). It does so only when the marker is faithful, both replicas have the same version, graph scheme and fingerprint, and each writer's inactive retained coordinate is no greater than the active one and names the same record. Otherwise it makes the inactive replica a whole copy of the active one. Copying a key the replicas already agree on is harmless, so the copied set may be a superset.
 5. **Change.** It then writes into the inactive replica the imported and receiver-authored records and the rows of exactly the nodes whose selected occurrence, freshness, certificate or validity the synchronization changed, plus the constant record-less keys, and performs cutover.
@@ -312,6 +312,10 @@ A synchronization which is not state-advancing performs no cutover and writes ne
 ## Zero-frontier synchronization
 
 An already-established fresh receiver may have frontier zero and import foreign writer histories using the same algorithm. That is not absent-installation restoration and does not authorize adopting a foreign writer as `localWriter`.
+
+A source whose committed writer state names no record is a peer that has authored nothing yet. Its Journal is empty, so synchronizing from it imports nothing and changes nothing; it is not an error and costs no copy of the source. A source that retains no record while its committed writer state names records it does not hold is a damaged Journal snapshot and is reported as a source read error. A source holding graph rows but no Journal state is a pre-Journal checkpoint and is reported as `SyncSourceIsNotAJournalSnapshotError`. A synchronization read from the source's held commit trusts its records, never its rows, so there an empty committed state is taken as a peer with nothing to import without reading its rows.
+
+A Journal synchronization asked of an installation that has not been started (no live database) refuses and creates nothing: whether to restore its own history or create a new identity is startup's absent-state decision (`database-lifecycle.md` §4), which the interface runs first.
 
 ## Streamability
 
@@ -351,7 +355,16 @@ A sync delete defeats an already-observed selected positive occurrence that viol
 
 A sync value invalidation makes one exact occurrence persistently stale; sync normalization cannot clear it because clearing requires a later validation.
 
-With finite pre-existing positive history and a finite schema DAG, only finitely many normalization obligations arise after quiescence. Fair synchronization eventually disseminates actual authored records, participating replicas reach equivalent projections, and further synchronization is a semantic no-op.
+With finite pre-existing positive history and a finite schema DAG, only finitely many normalization obligations arise after quiescence. Fair synchronization eventually disseminates actual authored records, participating replicas reach the same retained records and equal writer frontiers and therefore the same projection, and further synchronization is a semantic no-op.
+
+Here **the same projection** means the same semantic nodes with the same selected occurrences, payloads, NodeIdentifiers, timestamps, freshness and validity edges. Only each replica's own allocator watermark (`last_node_index`, the local writer's) and physical layout may differ.
+
+The argument relies on two properties of normalization, which every normalization rule must keep:
+
+1. **Receiver independence.** The normalization obligations of a Journal (which occurrences need a sync delete or a sync value invalidation) are a function of the Journal alone, not of which writer is the receiver. Only the authorship of the records discharging them differs.
+2. **Idempotence.** A Journal which normalization has discharged has no further obligation; normalizing it again authors nothing.
+
+A future normalization rule which depends on the receiver, or which can author again for an already normalized Journal, breaks both this convergence argument and the host-count bound below.
 
 This is convergence of each actual fair execution, not counterfactual confluence between schedules that genuinely authored different normalization history.
 
@@ -366,7 +379,7 @@ For a quiescent compatible participation epoch with H >= 1 replicas, choose any 
 1. **Gather.** For each other replica R, run `Sync(C,R)` once. After at most H-1 state-advancing operations, C contains every record present on every participant at the start of the settling schedule. Each gather operation computes the complete dependency-removal closure and propagated-staleness closure before publishing, so after the final gather C is normalized for the complete gathered history.
 2. **Broadcast.** Keep C unchanged and, for each other replica R, run `Sync(R,C)` once. R has authored no history during the gather, and C already imported R's complete starting history, so R's retained Journal is a subset of C's final Journal. The raw union is therefore exactly C's Journal. Because C is already fully normalized for that history, the broadcast requires no new semantic normalization; R adopts the same retained closure and projection.
 
-After the broadcast every participant has the same retained synchronized Journal closure and equivalent projection, and further synchronization is a semantic no-op.
+After the broadcast every participant has the same retained synchronized Journal closure and the same projection (as defined above), and further synchronization is a semantic no-op.
 
 Thus settling is achievable within at most:
 

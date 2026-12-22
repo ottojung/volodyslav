@@ -35,6 +35,7 @@ const {
     makeJournalAuthor,
     makeJournalProjectionError,
 } = require('../journal');
+const { isFreshEmptySource } = require('./empty_source');
 const {
     SnapshotIdentityClass,
     synchronizeRetainedJournal,
@@ -177,6 +178,11 @@ async function syncJournalReceiverToSource(request) {
         'held synchronization source snapshot fingerprint'
     );
     if (!await journalRetainsRecords(sourceStorage.journal)) {
+        // A fresh installation that has authored nothing is a no-op source; a damaged
+        // Journal snapshot is reported (`empty_source.js`).
+        if (await isFreshEmptySource(sourceStorage, sourceFingerprint)) {
+            return false;
+        }
         throw new SyncSourceIsNotAJournalSnapshotError(sourceFingerprint);
     }
 
@@ -334,7 +340,7 @@ async function syncJournalReceiverFromHeld(request) {
     const receiverStorage = database.schemaStorageForReplica(receiverReplica);
 
     const snapshot = await readHeldSyncSnapshot(held);
-    const sourceFingerprint = requireValidFingerprint(
+    requireValidFingerprint(
         snapshot.fingerprint,
         'held synchronization source snapshot fingerprint'
     );
@@ -344,7 +350,15 @@ async function syncJournalReceiverFromHeld(request) {
         return undefined;
     }
     if (!heldSnapshotRetainsRecords(snapshot.committed)) {
-        throw new SyncSourceIsNotAJournalSnapshotError(sourceFingerprint);
+        // A Journal snapshot whose committed writer state names no record is a peer
+        // that has authored nothing yet: its Journal is empty, so there is nothing to
+        // import and the receiver stays as it is. Like every held synchronization this
+        // trusts the snapshot's records, never its rows, so the snapshot's rows are not
+        // read. Only a state that also claims an own record past its empty head is left
+        // to the ordinary path to report.
+        return await heldSnapshotHoldsItsCommittedState(held, snapshot.committed)
+            ? { changed: false, stats: undefined }
+            : undefined;
     }
     const sourceCommitted = snapshot.committed;
 

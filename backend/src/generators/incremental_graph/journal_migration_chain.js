@@ -2,25 +2,23 @@
  * The canonical Journal migration chain of
  * `incremental-graph-journal-migrations.md` §9b.
  *
- * Per-edge codec determinism is not enough when a replica can reach the same
- * target version through different version paths: immutable retained records
- * keep their `JournalRecordId`, so every supported upgrade from one Journal
- * version to another has exactly one canonical transition sequence. For every
- * supported non-current Journal version `v`, the release lineage defines at
- * most one `canonicalNextJournalVersion(v)`, and a supported migration from a
- * stored version `v0` to the running version `vn` follows exactly
- * `v0 -> v1 -> ... -> vn` where `vi+1 = canonicalNextJournalVersion(vi)`.
+ * Immutable retained records keep their `JournalRecordId`, so two replicas that share
+ * a record and later reach the same version must hold byte-identical bodies for it,
+ * whichever path of releases each took. That is a requirement on the format codec:
+ * every supported transition from a stored version to the running version rewrites
+ * retained records through one canonical codec for that pair. A chain is a sequence of
+ * edges `v0 -> v1 -> ... -> vn`, each with its codec; once an edge's codec has been used
+ * for supported history it may not be redefined.
  *
- * A machine may skip application releases, but it does not skip canonical
- * Journal migration transitions: each chain step is a complete Journal-aware
- * migration (whole-history codec rewrite, semantic repair, replay validation,
- * and a version cut to that intermediate version), and migration-authored
- * records from an intermediate step are retained and are themselves rewritten
- * by later canonical steps.
+ * The current release lineage declares one direct edge from every stored version to the
+ * running version, with the identity codec, executed by the running release's migration
+ * callback (`database-lifecycle.md` §8.1). The migration decisions (keep, invalidate,
+ * replace, delete, create) are that callback's, so they may depend on the path a replica
+ * took; §9b accepts that, and later synchronization reconciles the differing migration
+ * records by ordinary conflict authority.
  *
- * If the complete chain from a stored version to the running version is not
- * available, that source version is unsupported and startup fails
- * `JournalVersionCompatibilityError`.
+ * If no chain from a stored version to the running version is declared, that source
+ * version is unsupported and startup fails `JournalVersionCompatibilityError`.
  */
 
 const { makeJournalVersionCompatibilityError } = require("./journal");
@@ -35,11 +33,10 @@ const { makeJournalVersionCompatibilityError } = require("./journal");
  * out of `sourceVersion`, together with the migration definition which
  * reproduces what earlier replicas executed for that edge.
  *
- * The source/target version pair identifies a frozen canonical migration
- * definition: its format codec, target semantic migration behavior, and any
- * deterministic repair rules needed to reproduce that transition may not be
- * silently changed by a later release while the source version remains
- * supported.
+ * The source/target version pair identifies the edge's canonical format codec,
+ * which may not be changed by a later release while the source version remains
+ * supported. The callback is the release's semantic migration and is not frozen
+ * (`incremental-graph-journal-migrations.md` §9b).
  *
  * @typedef {object} CanonicalMigrationEdge
  * @property {Version} sourceVersion - The supported non-current Journal version this edge leaves.

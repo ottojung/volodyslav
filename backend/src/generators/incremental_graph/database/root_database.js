@@ -579,9 +579,10 @@ class RootDatabaseClass {
       * key runs as its own operation inside that telescope (a nested dependency pull
       * included), and the reservation is released when that operation ends
       * (`withUserOperation`'s finally), before the telescope is released, so pulls
-      * of one key do not overlap reservations. A reservation can still be live when
-      * this point is reached if another kind of operation reserved the key outside
-      * a pull's telescope. That is not a locking bug, and the second operation
+      * of one key do not overlap reservations. Every production allocation happens
+      * inside a pull's telescope, so in production a reservation is never live when
+      * this point is reached. A caller outside a telescope (tests, migration tooling)
+      * may still meet one; that is not a locking bug, and the second operation
       * JOINS the reservation: it adopts the reserved identifier and joins the set of
       * its holders rather than minting a second identifier for the same key.
       *
@@ -778,8 +779,13 @@ class RootDatabaseClass {
      * which a synchronization staged by `publishSyncStaged` ensures; the render base then
      * follows the pointer (`render/incremental.js` `carriedRenderBase`). Otherwise the
      * next checkpoint renders in full.
+     *
+     * With `abandonLeftReplica`, the caller asserts that the replica the pointer leaves
+     * must never be trusted again (a projection rebuild leaves the damaged replica), so
+     * the same write drops the `mirror` marker instead of recording that replica as a
+     * faithful mirror.
      * @param {ReplicaName} name
-     * @param {{carryRenderBase?: boolean}} [options]
+     * @param {{carryRenderBase?: boolean, abandonLeftReplica?: boolean}} [options]
      * @returns {Promise<void>}
      */
     async setCurrentReplicaPointer(name, options = {}) {
@@ -843,7 +849,7 @@ class RootDatabaseClass {
             const pointerOperations = [
                 { type: 'put', sublevel: this._rootMetaSublevel, key: 'current_replica', value: name },
             ];
-            if (leaving === name) {
+            if (leaving === name || options.abandonLeftReplica === true) {
                 pointerOperations.push({ type: 'del', sublevel: this._rootMetaSublevel, key: MIRROR_KEY });
             } else {
                 pointerOperations.push({
@@ -1575,6 +1581,27 @@ async function makeRootDatabase(capabilities, databasePath, options = {}) {
         }
     }
 
+    // Any failure after the open releases the LevelDB handle, so a later open in this
+    // process (a retried startup, a restore or the projection rebuild) is not refused
+    // by its lock. Closing an already closed handle is harmless.
+    try {
+        return await initializeOpenedRootDatabase(capabilities, db, version, mirrorWatch, options);
+    } catch (error) {
+        await db.close();
+        throw error;
+    }
+}
+
+/**
+ * The part of `makeRootDatabase` after LevelDB has opened.
+ * @param {RootDatabaseCapabilities} capabilities
+ * @param {RootLevelType} db
+ * @param {Version} version
+ * @param {ReturnType<typeof makeMirrorWatch>} mirrorWatch
+ * @param {{forProjectionRebuild?: boolean}} options
+ * @returns {Promise<RootDatabaseClass>}
+ */
+async function initializeOpenedRootDatabase(capabilities, db, version, mirrorWatch, options) {
     const rootMetaSublevel = db.sublevel('_meta', { valueEncoding: declaredValueEncodingForSublevelName('_meta') });
     const storedReplica = await rootMetaSublevel.get('current_replica');
 
@@ -1615,9 +1642,6 @@ async function makeRootDatabase(capabilities, databasePath, options = {}) {
     } catch (error) {
         const derivedDamage = isMalformedIdentifierLookupError(error) || isMissingIdentifierLookupError(error);
         if (options.forProjectionRebuild !== true || !derivedDamage) {
-            // Release the LevelDB handle, so a later open in this process (such as
-            // the projection rebuild) is not refused by its lock.
-            await db.close();
             throw error;
         }
         await rootDatabase.initializeFingerprintOnly();

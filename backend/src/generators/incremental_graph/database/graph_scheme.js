@@ -261,6 +261,32 @@ function deriveInputPositions(graphScheme, outputNodeKeyString) {
 }
 
 /**
+ * The distinct direct input keys of one node under the current schema: its input
+ * positions with repeats removed, in first-position order. This is `currentInputEdges(K)`
+ * of `incremental-graph-journal-replay.md`. A node may name one input at two positions;
+ * its computation receives the input at both, but it has one input edge, one basis entry
+ * and one validity row for it, so replay counts it once.
+ *
+ * @param {GraphScheme} graphScheme
+ * @param {NodeKeyString} outputNodeKeyString
+ * @returns {NodeKeyString[]}
+ */
+function deriveCurrentInputKeys(graphScheme, outputNodeKeyString) {
+    /** @type {Set<string>} */
+    const seen = new Set();
+    /** @type {NodeKeyString[]} */
+    const keys = [];
+    for (const key of deriveInputPositions(graphScheme, outputNodeKeyString)) {
+        const text = nodeKeyStringToString(key);
+        if (!seen.has(text)) {
+            seen.add(text);
+            keys.push(key);
+        }
+    }
+    return keys;
+}
+
+/**
  * @param {IdentifierLookup | TransactionIdentifierLookup} identifierLookup
  * @param {NodeKeyString} key
  * @returns {NodeIdentifier | undefined}
@@ -391,6 +417,7 @@ module.exports = {
     serializeGraphScheme,
     parseGraphScheme,
     deriveInputPositions,
+    deriveCurrentInputKeys,
     deriveInputEdges,
     normalizeInputEdges,
     semanticInputKeys,

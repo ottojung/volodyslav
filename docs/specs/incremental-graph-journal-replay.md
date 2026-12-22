@@ -111,6 +111,8 @@ head(K) is ValueEvent
 
 A raw journal union may temporarily violate this while synchronization constructs inactive target. That union is not publishable yet.
 
+`currentInputEdges(K)` is defined by the current schema: it is the list of K's **distinct** direct input keys, in first-position order. A node which names one input at two positions computes from it at both, but has one input edge, one basis entry and one validity row for it, so every count over `currentInputEdges(K)` below counts it once. For a node K whose family is not in the current schema, `currentInputEdges(K)` is empty: a selected ValueEvent of such a K projects as present with no current direct inputs. Its historical certificates whose basis names inputs are retained but not current-shape-compatible (`incremental-graph-journal-well-formedness.md` §Validation basis rules), so under §Freshness it is stale unless it has an eligible certificate with an empty basis. Journal-aware migration is the only transition which changes the schema, and §11a.1 of `incremental-graph-journal-migrations.md` allows such a node only `delete`, so a supported Journal after migration cutover selects no ValueEvent for it; this rule fixes what replay does regardless.
+
 Synchronization/reset/migration normalization authors explicit semantic removal authority as required before cutover.
 
 Journal 3 does not silently hide selected ValueEvent from legacy graph while leaving latent current cache which could reappear automatically. Structural removal is explicit history.
@@ -471,8 +473,10 @@ Otherwise:
 
 ```text
 last_node_index =
-    lastNodeIndex from greatest A-local WriterStateRecord by sequence
+    lastNodeIndex of the last A-local WriterStateRecord in sequence order
 ```
+
+Because a supported writer stream is nondecreasing (`incremental-graph-journal-well-formedness.md` §WriterStateRecord rules), this is also the greatest A-local value; the two readings agree on every supported Journal.
 
 WriterState values must be monotone nondecreasing within the retained writer stream being replayed.
 
@@ -507,6 +511,8 @@ Head selection, eligible-certificate evaluation, invalidation/barrier evaluation
 Declarative notation such as `History(K)`, `HeadCandidates(K)`, or the set of eligible certificates does not require constructing those complete sets in memory. An implementation may use graph-sized derived state independently required by IncrementalGraph correctness. Whole-replica **non-validation** graph work may occur where the owning transition permits it, but historical validation/replay of unrelated retained records remains forbidden on the change-bounded paths above.
 
 Record arrival/chunking order must not change the final result for one final supported Journal.
+
+For the incrementally maintained retained replay state, records may be staged in any order, writer by writer included, but every **projection cut** must be causally closed: when the state is projected, every record it has staged has every record it references staged too, in particular a ValidateEvent the ValueEvents it names, local or foreign. Within that domain chunking and cut points do not change the result. Synchronization and reset stage a whole admitted import before they project it, and ordinary publication stages its own records in publication order, so every cut they take is closed. A cut which is not causally closed is outside the supported domain; the incremental state may prune a certificate whose target has not yet arrived.
 
 A clear whole-history **streaming scan** should remain available as the migration/rebuild/reference-test path; "whole-history" here describes how much history is read, not how much must coexist in RAM.
 

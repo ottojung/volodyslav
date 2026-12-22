@@ -37,7 +37,7 @@ const {
     sortValidationBasis,
 } = require("./journal");
 const {
-    deriveInputPositions,
+    deriveCurrentInputKeys,
     nodeIdentifierToString,
     nodeKeyStringToString,
     stringToNodeIdentifier,
@@ -62,7 +62,7 @@ function makeCurrentInputKeysOfNode(graphScheme) {
             return [];
         }
         try {
-            return deriveInputPositions(graphScheme, key).map(nodeKeyStringToString);
+            return deriveCurrentInputKeys(graphScheme, key).map(nodeKeyStringToString);
         } catch {
             return [];
         }

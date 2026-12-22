@@ -203,4 +203,34 @@ describe('the shipped reset entry point resets a Journal receiver through the Jo
             await reopened.close();
         }
     });
+
+    test('a reset requested before startup restores the device\'s own history first, keeping its identity', async () => {
+        const capabilities = capabilitiesFor('absent-own');
+        const own = await buildPulledDatabase(capabilities, 'this device wrote this');
+        const ownFingerprint = own.getFingerprint();
+        await publishHeldSnapshot(capabilities, own);
+        await own.close();
+        // The device lost its local database; its own history is on the remote.
+        const live = path.join(capabilities.environment.workingDirectory(), 'generators-leveldb');
+        fs.rmSync(live, { recursive: true, force: true });
+
+        // This test's graph is not the release's default graph, so the interface's open
+        // stops at the schema check after the database exists. What matters here is what
+        // ran before: the absent-state decision restored the device's own history, rather
+        // than a new identity being created for the reset.
+        const iface = makeInterface(() => capabilities);
+        const outcome = await iface.synchronizeDatabase({ resetToHostname: capabilities.environment.hostname() }).catch((e) => e);
+        // Only the expected schema refusal may end it, never anything earlier.
+        const outcomeText = outcome === undefined ? 'graph_scheme string mismatch' : String(outcome && outcome.message);
+        expect(outcomeText).toMatch(/graph_scheme string mismatch/);
+
+        const reopened = await getRootDatabase(capabilities);
+        try {
+            expect(reopened.getFingerprint()).toBe(ownFingerprint);
+            const records = await retainedRecordsOf(reopened);
+            expect(records.some((record) => journalAuthorToString(record.id.author) === ownFingerprint)).toBe(true);
+        } finally {
+            await reopened.close();
+        }
+    });
 });

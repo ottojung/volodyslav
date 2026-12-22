@@ -36,6 +36,7 @@ const {
 } = require('./gitstore');
 const {
     synchronizeNoLock,
+    isJournalDatabaseNotStartedError,
     isSyncMergeAggregateError,
 } = require('./synchronize');
 const { renderToFilesystem, scanFromFilesystem, keyToRelativePath, relativePathToKey } = require('./render');
@@ -109,6 +110,7 @@ const {
     serializeGraphScheme,
     parseGraphScheme,
     deriveInputPositions,
+    deriveCurrentInputKeys,
     deriveInputEdges,
     semanticInputKeys,
     assertExactStoredGraphSchemeMatches,
@@ -174,6 +176,7 @@ module.exports = {
     versionToString,
     stringToVersion,
     synchronizeNoLock,
+    isJournalDatabaseNotStartedError,
     isSyncMergeAggregateError,
     renderToFilesystem,
     scanFromFilesystem,
@@ -226,6 +229,7 @@ module.exports = {
     serializeGraphScheme,
     parseGraphScheme,
     deriveInputPositions,
+    deriveCurrentInputKeys,
     deriveInputEdges,
     semanticInputKeys,
     normalizeInputEdges,

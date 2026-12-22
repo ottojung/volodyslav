@@ -43,6 +43,47 @@ async function hasGraphRecords(storage) {
 }
 
 /**
+ * Whether a replica belongs to a started installation: it holds its Journal state or
+ * graph rows. A replica with neither has had no absent-state decision recorded in it
+ * (`database-lifecycle.md` §4).
+ *
+ * @param {import('./root_database').SchemaStorage} storage
+ * @returns {Promise<boolean>}
+ */
+async function isStartedReplica(storage) {
+    return await hasAnyKey(storage.journal) || await hasGraphRecords(storage);
+}
+
+/**
+ * Thrown when a Journal synchronization or reset is asked of an installation whose
+ * database has not been started.
+ *
+ * A device with no live database, or with one that holds no Journal yet, has not had
+ * the absent-state decision of `database-lifecycle.md` §4 made for it: whether to restore
+ * its own history or to create a new identity. That decision belongs to startup, so the
+ * Journal operations refuse to stand in for it rather than minting an identity of their
+ * own. The interface runs startup first and then synchronizes.
+ */
+class JournalDatabaseNotStartedError extends Error {
+    /**
+     * @param {string} operation
+     */
+    constructor(operation) {
+        super(`A Journal ${operation} needs a started database; start the database first (database-lifecycle.md §4, §10)`);
+        this.name = 'JournalDatabaseNotStartedError';
+        this.operation = operation;
+    }
+}
+
+/**
+ * @param {unknown} object
+ * @returns {object is JournalDatabaseNotStartedError}
+ */
+function isJournalDatabaseNotStartedError(object) {
+    return object instanceof JournalDatabaseNotStartedError;
+}
+
+/**
  * Thrown when a receiver which retains Journal records is reset by a caller which
  * supplied no Journal reset.
  *
@@ -81,34 +122,6 @@ function isJournalResetFrontMissingError(object) {
 }
 
 /**
- * Give a newly created, empty receiver the starting metadata a Journal reset reads:
- * the snapshot's version and graph scheme, an empty identifier map and a zero
- * allocation watermark. Its writer identity is the one opening it created.
- * @param {SchemaStorage} receiverStorage
- * @param {SchemaStorage} sourceStorage
- * @returns {Promise<void>}
- */
-async function initializeAbsentReceiverMetadata(receiverStorage, sourceStorage) {
-    const version = await sourceStorage.global.get('version');
-    const graphScheme = await sourceStorage.global.get(GRAPH_SCHEME_KEY);
-    if (typeof version !== 'string' || graphScheme === undefined) {
-        throw new Error('reset snapshot retains Journal records but has no version or graph scheme');
-    }
-    if (await receiverStorage.global.get('version') === undefined) {
-        await receiverStorage.global.put('version', version);
-    }
-    if (await receiverStorage.global.get(GRAPH_SCHEME_KEY) === undefined) {
-        await receiverStorage.global.put(GRAPH_SCHEME_KEY, graphScheme);
-    }
-    if (await receiverStorage.global.get(IDENTIFIERS_KEY) === undefined) {
-        await receiverStorage.global.put(IDENTIFIERS_KEY, []);
-    }
-    if (await receiverStorage.global.get(LAST_NODE_INDEX_KEY) === undefined) {
-        await receiverStorage.global.put(LAST_NODE_INDEX_KEY, 0);
-    }
-}
-
-/**
  * @param {Capabilities} capabilities
  * @param {RootDatabase} database
  * @param {string} workTree
@@ -129,6 +142,16 @@ async function importResetSnapshotIntoDatabase(capabilities, database, workTree,
 
     if (!hasSnapshotReplicaDirectory) {
         await capabilities.creator.createDirectory(importDirectory);
+    }
+
+    // A Journal reset needs a started receiver: one that retains its Journal state or
+    // graph rows. A receiver with neither has had no absent-state decision made for it
+    // (an installation left half created by an earlier attempt), so the reset refuses,
+    // before anything is written, rather than give it an identity of its own
+    // (database-lifecycle.md §4, §10).
+    if (journalReset !== undefined
+        && !(await isStartedReplica(database.schemaStorageForReplica(database.currentReplicaName())))) {
+        throw new JournalDatabaseNotStartedError('reset');
     }
 
     const preImportFingerprint = database.getFingerprint();
@@ -157,23 +180,7 @@ async function importResetSnapshotIntoDatabase(capabilities, database, workTree,
     // retains no Journal record has no retained history to retain and is a pre-Journal
     // installation, whose snapshot restoration is not a Journal 3 reset.
     const receiverStorage = database.schemaStorageForReplica(receiverReplica);
-    const sourceStorage = database.schemaStorageForReplica(nextReplica);
-    // A receiver with no Journal record and no graph record (one whose live database
-    // was absent and was just created with its own new writer identity, or one an
-    // earlier attempt left with only metadata) is reset through the Journal like any
-    // other receiver when the snapshot is a Journal snapshot: it gets the snapshot's
-    // version and graph scheme as its starting metadata, keeps its own writer
-    // identity, and imports the source's history rather than adopting the source's
-    // writer (database-lifecycle.md §10).
-    const absentJournalReceiver =
-        journalReset !== undefined &&
-        !(await hasAnyKey(receiverStorage.journal)) &&
-        !(await hasGraphRecords(receiverStorage)) &&
-        await hasAnyKey(sourceStorage.journal);
-    if (absentJournalReceiver) {
-        await initializeAbsentReceiverMetadata(receiverStorage, sourceStorage);
-    }
-    if (absentJournalReceiver || await hasAnyKey(receiverStorage.journal)) {
+    if (await hasAnyKey(receiverStorage.journal)) {
         if (journalReset === undefined) {
             throw new JournalResetFrontMissingError();
         }
@@ -246,6 +253,11 @@ async function replaceLiveDatabaseWithResetSnapshot(capabilities, workTree, jour
     );
 
     const liveDbExisted = (await capabilities.checker.directoryExists(liveDatabasePath)) !== null;
+    if (journalReset !== undefined && !liveDbExisted) {
+        // Checked before anything opens the directory, so a refused reset leaves no
+        // half-created installation behind.
+        throw new JournalDatabaseNotStartedError('reset');
+    }
 
     let database = await makeRootDatabase(
         capabilities,
@@ -292,6 +304,9 @@ async function synchronizeResetToHostname(capabilities, remoteLocation, journalR
 }
 
 module.exports = {
+    JournalDatabaseNotStartedError,
+    isJournalDatabaseNotStartedError,
+    isStartedReplica,
     JournalResetFrontMissingError,
     isJournalResetFrontMissingError,
     synchronizeResetToHostname,

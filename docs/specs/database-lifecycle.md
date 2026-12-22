@@ -420,25 +420,22 @@ Detailed bootstrap/migration rules are normative in
 After reading stored database version:
 
 - matching current Journal version -> no migration;
-- supported older Journal version -> resolve and execute the canonical Journal
-  migration chain from that stored version to the running version, as defined
-  by `incremental-graph-journal-migrations.md` §9b;
-- older Journal version without a complete canonical chain to the running
-  version -> fail `JournalVersionCompatibilityError`;
+- any other Journal version, older or newer -> execute the migration path from
+  that stored version to the running version declared by
+  `incremental-graph-journal-migrations.md` §9b;
+- a Journal version with no declared path to the running version -> fail
+  `JournalVersionCompatibilityError`;
 - unsupported version -> fail;
-
-The stored version is the application version; there is no separate database
-format number. The current release lineage declares one canonical edge from
-every stored Journal version, older or newer, to the running version: the
-running release's migration callback with the identity format codec. So any
-stored version that differs from the running one, including one written by a
-newer release, is migrated in one step by the running release's callback, which
-decides what to keep, invalidate, replace, delete or create. A release that
-introduces a non-identity format codec declares its own canonical edges under
-`incremental-graph-journal-migrations.md` §9b.
-
 - supported pre-Journal state -> run the canonical-bootstrap-source decision
   below.
+
+The stored version is the application version; there is no separate database
+format number. In the current release lineage the declared path from every
+stored Journal version is one edge to the running version: the running
+release's migration callback with the identity format codec. So any stored
+version that differs from the running one, including one written by a newer
+release, is migrated in one step by the running release's callback, which
+decides what to keep, invalidate, replace, delete or create.
 
 Absence of stored version is treated as fresh only under genuine
 fresh-creation rules; it does not erase structured existing state whose
@@ -567,7 +564,7 @@ fails `JournalWriterBehindError` before importing/authorship. This is the same
 corrupted/unsupported lifecycle condition as §5; reset does not repair it and
 there is no existing-writer rollback-recovery transition.
 
-An explicit reset requested on a completely absent installation first creates the installation's own new writer identity (§4.3) and then resets that empty receiver; it never adopts the source's writer (§14). Continuing an existing writer is only absent-state restoration (§4). Pre-Journal bootstrap
+An explicit reset or synchronization requested on a completely absent installation first runs the absent-state decision of §4: it restores this installation's own history when that exists, and creates a new writer identity (§4.3) only on definite absence. The reset then runs on that receiver; it never adopts the source's writer (§14). Continuing an existing writer is only absent-state restoration (§4). The Journal synchronization and reset operations never stand in for that decision: asked of an installation that has not been started (no live database, or one that holds no Journal state and no graph row, such as one an interrupted attempt left behind), they refuse before writing or pushing anything, so neither mints an identity of its own. A leftover directory of that kind comes from an interrupted creation of the database; startup opens it and initializes it under the identity it holds, which is the fresh-creation identity §4 had already chosen. Pre-Journal bootstrap
 join is also not reset: divergent bootstrap values represent pre-existing
 legacy facts and do not inherit reset's causally-later target-repair
 semantics.
@@ -601,9 +598,11 @@ run while the server is stopped. It:
    `last_node_index`, the current-occurrence index and the change-bounded proof
    summary;
 5. verifies the inactive replica against replay of its own Journal, exactly as a
-   migration verifies its target, and only then moves the replica pointer; and
-6. clears the replica it left, which holds the damaged state, so staged
-   synchronization never treats it as a faithful mirror.
+   migration verifies its target, and only then moves the replica pointer, in a
+   write which also drops the mirror marker, so staged synchronization never
+   treats the replica it left, which holds the damaged state, as a faithful
+   mirror (`incremental-graph-journal-sync.md` §Staged publication); and
+6. clears the replica it left, which only frees its space.
 
 It never reads the damaged graph bytes. A damaged identifier map or
 `last_node_index` does not stop it opening the database, because those are

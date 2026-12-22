@@ -170,10 +170,15 @@ describe("Journal spec: an absent installation reset to a live peer keeps workin
         }
     }
 
+    const { isJournalDatabaseNotStartedError } = require("../src/generators/incremental_graph/database");
+    function liveDirectoryOf(capabilities) {
+        return path.join(capabilities.environment.workingDirectory(), "generators-leveldb");
+    }
+
     test.each([
         ["no database at all", false],
         ["an empty database an earlier attempt left behind", true],
-    ])("with %s, both installations author new nodes and synchronize without a fork", async (_label, leftover) => {
+    ])("with %s, the reset waits for startup, then both installations author and synchronize without a fork", async (_label, leftover) => {
         const remote = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "absent-reset-remote-")), "remote.git");
         const S = hostCapabilities("host-a", remote);
         const R = hostCapabilities("host-b", remote);
@@ -185,11 +190,18 @@ describe("Journal spec: an absent installation reset to a live peer keeps workin
         await sync(S);
         const sourceFingerprint = await withGraph(S, async (_g, db) => db.getFingerprint());
 
-        // R has no database (or only an empty one) and resets to S.
+        // R has no database (or only an empty one). A Journal reset does not stand in
+        // for startup's absent-state decision, so it refuses and creates nothing.
         if (leftover) {
             const empty = await getRootDatabase(R);
             await empty.close();
         }
+        const refused = await sync(R, { resetToHostname: "host-a", journalReset: resetJournalReceiverToSnapshot }).catch((e) => e);
+        expect(isJournalDatabaseNotStartedError(refused)).toBe(true);
+        expect(fs.existsSync(liveDirectoryOf(R))).toBe(leftover);
+
+        // Startup on definite absence gives R its own new identity; the reset then runs.
+        await withGraph(R, async () => undefined);
         await sync(R, { resetToHostname: "host-a", journalReset: resetJournalReceiverToSnapshot });
         const receiverFingerprint = await withGraph(R, async (_g, db) => db.getFingerprint());
         expect(receiverFingerprint).not.toBe(sourceFingerprint);
@@ -209,5 +221,95 @@ describe("Journal spec: an absent installation reset to a live peer keeps workin
                 expect((await g.pull("wrap", ["r"])).description).toBe("wrap leaf r");
             });
         }
+    });
+
+    test("a Journal synchronization of an installation with no database refuses and creates nothing", async () => {
+        const remote = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "absent-sync-remote-")), "remote.git");
+        const S = hostCapabilities("host-a", remote);
+        const R = hostCapabilities("host-b", remote);
+        await S.git.call("init", "--bare", "--quiet", "--", remote);
+        await seedBranch(S, remote, "host-a");
+        await withGraph(S, (g) => g.pull("wrap", ["a"]));
+        await sync(S);
+
+        const refused = await sync(R).catch((e) => e);
+        expect(isJournalDatabaseNotStartedError(refused)).toBe(true);
+        expect(fs.existsSync(liveDirectoryOf(R))).toBe(false);
+
+        // A directory an interrupted attempt left behind is refused too, before its
+        // checkpoint is pushed: the remote gains no branch for it.
+        const leftover = await getRootDatabase(R);
+        await leftover.close();
+        const refusedLeftover = await sync(R).catch((e) => e);
+        expect(isJournalDatabaseNotStartedError(refusedLeftover)).toBe(true);
+        const branches = await S.git.call("--git-dir", remote, "branch", "--list", "host-b-main");
+        expect(String(branches.stdout ?? branches).trim()).toBe("");
+    });
+
+    test("a reset to a source at another version is refused and leaves the receiver as it was", async () => {
+        const { isJournalVersionCompatibilityError } = require("../src/generators/incremental_graph/journal");
+        const remote = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "absent-reset-remote-")), "remote.git");
+        const S = hostCapabilities("host-a", remote);
+        const R = hostCapabilities("host-b", remote);
+        await S.git.call("init", "--bare", "--quiet", "--", remote);
+        await seedBranch(S, remote, "host-a");
+        await withGraph(S, (g) => g.pull("wrap", ["a"]));
+        await sync(S);
+
+        // R runs another release, and has been started under it.
+        const instantiate = R.checker.instantiate.bind(R.checker);
+        const readFileAsText = R.reader.readFileAsText.bind(R.reader);
+        R.checker.instantiate = async (p) => (String(p).endsWith("VERSION") ? { path: String(p) } : instantiate(p));
+        R.reader.readFileAsText = async (p) => (String(p).endsWith("VERSION") ? "9.9.9-other" : readFileAsText(p));
+        const before = await withGraph(R, async (_g, db) => ({ fingerprint: db.getFingerprint(), version: await db.getGlobalVersion() }));
+
+        const error = await sync(R, { resetToHostname: "host-a", journalReset: resetJournalReceiverToSnapshot }).catch((e) => e);
+        expect(error).toBeInstanceOf(Error);
+        expect(isJournalVersionCompatibilityError(error) || isJournalVersionCompatibilityError(error && error.cause)).toBe(true);
+        const after = await withGraph(R, async (_g, db) => ({ fingerprint: db.getFingerprint(), version: await db.getGlobalVersion() }));
+        expect(after).toEqual(before);
+    });
+
+    test("a new device that syncs before authoring anything does not break its peers' sync", async () => {
+        const remote = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "new-device-remote-")), "remote.git");
+        const S = hostCapabilities("host-a", remote);
+        const N = hostCapabilities("host-n", remote);
+        N.datetime.advanceByDuration(fromMinutes(1));
+        await S.git.call("init", "--bare", "--quiet", "--", remote);
+        await seedBranch(S, remote, "host-a");
+        await withGraph(S, (g) => g.pull("wrap", ["a"]));
+        await sync(S);
+
+        // A third host's history reaches S, so S's pointer moves and its inactive
+        // replica becomes a faithful mirror.
+        const P = hostCapabilities("host-p", remote);
+        P.datetime.advanceByDuration(fromMinutes(2));
+        await seedBranch(P, remote, "host-p");
+        await withGraph(P, (g) => g.pull("wrap", ["p"]));
+        await sync(P);
+        await sync(S);
+        const mirrorOf = (capabilities) => withGraph(capabilities, async (_g, db) => db._mirrorMarker());
+        const mirrorBefore = await mirrorOf(S);
+        expect(mirrorBefore).toBeDefined();
+
+        // A brand-new device: a fresh database that has authored nothing, then a sync,
+        // which pushes its empty checkpoint before merging.
+        await seedBranch(N, remote, "host-n");
+        await withGraph(N, async () => undefined);
+        await sync(N);
+
+        // The peer's next sync meets that empty branch and must not fail on it, nor pay
+        // for it: there is nothing to import, so its inactive replica stays the faithful
+        // mirror it was rather than being overwritten by a scan of the empty branch.
+        await sync(S);
+        expect(await mirrorOf(S)).toEqual(mirrorBefore);
+        await replayCheck(S);
+
+        // Once the new device authors something, the peer imports it.
+        await withGraph(N, (g) => g.pull("wrap", ["n"]));
+        await sync(N);
+        await sync(S);
+        await replayCheck(S);
+        expect((await withGraph(S, (g) => g.getValue("wrap", ["n"])))?.description).toBe("wrap leaf n");
     });
 });

@@ -20,8 +20,12 @@ const {
     checkpointDatabase,
     CHECKPOINT_WORKING_PATH,
     DATABASE_SUBPATH,
+    LIVE_DATABASE_WORKING_PATH,
 } = require('./gitstore');
 const {
+    JournalDatabaseNotStartedError,
+    isJournalDatabaseNotStartedError,
+    isStartedReplica,
     JournalResetFrontMissingError,
     isJournalResetFrontMissingError,
     synchronizeResetToHostname,
@@ -326,6 +330,7 @@ async function mergeRemoteHostBranches(capabilities, state) {
  * @return {Promise<void>}
  * @throws {import('../../../gitstore/working_repository').WorkingRepositoryError} If git sync fails
  * @throws {JournalResetFrontMissingError} If a Journal receiver is reset without a Journal reset
+ * @throws {JournalDatabaseNotStartedError} If a Journal synchronization or reset finds no started database
  * @throws {SyncMergeAggregateError} If one or more per-host graph merges fail
  */
 async function synchronizeNoLock(capabilities, options) {
@@ -351,10 +356,24 @@ async function synchronizeNoLock(capabilities, options) {
 
     capabilities.logger.logDebug({}, 'Sync: normal mode selected (checkpoint + merge path)');
 
+    if (options?.journalSync !== undefined) {
+        const liveDatabasePath = path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
+        if ((await capabilities.checker.directoryExists(liveDatabasePath)) === null) {
+            // Checked before anything opens the directory: a Journal synchronization does
+            // not stand in for startup's absent-state decision (database-lifecycle.md §4).
+            throw new JournalDatabaseNotStartedError('synchronization');
+        }
+    }
+
     /** @type {RootDatabase | undefined} */
     let rootDatabase;
     try {
         rootDatabase = await getRootDatabase(capabilities);
+        if (options?.journalSync !== undefined && !(await isStartedReplica(rootDatabase.getSchemaStorage()))) {
+            // A directory an interrupted attempt left behind holds no Journal state and
+            // no graph row; it is refused before anything is checkpointed or pushed.
+            throw new JournalDatabaseNotStartedError('synchronization');
+        }
         await checkpointDatabase(
             capabilities,
             'sync checkpoint',
@@ -392,6 +411,8 @@ async function synchronizeNoLock(capabilities, options) {
 }
 
 module.exports = {
+    JournalDatabaseNotStartedError,
+    isJournalDatabaseNotStartedError,
     JournalResetFrontMissingError,
     synchronizeNoLock,
     isJournalResetFrontMissingError,

@@ -92,18 +92,7 @@ JournalPublication {
 }
 ```
 
-Serialized finalization:
-
-1. reads latest committed local writer head/authority high-water;
-2. reconciles against the actual final graph transition;
-3. drops staged effects that did not occur and adds required commit-time effects;
-4. finalizes validation bases from final current input ValueIds;
-5. allocates one contiguous local sequence block;
-6. assigns IDs in deterministic semantic dependency order;
-7. assigns every semantic event's context according to `incremental-graph-journal-types.md` §Causal context, from the complete committed retained frontier at finalization plus earlier same-publication records;
-8. resolves same-publication references only to earlier records;
-9. allocates authority extending every causal predecessor; and
-10. atomically writes Journal + matching graph transition.
+Serialized finalization follows the one list in `incremental-graph-journal-locking.md` §Ordinary graph operations.
 
 Failed operations consume no durable Journal coordinate.
 
@@ -294,7 +283,7 @@ rewriteJournalFormat(
 
 The total deterministic rewrite, capability restrictions, target re-canonicalization, and global `rewriteNodeKey` injectivity contract are owned by `incremental-graph-journal-migrations.md` §9a. This API surface does not restate those codec validity rules.
 
-Journal-aware version migration follows the canonical version chain defined in `incremental-graph-journal-migrations.md` §9b. A replica which skips application releases still executes every canonical Journal migration transition stepwise.
+Journal-aware version migration follows the migration path declared in `incremental-graph-journal-migrations.md` §9b. In the current release lineage that is one edge from any stored version to the running version, with the identity format codec.
 
 Semantic repair compares the codec-transported source projection and target graph in the same target NodeKey space. A non-identity representation rewrite therefore preserves a kept occurrence's ValueId rather than appearing as a delete/create pair.
 
