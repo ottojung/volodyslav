@@ -166,6 +166,28 @@ async function stripJournalRecords(database, source) {
 }
 
 describe("a held Journal source snapshot binds the records of its cut", () => {
+    test("a source with no record and no graph row whose writer state names records is reported, not taken as empty", async () => {
+        const capabilities = testCapabilities();
+        const { database, receiver, source } = await buildReceiverWithHeldSnapshot(capabilities);
+        try {
+            const journal = database.replicaJournalSublevel(source);
+            const storage = database.schemaStorageForReplica(source);
+            for await (const key of journal.keys()) {
+                if (String(key).startsWith("record|")) await journal.del(key);
+            }
+            for (const sublevel of [storage.values, storage.freshness, storage.timestamps, storage.valid]) {
+                await sublevel.clear();
+            }
+            const activeBefore = database.currentReplicaName();
+            const error = await syncJournalReceiverToSource({ database, capabilities, receiver, source }).catch((e) => e);
+            expect(error).toBeInstanceOf(Error);
+            expect(String(error.message)).toMatch(/names committed Journal records it does not hold/);
+            expect(database.currentReplicaName()).toBe(activeBefore);
+        } finally {
+            await database.close();
+        }
+    });
+
     test("synchronization refuses a source which retains no Journal record", async () => {
         const capabilities = testCapabilities();
         const { database, receiver, source } = await buildReceiverWithHeldSnapshot(capabilities);

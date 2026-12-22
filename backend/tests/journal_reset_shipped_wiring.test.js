@@ -219,7 +219,11 @@ describe('the shipped reset entry point resets a Journal receiver through the Jo
         // ran before: the absent-state decision restored the device's own history, rather
         // than a new identity being created for the reset.
         const iface = makeInterface(() => capabilities);
-        await iface.synchronizeDatabase({ resetToHostname: capabilities.environment.hostname() }).catch(() => undefined);
+        const outcome = await iface.synchronizeDatabase({ resetToHostname: capabilities.environment.hostname() }).catch((e) => e);
+        // Only the expected schema refusal may end it, never anything earlier.
+        if (outcome !== undefined) {
+            expect(String(outcome && outcome.message)).toMatch(/graph_scheme string mismatch/);
+        }
 
         const reopened = await getRootDatabase(capabilities);
         try {

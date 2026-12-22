@@ -35,6 +35,7 @@ const {
     makeJournalAuthor,
     makeJournalProjectionError,
 } = require('../journal');
+const { isFreshEmptySource } = require('./empty_source');
 const {
     SnapshotIdentityClass,
     synchronizeRetainedJournal,
@@ -154,20 +155,6 @@ function currentInputKeysOfGraphScheme(graphScheme) {
  */
 
 /**
- * Whether a replica holds any graph row.
- * @param {import('../database/root_database').SchemaStorage} storage
- * @returns {Promise<boolean>}
- */
-async function holdsGraphRows(storage) {
-    for (const sublevel of [storage.values, storage.freshness, storage.timestamps, storage.valid]) {
-        for await (const _key of sublevel.keys()) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/**
  * Synchronize a Journal 3 receiver from the held snapshot a filesystem checkpoint carries.
  *
  * The snapshot is read as the one held `JournalSnapshot` synchronization targets: its
@@ -191,11 +178,9 @@ async function syncJournalReceiverToSource(request) {
         'held synchronization source snapshot fingerprint'
     );
     if (!await journalRetainsRecords(sourceStorage.journal)) {
-        // A source with no Journal record and no graph row is a fresh installation that
-        // has authored nothing yet: its projection is the empty graph, so synchronizing
-        // from it changes nothing. Only a source holding graph rows without records is a
-        // pre-Journal checkpoint.
-        if (!await holdsGraphRows(sourceStorage)) {
+        // A fresh installation that has authored nothing is a no-op source; a damaged
+        // Journal snapshot is reported (`empty_source.js`).
+        if (await isFreshEmptySource(sourceStorage, sourceFingerprint)) {
             return false;
         }
         throw new SyncSourceIsNotAJournalSnapshotError(sourceFingerprint);
