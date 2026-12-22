@@ -1,9 +1,4 @@
 /**
- * KNOWN DEPARTURE: the test below is declared with `test.failing` because the
- * current code does not yet follow the cited spec rule. Jest reports it as passing
- * while the code still departs from the rule. When the code is fixed, Jest reports
- * it as failing: change `test.failing` to `test` then.
- *
  * Journal spec check. `database-lifecycle.md` §4.1: "Failure to query or
  * obtain known synchronized state MUST NOT fall back to fresh creation"; §13a.2:
  * "Discovering expected synchronized state for the current host MUST NOT silently
@@ -39,7 +34,7 @@ const { stubIncrementalDatabaseRemoteBranches } = require('./stub_incremental_da
 
 jest.setTimeout(60000);
 
-test.failing('a restore that fails after creating the live directory does not degrade to fresh creation', async () => {
+test('a restore that fails after creating the live directory does not degrade to fresh creation', async () => {
     const capabilities = getMockedRootCapabilities();
     stubEnvironment(capabilities);
     stubLogger(capabilities);

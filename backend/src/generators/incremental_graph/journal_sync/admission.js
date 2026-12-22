@@ -78,7 +78,6 @@ const {
     makeJournalReferenceCausalityError,
     predecessorJournalSequence,
     validateCompleteLocalPrefix,
-    validateCurrentShapeBasis,
     validateNoForwardOwnWriterReference,
     validateOrdinaryBasisReasons,
     validateRetainedRangeCoverage,
@@ -170,7 +169,14 @@ function validateImportedRecord(record, frontier, currentInputKeysOfNode) {
             journalRecordIdToString(record.id)
         );
     }
-    return validateCurrentShapeBasis(record, currentInputKeysOfNode);
+    // A historical certificate whose input set differs from the current schema's
+    // is intelligible history, not corruption
+    // (`incremental-graph-journal-well-formedness.md` §Validation basis rule): it is
+    // admitted, and replay treats it as not current-shape-compatible proof
+    // (`journal/oracle/certificates.js`). Admission therefore does not apply the
+    // current-shape rule.
+    void currentInputKeysOfNode;
+    return undefined;
 }
 
 /**

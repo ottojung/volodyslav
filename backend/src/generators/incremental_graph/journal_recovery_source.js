@@ -29,7 +29,8 @@ const {
     makeJournalPublicationError,
 } = require("./journal");
 const { GRAPH_SCHEME_KEY, LAST_NODE_INDEX_KEY, parseGraphScheme } = require("./database");
-const { getRootDatabase } = require("./database");
+const path = require("path");
+const { makeRootDatabase, LIVE_DATABASE_WORKING_PATH } = require("./database");
 const { planSyncPublication } = require("./journal_publish");
 const { appendRetainedStateOp } = require("./journal_store");
 const { buildRetainedReplayStateFromRecords } = require("./journal_retained");
@@ -42,6 +43,12 @@ const { makeCurrentInputKeysOfNode } = require("./journal_bootstrap_startup");
 /** @typedef {import('./journal/oracle/projection').Projection} Projection */
 /** @typedef {import('./database/root_database').SchemaStorage} SchemaStorage */
 /** @typedef {import('./database/types').DatabaseCapabilities} DatabaseCapabilities */
+/**
+ * @typedef {DatabaseCapabilities & {
+ *   mover: import('../../filesystem/mover').FileMover,
+ *   deleter: import('../../filesystem/deleter').FileDeleter,
+ * }} RestoreCapabilities
+ */
 
 /**
  * The fields a continuation-safe recovery snapshot is validated from.
@@ -428,7 +435,15 @@ function committedPairOperations(snapshot, target) {
  * restored database's graph is exactly `project(records)` by the same rule a
  * synchronization or reset uses.
  *
- * @param {DatabaseCapabilities} capabilities
+ * The restore is built in a staging directory beside the live path and moved into
+ * place only after its one write succeeded and the database closed, so the live
+ * directory appears complete or not at all. A restore that fails or is interrupted
+ * leaves the installation `Absent`, and the next startup takes the absent-state
+ * decision again rather than mistaking a half-built directory for an existing
+ * database (`database-lifecycle.md` §4.1, §13a.2). A staging directory left by an
+ * interrupted restore is discarded before the next restore starts.
+ *
+ * @param {RestoreCapabilities} capabilities
  * @param {ContinuationSafeSnapshot} snapshot
  * @returns {Promise<void>}
  */
@@ -436,7 +451,36 @@ async function restoreAbsentFrom(capabilities, snapshot) {
     if (!isContinuationSafeSnapshot(snapshot)) {
         throw makeJournalPublicationError("the recovery snapshot is not a continuation-safe snapshot");
     }
-    const rootDatabase = await getRootDatabase(capabilities);
+    const livePath = path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
+    if ((await capabilities.checker.directoryExists(livePath)) !== null) {
+        throw makeJournalPublicationError("absent-state restore found an existing live database directory");
+    }
+    const stagingPath = restoreStagingPath(livePath);
+    if ((await capabilities.checker.directoryExists(stagingPath)) !== null) {
+        await capabilities.deleter.deleteDirectory(stagingPath);
+    }
+    await capabilities.creator.createDirectory(stagingPath);
+    await writeRestoredDatabase(capabilities, stagingPath, snapshot);
+    await capabilities.mover.moveDirectory(stagingPath, livePath);
+}
+
+/**
+ * @param {string} livePath
+ * @returns {string}
+ */
+function restoreStagingPath(livePath) {
+    return path.join(path.dirname(livePath), path.basename(livePath) + ".restoring");
+}
+
+/**
+ * Write the restored pair into the database at `databasePath` in one batch.
+ * @param {DatabaseCapabilities} capabilities
+ * @param {string} databasePath
+ * @param {ContinuationSafeSnapshot} snapshot
+ * @returns {Promise<void>}
+ */
+async function writeRestoredDatabase(capabilities, databasePath, snapshot) {
+    const rootDatabase = await makeRootDatabase(capabilities, databasePath);
     try {
         const target = rootDatabase.getSchemaStorage();
         const outcome = {

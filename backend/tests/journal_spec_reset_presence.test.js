@@ -1,9 +1,4 @@
 /**
- * KNOWN DEPARTURE: the test below is declared with `test.failing` because the
- * current code does not yet follow the cited spec rule. Jest reports it as passing
- * while the code still departs from the rule. When the code is fixed, Jest reports
- * it as failing: change `test.failing` to `test` then.
- *
  * Journal spec check. `incremental-graph-journal-reset.md` §Resulting
  * projection: semanticGraph(Preset) == semanticGraph(PS) "for present semantic
  * NodeKeys". `verifyTargetEquivalence` (journal_reset/equivalence.js) only walks
@@ -185,7 +180,7 @@ async function resetTo(source) {
 
 
 describe("Journal spec: reset theorem: presence equality is two-sided", () => {
-    test.failing("a committed result with a present node the target lacks is refused", async () => {
+    test("a committed result with a present node the target lacks is refused", async () => {
         const EXTRA_KEY = nodeKeyToCanonicalString({ head: "event", args: [{ id: 2 }] });
         mockExtra = (occurrences) => {
             const first = occurrences[0];

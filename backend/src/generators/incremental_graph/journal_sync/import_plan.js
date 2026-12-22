@@ -85,6 +85,7 @@ const {
     compareJournalSequence,
     isJournalError,
     isSameJournalAuthor,
+    isWriterStateRecord,
     journalAuthorToString,
     journalRecordIdToString,
     journalSequenceToString,
@@ -286,6 +287,8 @@ async function admitSuffix(suffix, frontier, currentInputKeysOfNode, index) {
     let current = frontier;
     /** @type {JournalSequence} */
     let expected = suffix.from;
+    /** @type {number | undefined} */
+    let watermark;
     for (;;) {
         const record = await reader.nextRecord();
         if (record === undefined) {
@@ -321,6 +324,20 @@ async function admitSuffix(suffix, frontier, currentInputKeysOfNode, index) {
         const invalid = validateImportedRecord(record, current, currentInputKeysOfNode);
         if (invalid !== undefined) {
             return { error: invalid };
+        }
+        // `incremental-graph-journal-well-formedness.md` §Writer state: within one
+        // continuing writer stream the allocator watermark never decreases.
+        if (isWriterStateRecord(record)) {
+            if (watermark !== undefined && record.lastNodeIndex < watermark) {
+                return {
+                    error: makeJournalRecordValidationError(
+                        "the imported writer state lastNodeIndex decreases from " +
+                            String(watermark) + " to " + String(record.lastNodeIndex),
+                        journalRecordIdToString(record.id)
+                    ),
+                };
+            }
+            watermark = record.lastNodeIndex;
         }
         index.add(record);
         const following = requireSuccessorJournalSequence(expected);
