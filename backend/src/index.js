@@ -1,5 +1,6 @@
 const { gentleCall } = require("./gentlewrap");
 const { start } = require("./server");
+const { rebuildDatabaseCommand } = require("./rebuild_database");
 const commander = require("commander");
 const runtimeIdentifier = require("./runtime_identifier");
 const root = require("./capabilities");
@@ -44,6 +45,11 @@ async function entryTyped(capabilities) {
         .command("start")
         .description("Start the server")
         .action(start(capabilities));
+
+    program
+        .command("rebuild-database")
+        .description("Rebuild the local database's graph data from its journal (run with the server stopped)")
+        .action(rebuildDatabaseCommand(capabilities));
 
     await program.parseAsync(process.argv);
 }

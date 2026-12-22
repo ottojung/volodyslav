@@ -586,6 +586,31 @@ active database, or an externally mixed database image.
 
 If authoritative history is invalid/forked or known incomplete, rebuild fails.
 
+The rebuild is the explicit maintenance command `volodyslav rebuild-database`,
+run while the server is stopped. It:
+
+1. refuses when there is no local database, and creates none;
+2. refuses when the active replica's version is not the running version, since
+   a version change is a migration;
+3. reads the active replica's retained Journal records and committed writer
+   state, and requires the history to be well formed, to replay, and to agree
+   with the committed allocator watermark;
+4. clears the inactive replica and installs into it the same records, unchanged,
+   with the replica metadata (version, graph scheme, fingerprint) and everything
+   derived from the Journal: the graph sublevels, the identifier map,
+   `last_node_index`, the current-occurrence index and the change-bounded proof
+   summary;
+5. verifies the inactive replica against replay of its own Journal, exactly as a
+   migration verifies its target, and only then moves the replica pointer; and
+6. clears the replica it left, which holds the damaged state, so staged
+   synchronization never treats it as a faithful mirror.
+
+It never reads the damaged graph bytes. A damaged identifier map or
+`last_node_index` does not stop it opening the database, because those are
+derived; a damaged Journal record, committed writer state, fingerprint, version
+or replica pointer does, and is not repaired. A failure at any step before the
+pointer moves leaves the active replica as it was.
+
 ## 12. User/API expectations
 
 ### `pull()`

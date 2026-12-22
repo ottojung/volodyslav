@@ -7,6 +7,7 @@ const { makeInterface, isInterface } = require('./interface');
 const { event: individualEvent } = require('./individual');
 const {
     isMissingTimestamp,
+    rebuildProjection,
 } = require('./incremental_graph');
 
 /** @typedef {import('./interface').Interface} Interface */
@@ -16,4 +17,5 @@ module.exports = {
     isInterface,
     isEventNotFoundError: individualEvent.isEventNotFoundError,
     isMissingTimestamp,
+    rebuildProjection,
 };

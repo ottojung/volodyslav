@@ -703,6 +703,20 @@ class RootDatabaseClass {
     }
 
     /**
+     * Load only the active replica's fingerprint, for a projection rebuild of a replica
+     * whose identifier map is damaged. The in-memory lookup stays empty.
+     * @returns {Promise<void>}
+     */
+    async initializeFingerprintOnly() {
+        this._computed.identifierLookup = makeEmptyIdentifierLookup();
+        const storedFingerprint = await this._computed.globalSublevel.get('fingerprint');
+        this._computed.fingerprint = requireValidFingerprint(
+            storedFingerprint,
+            `active replica '${this.currentReplicaName()}' global metadata`
+        );
+    }
+
+    /**
      * Load the last_node_index from the active replica's global sublevel.
      * Throws if a versioned replica has missing or invalid last_node_index.
      * Returns 0 only for genuinely fresh (un-versioned) replicas.
@@ -1524,11 +1538,18 @@ function clearMayReach(options, replicas) {
  *
  * Throws if the stored `current_replica` value is not `"x"` or `"y"`.
  *
+ * With `forProjectionRebuild`, an active replica whose identifier map or
+ * `last_node_index` is damaged still opens, with an empty in-memory lookup: those
+ * keys are derived state which the projection rebuild reconstructs from the Journal
+ * (`database-lifecycle.md` §11), and the rebuild never reads them. The replica's
+ * fingerprint must still be valid. No other caller passes it.
+ *
  * @param {RootDatabaseCapabilities} capabilities - The capabilities required to create the database
  * @param {string} databasePath - Path to the database directory
+ * @param {{forProjectionRebuild?: boolean}} [options]
  * @returns {Promise<RootDatabaseClass>}
  */
-async function makeRootDatabase(capabilities, databasePath) {
+async function makeRootDatabase(capabilities, databasePath, options = {}) {
     const version = stringToVersion(await getVersion(capabilities));
     /** @type {RootLevelType} */
     const db = capabilities.levelDatabase.initialize(databasePath);
@@ -1589,7 +1610,18 @@ async function makeRootDatabase(capabilities, databasePath) {
     // Before this build writes anything, notice a write an older build made to the
     // inactive replica without the hook (`replica_mirror.js`).
     await rootDatabase._watchFaithfulInactiveReplica();
-    await rootDatabase.initializeActiveIdentifierLookup();
+    try {
+        await rootDatabase.initializeActiveIdentifierLookup();
+    } catch (error) {
+        const derivedDamage = isMalformedIdentifierLookupError(error) || isMissingIdentifierLookupError(error);
+        if (options.forProjectionRebuild !== true || !derivedDamage) {
+            // Release the LevelDB handle, so a later open in this process (such as
+            // the projection rebuild) is not refused by its lock.
+            await db.close();
+            throw error;
+        }
+        await rootDatabase.initializeFingerprintOnly();
+    }
     return rootDatabase;
 }
 

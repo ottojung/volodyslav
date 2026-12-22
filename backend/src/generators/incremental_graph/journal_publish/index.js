@@ -46,6 +46,7 @@ const {
 
 const { isSourceSnapshotIncorporated } = require("./incorporated_source");
 const { keysChangedSinceRender } = require("./render_changes");
+const { stageRetainedRecords } = require("./staged_records");
 
 const {
     SyncSourceIsNotAJournalSnapshotError,
@@ -64,6 +65,7 @@ module.exports = {
     planSyncPublication,
     publishSyncOutcome,
     resetJournalReceiverToSnapshot,
+    stageRetainedRecords,
     syncJournalReceiverFromHeld,
     syncJournalReceiverToSource,
 };

@@ -192,7 +192,7 @@ Canonical-artifact publication is one deliberate two-location bootstrap boundary
 
 ## Projection rebuild
 
-Projection rebuild is exclusive maintenance over fixed authoritative Journal state and may reconstruct graph/indexes without semantic authoring.
+Projection rebuild is exclusive maintenance over fixed authoritative Journal state and may reconstruct graph/indexes without semantic authoring. It holds the dome in holiday mode for its whole run, builds into the inactive replica, and publishes by the replica pointer move after verification; `database-lifecycle.md` §11 lists its steps.
 
 ## Lock ordering/deadlock requirement
 

@@ -283,5 +283,6 @@ function describeDisagreement(replayed, graph) {
 }
 
 module.exports = {
+    makeCurrentInputKeysOfNode,
     verifyTargetReplica,
 };

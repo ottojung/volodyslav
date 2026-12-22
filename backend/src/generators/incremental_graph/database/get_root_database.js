@@ -54,10 +54,11 @@ function isDatabaseInitializationError(object) {
  * The database is stored in the Volodyslav data directory.
  *
  * @param {DatabaseCapabilities} capabilities - The capabilities object
+ * @param {{forProjectionRebuild?: boolean}} [options] - See `makeRootDatabase`.
  * @returns {Promise<import('./root_database').RootDatabase>} The root database instance
  * @throws {DatabaseInitializationError} If database initialization fails
  */
-async function getRootDatabase(capabilities) {
+async function getRootDatabase(capabilities, options = {}) {
     const databasePath = pathToLiveDatabase(capabilities);
 
     if (await capabilities.checker.directoryExists(databasePath)) {
@@ -80,7 +81,7 @@ async function getRootDatabase(capabilities) {
 
     // Open or create the database
     try {
-        const db = await makeRootDatabase(capabilities, databasePath);
+        const db = await makeRootDatabase(capabilities, databasePath, options);
         capabilities.logger.logDebug({ databasePath }, 'Root database opened');
         return db;
     } catch (error) {
