@@ -59,13 +59,16 @@ async function uploadPendingMedia(capabilities, client, settings, store) {
  * @param {MediaCapabilities} capabilities
  * @param {GrantClient} client
  * @param {TransportSettings} settings
+ * @param {LocalStore} store
  * @param {MediaItem} item
  * @returns {Promise<Uint8Array>}
  */
-async function mediaBytes(capabilities, client, settings, item) {
+async function mediaBytes(capabilities, client, settings, store, item) {
     const local = await capabilities.mediaLibrary.read(item);
     if (local !== undefined) return local;
     const { bytes } = await skrynia.downloadMedia(client, settings.root, item);
+    // A kept download is already in the store: it is never uploaded again.
+    await store.writeValue(doneName(settings, item), true);
     await capabilities.mediaLibrary.keep(item, bytes);
     return bytes;
 }
