@@ -14,6 +14,7 @@ import DiarySummary from './DiarySummary/DiarySummary.jsx';
 import { ChakraProvider, defaultSystem } from '@chakra-ui/react';
 import { logger } from './DescriptionEntry/logger.js';
 import { ToastProvider } from './toast.jsx';
+import { startEngine } from './engine/bridge.js';
 
 const root = document.getElementById('root');
 if (root === null) {
@@ -32,7 +33,28 @@ const updateSW = registerSW({
     },
 });
 
-ReactDOM.createRoot(root).render(
+/**
+ * In the browser-only build the engine runs in this tab before any screen asks it
+ * anything (docs/specs/skrynia-browser-runtime.md).
+ * @returns {Promise<string | null>} - A message to show in place of the app, if any.
+ */
+async function startBrowserEngine() {
+    if (globalThis.VOLODYSLAV_BUILD?.browserOnly !== true) return null;
+    const engine = await startEngine();
+    if (engine.status === 'elsewhere') {
+        return 'Volodyslav is open in another tab. Close it there to use it here.';
+    }
+    const hash = globalThis.location.hash;
+    if (hash.includes('k=')) {
+        const link = globalThis.location.href;
+        globalThis.history.replaceState(null, '', globalThis.location.pathname + globalThis.location.search);
+        await engine.call({ type: 'join', link });
+        return null;
+    }
+    return engine.joined ? null : 'Open the invitation link for this device to start.';
+}
+
+startBrowserEngine().catch((error) => String(error)).then((message) => ReactDOM.createRoot(root).render(message !== null ? <p>{message}</p> :
   <React.StrictMode>
     <ChakraProvider value={defaultSystem}>
       <ToastProvider>
@@ -54,4 +76,4 @@ ReactDOM.createRoot(root).render(
       </ToastProvider>
     </ChakraProvider>
   </React.StrictMode>
-);
+));
