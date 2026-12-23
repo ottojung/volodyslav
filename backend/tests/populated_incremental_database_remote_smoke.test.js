@@ -28,7 +28,7 @@ const POPULATED_FIXTURE = path.join(
     "r"
 );
 
-const FIXTURE_ALLOCATOR_WATERMARK = 4;
+const FIXTURE_ALLOCATOR_WATERMARK = 5;
 
 const ANCHOR_IDS = {
     earliest: "fx-anchor-earliest",

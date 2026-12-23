@@ -185,8 +185,14 @@ describe("populated rendered fixture migration", () => {
             };
         }));
         expect(convertedOccurrences).toEqual(expectedOccurrences);
+        // The migration creates `deleted_entries`, which the previous release did not
+        // have, so its occurrence is the one migrated occurrence with no source.
+        const createdOccurrence = String(makeJournalOccurrenceKey({ head: "deleted_entries", args: [] }));
+        expect(migratedFiles).toContain(createdOccurrence);
         expect(convertedOccurrences.map((entry) => entry.physicalKey))
-            .toEqual(expect.arrayContaining(migratedFiles.filter((name) => name.startsWith("occurrence|"))));
+            .toEqual(expect.arrayContaining(migratedFiles.filter(
+                (name) => name.startsWith("occurrence|") && name !== createdOccurrence
+            )));
         expect(convertedOccurrences.every((entry) => /^occurrence\|[a-f0-9]{64}$/.test(entry.physicalKey))).toBe(true);
         expect(sourceOccurrences.some((name) => migratedFiles.includes(name))).toBe(false);
 
@@ -213,12 +219,13 @@ describe("populated rendered fixture migration", () => {
         );
         expect(writerState.allocatorWatermark).toBe(lastNodeIndex);
         // This legacy fixture had allocator watermark 4 in its committed
-        // metadata but no retained writer-state record. The migrated history
-        // now explicitly witnesses that value, and the latest writer head
-        // includes the additional record.
-        expect(lastNodeIndex).toBe(4);
-        expect(writerState.writerHead).toBe("11");
-        expect(migratedFiles).toContain("record|testfingerprnt|z102011");
+        // metadata but no retained writer-state record. The migration creates
+        // `deleted_entries` at index 5, and the migrated history explicitly
+        // witnesses that watermark; the latest writer head includes the
+        // additional records.
+        expect(lastNodeIndex).toBe(5);
+        expect(writerState.writerHead).toBe("14");
+        expect(migratedFiles).toContain("record|testfingerprnt|z102014");
     });
 });
 

@@ -5,6 +5,7 @@ const { migrateSnapshot } = require("../../scripts/migrate-snapshot-to-flag-vali
 const { createIncrementalGraph } = require("../src/generators/incremental_graph");
 const { createDefaultGraphDefinition } = require("../src/generators/interface/default_graph");
 const allEvents = require("../src/generators/individual/all_events/wrapper");
+const deletedEntries = require("../src/generators/individual/deleted_entries/wrapper");
 const { getMockedRootCapabilities } = require("./spies");
 const { fixtureAbsentCohortSource } = require("./journal_startup_fixture");
 const { ensureLiveDatabaseDirectory, stubDatetime, stubEnvironment, stubLogger, stubRandomSeed } = require("./stubs");
@@ -28,25 +29,31 @@ function writeJson(filePath, value) {
 const FINGERPRINT = "testfingerprint";
 const ALL_EVENTS_ID = "1-" + FINGERPRINT;
 const EVENTS_COUNT_ID = "2-" + FINGERPRINT;
+const DELETED_ENTRIES_ID = "3-" + FINGERPRINT;
 
-function makeSnapshot({ parentFreshness = "up-to-date", counter = 1, includeCounter = true, lastNodeIndex = 1 } = {}) {
+function makeSnapshot({ parentFreshness = "up-to-date", counter = 1, includeCounter = true, lastNodeIndex = 3 } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "volodyslav-migration-"));
     const r = path.join(root, "rendered", "r");
     writeJson(path.join(r, "global", "identifiers_keys_map"), [
         [ALL_EVENTS_ID, nodeKey("all_events")],
         [EVENTS_COUNT_ID, nodeKey("events_count")],
+        [DELETED_ENTRIES_ID, nodeKey("deleted_entries")],
     ]);
     writeJson(path.join(r, "global", "fingerprint"), FINGERPRINT);
     writeJson(path.join(r, "global", "last_node_index"), lastNodeIndex);
     writeJson(path.join(r, "global", "version"), "0.0.0-dev");
     writeJson(path.join(r, "values", ALL_EVENTS_ID), { type: "all_events", events: [] });
     writeJson(path.join(r, "values", EVENTS_COUNT_ID), { type: "events_count", count: 0 });
+    writeJson(path.join(r, "values", DELETED_ENTRIES_ID), { type: "deleted_entries", ids: [] });
     writeJson(path.join(r, "freshness", ALL_EVENTS_ID), "up-to-date");
     writeJson(path.join(r, "freshness", EVENTS_COUNT_ID), parentFreshness);
+    writeJson(path.join(r, "freshness", DELETED_ENTRIES_ID), "up-to-date");
     fs.mkdirSync(path.join(r, "inputs"), { recursive: true });
     fs.mkdirSync(path.join(r, "revdeps"), { recursive: true });
     writeJson(path.join(r, "revdeps", ALL_EVENTS_ID), [EVENTS_COUNT_ID]);
+    writeJson(path.join(r, "revdeps", DELETED_ENTRIES_ID), [EVENTS_COUNT_ID]);
     if (includeCounter) writeJson(path.join(r, "counters", ALL_EVENTS_ID), counter);
+    writeJson(path.join(r, "counters", DELETED_ENTRIES_ID), 1);
     return root;
 }
 
@@ -83,7 +90,7 @@ async function openBootstrappedSnapshotDatabase(snapshotRoot, capabilities, node
 
 function graphDefinitionsWithCountedEventsCount(capabilities) {
     let calls = 0;
-    const nodeDefs = createDefaultGraphDefinition(capabilities, undefined, allEvents.makeBox()).map((nodeDef) => {
+    const nodeDefs = createDefaultGraphDefinition(capabilities, undefined, allEvents.makeBox(), undefined, undefined, deletedEntries.makeBox()).map((nodeDef) => {
         if (nodeDef.output !== "events_count") return nodeDef;
         return {
             ...nodeDef,

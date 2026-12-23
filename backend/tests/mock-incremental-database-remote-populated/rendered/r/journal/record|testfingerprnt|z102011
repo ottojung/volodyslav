@@ -1,1 +1,1 @@
-{"id":"testfingerprnt:11","kind":"writer-state","lastNodeIndex":4}
+{"id":"testfingerprnt:11","kind":"value","node":"{\"head\":\"deleted_entries\",\"args\":[]}","context":[["testfingerprnt","10"]],"authorityTime":{"physical":1775714460000,"logical":"9"},"nodeIdentifier":"5-testfingerprnt","payload":{"type":"deleted_entries","ids":[]},"createdAt":"2024-01-01T00:00:00.000Z","modifiedAt":"2024-01-01T00:00:00.000Z","reason":"migration"}

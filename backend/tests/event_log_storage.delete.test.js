@@ -1,4 +1,5 @@
 const { transaction, isEntryNotFoundError } = require("../src/event_log_storage");
+const { getEntries, getEntryById } = require("../src/entry");
 const { fromISOString } = require("../src/datetime");
 const { getMockedRootCapabilities } = require("./spies");
 const {
@@ -28,7 +29,17 @@ function makeEvent(id, input) {
 }
 
 describe("event_log_storage deletion", () => {
-    test("removes existing entries from the incremental graph", async () => {
+    /**
+     * @param {*} capabilities
+     * @param {boolean} [deleted]
+     * @returns {Promise<Array<string>>}
+     */
+    async function listedIds(capabilities, deleted = false) {
+        const { results } = await getEntries(capabilities, { page: 1, limit: 100, deleted });
+        return results.map((entry) => entry.id.identifier);
+    }
+
+    test("keeps a deleted entry stored but hides it", async () => {
         const capabilities = getTestCapabilities();
         const first = makeEvent("delete-1", "first");
         const second = makeEvent("delete-2", "second");
@@ -43,7 +54,70 @@ describe("event_log_storage deletion", () => {
         });
 
         const events = await capabilities.interface.getAllEvents();
-        expect(events.map((entry) => entry.id.identifier)).toEqual(["delete-2"]);
+        expect(events.map((entry) => entry.id.identifier)).toEqual(["delete-1", "delete-2"]);
+        await expect(capabilities.interface.getDeletedEntryIds()).resolves.toEqual(["delete-1"]);
+        await expect(listedIds(capabilities)).resolves.toEqual(["delete-2"]);
+        await expect(listedIds(capabilities, true)).resolves.toEqual(["delete-1"]);
+        await expect(capabilities.interface.getEventsCount()).resolves.toBe(1);
+        await expect(getEntryById(capabilities, "delete-1")).resolves.toBeNull();
+        await expect(getEntryById(capabilities, "delete-2")).resolves.not.toBeNull();
+    });
+
+    test("restoring a deleted entry shows it again", async () => {
+        const capabilities = getTestCapabilities();
+        const first = makeEvent("restore-1", "first");
+        const second = makeEvent("restore-2", "second");
+
+        await transaction(capabilities, async (storage) => {
+            storage.addEntry(first, []);
+            storage.addEntry(second, []);
+        });
+        await transaction(capabilities, async (storage) => {
+            storage.deleteEntry(first.id);
+        });
+        await transaction(capabilities, async (storage) => {
+            storage.restoreEntry(first.id);
+        });
+
+        await expect(capabilities.interface.getDeletedEntryIds()).resolves.toEqual([]);
+        await expect(listedIds(capabilities)).resolves.toEqual(["restore-1", "restore-2"].sort());
+        await expect(listedIds(capabilities, true)).resolves.toEqual([]);
+        await expect(capabilities.interface.getEventsCount()).resolves.toBe(2);
+    });
+
+    test("throws EntryNotFoundError when restoring an entry that is not deleted", async () => {
+        const capabilities = getTestCapabilities();
+        const shown = makeEvent("shown", "hello");
+
+        await transaction(capabilities, async (storage) => {
+            storage.addEntry(shown, []);
+        });
+
+        const error = await transaction(capabilities, async (storage) => {
+            storage.restoreEntry(shown.id);
+        }).catch((caught) => caught);
+
+        expect(isEntryNotFoundError(error)).toBe(true);
+        await expect(capabilities.interface.getDeletedEntryIds()).resolves.toEqual([]);
+    });
+
+    test("throws EntryNotFoundError when deleting an entry that is already deleted", async () => {
+        const capabilities = getTestCapabilities();
+        const entry = makeEvent("twice", "hello");
+
+        await transaction(capabilities, async (storage) => {
+            storage.addEntry(entry, []);
+        });
+        await transaction(capabilities, async (storage) => {
+            storage.deleteEntry(entry.id);
+        });
+
+        const error = await transaction(capabilities, async (storage) => {
+            storage.deleteEntry(entry.id);
+        }).catch((caught) => caught);
+
+        expect(isEntryNotFoundError(error)).toBe(true);
+        await expect(capabilities.interface.getDeletedEntryIds()).resolves.toEqual(["twice"]);
     });
 
     test("absorbs entries added and deleted in the same transaction", async () => {

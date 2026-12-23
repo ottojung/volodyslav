@@ -1,10 +1,9 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Link, useNavigationType } from "react-router-dom";
-import { Container, VStack, Card, Input, Text, Box, HStack, Badge, Spinner, Button } from "@chakra-ui/react";
-import { searchEntries, fetchAdditionalProperties } from "./api.js";
-import { formatRelativeDate } from "../DescriptionEntry/utils.js";
-import { getEntryParsed } from "../DescriptionEntry/entry.js";
+import { useNavigationType } from "react-router-dom";
+import { Container, VStack, Card, Input, Text, Box, Spinner, Button } from "@chakra-ui/react";
+import { searchEntries, searchDeletedEntries, fetchAdditionalProperties, restoreEntryById } from "./api.js";
 import { logger } from "../DescriptionEntry/logger.js";
+import SearchResultRow from "./SearchResultRow.jsx";
 import {
     SPACING,
     SIZES,
@@ -27,6 +26,8 @@ const COPY_STATUS_ERROR = 'error';
 const EMPTY_ENTRIES = [];
 /** @type {string|null} */
 const NO_ERROR = null;
+/** @type {string|null} */
+const NOT_RESTORING = null;
 
 /**
  * Saves the current search state to sessionStorage so it can be restored
@@ -36,12 +37,13 @@ const NO_ERROR = null;
  * @param {number} page
  * @param {boolean} hasMore
  * @param {string|null} error
+ * @param {boolean} showDeleted
  */
-function saveSearchState(pattern, results, page, hasMore, error) {
+function saveSearchState(pattern, results, page, hasMore, error, showDeleted) {
     try {
         sessionStorage.setItem(
             SEARCH_STATE_KEY,
-            JSON.stringify({ pattern, results, page, hasMore, error })
+            JSON.stringify({ pattern, results, page, hasMore, error, showDeleted })
         );
     } catch {
         // sessionStorage might be unavailable in some environments
@@ -50,7 +52,7 @@ function saveSearchState(pattern, results, page, hasMore, error) {
 
 /**
  * Loads previously saved search state from sessionStorage.
- * @returns {{ pattern: string, results: Entry[], page: number, hasMore: boolean, error: string|null } | null}
+ * @returns {{ pattern: string, results: Entry[], page: number, hasMore: boolean, error: string|null, showDeleted?: boolean } | null}
  */
 function loadSearchState() {
     try {
@@ -67,7 +69,8 @@ function loadSearchState() {
 /**
  * Search page component.
  * Shows a regex search field at the top and matching entries below.
- * Clicking an entry navigates to its detail page.
+ * Clicking an entry navigates to its detail page. A toggle switches to the
+ * deleted entries, where each entry has a Restore button instead.
  * @returns {React.JSX.Element}
  */
 export default function Search() {
@@ -84,6 +87,9 @@ export default function Search() {
     const [error, setError] = useState(restoredState?.error ?? NO_ERROR);
     const [page, setPage] = useState(restoredState?.page ?? 1);
     const [hasMore, setHasMore] = useState(restoredState?.hasMore ?? false);
+    const [showDeleted, setShowDeleted] = useState(restoredState?.showDeleted ?? false);
+    const [restoringId, setRestoringId] = useState(NOT_RESTORING);
+    const [restoreError, setRestoreError] = useState(NO_ERROR);
     const [isCopying, setIsCopying] = useState(false);
     const [copyStatus, setCopyStatus] = useState(COPY_STATUS_IDLE);
     const inputRef = useRef(null);
@@ -117,7 +123,7 @@ export default function Search() {
         const sequence = ++searchSequenceRef.current;
 
         const timer = setTimeout(async () => {
-            const { results: found, hasMore: more, error: err } = await searchEntries(pattern, 1);
+            const { results: found, hasMore: more, error: err } = await (showDeleted ? searchDeletedEntries : searchEntries)(pattern, 1);
             if (sequence !== searchSequenceRef.current) return;
             setResults(found);
             setPage(1);
@@ -127,20 +133,20 @@ export default function Search() {
         }, 300);
 
         return () => clearTimeout(timer);
-    }, [pattern]);
+    }, [pattern, showDeleted]);
 
     /**
      * Saves current search state before navigating to an entry so the state
      * can be restored when the user presses the browser back button.
      */
     function handleEntryLinkClick() {
-        saveSearchState(pattern, results, page, hasMore, error);
+        saveSearchState(pattern, results, page, hasMore, error, showDeleted);
     }
 
     async function handleLoadMore() {
         const nextPage = page + 1;
         setIsLoadingMore(true);
-        const { results: found, hasMore: more, error: err } = await searchEntries(pattern, nextPage);
+        const { results: found, hasMore: more, error: err } = await (showDeleted ? searchDeletedEntries : searchEntries)(pattern, nextPage);
         if (err === undefined) {
             setResults(prev => [...prev, ...found]);
             setPage(nextPage);
@@ -149,6 +155,22 @@ export default function Search() {
             setError(err);
         }
         setIsLoadingMore(false);
+    }
+
+    /**
+     * Restores a deleted entry and takes it off the deleted list.
+     * @param {string} id
+     */
+    async function handleRestore(id) {
+        setRestoringId(id);
+        setRestoreError(NO_ERROR);
+        const restored = await restoreEntryById(id);
+        if (restored) {
+            setResults(prev => prev.filter((entry) => entry.id !== id));
+        } else {
+            setRestoreError("Failed to restore entry");
+        }
+        setRestoringId(NOT_RESTORING);
     }
 
     async function handleCopy() {
@@ -187,13 +209,28 @@ export default function Search() {
             <VStack gap={SPACING.xxl} align="stretch" justify="flex-start" minH="70vh">
                 <Card.Root {...CARD_STYLES.main}>
                     <Card.Body p={SPACING.xl}>
-                        <Input
-                            placeholder="Search entries by regex..."
-                            value={pattern}
-                            onChange={(e) => setPattern(e.target.value)}
-                            ref={inputRef}
-                            {...INPUT_STYLES}
-                        />
+                        <VStack gap={SPACING.sm} align="stretch">
+                            <Input
+                                placeholder={showDeleted ? "Search deleted entries by regex..." : "Search entries by regex..."}
+                                value={pattern}
+                                onChange={(e) => setPattern(e.target.value)}
+                                ref={inputRef}
+                                {...INPUT_STYLES}
+                            />
+                            <Box textAlign="right">
+                                <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    colorPalette={showDeleted ? "blue" : "gray"}
+                                    onClick={() => {
+                                        setRestoreError(NO_ERROR);
+                                        setShowDeleted(!showDeleted);
+                                    }}
+                                >
+                                    {showDeleted ? "Back to entries" : "Deleted entries"}
+                                </Button>
+                            </Box>
+                        </VStack>
                     </Card.Body>
                 </Card.Root>
 
@@ -211,40 +248,24 @@ export default function Search() {
                     </Card.Root>
                 )}
 
+                {showDeleted && restoreError !== null && (
+                    <Text color="red.500" fontSize="sm">{restoreError}</Text>
+                )}
+
                 {!isLoading && error === null && results.length > 0 && (
                     <Card.Root {...CARD_STYLES.main}>
                         <Card.Body p={SPACING.lg}>
                             <VStack gap={SPACING.sm} align="stretch">
-                                {results.map((entry, index) => {
-                                    const { type: entryType, description: entryDescription } = getEntryParsed(entry);
-                                    return (
-                                        <Link
-                                            key={entry.id || index}
-                                            to={`/entry/${entry.id}`}
-                                            state={{ entry }}
-                                            onClick={handleEntryLinkClick}
-                                            style={{ textDecoration: "none", color: "inherit", display: "block" }}
-                                        >
-                                            <Box
-                                                {...CARD_STYLES.entry}
-                                                cursor="pointer"
-                                                _hover={{ bg: "gray.100" }}
-                                            >
-                                                <HStack justify="space-between" align="flex-start">
-                                                    <VStack align="flex-start" gap={1} flex={1}>
-                                                        <HStack gap={2}>
-                                                            <Badge colorPalette="blue" variant="subtle">{entryType}</Badge>
-                                                            <Text {...TEXT_STYLES.entryMeta}>
-                                                                {formatRelativeDate(entry.date)}
-                                                            </Text>
-                                                        </HStack>
-                                                        <Text {...TEXT_STYLES.entryText}>{entryDescription}</Text>
-                                                    </VStack>
-                                                </HStack>
-                                            </Box>
-                                        </Link>
-                                    );
-                                })}
+                                {results.map((entry, index) => (
+                                    <SearchResultRow
+                                        key={entry.id || index}
+                                        entry={entry}
+                                        deleted={showDeleted}
+                                        restoringId={restoringId}
+                                        onRestore={handleRestore}
+                                        onOpen={handleEntryLinkClick}
+                                    />
+                                ))}
                             </VStack>
                         </Card.Body>
                     </Card.Root>
@@ -268,17 +289,19 @@ export default function Search() {
                     <Card.Root {...CARD_STYLES.secondary}>
                         <Card.Body p={SPACING.lg}>
                             <Text {...TEXT_STYLES.helper} textAlign="center">
-                                All matching entries are displayed.
+                                {showDeleted ? "All matching deleted entries are displayed." : "All matching entries are displayed."}
                             </Text>
                         </Card.Body>
                     </Card.Root>
                 )}
 
-                {!isLoading && error === null && pattern.trim() !== "" && results.length === 0 && (
+                {!isLoading && error === null && (pattern.trim() !== "" || showDeleted) && results.length === 0 && (
                     <Card.Root {...CARD_STYLES.secondary}>
                         <Card.Body p={SPACING.lg}>
                             <Text {...TEXT_STYLES.helper} textAlign="center">
-                                No entries match your search.
+                                {showDeleted
+                                    ? (pattern.trim() !== "" ? "No deleted entries match your search." : "There are no deleted entries.")
+                                    : "No entries match your search."}
                             </Text>
                         </Card.Body>
                     </Card.Root>

@@ -30,9 +30,32 @@ function parseEntries(results) {
  * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
  */
 export async function searchEntries(pattern, page = 1, limit = 50) {
+    return await fetchEntriesPage(pattern, page, limit, false);
+}
+
+/**
+ * Searches the deleted entries using a regex pattern.
+ * @param {string} pattern - The regex pattern to search for.
+ * @param {number} [page=1] - Page number (1-based).
+ * @param {number} [limit=50] - Maximum number of results per page.
+ * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
+ */
+export async function searchDeletedEntries(pattern, page = 1, limit = 50) {
+    return await fetchEntriesPage(pattern, page, limit, true);
+}
+
+/**
+ * @param {string} pattern
+ * @param {number} page
+ * @param {number} limit
+ * @param {boolean} deleted - List the deleted entries instead of the shown ones.
+ * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
+ */
+async function fetchEntriesPage(pattern, page, limit, deleted) {
     try {
         const searchParam = pattern.trim() !== "" ? `&search=${encodeURIComponent(pattern)}` : "";
-        const url = `${API_BASE_URL}/entries?page=${page}&limit=${limit}&order=dateDescending${searchParam}`;
+        const deletedParam = deleted ? "&deleted=true" : "";
+        const url = `${API_BASE_URL}/entries?page=${page}&limit=${limit}&order=dateDescending${searchParam}${deletedParam}`;
         const response = await fetch(url);
 
         if (response.status === 400) {
@@ -180,6 +203,29 @@ export async function deleteEntryById(id) {
         return false;
     } catch (error) {
         logger.error("Error deleting entry:", error);
+        return false;
+    }
+}
+
+/**
+ * Restores a deleted entry by its id, so it shows again.
+ * @param {string} id - The entry id.
+ * @returns {Promise<boolean>} True on success, false on failure.
+ */
+export async function restoreEntryById(id) {
+    try {
+        const response = await fetch(`${API_BASE_URL}/entries/restore?id=${encodeURIComponent(id)}`, {
+            method: "POST",
+        });
+
+        if (response.ok) {
+            return true;
+        }
+
+        logger.warn("Failed to restore entry:", response.status);
+        return false;
+    } catch (error) {
+        logger.error("Error restoring entry:", error);
         return false;
     }
 }

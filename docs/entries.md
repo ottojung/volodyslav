@@ -13,7 +13,8 @@ Entries can originate from multiple interfaces:
 
 - **HTTP API** (`backend/src/routes/entries.js`)  
   - `POST /api/entries` for creating entries (with optional file uploads)
-  - `GET /api/entries` for listing entries with pagination
+  - `GET /api/entries` for listing entries with pagination (`deleted=true` lists deleted entries instead)
+  - `DELETE /api/entries?id=` for deleting an entry, and `POST /api/entries/restore?id=` for restoring it
   - File uploads and raw text requests flow through common parsing and storage logic
 
 - **Automated & Batch Processes**  
@@ -154,7 +155,7 @@ interface EntryData {
 ## 12. Lifecycle & Cleanup
 
 - **Entry Deletion**  
-  Soft or hard delete semantics, with optional archival for compliance.  
+  Deleting an entry is not permanent. The entry stays in the `all_events` node, and its id is added to the `deleted_entries` node, which holds only ids. Every node that lists or counts entries (`sorted_events_descending`, `events_count`, `meta_events`, `basic_context`) leaves out the ids in `deleted_entries`, and `getEntryById` returns nothing for them. Restoring an entry takes its id out of `deleted_entries`. The Search page has a "Deleted entries" view with a Restore button on each entry.  
 - **Audit Trails**  
   Maintain immutable logs of create/update/delete actions for governance.  
 - **Data Retention**  

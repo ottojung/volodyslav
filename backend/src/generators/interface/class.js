@@ -9,6 +9,7 @@
 /** @typedef {import('../individual/all_events/wrapper').AllEventsBox} AllEventsBox */
 /** @typedef {import('../individual/config/wrapper').ConfigBox} ConfigBox */
 /** @typedef {import('../individual/ontology/wrapper').OntologyBox} OntologyBox */
+/** @typedef {import('../individual/deleted_entries/wrapper').DeletedEntriesBox} DeletedEntriesBox */
 
 const {
     internalEnsureInitialized,
@@ -29,10 +30,12 @@ const {
     internalSetConfig,
     internalSetDiarySummary,
     internalSetOntology,
+    internalSetDeletedEntryIds,
     internalUpdate,
 } = require("./graph_api");
 const {
     internalGetAllEvents,
+    internalGetDeletedEntryIds,
     internalGetSortedEvents,
     internalGetEventsCount,
     internalGetBasicContextForEventId,
@@ -92,6 +95,12 @@ class InterfaceClass {
     _ontologyBox;
 
     /**
+     * Boxed deleted entry ids captured by the deleted_entries computor.
+     * @type {DeletedEntriesBox | null}
+     */
+    _deletedEntriesBox;
+
+    /**
      * @constructor
      * @param {() => GeneratorsCapabilities} getCapabilities - Lazy getter for capabilities
      */
@@ -103,6 +112,7 @@ class InterfaceClass {
         this._configBox = null;
         this._diarySummaryBox = null;
         this._ontologyBox = null;
+        this._deletedEntriesBox = null;
     }
 
     /**
@@ -292,13 +302,31 @@ class InterfaceClass {
     }
 
     /**
-     * Returns all events from the incremental graph.
+     * Returns all events from the incremental graph, deleted ones included.
      * Reads from the cached `all_events` graph node instead of performing a
      * full gitstore transaction, making reads significantly faster.
      * @returns {Promise<Array<Event>>}
      */
     async getAllEvents() {
         return await internalGetAllEvents(this);
+    }
+
+    /**
+     * Returns the ids of the entries the user has deleted. A deleted entry stays
+     * in `getAllEvents()`; the sorted views and the count leave it out.
+     * @returns {Promise<Array<string>>}
+     */
+    async getDeletedEntryIds() {
+        return await internalGetDeletedEntryIds(this);
+    }
+
+    /**
+     * Replaces the set of deleted entry ids.
+     * @param {Array<string>} ids
+     * @returns {Promise<void>}
+     */
+    async setDeletedEntryIds(ids) {
+        await internalSetDeletedEntryIds(this, ids);
     }
 
     /**

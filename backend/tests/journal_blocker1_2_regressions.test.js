@@ -121,6 +121,7 @@ const VALID_MEMBERS = [
     { tag: "entry_description", payload: { type: "entry_description", description: "typed text" } },
     { tag: "diary_most_important_info_summary", payload: { type: "diary_most_important_info_summary", markdown: "#", summaryDate: "2020-01-01", processedEntries: { "aaaaaaaaa:1": "2020-01-01" }, updatedAt: "2020-01-01T00:00:00.000Z", model: "m", version: "1" } },
     { tag: "ontology", payload: { type: "ontology", ontology: ONTOLOGY } },
+    { tag: "deleted_entries", payload: { type: "deleted_entries", ids: ["aaaaaaaaa:1"] } },
 ];
 
 function contextOf(coordinates) {
@@ -280,10 +281,10 @@ const NO_SUMMARIES = new Map();
 
 describe("blocker 1: the payload is validated against the union member it names", () => {
     test("every member of the union has exactly one canonical valid payload", () => {
-        // The union declares eighteen members. A nineteenth variant added to the
+        // The union declares nineteen members. A twentieth variant added to the
         // union without a shape here has no canonical payload and is caught by
         // this count.
-        expect(VALID_MEMBERS).toHaveLength(18);
+        expect(VALID_MEMBERS).toHaveLength(19);
     });
 
     test("the discriminant set is exactly the union's members, in both directions", () => {
@@ -293,7 +294,7 @@ describe("blocker 1: the payload is validated against the union member it names"
         expect(new Set(VALID_MEMBERS.map((member) => member.tag))).toEqual(
             new Set(COMPUTED_VALUE_TYPE_TAGS)
         );
-        expect(COMPUTED_VALUE_TYPE_TAGS.size).toBe(18);
+        expect(COMPUTED_VALUE_TYPE_TAGS.size).toBe(19);
     });
 
     test.each(VALID_MEMBERS)("$tag: a canonical payload is accepted end to end", ({ payload }) => {

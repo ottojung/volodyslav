@@ -4,6 +4,7 @@ const { random: randomRequestId } = require("../../request_identifier");
 const { handleEntryPost } = require("./post");
 const { handleEntriesGet } = require("./list");
 const { handleEntryDelete } = require("./delete");
+const { handleEntryRestore } = require("./restore");
 const { handleEntryGetById } = require("./get_by_id");
 const { handleAdditionalProperties } = require("./additional_properties");
 const { handleEntryAssets } = require("./assets");
@@ -188,6 +189,29 @@ function makeRouter(capabilities) {
     /**
      * GET /entries/:id/assets - Get the list of asset files associated with an entry
      */
+    router.post("/entries/restore", async (req, res) => {
+        const reqId = randomRequestId(capabilities);
+
+        try {
+            await handleEntryRestore(req, res, capabilities, reqId);
+        } catch (error) {
+            capabilities.logger.logError(
+                {
+                    request_identifier: reqId.identifier,
+                    error: error instanceof Error ? error.message : String(error),
+                    error_name: error instanceof Error ? error.name : "Unknown",
+                    error_stack: error instanceof Error ? error.stack : undefined,
+                    client_ip: req.ip,
+                    query: req.query,
+                },
+                "Unhandled error during entry restore request",
+            );
+            if (!res.headersSent) {
+                res.status(500).json({ error: "Internal server error" });
+            }
+        }
+    });
+
     router.get("/entries/:id/assets", async (req, res) => {
         const reqId = randomRequestId(capabilities);
 

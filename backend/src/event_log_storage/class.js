@@ -41,6 +41,9 @@ class EventLogStorageClass {
     /** @type {Set<string>} */
     absorbedDeletionIds = new Set();
 
+    /** @type {Array<EventId>} */
+    restoredIds = [];
+
     /** @type {Config | null} */
     existingConfigCache = null;
 
@@ -106,6 +109,22 @@ class EventLogStorageClass {
             return;
         }
         this.deletedIds.push(id);
+    }
+
+    /**
+     * Queue the restoration of a deleted entry: its id leaves the set of deleted
+     * entries, so it shows again.
+     * @param {EventId} id
+     */
+    restoreEntry(id) {
+        this.restoredIds.push(id);
+    }
+
+    /**
+     * @returns {Array<EventId>}
+     */
+    getRestoredIds() {
+        return this.restoredIds;
     }
 
     /**

@@ -18,5 +18,9 @@
   [
     "4-testfingerprnt",
     "{\"head\":\"events_count\",\"args\":[]}"
+  ],
+  [
+    "5-testfingerprnt",
+    "{\"head\":\"deleted_entries\",\"args\":[]}"
   ]
 ]

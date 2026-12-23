@@ -1,7 +1,8 @@
 const { computeBasicContextForEventId } = require("./compute");
+const { deletedIdsOf } = require("../deleted_entries");
 
 /**
- * Computes `basic_context(e)` from `all_events`.
+ * Computes `basic_context(e)` from `all_events` and `deleted_entries`.
  * @type {import('../../incremental_graph/types').NodeDefComputor}
  */
 const computor = async (inputs, oldValue, bindings) => {
@@ -9,7 +10,7 @@ const computor = async (inputs, oldValue, bindings) => {
     if (!firstInput || firstInput.type !== "all_events") {
         throw new Error("Expected input of type all_events for basic_context(e) computor");
     }
-    const allEvents = firstInput.events;
+    const deletedIds = deletedIdsOf(inputs[1], "basic_context(e)");
 
     const firstBinding = bindings[0];
     if (firstBinding === undefined || typeof firstBinding !== "string") {
@@ -24,6 +25,11 @@ const computor = async (inputs, oldValue, bindings) => {
                 JSON.stringify(oldValue)
         );
     }
+    // The entry's own context leaves out other entries that were deleted. The entry
+    // itself is kept even when deleted, so a deleted entry still has a context.
+    const allEvents = firstInput.events.filter(
+        (candidate) => candidate.id === firstBinding || !deletedIds.has(candidate.id)
+    );
     return computeBasicContextForEventId(firstBinding, oldValue, allEvents);
 };
 

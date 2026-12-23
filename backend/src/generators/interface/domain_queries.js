@@ -284,6 +284,22 @@ async function internalGetAllEvents(interfaceInstance) {
 }
 
 /**
+ * The ids of the entries the user has deleted.
+ * @param {InterfaceQueryAccess} interfaceInstance
+ * @returns {Promise<Array<string>>}
+ */
+async function internalGetDeletedEntryIds(interfaceInstance) {
+    await interfaceInstance.ensureInitialized();
+    const result = await interfaceInstance
+        ._requireInitializedGraph()
+        .pull("deleted_entries");
+    if (result.type !== "deleted_entries") {
+        throw new Error(`Expected deleted_entries entry but got type: ${result.type}`);
+    }
+    return result.ids;
+}
+
+/**
  * @param {InterfaceQueryAccess} interfaceInstance
  * @param {string} eventId
  * @returns {Promise<Event | null>}
@@ -400,6 +416,7 @@ async function internalEntryDiaryContent(interfaceInstance, eventId) {
 
 module.exports = {
     internalGetAllEvents,
+    internalGetDeletedEntryIds,
     internalGetSortedEvents,
     internalGetEventsCount,
     internalGetBasicContextForEventId,

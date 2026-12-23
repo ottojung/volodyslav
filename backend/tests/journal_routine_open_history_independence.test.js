@@ -34,7 +34,7 @@ const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
 const { makeInterface } = require("../src/generators/interface");
 const { createDefaultGraphDefinition } = require("../src/generators/interface/default_graph");
-const { allEvents, config, diarySummary, ontology } = require("../src/generators/individual");
+const { allEvents, config, deletedEntries, diarySummary, ontology } = require("../src/generators/individual");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubLogger, stubEnvironment, stubDatetime, stubRandomSeed, ensureLiveDatabaseDirectory } = require("./stubs");
 const { stubIncrementalDatabaseRemote } = require("./stub_incremental_database_remote");
@@ -175,7 +175,8 @@ async function routineOpenWithInstrumentation(capabilities) {
         configBox,
         allEventsBox,
         diarySummaryBox,
-        ontologyBox
+        ontologyBox,
+        deletedEntries.makeBox()
     );
 
     await runMigration(capabilities, db, nodeDefs, async () => {});
@@ -244,7 +245,8 @@ describe("Journal 3 routine-open history-independence", () => {
                 configBox,
                 allEventsBox,
                 diarySummaryBox,
-                ontologyBox
+                ontologyBox,
+                deletedEntries.makeBox()
             );
             const outcome = await runCanonicalBootstrapGate({ rootDatabase: db, nodeDefs });
 
