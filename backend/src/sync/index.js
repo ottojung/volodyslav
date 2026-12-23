@@ -1,4 +1,5 @@
 const assets = require("../assets");
+const { skryniaSync } = require("../generators");
 const { makeExclusiveProcess } = require("../exclusive_process");
 /** @typedef {import('../capabilities/root').Capabilities} Capabilities */
 
@@ -308,6 +309,14 @@ async function _synchronizeAllUnlocked(capabilities, options, onStepComplete) {
         errors.push(new GeneratorsSyncError(cause));
         onStepComplete?.({ name: "generators", status: "error" });
     });
+
+    if (await skryniaSync.isSkryniaTransportSelected(capabilities)) {
+        // Media are uploaded by every publish (docs/specs/skrynia-media.md).
+        if (errors.length > 0) {
+            throw new SynchronizeAllError(errors);
+        }
+        return;
+    }
 
     await assets.synchronize(capabilities).then(() => {
         onStepComplete?.({ name: "assets", status: "success" });
