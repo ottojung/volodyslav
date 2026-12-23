@@ -86,8 +86,16 @@ device's other new entries until it finishes.
   needs the bytes (transcription). The device reads the manifest, then the
   chunks, checks each chunk's SHA-256 and the whole file's, and keeps it
   with `keep`. A kept file is not uploaded again.
-- In a browser the UI gets an object URL for the kept blob in place of the
-  `/api/assets/...` path.
+- The screens keep using `/api/assets/...` paths. The assets route
+  downloads a file this device lacks before serving it
+  (`skryniaSync.fetchMissingMedia`). In a browser, the service worker
+  (`frontend/src/sw.js`) hands such a request from an `<img>`, `<audio>` or
+  link to the tab that runs the engine.
+- `GET /entries/:id/assets` lists the files this device holds and, on this
+  transport, the files whose manifests the store holds for the event
+  (`skryniaSync.storedEventMedia`), so a photo taken on another device shows
+  before it is downloaded. This is a route, not a graph computation, so it
+  does not touch D19 below.
 
 ## Listing an event's files (decision D19, open)
 

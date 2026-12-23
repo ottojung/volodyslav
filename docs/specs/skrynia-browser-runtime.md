@@ -135,6 +135,40 @@ device that is open at the right time does the work. One object per job.
 `termux-notification` (errors and warnings) becomes an in-app message,
 plus the Notification API when you allow it.
 
+## How this branch builds it
+
+`VOLODYSLAV_BROWSER_ONLY=1 npm run build` (in `frontend/`) makes the browser
+build. The Node server build is unchanged.
+
+- **Engine code is the backend's code.** `frontend/vite.config.js` points
+  `fs`, `crypto`, `path`, `os`, `child_process`, `util`, `express`,
+  `multer`, `pino` and `pino-http` at `backend/src/browser/shims/`, so the
+  routes, the graph and the Skrynia transport run unchanged.
+- **Files** (`backend/src/browser/virtual_fs.js`): a file system over one
+  IndexedDB Level database. A directory that a Level database opens is
+  *mounted* on its own IndexedDB database; renaming the directory remaps
+  the mount, which is how a staged replica is swapped in.
+- **Host** (`backend/src/browser/host.js`): installs that file system,
+  sets the environment and returns root capabilities.
+- **Worker** (`frontend/src/engine/worker.js`, built as
+  `engine-worker.js`): opens the host, mounts the same routers as the
+  server (`server.routeMounts`) on the express shim, and synchronizes
+  every 60 seconds.
+- **Page** (`frontend/src/engine/bridge.js`): takes the Web Lock
+  `volodyslav-engine`, starts the worker and wraps `fetch` so calls under
+  `/api/` go to the worker. A second tab is told the engine runs in
+  another tab. `frontend/src/sw.js` answers element requests (photos,
+  recordings) through the same tab.
+- **Joining**: opening an invitation link (`#k=...`) joins this browser,
+  and the fragment is removed from the address bar.
+- **Version**: the build writes `VERSION` into the virtual file system from
+  `git describe` at build time.
+
+Known gaps on this branch: the AI keys are read from `localStorage`
+(`volodyslav-openai-key`, `volodyslav-gemini-key`) with no settings
+screen yet; audio recording sessions and transcription were not tried in
+a browser.
+
 ## Installing and updating the app
 
 - Built with base `/a/volodyslav/` (the existing `VOLODYSLAV_BASEURL`

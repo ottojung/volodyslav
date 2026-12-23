@@ -59,6 +59,18 @@ vau.place.
 7. **Volume.** `volodyslav skrynia-volume` on real data (spec 10). These
    numbers decide decision D13.
 
+## Browser checks on this branch
+
+- Jest: `browser_virtual_fs`, `browser_engine_host` (two browser hosts on
+  one memory store share records; restore through a staged directory) and
+  `browser_routes` (the real routers on the express shim).
+- Playwright against a local stand-in for vau.place (static app plus a
+  memory grant store, outside the repository): two Chromium profiles join
+  by invitation links; an entry added in one shows in the other and stays
+  after a reload; a photo added in one loads in the other through an
+  `<img>` element; a second tab is turned away; reset targets list the
+  other device.
+
 ## What gets deleted
 
 Tests of Git specifics (`gitstore/*`, rendered trees, the 4,096 bound, the
