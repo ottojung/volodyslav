@@ -10,6 +10,7 @@ const { concatBytes, fromUtf8, sha256Hex, utf8 } = require("./bytes");
 const { CHUNK_BYTES } = require("./segments");
 const { createImmutable, readImmutable } = require("./immutable");
 const { mediaFolder } = require("./layout");
+const { listAll } = require("./client");
 
 /** @typedef {import('./client').GrantClient} GrantClient */
 /** @typedef {import('./layout').Root} Root */
@@ -148,8 +149,37 @@ async function downloadMedia(client, root, item) {
     return { manifest, bytes };
 }
 
+/**
+ * The names of the files stored for one event, read from their manifests. A file
+ * whose manifest is missing is still uploading and is left out.
+ * @param {GrantClient} client
+ * @param {string} token - A token with `list` and `get` on the media keys.
+ * @param {Root} root
+ * @param {{ month: string, day: string, eventId: string }} event
+ * @returns {Promise<Array<string>>}
+ */
+async function listEventMedia(client, token, root, event) {
+    const folder = mediaFolder(root, { ...event, filename: "x" }).replace(/\/x$/, "");
+    const keys = await listAll(client, token, folder + "/*");
+    /** @type {Array<string>} */
+    const names = [];
+    for (const key of keys) {
+        if (!key.endsWith("/m")) continue;
+        /** @type {unknown} */
+        const value = JSON.parse(fromUtf8((await client.get(key)).value));
+        const name = value !== null && typeof value === "object" && "name" in value ? value.name : undefined;
+        if (typeof name !== "string") throw new MediaIntegrityError("manifest " + key + " has no name");
+        if (mediaFolder(root, { ...event, filename: name }) + "/m" !== key) {
+            throw new MediaIntegrityError("manifest " + key + " names " + name);
+        }
+        names.push(name);
+    }
+    return names.sort();
+}
+
 module.exports = {
     downloadMedia,
+    listEventMedia,
     isMediaIntegrityError,
     mediaTypeOf,
     uploadMedia,

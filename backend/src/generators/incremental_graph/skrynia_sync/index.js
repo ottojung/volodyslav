@@ -8,11 +8,11 @@
  */
 
 const { synchronizeSkryniaNoLock } = require('./synchronize');
-const { resetSkryniaNoLock, isResetTargetNotFoundError } = require('./reset');
+const { listResetTargets, resetSkryniaNoLock, isResetTargetNotFoundError } = require('./reset');
 const { skryniaInstallationRecoverySource } = require('./recovery');
 const { skryniaCanonicalBootstrapSource } = require('./bootstrap');
 const { joinWithInvitationLink, isJoinError } = require('./join');
-const { mediaBytes, uploadPendingMedia } = require('./media');
+const { fetchMissingMedia, mediaBytes, storedEventMedia, uploadPendingMedia } = require('./media');
 const { hourPeriod, runUnderLease } = require('./jobs');
 const { measureLiveVolume, measureVolume } = require('./volume');
 const {
@@ -30,10 +30,12 @@ const errors = require('./errors');
 module.exports = {
     ...errors,
     SKRYNIA_TRANSPORT_WORKING_PATH,
+    fetchMissingMedia,
     isJoinError,
     isResetTargetNotFoundError,
     isSkryniaTransportSelected,
     joinWithInvitationLink,
+    listResetTargets,
     makeClient,
     mediaBytes,
     measureLiveVolume,
@@ -45,6 +47,7 @@ module.exports = {
     hourPeriod,
     skryniaCanonicalBootstrapSource,
     skryniaInstallationRecoverySource,
+    storedEventMedia,
     synchronizeSkryniaNoLock,
     uploadPendingMedia,
 };

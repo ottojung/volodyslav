@@ -9,6 +9,7 @@
  */
 
 const skrynia = require('../../../skrynia');
+const { openJoinedTransport } = require('./transport');
 
 /** @typedef {import('../../../skrynia').GrantClient} GrantClient */
 /** @typedef {import('../../../skrynia').LocalStore} LocalStore */
@@ -73,7 +74,61 @@ async function mediaBytes(capabilities, client, settings, store, item) {
     return bytes;
 }
 
+/**
+ * The media item an assets path names, such as `/2027-01/05/<eventId>/photo.jpg`.
+ * @param {string} relativePath
+ * @returns {MediaItem | undefined}
+ */
+function mediaItemOfPath(relativePath) {
+    const parts = relativePath.split('/').filter((p) => p !== '').map(decodeURIComponent);
+    const [month, day, eventId, filename] = parts;
+    if (parts.length !== 4 || month === undefined || day === undefined || eventId === undefined || filename === undefined) {
+        return undefined;
+    }
+    if (!/^[0-9]{4}-[0-9]{2}$/.test(month) || !/^[0-9]{2}$/.test(day) || !/^[A-Za-z0-9_-]+$/.test(eventId)) return undefined;
+    if (filename === '.' || filename === '..') return undefined;
+    return { month, day, eventId, filename };
+}
+
+/**
+ * Make one media file available on this device, downloading it from the store when
+ * this device does not hold it (`docs/specs/skrynia-media.md`, "Download and cache").
+ * @param {MediaCapabilities & import('./transport').TransportCapabilities} capabilities
+ * @param {string} relativePath
+ * @returns {Promise<boolean>} - Whether the file is now on this device.
+ */
+async function fetchMissingMedia(capabilities, relativePath) {
+    const item = mediaItemOfPath(relativePath);
+    if (item === undefined) return false;
+    if (await capabilities.mediaLibrary.read(item) !== undefined) return true;
+    const { store, settings, client } = await openJoinedTransport(capabilities);
+    try {
+        await mediaBytes(capabilities, client, settings, store, item);
+        return true;
+    } finally {
+        await store.close();
+    }
+}
+
+/**
+ * The names of the files the store holds for one event.
+ * @param {import('./transport').TransportCapabilities} capabilities
+ * @param {{ month: string, day: string, eventId: string }} event
+ * @returns {Promise<Array<string>>}
+ */
+async function storedEventMedia(capabilities, event) {
+    const { store, settings, client } = await openJoinedTransport(capabilities);
+    try {
+        return await skrynia.listEventMedia(client, settings.tokens.read, settings.root, event);
+    } finally {
+        await store.close();
+    }
+}
+
 module.exports = {
+    fetchMissingMedia,
+    storedEventMedia,
     mediaBytes,
+    mediaItemOfPath,
     uploadPendingMedia,
 };

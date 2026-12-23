@@ -63,6 +63,28 @@ async function findDevice(client, settings, target) {
 }
 
 /**
+ * The names a reset can target: each other device's label when it is a valid
+ * hostname, else its device name (both are accepted by the reset).
+ * @param {import('./transport').TransportCapabilities} capabilities
+ * @returns {Promise<Array<string>>}
+ */
+async function listResetTargets(capabilities) {
+    const { store, settings, client } = await openJoinedTransport(capabilities);
+    try {
+        /** @type {Array<string>} */
+        const names = [];
+        for (const device of await listPeers(client, settings)) {
+            const { value } = await client.get(skrynia.registrationKey(settings.root, device));
+            const label = JSON.parse(skrynia.fromUtf8(value))['label'];
+            names.push(typeof label === 'string' && /^[0-9A-Za-z_-]+$/.test(label) ? label : device.name);
+        }
+        return [...new Set(names)].sort();
+    } finally {
+        await store.close();
+    }
+}
+
+/**
  * @param {SkryniaCapabilities} capabilities
  * @param {{ target: string, journalReset: ResetReceiverToSnapshot }} options
  * @returns {Promise<void>}
@@ -115,6 +137,7 @@ async function resetSkryniaNoLock(capabilities, options) {
 }
 
 module.exports = {
+    listResetTargets,
     isResetTargetNotFoundError,
     resetSkryniaNoLock,
 };

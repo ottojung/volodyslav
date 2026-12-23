@@ -1,4 +1,5 @@
 const express = require("express");
+const { skryniaSync } = require("../generators");
 const { synchronizeAll, synchronizeAllExclusiveProcess } = require("../sync");
 const { isValidHostname, parseHeadsRefHostnameBranch } = require("../hostname");
 
@@ -100,7 +101,10 @@ function makeRouter(capabilities) {
     router.get("/sync/hostnames", async (_req, res) => {
         try {
             return res.status(200).json({
-                hostnames: await listResetHostnames(capabilities),
+                // On vau.place a reset targets another device of this folder.
+                hostnames: await skryniaSync.isSkryniaTransportSelected(capabilities)
+                    ? await skryniaSync.listResetTargets(capabilities)
+                    : await listResetHostnames(capabilities),
             });
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
