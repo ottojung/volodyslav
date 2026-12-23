@@ -11,6 +11,7 @@ import ConfigPage from './ConfigPage/ConfigPage.jsx';
 import OntologyPage from './OntologyPage/OntologyPage.jsx';
 import AudioDiary from './AudioDiary/AudioDiary.jsx';
 import DiarySummary from './DiarySummary/DiarySummary.jsx';
+import DevicesPage from './DevicesPage/DevicesPage.jsx';
 import { ChakraProvider, defaultSystem } from '@chakra-ui/react';
 import { logger } from './DescriptionEntry/logger.js';
 import { ToastProvider } from './toast.jsx';
@@ -70,6 +71,7 @@ startBrowserEngine().catch((error) => String(error)).then((message) => ReactDOM.
             <Route path="/ontology" element={<OntologyPage />} />
             <Route path="/record-diary" element={<AudioDiary />} />
             <Route path="/diary-summary" element={<DiarySummary />} />
+            <Route path="/devices" element={<DevicesPage />} />
             <Route path="*" element={<App />} />
           </Routes>
         </BrowserRouter>

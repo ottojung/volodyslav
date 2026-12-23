@@ -1,0 +1,52 @@
+import { API_BASE_URL } from "../api_base_url.js";
+
+/**
+ * @typedef {{ device: string, label: string, self: boolean }} DeviceListing
+ * @typedef {{ owner: boolean, devices: DeviceListing[] }} DevicesResponse
+ * @typedef {{ link: string, device: string, expires: string }} AddedDevice
+ */
+
+/**
+ * @param {Response} response
+ * @returns {Promise<string>}
+ */
+async function errorOf(response) {
+    try {
+        const body = await response.json();
+        if (typeof body.error === "string") return body.error;
+    } catch {
+        // Not JSON: fall back to the status.
+    }
+    return `request failed (${response.status})`;
+}
+
+/** @returns {Promise<DevicesResponse>} */
+export async function fetchDevices() {
+    const response = await fetch(`${API_BASE_URL}/devices`);
+    if (!response.ok) throw new Error(await errorOf(response));
+    return await response.json();
+}
+
+/**
+ * @param {{ label: string, owner: boolean, restoreFrom?: string }} request
+ * @returns {Promise<AddedDevice>}
+ */
+export async function addDevice(request) {
+    const appUrl = new URL(__BASE_PATH__, globalThis.location.href).href;
+    const response = await fetch(`${API_BASE_URL}/devices`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...request, appUrl }),
+    });
+    if (!response.ok) throw new Error(await errorOf(response));
+    return await response.json();
+}
+
+/**
+ * @param {string} device
+ * @returns {Promise<void>}
+ */
+export async function removeDevice(device) {
+    const response = await fetch(`${API_BASE_URL}/devices/${encodeURIComponent(device)}`, { method: "DELETE" });
+    if (!response.ok) throw new Error(await errorOf(response));
+}

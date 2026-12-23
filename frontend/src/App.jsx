@@ -135,6 +135,11 @@ function App() {
           <Link to="/ontology">
             <Button colorPalette="teal" variant="outline" w="200px">Manage Ontology</Button>
           </Link>
+          {globalThis.VOLODYSLAV_BUILD?.browserOnly === true && (
+            <Link to="/devices">
+              <Button colorPalette="gray" variant="outline" w="200px">Devices</Button>
+            </Link>
+          )}
         </VStack>
 
         <Separator />
