@@ -19,7 +19,7 @@ const { skryniaSync } = require("./generators");
 /** @typedef {import('./capabilities/root').Capabilities} Capabilities */
 /** @typedef {import('commander').Command} Command */
 
-const INVITATION_DAYS = 7;
+const { INVITATION_DAYS } = skryniaSync.deviceAdmin;
 
 /**
  * @param {Capabilities} capabilities
@@ -80,29 +80,12 @@ async function join(capabilities, link) {
 
 /**
  * @param {Capabilities} capabilities
- * @param {(context: { client: import('./skrynia').GrantClient, settings: import('./skrynia').TransportSettings, store: import('./skrynia').LocalStore }) => Promise<void>} procedure
- */
-async function withTransport(capabilities, procedure) {
-    const { store, settings, client } = await skryniaSync.openJoinedTransport(capabilities);
-    try {
-        await procedure({ client, settings, store });
-    } finally {
-        await store.close();
-    }
-}
-
-/**
- * @param {Capabilities} capabilities
  */
 async function devices(capabilities) {
-    await withTransport(capabilities, async ({ client, settings }) => {
-        const keys = await skrynia.listAll(client, settings.tokens.read, skrynia.registrationsScope(settings.root));
-        for (const key of keys) {
-            const registration = JSON.parse(skrynia.fromUtf8((await client.get(key)).value));
-            const self = key.endsWith("/" + settings.device.name) ? " (this device)" : "";
-            capabilities.logger.printf(`${String(registration["device"])}  ${String(registration["label"])}${self}`);
-        }
-    });
+    const listing = await skryniaSync.deviceAdmin.listDevices(capabilities);
+    for (const { device, label, self } of listing.devices) {
+        capabilities.logger.printf(`${device}  ${label}${self ? " (this device)" : ""}`);
+    }
 }
 
 /**
@@ -111,18 +94,11 @@ async function devices(capabilities) {
  * @param {string | undefined} restoreFrom
  */
 async function addDevice(capabilities, options, restoreFrom) {
-    await withTransport(capabilities, async ({ client, settings, store }) => {
-        const appUrl = requiredOption(options["appUrl"], "app-url");
-        const label = requiredOption(options["label"], "label");
-        const expires = expiresIn(capabilities);
-        const { link, device, invitationKey } = await skrynia.inviteDevice(client, settings, {
-            appUrl, label, expires, owner: options["owner"] === true,
-            restoreFrom: restoreFrom === undefined ? undefined : skrynia.parseDeviceName(restoreFrom),
-        });
-        // Deleted by this device's synchronization once the new device registers.
-        await skryniaSync.rememberInvitation(store, { key: invitationKey, device: device.name, expires });
-        capabilities.logger.printf(`Device ${device.name} ("${label}"). Its link (open it once, within ${INVITATION_DAYS} days):\n${link}`);
+    const label = requiredOption(options["label"], "label");
+    const { link, device } = await skryniaSync.deviceAdmin.addDevice(capabilities, {
+        appUrl: requiredOption(options["appUrl"], "app-url"), label, owner: options["owner"] === true, restoreFrom,
     });
+    capabilities.logger.printf(`Device ${device} ("${label}"). Its link (open it once, within ${INVITATION_DAYS} days):\n${link}`);
 }
 
 /**
@@ -130,10 +106,8 @@ async function addDevice(capabilities, options, restoreFrom) {
  * @param {string} name
  */
 async function removeDevice(capabilities, name) {
-    await withTransport(capabilities, async ({ client, settings }) => {
-        await skrynia.removeDevice(client, await skrynia.readDeviceIssuers(client, settings.root, skrynia.parseDeviceName(name)));
-        capabilities.logger.printf(`Device ${name} can no longer write. Its records stay readable by every device.`);
-    });
+    await skryniaSync.deviceAdmin.removeDevice(capabilities, name);
+    capabilities.logger.printf(`Device ${name} can no longer write. Its records stay readable by every device.`);
 }
 
 /**

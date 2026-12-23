@@ -15,6 +15,7 @@ const versionRouter = routes.version;
 const assetsRouter = routes.assets;
 const audioRecordingSessionRouter = routes.audioRecordingSession;
 const diarySummaryRouter = routes.diarySummary;
+const devicesRouter = routes.devices;
 const expressApp = require("./express_app");
 const { getVersion } = require("./version");
 const { scheduleAll, ensureDailyTasksAvailable } = require("./jobs");
@@ -61,6 +62,7 @@ async function routeMounts(capabilities) {
         { path: api, router: assetsRouter.makeRouter(capabilities) },
         { path: api, router: audioRecordingSessionRouter.makeRouter(capabilities) },
         { path: api, router: diarySummaryRouter.makeRouter(capabilities) },
+        { path: api, router: devicesRouter.makeRouter(capabilities) },
         { path: `${basePath}/`, router: staticRouter.makeRouter(capabilities) },
     ];
 }

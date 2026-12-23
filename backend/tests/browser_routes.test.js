@@ -25,7 +25,8 @@ const { joinHost, makeSkryniaWorld } = require("./skrynia_helpers");
 
 jest.setTimeout(120000);
 
-async function openApp() {
+/** @param {{ owner?: boolean }} [joinAs] */
+async function openApp(joinAs = {}) {
     const levels = realFs.mkdtempSync(realPath.join(os.tmpdir(), "vy-browser-"));
     /** @type {Map<string, Uint8Array>} */
     const fsStore = new Map();
@@ -59,7 +60,7 @@ async function openApp() {
     stubLogger(capabilities);
     stubDatetime(capabilities);
     // A browser joins its folder on vau.place before it has a database (spec 03).
-    await joinHost(capabilities, await makeSkryniaWorld(), "browser");
+    await joinHost(capabilities, await makeSkryniaWorld(), "browser", joinAs);
     const app = express();
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
@@ -114,5 +115,25 @@ describe("routes through the browser bridge", () => {
             body: new TextEncoder().encode(JSON.stringify({ help: "hello", shortcuts: [] })),
         });
         expect(config.status).toBeLessThan(500);
+    });
+
+    test("an owner browser adds a device; another browser may not", async () => {
+        const json = (body) => ({ "content-type": "application/json", body: new TextEncoder().encode(JSON.stringify(body)) });
+        const add = async (app) => {
+            const { body, ...headers } = json({ label: "phone", appUrl: "https://vau.place/a/volodyslav/" });
+            return await app.handle({ method: "POST", url: "/api/devices", headers, body });
+        };
+        const owner = await openApp({ owner: true });
+        const listed = await owner.app.handle({ method: "GET", url: "/api/devices", headers: {} });
+        expect(listed.status).toBe(200);
+        expect(jsonOf(listed).owner).toBe(true);
+        const added = await add(owner.app);
+        expect(added.status).toBe(201);
+        expect(jsonOf(added).link).toMatch(/^https:\/\/vau\.place\/a\/volodyslav\/#k=/);
+
+        const plain = await openApp();
+        const refused = await add(plain.app);
+        expect(refused.status).toBe(400);
+        expect(jsonOf(refused).error).toMatch(/owner device/);
     });
 });

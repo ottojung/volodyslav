@@ -14,6 +14,7 @@ const version = require("./version");
 const assets = require("./assets");
 const audioRecordingSession = require("./audio_recording_session");
 const diarySummary = require("./diary_summary");
+const devices = require("./devices");
 
 module.exports = {
     root,
@@ -32,4 +33,5 @@ module.exports = {
     assets,
     audioRecordingSession,
     diarySummary,
+    devices,
 };

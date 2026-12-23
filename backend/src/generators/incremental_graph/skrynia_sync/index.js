@@ -13,6 +13,7 @@ const { skryniaInstallationRecoverySource } = require('./recovery');
 const { skryniaCanonicalBootstrapSource } = require('./bootstrap');
 const { joinWithInvitationLink, isJoinError } = require('./join');
 const { cleanUpInvitations, rememberInvitation } = require('./invitations');
+const deviceAdmin = require('./device_admin');
 const { fetchMissingMedia, mediaBytes, storedEventMedia, uploadPendingMedia } = require('./media');
 const { hourPeriod, runUnderLease } = require('./jobs');
 const { measureLiveVolume, measureVolume } = require('./volume');
@@ -30,6 +31,7 @@ const errors = require('./errors');
 
 module.exports = {
     ...errors,
+    deviceAdmin,
     SKRYNIA_TRANSPORT_WORKING_PATH,
     cleanUpInvitations,
     fetchMissingMedia,
