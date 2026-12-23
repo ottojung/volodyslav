@@ -12,7 +12,7 @@
  * than over a record the test built for the purpose. It drives the six real
  * computors whose output needs neither
  * a filesystem nor an AI capability —
- * `all_events`, `meta_events`, `event_context`, `event(e)`, and
+ * `all_events`, `deleted_entries`, `meta_events`, `event_context`, `event(e)`, and
  * `entry_description(e)` — through the whole path.
  *
  * The graph scheme this suite compiles comes from `createDefaultGraphDefinition`

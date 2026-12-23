@@ -93,8 +93,16 @@ describe("migrating to deleted_entries", () => {
         const storage = db.getSchemaStorage();
         const previous = await createIncrementalGraph(capabilities, db, previousReleaseGraph(capabilities, allEventsBox));
         await previous.pull("all_events");
+        // Every node that reads deleted_entries now, and the nodes built on them.
         await previous.pull("sorted_events_descending");
+        await previous.pull("sorted_events_ascending");
+        await previous.pull("last_entries", [10]);
+        await previous.pull("first_entries", [10]);
         await previous.pull("events_count");
+        await previous.pull("meta_events");
+        await previous.pull("event_context");
+        await previous.pull("event", ["older"]);
+        await previous.pull("basic_context", ["older"]);
         await storage.global.put("version", "0.0.0-previous");
         await db.close();
 
@@ -113,6 +121,10 @@ describe("migrating to deleted_entries", () => {
         const afterDelete = await getEntries(capabilities, { page: 1, limit: 10 });
         expect(afterDelete.results.map((entry) => eventId.toString(entry.id))).toEqual(["newer"]);
         await expect(upgraded.getEventsCount()).resolves.toBe(1);
+        const ascending = await upgraded.pullGraphNode("sorted_events_ascending");
+        expect(ascending.events.map((/** @type {*} */ event) => event.id)).toEqual(["newer"]);
+        const context = await upgraded.pullGraphNode("event_context");
+        expect(context.contexts.map((/** @type {*} */ item) => item.eventId)).toEqual(["newer"]);
 
         await upgraded._database.close();
     });

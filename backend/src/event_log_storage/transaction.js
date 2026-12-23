@@ -96,6 +96,7 @@ async function cleanupAssets(capabilities, eventLogStorage) {
  */
 async function transaction(capabilities, transformation) {
     const eventLogStorage = makeEventLogStorage(capabilities);
+    let assetsAreSaved = false;
     try {
         const result = await transformation(eventLogStorage);
         const deletedIds = Array.from(eventLogStorage.getDeletedIds()).map(
@@ -154,6 +155,9 @@ async function transaction(capabilities, transformation) {
                 ...existingEvents.filter((entry) => !replacedIds.has(entry.id.identifier)),
                 ...eventLogStorage.getNewEntries(),
             ]);
+            // The entries are saved, so their copied assets belong to them and
+            // must stay even if a later write fails.
+            assetsAreSaved = true;
         }
 
         if (deletedSet !== null) {
@@ -174,7 +178,9 @@ async function transaction(capabilities, transformation) {
 
         return result;
     } catch (error) {
-        await cleanupAssets(capabilities, eventLogStorage);
+        if (!assetsAreSaved) {
+            await cleanupAssets(capabilities, eventLogStorage);
+        }
         throw error;
     }
 }

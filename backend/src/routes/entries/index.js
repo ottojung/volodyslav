@@ -187,7 +187,7 @@ function makeRouter(capabilities) {
     });
 
     /**
-     * GET /entries/:id/assets - Get the list of asset files associated with an entry
+     * POST /entries/restore - Restore a deleted entry by id
      */
     router.post("/entries/restore", async (req, res) => {
         const reqId = randomRequestId(capabilities);
@@ -212,6 +212,9 @@ function makeRouter(capabilities) {
         }
     });
 
+    /**
+     * GET /entries/:id/assets - Get the list of asset files associated with an entry
+     */
     router.get("/entries/:id/assets", async (req, res) => {
         const reqId = randomRequestId(capabilities);
 

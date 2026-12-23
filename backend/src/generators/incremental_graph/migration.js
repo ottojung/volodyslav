@@ -116,6 +116,7 @@ function migrationCallback(capabilities) {
         await keepOrInvalidateReader("events_count", storage);
         await keepNodeType("config", storage);
         await keepOrInvalidateReader("meta_events", storage);
+        await keepOrInvalidateReader("event_context", storage);
         await keepNodeType("event", storage);
         await keepOrInvalidateReader("basic_context", storage);
         await keepNodeType("calories", storage);
