@@ -22,6 +22,9 @@ function parseEntries(results) {
     return valid;
 }
 
+/** The number of entries on one page of search results. */
+export const PAGE_SIZE = 50;
+
 /**
  * Searches entries using a regex pattern.
  * @param {string} pattern - The regex pattern to search for.
@@ -29,10 +32,59 @@ function parseEntries(results) {
  * @param {number} [limit=50] - Maximum number of results per page.
  * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
  */
-export async function searchEntries(pattern, page = 1, limit = 50) {
+export async function searchEntries(pattern, page = 1, limit = PAGE_SIZE) {
+    return await fetchEntriesPage(pattern, page, limit, false);
+}
+
+/**
+ * Searches the deleted entries using a regex pattern.
+ * @param {string} pattern - The regex pattern to search for.
+ * @param {number} [page=1] - Page number (1-based).
+ * @param {number} [limit=50] - Maximum number of results per page.
+ * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
+ */
+export async function searchDeletedEntries(pattern, page = 1, limit = PAGE_SIZE) {
+    return await fetchEntriesPage(pattern, page, limit, true);
+}
+
+/**
+ * Fetches pages 1 to `pages` of the deleted entries again, one page at a time.
+ *
+ * Used after a restore, so the list and the next "Load more" page line up
+ * with what the server now holds. Pages are fetched one by one because the
+ * server caps the page size.
+ * @param {string} pattern
+ * @param {number} pages
+ * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
+ */
+export async function reloadDeletedPages(pattern, pages) {
+    /** @type {Entry[]} */
+    const results = [];
+    let hasMore = false;
+    for (let page = 1; page <= pages; page++) {
+        const fetched = await searchDeletedEntries(pattern, page);
+        if (fetched.error !== undefined) {
+            return { results: [], hasMore: false, error: fetched.error };
+        }
+        results.push(...fetched.results);
+        hasMore = fetched.hasMore;
+        if (!hasMore) break;
+    }
+    return { results, hasMore };
+}
+
+/**
+ * @param {string} pattern
+ * @param {number} page
+ * @param {number} limit
+ * @param {boolean} deleted - List the deleted entries instead of the shown ones.
+ * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
+ */
+async function fetchEntriesPage(pattern, page, limit, deleted) {
     try {
         const searchParam = pattern.trim() !== "" ? `&search=${encodeURIComponent(pattern)}` : "";
-        const url = `${API_BASE_URL}/entries?page=${page}&limit=${limit}&order=dateDescending${searchParam}`;
+        const deletedParam = deleted ? "&deleted=true" : "";
+        const url = `${API_BASE_URL}/entries?page=${page}&limit=${limit}&order=dateDescending${searchParam}${deletedParam}`;
         const response = await fetch(url);
 
         if (response.status === 400) {
@@ -163,8 +215,11 @@ export async function fetchEntryAssets(id) {
 
 /**
  * Deletes an entry by its id.
+ *
+ * The server answers 404 when the entry is already deleted or does not
+ * exist. Either way the entry is no longer shown, so that counts as success.
  * @param {string} id - The entry id.
- * @returns {Promise<boolean>} True on success, false on failure.
+ * @returns {Promise<boolean>} True once the entry is not shown, false on failure.
  */
 export async function deleteEntryById(id) {
     try {
@@ -172,7 +227,7 @@ export async function deleteEntryById(id) {
             method: "DELETE",
         });
 
-        if (response.ok) {
+        if (response.ok || response.status === 404) {
             return true;
         }
 
@@ -180,6 +235,29 @@ export async function deleteEntryById(id) {
         return false;
     } catch (error) {
         logger.error("Error deleting entry:", error);
+        return false;
+    }
+}
+
+/**
+ * Restores a deleted entry by its id, so it shows again.
+ * @param {string} id - The entry id.
+ * @returns {Promise<boolean>} True on success, false on failure.
+ */
+export async function restoreEntryById(id) {
+    try {
+        const response = await fetch(`${API_BASE_URL}/entries/restore?id=${encodeURIComponent(id)}`, {
+            method: "POST",
+        });
+
+        if (response.ok) {
+            return true;
+        }
+
+        logger.warn("Failed to restore entry:", response.status);
+        return false;
+    } catch (error) {
+        logger.error("Error restoring entry:", error);
         return false;
     }
 }

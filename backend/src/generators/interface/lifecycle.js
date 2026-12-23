@@ -16,6 +16,7 @@
  * @property {import('../individual/config/wrapper').ConfigBox | null} _configBox
  * @property {import('../individual/diary_most_important_info_summary/wrapper').DiarySummaryBox | null} _diarySummaryBox
  * @property {import('../individual/ontology/wrapper').OntologyBox | null} _ontologyBox
+ * @property {import('../individual/deleted_entries/wrapper').DeletedEntriesBox | null} _deletedEntriesBox
  */
 
 const path = require('path');
@@ -46,7 +47,7 @@ const {
 } = require("../incremental_graph");
 const { createDefaultGraphDefinition } = require("./default_graph");
 const { makeSynchronizeDatabaseError, makeUnresolvedCanonicalBootstrapError } = require("./errors");
-const { allEvents, config, diarySummary, ontology } = require("../individual");
+const { allEvents, config, deletedEntries, diarySummary, ontology } = require("../individual");
 
 /**
  * The Journal front an operation is performed with.
@@ -227,12 +228,14 @@ async function internalEnsureInitializedWithMigration(
     const allEventsBox = allEvents.makeBox();
     const diarySummaryBox = diarySummary.makeBox();
     const ontologyBox = ontology.makeBox();
+    const deletedEntriesBox = deletedEntries.makeBox();
     const nodeDefs = createDefaultGraphDefinition(
         capabilities,
         configBox,
         allEventsBox,
         diarySummaryBox,
-        ontologyBox
+        ontologyBox,
+        deletedEntriesBox
     );
     try {
         // A supported pre-Journal replica must establish its shared canonical
@@ -290,6 +293,7 @@ async function internalEnsureInitializedWithMigration(
         interfaceInstance._configBox = configBox;
         interfaceInstance._diarySummaryBox = diarySummaryBox;
         interfaceInstance._ontologyBox = ontologyBox;
+        interfaceInstance._deletedEntriesBox = deletedEntriesBox;
         return incrementalGraph;
     } catch (error) {
         try {
@@ -363,6 +367,7 @@ async function internalSynchronizeDatabaseNoLock(interfaceInstance, options) {
     const configBox = interfaceInstance._configBox;
     const diarySummaryBox = interfaceInstance._diarySummaryBox;
     const ontologyBox = interfaceInstance._ontologyBox;
+    const deletedEntriesBox = interfaceInstance._deletedEntriesBox;
     if (database === null) {
         const liveDbPath = path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
         if ((await capabilities.checker.directoryExists(liveDbPath)) === null) {
@@ -390,6 +395,7 @@ async function internalSynchronizeDatabaseNoLock(interfaceInstance, options) {
     interfaceInstance._configBox = null;
     interfaceInstance._diarySummaryBox = null;
     interfaceInstance._ontologyBox = null;
+    interfaceInstance._deletedEntriesBox = null;
 
     try {
         capabilities.logger.logDebug({ options }, 'Synchronize: closing currently opened database before sync/reset');
@@ -401,6 +407,7 @@ async function internalSynchronizeDatabaseNoLock(interfaceInstance, options) {
         interfaceInstance._configBox = configBox;
         interfaceInstance._diarySummaryBox = diarySummaryBox;
         interfaceInstance._ontologyBox = ontologyBox;
+        interfaceInstance._deletedEntriesBox = deletedEntriesBox;
         throw error;
     }
 

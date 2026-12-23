@@ -256,6 +256,14 @@ function versionToString(Version) {
  */
 
 /**
+ * The ids of the entries the user has deleted. A deleted entry stays in
+ * `all_events`; the nodes that show entries leave these ids out.
+ * @typedef {object} DeletedEntriesEntry
+ * @property {'deleted_entries'} type - The type of the entry
+ * @property {Array<string>} ids - Ids of deleted entries, each once, sorted
+ */
+
+/**
  * @typedef {object} ConfigEntry
  * @property {'config'} type - The type of the entry
  * @property {import('../../../config/structure').Config | null} config - The configuration or null if not found
@@ -403,7 +411,7 @@ function versionToString(Version) {
 
 /**
  * Database Value Disjoint Union Type
- * @typedef {AllEventsEntry | SortedEventsDescendingEntry | SortedEventsAscendingEntry | LastNEntriesEntry | FirstNEntriesEntry | EventsCountEntry | ConfigEntry | MetaEventsEntry | EventContextDatabaseEntry | EventEntry | BasicContextEntry | CaloriesEntry | TranscriptionEntry | EventTranscriptionEntry | EventAudiosListEntry | EntryDescriptionEntry | DiaryMostImportantInfoSummaryEntry | OntologyEntry} ComputedValue
+ * @typedef {AllEventsEntry | DeletedEntriesEntry | SortedEventsDescendingEntry | SortedEventsAscendingEntry | LastNEntriesEntry | FirstNEntriesEntry | EventsCountEntry | ConfigEntry | MetaEventsEntry | EventContextDatabaseEntry | EventEntry | BasicContextEntry | CaloriesEntry | TranscriptionEntry | EventTranscriptionEntry | EventAudiosListEntry | EntryDescriptionEntry | DiaryMostImportantInfoSummaryEntry | OntologyEntry} ComputedValue
  */
 
 const { COMPUTED_VALUE_TYPE_TAGS } = require("./computed_value");

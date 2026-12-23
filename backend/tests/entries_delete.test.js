@@ -47,13 +47,13 @@ describe("DELETE /api/entries", () => {
         expect(res.body.error).toMatch(/id/);
     });
 
-    it("returns 500 when entry does not exist", async () => {
-        const { app, capabilities } = await makeTestApp();
+    it("returns 404 when entry does not exist", async () => {
+        const { app } = await makeTestApp();
         const res = await request(app).delete(
             "/api/entries?id=nonexistent"
         );
-        expect(res.statusCode).toBe(500);
-        expect(capabilities.logger.logError).toHaveBeenCalled();
+        expect(res.statusCode).toBe(404);
+        expect(res.body.error).toBe("Entry not found");
     });
 
     it("returns 400 for empty id string", async () => {

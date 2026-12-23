@@ -5,6 +5,7 @@ const { migrateSnapshot } = require("../../scripts/migrate-snapshot-to-flag-vali
 const { createIncrementalGraph } = require("../src/generators/incremental_graph");
 const { createDefaultGraphDefinition } = require("../src/generators/interface/default_graph");
 const allEvents = require("../src/generators/individual/all_events/wrapper");
+const deletedEntries = require("../src/generators/individual/deleted_entries/wrapper");
 const { getMockedRootCapabilities } = require("./spies");
 const { fixtureAbsentCohortSource } = require("./journal_startup_fixture");
 const { ensureLiveDatabaseDirectory, stubDatetime, stubEnvironment, stubLogger, stubRandomSeed } = require("./stubs");
@@ -83,7 +84,7 @@ async function openBootstrappedSnapshotDatabase(snapshotRoot, capabilities, node
 
 function graphDefinitionsWithCountedEventsCount(capabilities) {
     let calls = 0;
-    const nodeDefs = createDefaultGraphDefinition(capabilities, undefined, allEvents.makeBox()).map((nodeDef) => {
+    const nodeDefs = createDefaultGraphDefinition(capabilities, undefined, allEvents.makeBox(), undefined, undefined, deletedEntries.makeBox()).map((nodeDef) => {
         if (nodeDef.output !== "events_count") return nodeDef;
         return {
             ...nodeDef,
@@ -161,6 +162,20 @@ describe("migrate-snapshot-to-flag-validity", () => {
         await db.close();
     });
 
+
+    test("a snapshot from before deleted_entries gets an empty deleted_entries node", () => {
+        const root = makeSnapshot();
+        migrateSnapshot(root);
+        const r = path.join(root, "rendered", "r");
+        const map = JSON.parse(fs.readFileSync(path.join(r, "global", "identifiers_keys_map"), "utf8"));
+        const entry = map.find(([, key]) => key === nodeKey("deleted_entries"));
+        expect(entry).toBeDefined();
+        const id = entry[0];
+        // The fixture's ids 1 and 2 are taken, so the new node gets 3.
+        expect(id).toBe("3-" + FINGERPRINT);
+        expect(JSON.parse(fs.readFileSync(path.join(r, "values", id), "utf8"))).toEqual({ type: "deleted_entries", ids: [] });
+        expect(JSON.parse(fs.readFileSync(path.join(r, "global", "last_node_index"), "utf8"))).toBe(3);
+    });
 
     test("target shape removes source sublevels and writes graph_scheme and valid", () => {
         const root = makeSnapshot();

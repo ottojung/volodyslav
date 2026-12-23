@@ -128,6 +128,7 @@ async function createEntry(capabilities, entryData, files = []) {
  * @property {number} limit - The number of items per page
  * @property {'dateAscending'|'dateDescending'} [order] - The order to sort entries by date
  * @property {string} [search] - Optional regex to filter entries by type or description
+ * @property {boolean} [deleted] - List deleted entries instead of the shown ones
  */
 
 /**
@@ -140,6 +141,30 @@ async function createEntry(capabilities, entryData, files = []) {
  */
 
 /**
+ * The deleted entries, sorted by date in `order`.
+ *
+ * Deleted entries are few, so this reads the whole entry list and keeps the
+ * deleted ones rather than keeping a sorted list of them in the graph.
+ *
+ * @param {Capabilities} capabilities
+ * @param {'dateAscending'|'dateDescending'} order
+ * @returns {AsyncGenerator<import('./event/structure').Event>}
+ */
+async function* sortedDeletedEntries(capabilities, order) {
+    const deletedIds = new Set(await capabilities.interface.getDeletedEntryIds());
+    if (deletedIds.size === 0) {
+        return;
+    }
+    const all = await capabilities.interface.getAllEvents();
+    const deletedEntries = all.filter((entry) => deletedIds.has(entry.id.identifier));
+    deletedEntries.sort((a, b) => {
+        const difference = a.date.toMillis() - b.date.toMillis();
+        return order === 'dateAscending' ? difference : -difference;
+    });
+    yield* deletedEntries;
+}
+
+/**
  * Retrieves entries from the event log with pagination support.
  *
  * @param {Capabilities} capabilities - An object containing the capabilities.
@@ -147,7 +172,7 @@ async function createEntry(capabilities, entryData, files = []) {
  * @returns {Promise<PaginationResult>} - The paginated entries result.
  */
 async function getEntries(capabilities, pagination) {
-    const { page, limit, order = 'dateDescending', search } = pagination;
+    const { page, limit, order = 'dateDescending', search, deleted = false } = pagination;
 
     if (!Number.isInteger(page) || page < 1) {
         throw new EntryValidationError('page must be a positive integer');
@@ -179,7 +204,11 @@ async function getEntries(capabilities, pagination) {
     /** @type {import('./event/structure').Event[]} */
     const results = [];
 
-    for await (const entry of capabilities.interface.getSortedEvents(order)) {
+    const entries = deleted
+        ? sortedDeletedEntries(capabilities, order)
+        : capabilities.interface.getSortedEvents(order);
+
+    for await (const entry of entries) {
         if (searchRegex !== null) {
             const { type: entryType, description: entryDescription } = getParsed(entry);
             if (!searchRegex.test(entryType) && !searchRegex.test(entryDescription)) {
@@ -243,13 +272,35 @@ async function deleteEntry(capabilities, id) {
 }
 
 /**
+ * Restores a deleted entry, so it shows again.
+ *
+ * @param {Capabilities} capabilities - The capabilities to use.
+ * @param {import('./event/id').EventId} id - Identifier of the deleted entry.
+ * @returns {Promise<void>} - Resolves when the restoration is complete.
+ */
+async function restoreEntry(capabilities, id) {
+    await transaction(capabilities, async (storage) => {
+        storage.restoreEntry(id);
+    });
+
+    capabilities.logger.logInfo(
+        { eventId: id },
+        'Entry restored'
+    );
+}
+
+/**
  * Retrieves a single entry from the event log by its id.
  *
  * @param {Capabilities} capabilities - An object containing the capabilities.
  * @param {string} id - The identifier of the entry to retrieve.
- * @returns {Promise<import('./event/structure').Event|null>} - The entry, or null if not found.
+ * @returns {Promise<import('./event/structure').Event|null>} - The entry, or null if not found or deleted.
  */
 async function getEntryById(capabilities, id) {
+    const deletedIds = await capabilities.interface.getDeletedEntryIds();
+    if (deletedIds.includes(id)) {
+        return null;
+    }
     return await capabilities.interface.getEvent(id);
 }
 
@@ -258,6 +309,7 @@ module.exports = {
     getEntries,
     getEntryById,
     deleteEntry,
+    restoreEntry,
     makeEntryValidationError,
     isEntryValidationError,
 };

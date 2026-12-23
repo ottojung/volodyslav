@@ -55,7 +55,7 @@ const {
 } = require("../src/generators/incremental_graph/journal_retained");
 
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
-const metaEventsComputor = require("../src/generators/individual/meta_events/wrapper").computor;
+const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventContextComputor = require("../src/generators/individual/event_context/wrapper").computor;
 
 const eventId = require("../src/event/id");

@@ -32,7 +32,7 @@ const { fromISOString, isDateTime } = require("../src/datetime");
 
 const entryDescriptionComputor = require("../src/generators/individual/entry_description/wrapper")
     .computor;
-const metaEventsComputor = require("../src/generators/individual/meta_events/wrapper").computor;
+const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventContextComputor = require("../src/generators/individual/event_context/wrapper")
     .computor;
 const eventTranscriptionComputorFactory = require("../src/generators/individual/event_transcription/wrapper")

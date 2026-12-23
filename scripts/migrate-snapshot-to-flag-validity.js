@@ -9,6 +9,9 @@ const {
     buildGraphSchemeStringFromNodeDefs,
     deriveInputEdges,
     makeIdentifierLookup,
+    makeNodeIdentifier,
+    serializeNodeKey,
+    stringToNodeName,
     nodeIdentifierFromString,
     nodeIdentifierToString,
     parseGraphScheme,
@@ -86,6 +89,48 @@ function validateGlobalMetadata(globalDirectory) {
     }
 }
 
+/**
+ * Add an empty `deleted_entries` node to a snapshot that has none.
+ *
+ * Snapshots of this format come from releases before `deleted_entries`
+ * existed, but the current graph makes it an input of the nodes that list
+ * or count entries. An empty value means that no entry is deleted, which is
+ * what such a snapshot holds.
+ */
+function addMissingDeletedEntries(globalDirectory, valuesDirectory, freshnessDirectory, countersDirectory) {
+    const deletedKey = serializeNodeKey({ head: stringToNodeName("deleted_entries"), args: [] });
+    const mapPath = path.join(globalDirectory, "identifiers_keys_map");
+    const raw = readJson(mapPath);
+    if (!Array.isArray(raw)) {
+        throw new SnapshotMigrationError("Malformed identifiers_keys_map: expected an array");
+    }
+    if (raw.some((pair) => Array.isArray(pair) && pair[1] === deletedKey)) {
+        return;
+    }
+    const fingerprint = readJson(path.join(globalDirectory, "fingerprint"));
+    const lastNodeIndex = readJson(path.join(globalDirectory, "last_node_index"));
+    const suffix = "-" + fingerprint;
+    let highest = lastNodeIndex;
+    // Avoid every id the snapshot already uses anywhere, not only in the map.
+    const usedIds = [
+        ...raw.map((pair) => (Array.isArray(pair) ? String(pair[0]) : "")),
+        ...[valuesDirectory, freshnessDirectory, countersDirectory].flatMap((directory) => fs.readdirSync(directory)),
+    ];
+    for (const id of usedIds) {
+        if (id.endsWith(suffix)) {
+            const index = parseInt(id.slice(0, -suffix.length), 36);
+            if (Number.isInteger(index) && index > highest) highest = index;
+        }
+    }
+    const index = highest + 1;
+    const id = nodeIdentifierToString(makeNodeIdentifier(fingerprint, index));
+    writeJson(mapPath, [...raw, [id, deletedKey]]);
+    writeJson(path.join(globalDirectory, "last_node_index"), index);
+    writeJson(path.join(valuesDirectory, id), { type: "deleted_entries", ids: [] });
+    writeJson(path.join(freshnessDirectory, id), "up-to-date");
+    writeJson(path.join(countersDirectory, id), 1);
+}
+
 function readLevel(directoryPath) {
     requireDirectory(directoryPath);
     const records = new Map();
@@ -118,6 +163,8 @@ function migrateSnapshot(snapshotDirectory) {
         throw new SnapshotMigrationError("Mixed source/target snapshot state: target validity records already exist");
     }
 
+    validateGlobalMetadata(globalDirectory);
+    addMissingDeletedEntries(globalDirectory, valuesDirectory, freshnessDirectory, countersDirectory);
     const lookup = loadIdentifierLookup(globalDirectory);
     const values = readLevel(valuesDirectory);
     const freshness = readLevel(freshnessDirectory);

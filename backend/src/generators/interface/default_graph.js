@@ -3,6 +3,7 @@ const {
     config,
     ontology,
     allEvents,
+    deletedEntries,
     sortedEventsDescending,
     sortedEventsAscending,
     lastEntries,
@@ -48,18 +49,25 @@ const {
  * `InterfaceClass.update(newEntries)` writes the full serialized event list
  * into the graph, so recomputes never need to read a separate event-log file.
  *
+ * The `deleted_entries` node is persisted directly in the incremental graph.
+ * It holds the ids of the entries the user has deleted. Deleting an entry keeps
+ * it in `all_events` and adds its id here; every node that shows entries takes
+ * `deleted_entries` as an input and leaves those entries out.
+ *
  * The `config` node is persisted directly in the incremental graph.
  * `InterfaceClass.setConfig(config)` writes the full config value via the
  * invalidate/recompute path, so recomputes never need to read config from disk.
  *
  * Graph adjacency:
- *   all_events -> sorted_events_descending
+ *   all_events, deleted_entries -> sorted_events_descending
  *   sorted_events_descending -> sorted_events_ascending   (O(n) reverse)
  *   sorted_events_descending -> last_entries(n)            (O(1) slice, parameterised by n)
  *   sorted_events_ascending  -> first_entries(n)           (O(1) slice, parameterised by n)
- *   all_events -> events_count                            (O(1) length)
- *   all_events -> event(e)
- *   all_events -> basic_context(e)
+ *   all_events, deleted_entries -> events_count           (O(n) filter)
+ *   all_events, deleted_entries -> meta_events
+ *   meta_events -> event_context
+ *   all_events -> event(e)                                 (deleted entries too)
+ *   all_events, deleted_entries -> basic_context(e)
  *   basic_context(e) -> calories(e)
  *   transcription(a)                            [standalone, no graph inputs]
  *   event(e) -> event_audios_list(e)
@@ -73,9 +81,10 @@ const {
  * @param {import('../individual/all_events/wrapper').AllEventsBox} allEventsBox
  * @param {import('../individual/diary_most_important_info_summary/wrapper').DiarySummaryBox} diarySummaryBox
  * @param {import('../individual/ontology/wrapper').OntologyBox} ontologyBox
+ * @param {import('../individual/deleted_entries/wrapper').DeletedEntriesBox} deletedEntriesBox
  * @returns {Array<import('../incremental_graph/types').NodeDef>}
  */
-function createDefaultGraphDefinition(capabilities, configBox, allEventsBox, diarySummaryBox, ontologyBox) {
+function createDefaultGraphDefinition(capabilities, configBox, allEventsBox, diarySummaryBox, ontologyBox, deletedEntriesBox) {
     return [
         {
             output: "config",
@@ -99,8 +108,15 @@ function createDefaultGraphDefinition(capabilities, configBox, allEventsBox, dia
             hasSideEffects: false,
         },
         {
+            output: "deleted_entries",
+            inputs: [],
+            computor: deletedEntries.makeComputor(deletedEntriesBox, capabilities),
+            isDeterministic: false,
+            hasSideEffects: false,
+        },
+        {
             output: "sorted_events_descending",
-            inputs: ["all_events"],
+            inputs: ["all_events", "deleted_entries"],
             /**
              * Sorts all events by date descending (most recent first) using a
              * Schwartzian transform: parse each date string once, sort by the
@@ -151,7 +167,7 @@ function createDefaultGraphDefinition(capabilities, configBox, allEventsBox, dia
         },
         {
             output: "events_count",
-            inputs: ["all_events"],
+            inputs: ["all_events", "deleted_entries"],
             /**
              * Caches the total number of events so consumers can access the
              * count without iterating all events.  Currently used by the
@@ -164,7 +180,7 @@ function createDefaultGraphDefinition(capabilities, configBox, allEventsBox, dia
         },
         {
             output: "meta_events",
-            inputs: ["all_events"],
+            inputs: ["all_events", "deleted_entries"],
             computor: metaEvents.computor,
             isDeterministic: true,
             hasSideEffects: false,
@@ -185,7 +201,7 @@ function createDefaultGraphDefinition(capabilities, configBox, allEventsBox, dia
         },
         {
             output: "basic_context(e)",
-            inputs: ["all_events"],
+            inputs: ["all_events", "deleted_entries"],
             computor: basicContext.computor,
             isDeterministic: true,
             hasSideEffects: false,

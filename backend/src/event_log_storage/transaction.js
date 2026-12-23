@@ -2,10 +2,16 @@
  * Implements transactional storage updates for event log entries and config.
  *
  * Call `transaction(transformation)` with a function that uses
- * `storage.addEntry(entry, assets)` to queue entries and assets and
- * `storage.setConfig(config)` to queue config updates. Event and config values
- * are persisted through the incremental graph; queued assets are copied before
- * the graph update and cleaned up again if the graph update fails.
+ * `storage.addEntry(entry, assets)` to queue entries and assets,
+ * `storage.deleteEntry(id)` and `storage.restoreEntry(id)` to queue deletions and
+ * restorations, and `storage.setConfig(config)` to queue config updates. Event and
+ * config values are persisted through the incremental graph; queued assets are
+ * copied before the graph update and cleaned up again if the graph update fails.
+ *
+ * Deleting an entry does not remove it from `all_events`: its id is added to
+ * `deleted_entries`, and the nodes that show entries leave it out. Restoring it
+ * takes the id out again. Deleting an entry and adding an entry with the same id
+ * in one transaction replaces the entry instead.
  */
 
 const event = require("../event");
@@ -90,28 +96,51 @@ async function cleanupAssets(capabilities, eventLogStorage) {
  */
 async function transaction(capabilities, transformation) {
     const eventLogStorage = makeEventLogStorage(capabilities);
+    let assetsAreSaved = false;
     try {
         const result = await transformation(eventLogStorage);
         const deletedIds = Array.from(eventLogStorage.getDeletedIds()).map(
             (id) => id.identifier
         );
-        const existingEvents = await capabilities.interface.getAllEvents();
-        const remainingEvents = existingEvents.filter(
-            (entry) => !deletedIds.includes(entry.id.identifier)
+        const restoredIds = eventLogStorage.getRestoredIds().map(
+            (id) => id.identifier
         );
-        const hasExistingDeletion = remainingEvents.length < existingEvents.length;
-        const allDeletionsWereAbsorbed = deletedIds.every((id) =>
-            eventLogStorage.getAbsorbedDeletionIds().has(id)
+        const existingEvents = await capabilities.interface.getAllEvents();
+        const existingIds = new Set(existingEvents.map((entry) => entry.id.identifier));
+        const newIds = new Set(eventLogStorage.getNewEntries().map((entry) => entry.id.identifier));
+        const replacedIds = new Set(
+            deletedIds.filter((id) => existingIds.has(id) && newIds.has(id))
         );
 
-        if (
-            deletedIds.length > 0 &&
-            !hasExistingDeletion &&
-            !allDeletionsWereAbsorbed
-        ) {
-            throw new EntryNotFoundError(
-                `Entry not found: ${deletedIds.join(", ")}`
+        /** @type {Set<string> | null} */
+        let deletedSet = null;
+        if (deletedIds.length > 0 || restoredIds.length > 0) {
+            deletedSet = new Set(await capabilities.interface.getDeletedEntryIds());
+        }
+
+        if (deletedSet !== null && deletedIds.length > 0) {
+            const shown = deletedSet;
+            const hasExistingDeletion = deletedIds.some(
+                (id) => replacedIds.has(id) || (existingIds.has(id) && !shown.has(id))
             );
+            const allDeletionsWereAbsorbed = deletedIds.every((id) =>
+                eventLogStorage.getAbsorbedDeletionIds().has(id)
+            );
+            if (!hasExistingDeletion && !allDeletionsWereAbsorbed) {
+                throw new EntryNotFoundError(
+                    `Entry not found: ${deletedIds.join(", ")}`
+                );
+            }
+        }
+
+        if (deletedSet !== null && restoredIds.length > 0) {
+            const hidden = deletedSet;
+            const missing = restoredIds.filter((id) => !hidden.has(id));
+            if (missing.length > 0) {
+                throw new EntryNotFoundError(
+                    `Deleted entry not found: ${missing.join(", ")}`
+                );
+            }
         }
 
         await copyAssets(capabilities, eventLogStorage.getNewAssets());
@@ -121,16 +150,37 @@ async function transaction(capabilities, transformation) {
             await capabilities.interface.setConfig(newConfig);
         }
 
-        if (deletedIds.length > 0 || eventLogStorage.getNewEntries().length > 0) {
+        if (eventLogStorage.getNewEntries().length > 0) {
             await capabilities.interface.update([
-                ...remainingEvents,
+                ...existingEvents.filter((entry) => !replacedIds.has(entry.id.identifier)),
                 ...eventLogStorage.getNewEntries(),
             ]);
+            // The entries are saved, so their copied assets belong to them and
+            // must stay even if a later write fails.
+            assetsAreSaved = true;
+        }
+
+        if (deletedSet !== null) {
+            const nextDeleted = new Set(deletedSet);
+            for (const id of deletedIds) {
+                if (existingIds.has(id) && !replacedIds.has(id)) {
+                    nextDeleted.add(id);
+                }
+            }
+            for (const id of replacedIds) {
+                nextDeleted.delete(id);
+            }
+            for (const id of restoredIds) {
+                nextDeleted.delete(id);
+            }
+            await capabilities.interface.setDeletedEntryIds([...nextDeleted]);
         }
 
         return result;
     } catch (error) {
-        await cleanupAssets(capabilities, eventLogStorage);
+        if (!assetsAreSaved) {
+            await cleanupAssets(capabilities, eventLogStorage);
+        }
         throw error;
     }
 }

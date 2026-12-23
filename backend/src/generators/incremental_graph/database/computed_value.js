@@ -208,6 +208,10 @@ const COMPUTED_VALUE_MEMBER_SHAPES = new Map([
         type: constantShape("all_events"),
         events: arrayOfShape(SERIALIZED_EVENT),
     })],
+    ["deleted_entries", closedObjectShape({
+        type: constantShape("deleted_entries"),
+        ids: arrayOfShape(stringShape),
+    })],
     ["config", closedObjectShape({
         type: constantShape("config"),
         config: nullableShape(CONFIG),

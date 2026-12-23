@@ -20,6 +20,7 @@
  * @property {import('../individual/config/wrapper').ConfigBox | null} _configBox
  * @property {import('../individual/diary_most_important_info_summary/wrapper').DiarySummaryBox | null} _diarySummaryBox
  * @property {import('../individual/ontology/wrapper').OntologyBox | null} _ontologyBox
+ * @property {import('../individual/deleted_entries/wrapper').DeletedEntriesBox | null} _deletedEntriesBox
  */
 
 /**
@@ -107,6 +108,25 @@ async function internalSetOntology(interfaceInstance, ontology) {
                 throw new Error("Impossible: expected ontology box to be initialized");
             }
             interfaceInstance._ontologyBox.value = ontology;
+        }
+    );
+}
+
+/**
+ * Replace the set of deleted entry ids.
+ * @param {InterfaceGraphAccess} interfaceInstance
+ * @param {Array<string>} ids
+ * @returns {Promise<void>}
+ */
+async function internalSetDeletedEntryIds(interfaceInstance, ids) {
+    await invalidateAndPull(
+        interfaceInstance,
+        "deleted_entries",
+        () => {
+            if (interfaceInstance._deletedEntriesBox === null) {
+                throw new Error("Impossible: expected deleted_entries box to be initialized");
+            }
+            interfaceInstance._deletedEntriesBox.value = ids;
         }
     );
 }
@@ -216,5 +236,6 @@ module.exports = {
     internalSetConfig,
     internalSetDiarySummary,
     internalSetOntology,
+    internalSetDeletedEntryIds,
     internalUpdate,
 };

@@ -57,6 +57,7 @@ jest.mock("../src/generators/incremental_graph", () => ({
 jest.mock("../src/generators/individual", () => ({
     allEvents: { makeBox: jest.fn(() => ({})) },
     config: { makeBox: jest.fn(() => ({})) },
+    deletedEntries: { makeBox: jest.fn(() => ({})) },
     diarySummary: { makeBox: jest.fn(() => ({})) },
     ontology: { makeBox: jest.fn(() => ({})) },
 }));
