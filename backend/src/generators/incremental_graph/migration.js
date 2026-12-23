@@ -105,7 +105,9 @@ function migrationCallback(capabilities) {
         await keepNodeType("all_events", storage);
         const createdDeletedEntries = await keepOrCreateDeletedEntries(storage);
         // These read `deleted_entries`. When it is new, their stored values were
-        // computed without it, so they are recomputed on their next pull.
+        // computed without it, so they are recomputed on their next pull. A plain
+        // keep is not enough here: it validates the node against the inputs it
+        // still has, and a canonical bootstrap then refuses that partial basis.
         const keepOrInvalidateReader = createdDeletedEntries ? invalidateNodeType : keepNodeType;
         await keepOrInvalidateReader("sorted_events_descending", storage);
         await keepNodeType("sorted_events_ascending", storage);

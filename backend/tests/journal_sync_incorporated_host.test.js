@@ -45,7 +45,7 @@ const { keyToRelativePath } = require("../src/generators/incremental_graph/datab
 const { stringToJournalText } = require("../src/generators/incremental_graph/database/types");
 
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
-const metaEventsComputor = require("../src/generators/individual/meta_events/wrapper").computor;
+const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventContextComputor = require("../src/generators/individual/event_context/wrapper").computor;
 
 const eventId = require("../src/event/id");

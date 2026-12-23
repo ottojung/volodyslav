@@ -154,4 +154,50 @@ describe("event_log_storage deletion", () => {
         expect(isEntryNotFoundError(thrownError)).toBe(true);
         await expect(capabilities.interface.getAllEvents()).resolves.toHaveLength(1);
     });
+
+    test("deleting hides an entry from other entries' context and from meta events, and restoring brings it back", async () => {
+        const capabilities = getTestCapabilities();
+        const first = makeEvent("context-1", "text - lunch plans #trip");
+        const second = makeEvent("context-2", "food - sandwich #trip");
+
+        await transaction(capabilities, async (storage) => {
+            storage.addEntry(first, []);
+            storage.addEntry(second, []);
+        });
+
+        /**
+         * @returns {Promise<Array<string>>}
+         */
+        async function contextOfSecond() {
+            const context = await capabilities.interface.getBasicContextForEventId("context-2");
+            return context.events.map((event) => event.id).sort();
+        }
+        /**
+         * @returns {Promise<Array<string>>}
+         */
+        async function metaEventIds() {
+            const meta = await capabilities.interface.pullGraphNode("meta_events");
+            return meta.meta_events.map((item) => `${item.action}:${item.event.id.identifier}`);
+        }
+
+        const before = await contextOfSecond();
+        expect(before).toContain("context-1");
+        const metaBefore = await metaEventIds();
+        expect(metaBefore).toEqual(expect.arrayContaining(["add:context-1", "add:context-2"]));
+
+        await transaction(capabilities, async (storage) => {
+            storage.deleteEntry(first.id);
+        });
+        await expect(contextOfSecond()).resolves.not.toContain("context-1");
+        // meta_events is a log of changes: hiding an entry shows up as its deletion.
+        const metaAfterDelete = await metaEventIds();
+        expect(metaAfterDelete.slice(metaBefore.length)).toContain("delete:context-1");
+
+        await transaction(capabilities, async (storage) => {
+            storage.restoreEntry(first.id);
+        });
+        await expect(contextOfSecond()).resolves.toEqual(before);
+        const metaAfterRestore = await metaEventIds();
+        expect(metaAfterRestore.slice(metaAfterDelete.length)).toContain("add:context-1");
+    });
 });

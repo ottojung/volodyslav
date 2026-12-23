@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { useNavigationType } from "react-router-dom";
 import { Container, VStack, Card, Input, Text, Box, Spinner, Button } from "@chakra-ui/react";
-import { searchEntries, searchDeletedEntries, fetchAdditionalProperties, restoreEntryById, PAGE_SIZE } from "./api.js";
+import { searchEntries, searchDeletedEntries, fetchAdditionalProperties, restoreEntryById, reloadDeletedPages } from "./api.js";
 import { logger } from "../DescriptionEntry/logger.js";
 import SearchResultRow from "./SearchResultRow.jsx";
 import {
@@ -110,6 +110,7 @@ export default function Search() {
 
     useEffect(() => {
         setError(null);
+        setRestoreError(NO_ERROR);
         setCopyStatus(COPY_STATUS_IDLE);
         setIsCopying(false);
         ++copySequenceRef.current;
@@ -167,7 +168,8 @@ export default function Search() {
      * Restores a deleted entry and takes it off the deleted list.
      *
      * The deleted list is then fetched again up to the pages already shown,
-     * so that the next "Load more" starts at the right entry.
+     * so that the next "Load more" starts at the right entry. A failed
+     * restore is reported even when a new search has started meanwhile.
      * @param {string} id
      */
     async function handleRestore(id) {
@@ -175,20 +177,25 @@ export default function Search() {
         setRestoringId(id);
         setRestoreError(NO_ERROR);
         const restored = await restoreEntryById(id);
-        if (sequence !== searchSequenceRef.current) {
-            setRestoringId(NOT_RESTORING);
-            return;
-        }
         if (!restored) {
             setRestoreError("Failed to restore entry");
             setRestoringId(NOT_RESTORING);
             return;
         }
+        if (sequence !== searchSequenceRef.current) {
+            // A new search started; it lists the deleted entries afresh.
+            setRestoringId(NOT_RESTORING);
+            return;
+        }
         setResults(prev => prev.filter((entry) => entry.id !== id));
-        const { results: found, hasMore: more, error: err } = await searchDeletedEntries(pattern, 1, page * PAGE_SIZE);
-        if (sequence === searchSequenceRef.current && err === undefined) {
-            setResults(found);
-            setHasMore(more);
+        const reloaded = await reloadDeletedPages(pattern, page);
+        if (sequence === searchSequenceRef.current) {
+            if (reloaded.error === undefined) {
+                setResults(reloaded.results);
+                setHasMore(reloaded.hasMore);
+            } else {
+                setError(reloaded.error);
+            }
         }
         setRestoringId(NOT_RESTORING);
     }

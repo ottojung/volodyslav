@@ -48,6 +48,32 @@ export async function searchDeletedEntries(pattern, page = 1, limit = PAGE_SIZE)
 }
 
 /**
+ * Fetches pages 1 to `pages` of the deleted entries again, one page at a time.
+ *
+ * Used after a restore, so the list and the next "Load more" page line up
+ * with what the server now holds. Pages are fetched one by one because the
+ * server caps the page size.
+ * @param {string} pattern
+ * @param {number} pages
+ * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
+ */
+export async function reloadDeletedPages(pattern, pages) {
+    /** @type {Entry[]} */
+    const results = [];
+    let hasMore = false;
+    for (let page = 1; page <= pages; page++) {
+        const fetched = await searchDeletedEntries(pattern, page);
+        if (fetched.error !== undefined) {
+            return { results: [], hasMore: false, error: fetched.error };
+        }
+        results.push(...fetched.results);
+        hasMore = fetched.hasMore;
+        if (!hasMore) break;
+    }
+    return { results, hasMore };
+}
+
+/**
  * @param {string} pattern
  * @param {number} page
  * @param {number} limit
@@ -189,8 +215,11 @@ export async function fetchEntryAssets(id) {
 
 /**
  * Deletes an entry by its id.
+ *
+ * The server answers 404 when the entry is already deleted or does not
+ * exist. Either way the entry is no longer shown, so that counts as success.
  * @param {string} id - The entry id.
- * @returns {Promise<boolean>} True on success, false on failure.
+ * @returns {Promise<boolean>} True once the entry is not shown, false on failure.
  */
 export async function deleteEntryById(id) {
     try {
@@ -198,7 +227,7 @@ export async function deleteEntryById(id) {
             method: "DELETE",
         });
 
-        if (response.ok) {
+        if (response.ok || response.status === 404) {
             return true;
         }
 

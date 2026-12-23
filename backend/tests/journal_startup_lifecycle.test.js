@@ -39,7 +39,7 @@ const {
 const { readLegacyBootstrapState } = require("../src/generators/incremental_graph/journal");
 const { readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
-const metaEventsComputor = require("../src/generators/individual/meta_events/wrapper").computor;
+const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
 const { DateTime: LuxonDateTime } = require("luxon");

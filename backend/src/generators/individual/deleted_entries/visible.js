@@ -12,18 +12,15 @@
 /**
  * The set of deleted entry ids carried by a `deleted_entries` input.
  *
- * A graph whose node does not take `deleted_entries` as an input deletes
- * nothing, so an absent input is the empty set.
+ * The input is required: a node that shows entries without it would show
+ * deleted entries.
  *
  * @param {ComputedValue | undefined} input
  * @param {string} computorName - The dependent node, for the error message.
  * @returns {Set<string>}
  */
 function deletedIdsOf(input, computorName) {
-    if (input === undefined) {
-        return new Set();
-    }
-    if (input.type !== "deleted_entries") {
+    if (input === undefined || input.type !== "deleted_entries") {
         throw new Error(
             `Expected input of type deleted_entries for ${computorName} computor, got ` +
                 JSON.stringify(input?.type)
