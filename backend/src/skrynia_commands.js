@@ -160,6 +160,12 @@ function register(program, capabilities) {
         .description("On an owner device: freeze a lost device and make a link that continues its writer")
         .requiredOption("--label <name>").requiredOption("--app-url <url>")
         .action((device, options) => run(() => addDevice(capabilities, options, String(device)))());
+    program.command("skrynia-volume")
+        .description("Measure this installation's Journal and media, read-only, to size the grants")
+        .action(() => run(async () => {
+            const report = await skryniaSync.measureLiveVolume(capabilities);
+            capabilities.logger.printf(JSON.stringify(report, null, 2));
+        })());
     program.command("remove-device").argument("<device>").description("On an owner device: stop a device writing")
         .action((device) => run(() => removeDevice(capabilities, String(device)))());
 }

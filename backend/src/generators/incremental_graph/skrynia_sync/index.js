@@ -13,6 +13,8 @@ const { skryniaInstallationRecoverySource } = require('./recovery');
 const { skryniaCanonicalBootstrapSource } = require('./bootstrap');
 const { joinWithInvitationLink, isJoinError } = require('./join');
 const { mediaBytes, uploadPendingMedia } = require('./media');
+const { hourPeriod, runUnderLease } = require('./jobs');
+const { measureLiveVolume, measureVolume } = require('./volume');
 const {
     SKRYNIA_TRANSPORT_WORKING_PATH,
     isSkryniaTransportSelected,
@@ -34,9 +36,13 @@ module.exports = {
     joinWithInvitationLink,
     makeClient,
     mediaBytes,
+    measureLiveVolume,
+    measureVolume,
     openJoinedTransport,
     openTransportStore,
     resetSkryniaNoLock,
+    runUnderLease,
+    hourPeriod,
     skryniaCanonicalBootstrapSource,
     skryniaInstallationRecoverySource,
     synchronizeSkryniaNoLock,
