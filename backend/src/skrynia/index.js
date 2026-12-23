@@ -13,6 +13,7 @@ const errors = require("./errors");
 const { createImmutable, isImmutableObjectConflictError, readImmutable } = require("./immutable");
 const invitation = require("./invitation");
 const layout = require("./layout");
+const lease = require("./lease");
 const { makeLocalStore } = require("./local_store");
 const media = require("./media");
 const { makeMemoryGrantStore } = require("./memory_store");
@@ -41,6 +42,7 @@ const stateCodec = require("./state_codec");
 /** @typedef {import('./segments').SegmentLine} SegmentLine */
 /** @typedef {import('./layout').Root} Root */
 /** @typedef {import('./layout').DeviceName} DeviceName */
+/** @typedef {import('./lease').Lease} Lease */
 
 module.exports = {
     ...bytes,
@@ -48,6 +50,7 @@ module.exports = {
     ...errors,
     ...invitation,
     ...layout,
+    ...lease,
     ...media,
     ...plan,
     ...segments,
