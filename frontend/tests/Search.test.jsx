@@ -14,6 +14,7 @@ jest.mock("react-router-dom", () => {
 
 // Mock the Search API module
 jest.mock("../src/Search/api", () => ({
+    PAGE_SIZE: 50,
     searchEntries: jest.fn(),
     searchDeletedEntries: jest.fn(),
     restoreEntryById: jest.fn(),
@@ -1092,7 +1093,13 @@ describe("Search page", () => {
         await act(async () => { jest.runAllTimers(); });
         await screen.findByText("- First deleted");
 
-        const restoreButtons = screen.getAllByRole("button", { name: "Restore" });
+        // After the restore, the server's deleted list no longer has gone-1.
+        searchDeletedEntries.mockResolvedValue({
+            results: [mockEntry({ id: "gone-2", input: "food - Second deleted" })],
+            hasMore: false,
+        });
+
+        const restoreButtons = screen.getAllByRole("button", { name: /^Restore / });
         await act(async () => {
             fireEvent.click(restoreButtons[0]);
         });
@@ -1102,6 +1109,78 @@ describe("Search page", () => {
             expect(screen.queryByText("- First deleted")).not.toBeInTheDocument();
         });
         expect(screen.getByText("- Second deleted")).toBeInTheDocument();
+    });
+
+    it("after a restore, fetches the deleted list again so Load more starts at the right entry", async () => {
+        searchDeletedEntries.mockResolvedValue({
+            results: [mockEntry({ id: "gone-1", input: "food - First deleted" })],
+            hasMore: true,
+        });
+        restoreEntryById.mockResolvedValue(true);
+
+        renderWithProviders(
+            <MemoryRouter>
+                <Search />
+            </MemoryRouter>
+        );
+
+        await act(async () => { jest.runAllTimers(); });
+        fireEvent.click(screen.getByRole("button", { name: "Deleted entries" }));
+        await act(async () => { jest.runAllTimers(); });
+        await screen.findByText("- First deleted");
+
+        searchDeletedEntries.mockResolvedValue({
+            results: [mockEntry({ id: "gone-2", input: "food - Second deleted" })],
+            hasMore: false,
+        });
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: /^Restore / }));
+        });
+
+        // Page 1 is loaded, so the refetch covers one page worth of entries.
+        await waitFor(() => {
+            expect(searchDeletedEntries).toHaveBeenLastCalledWith("", 1, 50);
+        });
+        expect(await screen.findByText("- Second deleted")).toBeInTheDocument();
+        expect(screen.queryByText("- First deleted")).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /load more/i })).not.toBeInTheDocument();
+    });
+
+    it("drops a Load more page that arrives after switching to deleted entries", async () => {
+        searchEntries.mockResolvedValueOnce({
+            results: [mockEntry({ id: "live-1", input: "food - Live one" })],
+            hasMore: true,
+        });
+        /** @type {(value: unknown) => void} */
+        let resolvePage2 = () => {};
+        searchEntries.mockImplementationOnce(() => new Promise((resolve) => { resolvePage2 = resolve; }));
+        searchDeletedEntries.mockResolvedValue({
+            results: [mockEntry({ id: "gone-1", input: "food - Deleted one" })],
+            hasMore: false,
+        });
+
+        renderWithProviders(
+            <MemoryRouter>
+                <Search />
+            </MemoryRouter>
+        );
+
+        await act(async () => { jest.runAllTimers(); });
+        await screen.findByText("- Live one");
+
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", { name: /load more/i }));
+        });
+        fireEvent.click(screen.getByRole("button", { name: "Deleted entries" }));
+        await act(async () => { jest.runAllTimers(); });
+        await screen.findByText("- Deleted one");
+
+        await act(async () => {
+            resolvePage2({ results: [mockEntry({ id: "live-2", input: "food - Live two" })], hasMore: false });
+        });
+
+        expect(screen.queryByText("- Live two")).not.toBeInTheDocument();
+        expect(screen.getByText("- Deleted one")).toBeInTheDocument();
     });
 
     it("keeps a deleted entry and shows an error when restore fails", async () => {
@@ -1123,7 +1202,7 @@ describe("Search page", () => {
         await screen.findByText("- Still deleted");
 
         await act(async () => {
-            fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+            fireEvent.click(screen.getByRole("button", { name: /^Restore / }));
         });
 
         expect(await screen.findByText("Failed to restore entry")).toBeInTheDocument();

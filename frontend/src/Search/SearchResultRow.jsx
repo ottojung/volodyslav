@@ -19,11 +19,12 @@ import { CARD_STYLES, TEXT_STYLES } from "../DescriptionEntry/styles.js";
  * @param {Entry} props.entry
  * @param {boolean} props.deleted - Whether the row is in the deleted list.
  * @param {string|null} props.restoringId - The id being restored, if any.
+ * @param {boolean} props.restoreBlocked - Whether Restore is unavailable for now, as while a restore or a page load runs.
  * @param {(id: string) => void} props.onRestore
  * @param {() => void} props.onOpen - Called when the row's link is followed.
  * @returns {React.JSX.Element}
  */
-export default function SearchResultRow({ entry, deleted, restoringId, onRestore, onOpen }) {
+export default function SearchResultRow({ entry, deleted, restoringId, restoreBlocked, onRestore, onOpen }) {
     const { type: entryType, description: entryDescription } = getEntryParsed(entry);
     const row = (
         <HStack justify="space-between" align="flex-start">
@@ -42,7 +43,8 @@ export default function SearchResultRow({ entry, deleted, restoringId, onRestore
                     colorPalette="blue"
                     onClick={() => onRestore(entry.id)}
                     loading={restoringId === entry.id}
-                    disabled={restoringId !== null}
+                    disabled={restoreBlocked}
+                    aria-label={`Restore ${entryType} ${entryDescription}`}
                 >
                     Restore
                 </Button>

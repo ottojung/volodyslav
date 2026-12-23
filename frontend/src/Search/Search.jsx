@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { useNavigationType } from "react-router-dom";
 import { Container, VStack, Card, Input, Text, Box, Spinner, Button } from "@chakra-ui/react";
-import { searchEntries, searchDeletedEntries, fetchAdditionalProperties, restoreEntryById } from "./api.js";
+import { searchEntries, searchDeletedEntries, fetchAdditionalProperties, restoreEntryById, PAGE_SIZE } from "./api.js";
 import { logger } from "../DescriptionEntry/logger.js";
 import SearchResultRow from "./SearchResultRow.jsx";
 import {
@@ -145,8 +145,14 @@ export default function Search() {
 
     async function handleLoadMore() {
         const nextPage = page + 1;
+        const sequence = searchSequenceRef.current;
         setIsLoadingMore(true);
         const { results: found, hasMore: more, error: err } = await (showDeleted ? searchDeletedEntries : searchEntries)(pattern, nextPage);
+        if (sequence !== searchSequenceRef.current) {
+            // The pattern or the list changed while this page was loading.
+            setIsLoadingMore(false);
+            return;
+        }
         if (err === undefined) {
             setResults(prev => [...prev, ...found]);
             setPage(nextPage);
@@ -159,16 +165,30 @@ export default function Search() {
 
     /**
      * Restores a deleted entry and takes it off the deleted list.
+     *
+     * The deleted list is then fetched again up to the pages already shown,
+     * so that the next "Load more" starts at the right entry.
      * @param {string} id
      */
     async function handleRestore(id) {
+        const sequence = searchSequenceRef.current;
         setRestoringId(id);
         setRestoreError(NO_ERROR);
         const restored = await restoreEntryById(id);
-        if (restored) {
-            setResults(prev => prev.filter((entry) => entry.id !== id));
-        } else {
+        if (sequence !== searchSequenceRef.current) {
+            setRestoringId(NOT_RESTORING);
+            return;
+        }
+        if (!restored) {
             setRestoreError("Failed to restore entry");
+            setRestoringId(NOT_RESTORING);
+            return;
+        }
+        setResults(prev => prev.filter((entry) => entry.id !== id));
+        const { results: found, hasMore: more, error: err } = await searchDeletedEntries(pattern, 1, page * PAGE_SIZE);
+        if (sequence === searchSequenceRef.current && err === undefined) {
+            setResults(found);
+            setHasMore(more);
         }
         setRestoringId(NOT_RESTORING);
     }
@@ -222,6 +242,8 @@ export default function Search() {
                                     size="sm"
                                     variant="ghost"
                                     colorPalette={showDeleted ? "blue" : "gray"}
+                                    aria-pressed={showDeleted}
+                                    disabled={restoringId !== null}
                                     onClick={() => {
                                         setRestoreError(NO_ERROR);
                                         setShowDeleted(!showDeleted);
@@ -249,7 +271,7 @@ export default function Search() {
                 )}
 
                 {showDeleted && restoreError !== null && (
-                    <Text color="red.500" fontSize="sm">{restoreError}</Text>
+                    <Text color="red.500" fontSize="sm" role="alert">{restoreError}</Text>
                 )}
 
                 {!isLoading && error === null && results.length > 0 && (
@@ -262,6 +284,7 @@ export default function Search() {
                                         entry={entry}
                                         deleted={showDeleted}
                                         restoringId={restoringId}
+                                        restoreBlocked={restoringId !== null || isLoadingMore}
                                         onRestore={handleRestore}
                                         onOpen={handleEntryLinkClick}
                                     />
@@ -271,7 +294,7 @@ export default function Search() {
                     </Card.Root>
                 )}
 
-                {!isLoading && error === null && hasMore && !isLoadingMore && (
+                {!isLoading && error === null && hasMore && !isLoadingMore && restoringId === null && (
                     <Box textAlign="center">
                         <Button colorPalette="blue" size="md" px={8} borderRadius="xl" onClick={handleLoadMore}>
                             Load more
@@ -307,7 +330,7 @@ export default function Search() {
                     </Card.Root>
                 )}
 
-                {!isLoading && !isLoadingMore && error === null && results.length > 0 && (
+                {!isLoading && !isLoadingMore && error === null && !showDeleted && results.length > 0 && (
                     <Box textAlign="center">
                         <Button
                             colorPalette="teal"

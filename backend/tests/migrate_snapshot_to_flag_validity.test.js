@@ -29,31 +29,25 @@ function writeJson(filePath, value) {
 const FINGERPRINT = "testfingerprint";
 const ALL_EVENTS_ID = "1-" + FINGERPRINT;
 const EVENTS_COUNT_ID = "2-" + FINGERPRINT;
-const DELETED_ENTRIES_ID = "3-" + FINGERPRINT;
 
-function makeSnapshot({ parentFreshness = "up-to-date", counter = 1, includeCounter = true, lastNodeIndex = 3 } = {}) {
+function makeSnapshot({ parentFreshness = "up-to-date", counter = 1, includeCounter = true, lastNodeIndex = 1 } = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "volodyslav-migration-"));
     const r = path.join(root, "rendered", "r");
     writeJson(path.join(r, "global", "identifiers_keys_map"), [
         [ALL_EVENTS_ID, nodeKey("all_events")],
         [EVENTS_COUNT_ID, nodeKey("events_count")],
-        [DELETED_ENTRIES_ID, nodeKey("deleted_entries")],
     ]);
     writeJson(path.join(r, "global", "fingerprint"), FINGERPRINT);
     writeJson(path.join(r, "global", "last_node_index"), lastNodeIndex);
     writeJson(path.join(r, "global", "version"), "0.0.0-dev");
     writeJson(path.join(r, "values", ALL_EVENTS_ID), { type: "all_events", events: [] });
     writeJson(path.join(r, "values", EVENTS_COUNT_ID), { type: "events_count", count: 0 });
-    writeJson(path.join(r, "values", DELETED_ENTRIES_ID), { type: "deleted_entries", ids: [] });
     writeJson(path.join(r, "freshness", ALL_EVENTS_ID), "up-to-date");
     writeJson(path.join(r, "freshness", EVENTS_COUNT_ID), parentFreshness);
-    writeJson(path.join(r, "freshness", DELETED_ENTRIES_ID), "up-to-date");
     fs.mkdirSync(path.join(r, "inputs"), { recursive: true });
     fs.mkdirSync(path.join(r, "revdeps"), { recursive: true });
     writeJson(path.join(r, "revdeps", ALL_EVENTS_ID), [EVENTS_COUNT_ID]);
-    writeJson(path.join(r, "revdeps", DELETED_ENTRIES_ID), [EVENTS_COUNT_ID]);
     if (includeCounter) writeJson(path.join(r, "counters", ALL_EVENTS_ID), counter);
-    writeJson(path.join(r, "counters", DELETED_ENTRIES_ID), 1);
     return root;
 }
 
@@ -168,6 +162,20 @@ describe("migrate-snapshot-to-flag-validity", () => {
         await db.close();
     });
 
+
+    test("a snapshot from before deleted_entries gets an empty deleted_entries node", () => {
+        const root = makeSnapshot();
+        migrateSnapshot(root);
+        const r = path.join(root, "rendered", "r");
+        const map = JSON.parse(fs.readFileSync(path.join(r, "global", "identifiers_keys_map"), "utf8"));
+        const entry = map.find(([, key]) => key === nodeKey("deleted_entries"));
+        expect(entry).toBeDefined();
+        const id = entry[0];
+        // The fixture's ids 1 and 2 are taken, so the new node gets 3.
+        expect(id).toBe("3-" + FINGERPRINT);
+        expect(JSON.parse(fs.readFileSync(path.join(r, "values", id), "utf8"))).toEqual({ type: "deleted_entries", ids: [] });
+        expect(JSON.parse(fs.readFileSync(path.join(r, "global", "last_node_index"), "utf8"))).toBe(3);
+    });
 
     test("target shape removes source sublevels and writes graph_scheme and valid", () => {
         const root = makeSnapshot();

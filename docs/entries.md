@@ -155,7 +155,7 @@ interface EntryData {
 ## 12. Lifecycle & Cleanup
 
 - **Entry Deletion**  
-  Deleting an entry is not permanent. The entry stays in the `all_events` node, and its id is added to the `deleted_entries` node, which holds only ids. Every node that lists or counts entries (`sorted_events_descending`, `events_count`, `meta_events`, `basic_context`) leaves out the ids in `deleted_entries`, and `getEntryById` returns nothing for them. Restoring an entry takes its id out of `deleted_entries`. The Search page has a "Deleted entries" view with a Restore button on each entry.  
+  Deleting an entry is not permanent. The entry stays in the `all_events` node, and its id is added to the `deleted_entries` node, which holds only ids. The nodes that list or count entries (`sorted_events_descending`, `events_count`, `meta_events`) leave out the ids in `deleted_entries`, and `basic_context(e)` leaves out the other deleted entries from an entry's context. `getEntryById` returns nothing for a deleted id, and the entry's page, assets and additional properties answer 404. Restoring an entry takes its id out of `deleted_entries`. The Search page has a "Deleted entries" view with a Restore button on each entry. `deleted_entries` is one value, so when two devices change it before they sync, the newer change wins; merging such changes is planned in issue #1739.  
 - **Audit Trails**  
   Maintain immutable logs of create/update/delete actions for governance.  
 - **Data Retention**  

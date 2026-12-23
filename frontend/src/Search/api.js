@@ -22,6 +22,9 @@ function parseEntries(results) {
     return valid;
 }
 
+/** The number of entries on one page of search results. */
+export const PAGE_SIZE = 50;
+
 /**
  * Searches entries using a regex pattern.
  * @param {string} pattern - The regex pattern to search for.
@@ -29,7 +32,7 @@ function parseEntries(results) {
  * @param {number} [limit=50] - Maximum number of results per page.
  * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
  */
-export async function searchEntries(pattern, page = 1, limit = 50) {
+export async function searchEntries(pattern, page = 1, limit = PAGE_SIZE) {
     return await fetchEntriesPage(pattern, page, limit, false);
 }
 
@@ -40,7 +43,7 @@ export async function searchEntries(pattern, page = 1, limit = 50) {
  * @param {number} [limit=50] - Maximum number of results per page.
  * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
  */
-export async function searchDeletedEntries(pattern, page = 1, limit = 50) {
+export async function searchDeletedEntries(pattern, page = 1, limit = PAGE_SIZE) {
     return await fetchEntriesPage(pattern, page, limit, true);
 }
 

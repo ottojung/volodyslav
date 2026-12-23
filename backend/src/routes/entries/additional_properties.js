@@ -224,6 +224,13 @@ async function handleAdditionalProperties(req, res, capabilities, reqId) {
         return;
     }
 
+    const deletedIds = await capabilities.interface.getDeletedEntryIds();
+    if (deletedIds.includes(id)) {
+        // A deleted entry is hidden, so nothing is computed for it.
+        res.status(404).json({ error: "Entry not found" });
+        return;
+    }
+
     /** @type {Omit<AdditionalProperties, 'errors'>} */
     const properties = {};
 
