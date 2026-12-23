@@ -169,12 +169,13 @@ function parseInvitationLink(link) {
  * @param {string} appUrl
  * @param {string} programId
  * @param {Invitation} invitation
- * @returns {Promise<string>}
+ * @returns {Promise<{ link: string, key: string }>}
  */
 async function createInvitation(client, inviteToken, appUrl, programId, invitation) {
     const secret = randomBytes(32);
-    await client.create(inviteToken, invitationKey(secret), await sealInvitation(secret, invitation));
-    return invitationLink(appUrl, secret, programId);
+    const key = invitationKey(secret);
+    await client.create(inviteToken, key, await sealInvitation(secret, invitation));
+    return { link: invitationLink(appUrl, secret, programId), key };
 }
 
 /**

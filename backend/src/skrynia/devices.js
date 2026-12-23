@@ -195,7 +195,7 @@ async function removeDevice(client, issuers) {
  * @param {GrantClient} client
  * @param {TransportSettings} settings - An owner device's settings.
  * @param {{ appUrl: string, label: string, expires: string, restoreFrom?: DeviceName, owner?: boolean }} request
- * @returns {Promise<{ link: string, device: DeviceName }>}
+ * @returns {Promise<{ link: string, device: DeviceName, invitationKey: string }>}
  */
 async function inviteDevice(client, settings, request) {
     const { ownerToken, ownerGrantId, inviteToken } = settings;
@@ -206,7 +206,7 @@ async function inviteDevice(client, settings, request) {
         await freezeDevice(client, await readDeviceIssuers(client, settings.root, request.restoreFrom));
     }
     const made = await issueDevice(client, ownerToken, ownerGrantId, settings.root);
-    const link = await createInvitation(client, inviteToken, request.appUrl, settings.programId, {
+    const { link, key } = await createInvitation(client, inviteToken, request.appUrl, settings.programId, {
         root: settings.root.text,
         device: made.device.name,
         label: request.label,
@@ -217,7 +217,7 @@ async function inviteDevice(client, settings, request) {
         restoreFrom: request.restoreFrom === undefined ? null : request.restoreFrom.name,
         expires: request.expires,
     });
-    return { link, device: made.device };
+    return { link, device: made.device, invitationKey: key };
 }
 
 /**

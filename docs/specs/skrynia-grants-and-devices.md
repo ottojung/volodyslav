@@ -164,7 +164,13 @@ On the new installation, opening the link:
    by another installation, so stop and say so.
 6. The invitation is deleted by an owner device once it sees `R/dev/<dev>`
    registered, or once it has expired. The new device holds no invite
-   token, so it can't delete it itself.
+   token, so it can't delete it itself. Only the device that wrote the
+   invitation knows which key names which device (the content is sealed),
+   so `add-device` keeps `{key, device, expires}` in its local store and
+   each synchronization of that device deletes what is due
+   (`skrynia_sync/invitations.js`). An owner link is remembered by the
+   device that opens it, which holds the invite token, so the first
+   owner link from `skrynia-setup` is deleted too.
 7. The first synchronization reads every device's state and imports
    (spec 04).
 

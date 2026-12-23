@@ -10,6 +10,7 @@
  */
 
 const skrynia = require('../../../skrynia');
+const { rememberInvitation } = require('./invitations');
 const { makeClient, openTransportStore } = require('./transport');
 
 /** @typedef {import('./transport').TransportCapabilities & { datetime: import('../../../datetime').Datetime }} JoinCapabilities */
@@ -75,6 +76,12 @@ async function joinWithInvitationLink(capabilities, link) {
             if (!skrynia.isRefusal(error, 'object_not_found')) throw error;
         }
         await store.writeSettings(settings);
+        if (settings.inviteToken !== undefined) {
+            // An owner device can delete its own link once it has registered.
+            await rememberInvitation(store, {
+                key: skrynia.invitationKey(parsed.secret), device: settings.device.name, expires: invitation.expires,
+            });
+        }
         return settings;
     } finally {
         await store.close();

@@ -80,12 +80,12 @@ async function join(capabilities, link) {
 
 /**
  * @param {Capabilities} capabilities
- * @param {(context: { client: import('./skrynia').GrantClient, settings: import('./skrynia').TransportSettings }) => Promise<void>} procedure
+ * @param {(context: { client: import('./skrynia').GrantClient, settings: import('./skrynia').TransportSettings, store: import('./skrynia').LocalStore }) => Promise<void>} procedure
  */
 async function withTransport(capabilities, procedure) {
     const { store, settings, client } = await skryniaSync.openJoinedTransport(capabilities);
     try {
-        await procedure({ client, settings });
+        await procedure({ client, settings, store });
     } finally {
         await store.close();
     }
@@ -111,13 +111,16 @@ async function devices(capabilities) {
  * @param {string | undefined} restoreFrom
  */
 async function addDevice(capabilities, options, restoreFrom) {
-    await withTransport(capabilities, async ({ client, settings }) => {
+    await withTransport(capabilities, async ({ client, settings, store }) => {
         const appUrl = requiredOption(options["appUrl"], "app-url");
         const label = requiredOption(options["label"], "label");
-        const { link, device } = await skrynia.inviteDevice(client, settings, {
-            appUrl, label, expires: expiresIn(capabilities), owner: options["owner"] === true,
+        const expires = expiresIn(capabilities);
+        const { link, device, invitationKey } = await skrynia.inviteDevice(client, settings, {
+            appUrl, label, expires, owner: options["owner"] === true,
             restoreFrom: restoreFrom === undefined ? undefined : skrynia.parseDeviceName(restoreFrom),
         });
+        // Deleted by this device's synchronization once the new device registers.
+        await skryniaSync.rememberInvitation(store, { key: invitationKey, device: device.name, expires });
         capabilities.logger.printf(`Device ${device.name} ("${label}"). Its link (open it once, within ${INVITATION_DAYS} days):\n${link}`);
     });
 }

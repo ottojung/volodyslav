@@ -25,6 +25,7 @@ const { openJoinedTransport } = require('./transport');
 const { claimRegistration } = require('./registration');
 const { JournalRequiredError, StoreIntegrityError } = require('./errors');
 const { uploadPendingMedia } = require('./media');
+const { cleanUpInvitations } = require('./invitations');
 
 /** @typedef {import('../database/synchronize').Capabilities & import('./transport').TransportCapabilities & import('./media').MediaCapabilities} SkryniaCapabilities */
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
@@ -147,6 +148,11 @@ async function synchronizeSkryniaNoLock(capabilities, options) {
                 failures.push({ hostname: device.name, message: error instanceof Error ? error.message : String(error) });
                 capabilities.logger.logInfo({ device: device.name, error }, 'Failed to import peer; continuing with the others');
             }
+        }
+        try {
+            await cleanUpInvitations(client, settings, store, capabilities.datetime.now().toISOString());
+        } catch (error) {
+            capabilities.logger.logWarning({ error }, 'Could not delete used invitations; trying again next time');
         }
     } finally {
         await state.rootDatabase.close();
