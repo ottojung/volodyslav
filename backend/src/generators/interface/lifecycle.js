@@ -22,7 +22,6 @@ const path = require('path');
 const {
     getRootDatabase,
     runMigrationUnsafe,
-    synchronizeNoLock,
     holidayActivity,
     migrationCallback,
     createIncrementalGraph,
@@ -30,10 +29,6 @@ const {
     makeIdentityJournalFormatCodec,
     isJournalVersionCompatibilityError,
     LIVE_DATABASE_WORKING_PATH,
-    syncJournalReceiverFromHeld,
-    syncJournalReceiverToSource,
-    isSourceSnapshotIncorporated,
-    resetJournalReceiverToSnapshot,
     runCanonicalBootstrapGate,
     gitInstallationRecoverySource,
     gitCanonicalBootstrapSource,
@@ -43,35 +38,12 @@ const {
     isRecoveryExists,
     isRecoveryIndeterminate,
     makeJournalPublicationError,
+    skryniaSync,
 } = require("../incremental_graph");
+const { synchronizeThroughSelectedTransport } = require('./transport_selection');
 const { createDefaultGraphDefinition } = require("./default_graph");
 const { makeSynchronizeDatabaseError, makeUnresolvedCanonicalBootstrapError } = require("./errors");
 const { allEvents, config, diarySummary, ontology } = require("../individual");
-
-/**
- * The Journal front an operation is performed with.
- *
- * A synchronization of a receiver which retains Journal records is performed by the
- * Journal synchronization rather than by a fieldwise merge, and a reset of such a
- * receiver is performed by the Journal reset rather than by adopting the snapshot's
- * rows. The operation is given the front its mode names, so a reset which reaches a
- * Journal receiver resets it through the Journal instead of stopping at the missing
- * front.
- *
- * @param {{ resetToHostname?: string } | undefined} options
- * @returns {{ resetToHostname?: string, journalReset?: import('../incremental_graph/journal_publish').ResetReceiverToSnapshot, journalSync?: import('../incremental_graph/journal_publish').SyncReceiverToSource, journalSyncFromHeld?: import('../incremental_graph/journal_publish').SyncReceiverFromHeld, journalSourceIncorporated?: import('../incremental_graph/journal_publish').SourceIncorporatedCheck } | undefined}
- */
-function withJournalSync(options) {
-    if (options?.resetToHostname !== undefined) {
-        return { ...options, journalReset: resetJournalReceiverToSnapshot };
-    }
-    return {
-        ...options,
-        journalSync: syncJournalReceiverToSource,
-        journalSyncFromHeld: syncJournalReceiverFromHeld,
-        journalSourceIncorporated: isSourceSnapshotIncorporated,
-    };
-}
 
 /** @param {InterfaceLifecycleAccess} interfaceInstance */
 function internalIsInitialized(interfaceInstance) {
@@ -160,7 +132,9 @@ async function internalEnsureInitializedNoLock(interfaceInstance) {
  * @returns {Promise<void>}
  */
 async function internalBootstrap(capabilities) {
-    const source = gitInstallationRecoverySource(capabilities);
+    const source = await skryniaSync.isSkryniaTransportSelected(capabilities)
+        ? skryniaSync.skryniaInstallationRecoverySource(capabilities)
+        : gitInstallationRecoverySource(capabilities);
     if (source instanceof Error) {
         throw source;
     }
@@ -324,7 +298,9 @@ async function internalEnsureInitializedWithMigration(
  * @returns {Promise<void>}
  */
 async function internalCanonicalBootstrapGate(capabilities, database, nodeDefs) {
-    const source = gitCanonicalBootstrapSource(capabilities);
+    const source = await skryniaSync.isSkryniaTransportSelected(capabilities)
+        ? skryniaSync.skryniaCanonicalBootstrapSource()
+        : gitCanonicalBootstrapSource(capabilities);
     if (source instanceof Error) {
         throw source;
     }
@@ -380,7 +356,7 @@ async function internalSynchronizeDatabaseNoLock(interfaceInstance, options) {
             return;
         }
         capabilities.logger.logDebug({ options }, 'Synchronize: interface database is not open; synchronizing directly');
-        await synchronizeNoLock(capabilities, withJournalSync(options));
+        await synchronizeThroughSelectedTransport(capabilities, options);
         return;
     }
 
@@ -407,8 +383,8 @@ async function internalSynchronizeDatabaseNoLock(interfaceInstance, options) {
     let synchronizeFailure = null;
 
     try {
-        capabilities.logger.logDebug({ options }, 'Synchronize: running synchronizeNoLock');
-        await synchronizeNoLock(capabilities, withJournalSync(options));
+        capabilities.logger.logDebug({ options }, 'Synchronize: running synchronization through the selected transport');
+        await synchronizeThroughSelectedTransport(capabilities, options);
     } catch (error) {
         synchronizeFailure = error;
     }

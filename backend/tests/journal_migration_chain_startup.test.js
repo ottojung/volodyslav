@@ -46,6 +46,7 @@ jest.mock("../src/generators/incremental_graph", () => ({
     syncJournalReceiverToSource: jest.fn(),
     runCanonicalBootstrapGate: jest.fn(),
     gitCanonicalBootstrapSource: jest.fn(() => ({ queryCanonicalBootstrap: jest.fn(), publishCanonicalBootstrapIfAbsent: jest.fn() })),
+    skryniaSync: { isSkryniaTransportSelected: jest.fn(async () => false) },
     queryInstallationRecovery: jest.fn(),
     restoreAbsentFrom: jest.fn(),
     isRecoveryDefinitelyAbsent: jest.fn(),

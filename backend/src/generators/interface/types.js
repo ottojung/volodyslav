@@ -41,6 +41,8 @@
  * @property {AITranscription} aiTranscription - AI transcription capability.
  * @property {NonDeterministicSeed} seed - A random number generator instance.
  * @property {import('../../generators').Interface} interface - The incremental graph interface capability.
+ * @property {import('../../skrynia').GrantTransport} grantTransport - The grant service network capability.
+ * @property {import('../../media_library').MediaLibrary} mediaLibrary - This device's media files.
 
  */
 

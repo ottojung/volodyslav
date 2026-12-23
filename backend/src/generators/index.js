@@ -8,6 +8,7 @@ const { event: individualEvent } = require('./individual');
 const {
     isMissingTimestamp,
     rebuildProjection,
+    skryniaSync,
 } = require('./incremental_graph');
 
 /** @typedef {import('./interface').Interface} Interface */
@@ -18,4 +19,5 @@ module.exports = {
     isEventNotFoundError: individualEvent.isEventNotFoundError,
     isMissingTimestamp,
     rebuildProjection,
+    skryniaSync,
 };

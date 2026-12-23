@@ -1,4 +1,8 @@
-/** Root capabilities must not grow with Journal 3 transport decisions. */
+/**
+ * Root capabilities must not grow with Journal 3 transport decisions. The outside world a
+ * transport talks to is a capability (`git`, `rsync`, and for Skrynia `grantTransport` and
+ * `mediaLibrary`); recovery and bootstrap sources are not.
+ */
 const { make } = require('../src/capabilities/root');
 
 test('root exposes only the established capability surface', () => {
@@ -7,7 +11,8 @@ test('root exposes only the established capability surface', () => {
         'aiCalories', 'aiDiaryQuestions', 'aiDiarySummary',
         'aiTranscriptRecombination', 'aiTranscription', 'appender',
         'checker', 'copier', 'creator', 'datetime', 'deleter', 'environment',
-        'exiter', 'git', 'interface', 'levelDatabase', 'logger', 'mover',
+        'exiter', 'git', 'grantTransport', 'interface', 'levelDatabase', 'logger',
+        'mediaLibrary', 'mover',
         'notifier', 'reader', 'rsync', 'scanner', 'scheduler', 'seed',
         'sleeper', 'state', 'temporary', 'threading', 'volodyslavDailyTasks',
         'wifiChecker', 'writer',
