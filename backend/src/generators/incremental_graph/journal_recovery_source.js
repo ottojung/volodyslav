@@ -482,43 +482,59 @@ function restoreStagingPath(livePath) {
 async function writeRestoredDatabase(capabilities, databasePath, snapshot) {
     const rootDatabase = await makeRootDatabase(capabilities, databasePath);
     try {
-        const target = rootDatabase.getSchemaStorage();
-        const outcome = {
-            records: snapshot.records,
-            projection: snapshot.projection,
-            publication: { writerState: snapshot.writerState },
-        };
-        const template = makeCurrentInputKeysOfNode(parseGraphScheme(snapshot.graphSchemeString));
-        const built = await buildRetainedReplayStateFromRecords({
-            records: snapshot.records,
-            localWriter: snapshot.localWriter,
-            currentInputKeysOfNode: (nodeKeyString) => template(nodeKeyString) ?? [],
-        });
-        if ("error" in built) {
-            throw built.error;
-        }
-        const operations = [
-            ...await planSyncPublication({ target, outcome }),
-            ...committedPairOperations(snapshot, target),
-            // The committed writer state is the snapshot's own record of the
-            // allocator watermark, so it is what the restore installs: the
-            // watermark a projection reconstructs from retained writer-state
-            // records is the greatest one the retained stream happens to state,
-            // which is not the watermark the destroyed database held.
-            target.global.putOp(LAST_NODE_INDEX_KEY, snapshot.writerState.allocatorWatermark),
-        ];
-        // §Change-bounded proof summary: the restored pair's summary is rebuilt while
-        // traversing the snapshot's retained history, which is the explicit
-        // maintenance transition the restore already is, and is installed in the same
-        // atomic write as the pair.
-        const rejected = await appendRetainedStateOp(target.journal, operations, built.state);
-        if (rejected !== undefined) {
-            throw rejected;
-        }
-        await target.batch(operations);
+        await materializeSnapshotInto(rootDatabase.getSchemaStorage(), snapshot);
     } finally {
         await rootDatabase.close();
     }
+}
+
+/**
+ * Write `records + project(records)` of a held snapshot, with its committed pair, its
+ * allocator watermark and its retained replay summary, into one replica in one batch.
+ *
+ * The restore writes a fresh database this way, and a reset to another device writes
+ * the target's image into the inactive replica this way before the Journal reset reads
+ * it (`incremental-graph-journal-reset.md` §Source target: the target is projected from
+ * its records).
+ *
+ * @param {SchemaStorage} target
+ * @param {ContinuationSafeSnapshot} snapshot
+ * @returns {Promise<void>}
+ */
+async function materializeSnapshotInto(target, snapshot) {
+    const outcome = {
+        records: snapshot.records,
+        projection: snapshot.projection,
+        publication: { writerState: snapshot.writerState },
+    };
+    const template = makeCurrentInputKeysOfNode(parseGraphScheme(snapshot.graphSchemeString));
+    const built = await buildRetainedReplayStateFromRecords({
+        records: snapshot.records,
+        localWriter: snapshot.localWriter,
+        currentInputKeysOfNode: (nodeKeyString) => template(nodeKeyString) ?? [],
+    });
+    if ("error" in built) {
+        throw built.error;
+    }
+    const operations = [
+        ...await planSyncPublication({ target, outcome }),
+        ...committedPairOperations(snapshot, target),
+        // The committed writer state is the snapshot's own record of the
+        // allocator watermark, so it is what the restore installs: the
+        // watermark a projection reconstructs from retained writer-state
+        // records is the greatest one the retained stream happens to state,
+        // which is not the watermark the destroyed database held.
+        target.global.putOp(LAST_NODE_INDEX_KEY, snapshot.writerState.allocatorWatermark),
+    ];
+    // §Change-bounded proof summary: the restored pair's summary is rebuilt while
+    // traversing the snapshot's retained history, which is the explicit
+    // maintenance transition the restore already is, and is installed in the same
+    // atomic write as the pair.
+    const rejected = await appendRetainedStateOp(target.journal, operations, built.state);
+    if (rejected !== undefined) {
+        throw rejected;
+    }
+    await target.batch(operations);
 }
 
 module.exports = {
@@ -529,6 +545,7 @@ module.exports = {
     isRecoveryIndeterminate,
     makeContinuationSafeSnapshot,
     makeInstallationRecoverySource,
+    materializeSnapshotInto,
     queryInstallationRecovery,
     restoreAbsentFrom,
 };
