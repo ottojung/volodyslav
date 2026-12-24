@@ -40,6 +40,20 @@ function rawKeyOf(replica, sublevel, key) {
 }
 
 /**
+ * Journal text spelled the way this release writes it.
+ *
+ * The pre-Journal release knows no Journal, so when it renders a database which holds
+ * one, it lays the same JSON out over several lines. It does that when it is started once
+ * more after an upgrade, before it finds that it cannot use the database.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+function asWritten(text) {
+    return JSON.stringify(JSON.parse(text));
+}
+
+/**
  * Read the committed metadata of the snapshot rendered on `remoteBranch`.
  *
  * @param {HeldSourceSummaryCapabilities} capabilities
@@ -91,7 +105,7 @@ async function readHeldSourceSummary(capabilities, workDir, remoteBranch, render
     const readJournalText = async (key) => {
         try {
             const value = await readValue('journal', key);
-            return isJournalText(value) ? journalTextToString(value) : undefined;
+            return isJournalText(value) ? asWritten(journalTextToString(value)) : undefined;
         } catch {
             return undefined;
         }

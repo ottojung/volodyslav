@@ -10,7 +10,7 @@ const fs = require("fs");
 
 const { getRootDatabase } = require("../src/generators/incremental_graph");
 const {
-    SHARED, addEntry, checkpointRepository, liveDatabase, makeRemote, preJournalDevice, publishLiveDatabase,
+    SHARED, addEntry, checkpointRepository, commitCheckpoint, liveDatabase, makeRemote, preJournalDevice, publishLiveDatabase,
     runRelease, shownOn, start, stop, sync, useOldReleaseOnUnfinishedUpgrade,
 } = require("./pre_journal_upgrade_helpers");
 
@@ -151,6 +151,32 @@ describe("a database which finished its upgrade", () => {
         const again = await databaseOf(phone);
         expect(again.fingerprint).toBe(upgraded.fingerprint);
         expect(again.records).toBeGreaterThanOrEqual(used.records);
+    });
+
+    test("synchronizes after the old release was started on it and gave up", async () => {
+        const remote = await makeRemote();
+        const phone = await preJournalDevice("phone", remote);
+        await start(phone);
+        await addEntry(phone, "on the new release");
+        await stop(phone);
+        // The old release commits the database before it finds that it cannot migrate it,
+        // and lays out the Journal it does not know as it does every other JSON.
+        await publishLiveDatabase(phone);
+        const journal = checkpointRepository(phone) + "/rendered/r/journal/";
+        for (const name of fs.readdirSync(journal)) {
+            fs.writeFileSync(journal + name, JSON.stringify(JSON.parse(fs.readFileSync(journal + name, "utf8")), null, 2));
+        }
+        await commitCheckpoint(phone);
+
+        await start(phone);
+        await sync(phone);
+        await addEntry(phone, "and later");
+        await sync(phone);
+        await stop(phone);
+        fs.rmSync(liveDatabase(phone), { recursive: true });
+        await start(phone);
+        expect(await shownOn(phone)).toEqual(["and later", "on the new release", ...PHONE]);
+        await stop(phone);
     });
 
     test("is refused by the next release's migration when it is an older copy put back", async () => {
