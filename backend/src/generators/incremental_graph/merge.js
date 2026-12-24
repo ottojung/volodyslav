@@ -20,6 +20,10 @@
  * A change which changes nothing (a put of an element the value already holds, a
  * remove of a key it does not hold) is dropped key by key, and a merge which is
  * left with no key writes nothing.
+ *
+ * The change is a read-modify-write of the node's whole value, so it runs while
+ * holding the dome in daytime (no pull in flight) and the node's telescope (no
+ * other merge of the same node in flight); see `internalMerge`.
  */
 
 /** @typedef {import('./types').ComputedValue} ComputedValue */
@@ -33,10 +37,10 @@ const {
     serializeNodeKey,
     stringToNodeName,
 } = require("./database");
-const { canonicalJournalTimestamp, canonicalMergeChange, mergeOperatorOf } = require("./journal");
+const { applyMergeChange, canonicalJournalTimestamp, mergeOperatorOf } = require("./journal");
 const { fromISOString } = require("../../datetime");
 const { makeInvalidNodeError } = require("./errors");
-const { daytimeActivity } = require("./lock");
+const { daytimeActivity, telescopeActivity } = require("./lock");
 const { checkArity, ensureNodeNameIsHead } = require("./shared");
 const { lookupNodeIdentifier } = require("./graph_state");
 const { internalPull } = require("./pull");
@@ -76,54 +80,6 @@ function isNotAMergeNodeError(object) {
 }
 
 /**
- * The part of a change which changes `current`, in canonical form, together with
- * the value it leaves.
- * @param {MergeOperator} operator
- * @param {ComputedValue} current
- * @param {ReadonlyArray<MergeElement>} put
- * @param {ReadonlyArray<string>} remove
- * @returns {{change: MergeChange, value: ComputedValue} | undefined}
- */
-function effectiveChange(operator, current, put, remove) {
-    const elements = operator.elementsOf(current);
-    if (elements === undefined) {
-        throw new Error("the value of " + operator.head + " is not a " + operator.head + " value");
-    }
-    /** @type {Map<string, MergeElement>} */
-    const byKey = new Map();
-    for (const element of elements) {
-        const key = operator.keyOf(element);
-        if (key === undefined) {
-            throw new Error("the value of " + operator.head + " holds an element it cannot key");
-        }
-        byKey.set(key, element);
-    }
-    const requested = canonicalMergeChange(operator, put, remove);
-    /** @type {MergeElement[]} */
-    const effectivePut = [];
-    for (const element of requested.put) {
-        const key = operator.keyOf(element);
-        if (key === undefined) {
-            continue;
-        }
-        const existing = byKey.get(key);
-        if (existing !== undefined && operator.sameElement(existing, element)) {
-            continue;
-        }
-        effectivePut.push(element);
-        byKey.set(key, element);
-    }
-    const effectiveRemove = requested.remove.filter((key) => byKey.delete(key));
-    if (effectivePut.length === 0 && effectiveRemove.length === 0) {
-        return undefined;
-    }
-    return {
-        change: { put: effectivePut, remove: effectiveRemove },
-        value: operator.valueOf([...byKey.values()]),
-    };
-}
-
-/**
  * Apply one change to a merge node, materializing the node first when it has no
  * value yet.
  * @param {IncrementalGraphMergeAccess} graph
@@ -151,9 +107,21 @@ async function internalMerge(graph, nodeName, put, remove) {
         // a daytime activity, like an invalidation, so no pull is in flight while it
         // lands: a dependent's computation, and the certificate it publishes, falls
         // wholly before the merge or wholly after it.
+        //
+        // Daytime admits many holders at once, and the change is a read-modify-write
+        // of the node's whole value, so two merges of one node must not overlap: each
+        // would write the value without the other's change while the Journal kept
+        // both records. Inside daytime the merge therefore also holds the node's
+        // telescope, which no pull can hold then (pulls hold it only at nighttime),
+        // so the order daytime → telescope(node) → darkroom cannot deadlock with a
+        // pull, and only merges of the same node wait for each other.
         await internalPull(graph, nodeName, []);
-        const merged = await daytimeActivity(graph.sleeper, () => graph.storage.withTransaction(
-            (tx) => mergeInTransaction(graph, tx, nodeKeyStr, operator, put, remove)
+        const merged = await daytimeActivity(graph.sleeper, () => telescopeActivity(
+            graph.sleeper,
+            nodeKeyStr,
+            () => graph.storage.withTransaction(
+                (tx) => mergeInTransaction(graph, tx, nodeKeyStr, operator, put, remove)
+            )
         ));
         if (merged !== undefined) {
             return merged;
@@ -185,7 +153,7 @@ async function mergeInTransaction(graph, tx, nodeKeyStr, operator, put, remove) 
     if (current === undefined || timestamps === undefined) {
         throw new ReplicaStateInvariantError("merge", "has no cached value or timestamps", nodeIdentifierToString(nodeIdentifier));
     }
-    const effective = effectiveChange(operator, current, put, remove);
+    const effective = applyMergeChange(operator, current, put, remove);
     if (effective === undefined) {
         return { value: current };
     }

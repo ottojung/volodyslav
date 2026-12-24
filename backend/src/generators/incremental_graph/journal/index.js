@@ -154,6 +154,7 @@ const {
 
 const { MERGE_REASONS, isMergeEvent, makeMergeEvent } = require("./merge_record");
 const { canonicalMergeChange, inMergeOrder, isInMergeOrder, mergeChangeViolation, mergeOperatorOf } = require("./merge_operator");
+const { applyMergeChange } = require("./merge_apply");
 const { admitMergeDelete, admitMergeRecord, foldedModifiedAt, foldedValue, makeMergeFold, mergeChangeToward, mergedOccurrenceOf, currentMergeEntries } = require("./merge_fold");
 
 // Ordinary emission finalization
@@ -276,7 +277,7 @@ module.exports = {
     isJournalCausalClosureError, isJournalGapError, isJournalProjectionError,
     isJournalPublicationError, isJournalRecordValidationError, isJournalReferenceCausalityError,
     isJournalSourceReadError, isJournalVersionCompatibilityError, isJournalWriterBehindError,
-    MERGE_REASONS, isMergeEvent, makeMergeEvent, mergeOperatorOf, canonicalMergeChange, inMergeOrder, isInMergeOrder,
+    MERGE_REASONS, isMergeEvent, makeMergeEvent, mergeOperatorOf, applyMergeChange, canonicalMergeChange, inMergeOrder, isInMergeOrder,
     mergeChangeViolation, admitIntoFolds, foldMergeRecords, admitMergeDelete, admitMergeRecord, foldedModifiedAt, foldedValue,
     makeMergeFold, mergeChangeToward, mergedOccurrenceOf, currentMergeEntries,
 };

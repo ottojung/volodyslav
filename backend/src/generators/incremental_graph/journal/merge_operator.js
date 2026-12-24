@@ -51,6 +51,13 @@ const { computedValueViolation } = require("../database");
  * @property {(value: ComputedValue) => ReadonlyArray<MergeElement> | undefined} elementsOf -
  *   The elements of a value of this node, or undefined for a value of another shape.
  * @property {(left: MergeElement, right: MergeElement) => boolean} sameElement
+ * @property {(element: MergeElement) => string} storedKeyOf - The key of an
+ *   element of a value this node already holds, which was validated when it was
+ *   written, so it is read without validating the element again.
+ * @property {(left: MergeElement, right: MergeElement) => number} compare - The
+ *   operator's fixed order, a strict total order on elements with distinct keys.
+ * @property {(ordered: MergeElement[]) => ComputedValue} valueOfOrdered - The node
+ *   value holding exactly these elements, which are already in `compare` order.
  */
 
 /**
@@ -91,6 +98,50 @@ function compareEntryOrder(left, right) {
 }
 
 /**
+ * The order key of an entry. Computing it parses the entry's date, so it is kept
+ * per element object: a merge compares one new entry with about log n stored ones,
+ * and a sort compares each entry many times.
+ * @type {WeakMap<object, {date: number, text: string, id: string}>}
+ */
+const ENTRY_ORDER_KEYS = new WeakMap();
+
+/**
+ * @param {SerializedEvent} element
+ * @returns {{date: number, text: string, id: string}}
+ */
+function entryOrderOf(element) {
+    const cached = ENTRY_ORDER_KEYS.get(element);
+    if (cached !== undefined) {
+        return cached;
+    }
+    const order = { date: instantOf(element.date), text: element.date, id: element.id };
+    ENTRY_ORDER_KEYS.set(element, order);
+    return order;
+}
+
+/**
+ * @param {MergeElement} element
+ * @returns {SerializedEvent}
+ */
+function asEntry(element) {
+    if (typeof element === "string") {
+        throw new Error("all_events holds entries, not ids");
+    }
+    return element;
+}
+
+/**
+ * @param {MergeElement} element
+ * @returns {string}
+ */
+function asId(element) {
+    if (typeof element !== "string") {
+        throw new Error("deleted_entries holds ids, not entries");
+    }
+    return element;
+}
+
+/**
  * @param {unknown} element
  * @returns {element is SerializedEvent}
  */
@@ -111,10 +162,8 @@ const ALL_EVENTS_OPERATOR = {
     valueOf(elements) {
         const decorated = [];
         for (const element of elements) {
-            if (typeof element === "string") {
-                throw new Error("all_events holds entries, not ids");
-            }
-            decorated.push({ order: { date: instantOf(element.date), text: element.date, id: element.id }, element });
+            const entry = asEntry(element);
+            decorated.push({ order: entryOrderOf(entry), element: entry });
         }
         decorated.sort((left, right) => compareEntryOrder(left.order, right.order));
         return { type: "all_events", events: decorated.map((entry) => entry.element) };
@@ -125,6 +174,15 @@ const ALL_EVENTS_OPERATOR = {
     sameElement(left, right) {
         return JSON.stringify(left) === JSON.stringify(right);
     },
+    storedKeyOf(element) {
+        return asEntry(element).id;
+    },
+    compare(left, right) {
+        return compareEntryOrder(entryOrderOf(asEntry(left)), entryOrderOf(asEntry(right)));
+    },
+    valueOfOrdered(ordered) {
+        return { type: "all_events", events: ordered.map(asEntry) };
+    },
 };
 
 /** @type {MergeOperator} */
@@ -134,21 +192,24 @@ const DELETED_ENTRIES_OPERATOR = {
         return typeof element === "string" ? element : undefined;
     },
     valueOf(elements) {
-        /** @type {string[]} */
-        const ids = [];
-        for (const element of elements) {
-            if (typeof element !== "string") {
-                throw new Error("deleted_entries holds ids, not entries");
-            }
-            ids.push(element);
-        }
-        return { type: "deleted_entries", ids: ids.sort() };
+        return { type: "deleted_entries", ids: elements.map(asId).sort() };
     },
     elementsOf(value) {
         return value.type === "deleted_entries" ? value.ids : undefined;
     },
     sameElement(left, right) {
         return left === right;
+    },
+    storedKeyOf(element) {
+        return asId(element);
+    },
+    compare(left, right) {
+        const leftId = asId(left);
+        const rightId = asId(right);
+        return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
+    },
+    valueOfOrdered(ordered) {
+        return { type: "deleted_entries", ids: ordered.map(asId) };
     },
 };
 
@@ -298,8 +359,33 @@ function isInMergeOrder(operator, value) {
 }
 
 /**
+ * The elements of a whole value written before merge operators existed, each key
+ * once: of two elements with one key the later in the list wins, as the later of
+ * two puts of one key wins in `canonicalMergeChange`. That release appended an
+ * entry whose id was already listed rather than replacing it, so such a list may
+ * hold one key twice; the fold holds one element per key.
+ * @param {MergeOperator} operator
+ * @param {ReadonlyArray<MergeElement>} elements
+ * @returns {MergeElement[]}
+ */
+function uniqueByKeyLaterWins(operator, elements) {
+    /** @type {Map<string, MergeElement>} */
+    const byKey = new Map();
+    for (const element of elements) {
+        const key = operator.keyOf(element);
+        if (key === undefined) {
+            continue;
+        }
+        byKey.delete(key);
+        byKey.set(key, element);
+    }
+    return [...byKey.values()];
+}
+
+/**
  * The value a node holds as replay gives it: for a node with a merge operator the
- * same elements in the operator's order, for every other node `value` itself.
+ * same elements, each key once with the later of two elements winning, in the
+ * operator's order; for every other node `value` itself.
  * @param {NodeKey} nodeKey
  * @param {ComputedValue} value
  * @returns {ComputedValue}
@@ -310,7 +396,7 @@ function inMergeOrder(nodeKey, value) {
     if (operator === undefined || elements === undefined) {
         return value;
     }
-    return operator.valueOf(elements);
+    return operator.valueOf(uniqueByKeyLaterWins(operator, elements));
 }
 
 module.exports = {
@@ -319,4 +405,5 @@ module.exports = {
     isInMergeOrder,
     mergeChangeViolation,
     mergeOperatorOf,
+    uniqueByKeyLaterWins,
 };

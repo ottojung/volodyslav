@@ -17,12 +17,18 @@
  * - the base and the floor: the selected `ValueEvent`'s payload counts as a put
  *   of each of its elements at its authority, and a `DeleteEvent` ends the
  *   value, so a node deleted and created again does not revive the merges of
- *   its earlier life.
+ *   its earlier life;
+ * - the ranks: a legacy restatement (a migration or bootstrap merge record, or the
+ *   selected `ValueEvent`'s payload) ranks below every ordinary merge record, so a
+ *   device which upgrades late does not undo another device's later edits, and
+ *   the fold stays order-independent with deletes in play.
  */
 
 const {
     admitIntoFolds,
     admitMergeRecord,
+    canonicalMergeChange,
+    inMergeOrder,
     encodeJournalRecord,
     makeDeleteEvent,
     foldedValue,
@@ -100,8 +106,8 @@ function base(id, context, physical, node) {
     return { id, context: makeJournalFrontierFromText(context), authorityTime: made(makeAuthorityTime(physical, "0")), node };
 }
 
-function merge(id, context, physical, node, put, remove = []) {
-    return made(makeMergeEvent(base(id, context, physical, node), { put, remove }, NOW, "operation"));
+function merge(id, context, physical, node, put, remove = [], reason = "operation") {
+    return made(makeMergeEvent(base(id, context, physical, node), { put, remove }, NOW, reason));
 }
 
 function value(id, context, physical, node, identifier, payload) {
@@ -450,3 +456,129 @@ describe("the base and the floor of a merge node", () => {
         }
     });
 });
+
+describe("a whole payload holding one key twice", () => {
+    test("counts the later element, alone and under a bootstrap restatement", async () => {
+        const operator = mergeOperatorOf(ALL_EVENTS);
+        const payload = { type: "all_events", events: [entry("e1", NOW, "first"), entry("e2", NOW), entry("e1", NOW, "later")] };
+        const head = value(A + ":1", [], 100, ALL_EVENTS, "1-abcdefghi", payload);
+        // What canonical bootstrap's Pass C1m authors for that payload.
+        const restated = made(makeMergeEvent(
+            base(A + ":2", [[A, "1"]], 200, ALL_EVENTS), canonicalMergeChange(operator, payload.events, []), NOW, "bootstrap"
+        ));
+        for (const records of [[head], [head, restated]]) {
+            const oracle = summaryOf(await oracleOf(records));
+            const all = oracle.find((o) => o.node === KEY_ALL);
+            expect(all.payload.events.map((e) => [e.id, e.input])).toEqual([["e1", "later"], ["e2", "text e2"]]);
+            expect(all.payload).toEqual(inMergeOrder(ALL_EVENTS, payload));
+            const declarative = declarativeProject(replicaOf(records), A, inputsOf);
+            expect(declarative.occurrences.find((o) => o.nodeKeyString === KEY_ALL).payload).toEqual(all.payload);
+            const retained = await retainedSummaries(records, makeRandom(51));
+            expect(retained.whole).toEqual(oracle);
+            expect(retained.reread).toEqual(oracle);
+        }
+    });
+});
+
+describe("the ranks of merge records", () => {
+    test("a legacy restatement with greater authority does not undo an ordinary change", async () => {
+        // A upgraded first (its migration record a2), then edited e1 and restored x.
+        // B upgraded an hour later and restated its old e1 and its deletion of x.
+        const a1 = value(A + ":1", [], 100, ALL_EVENTS, "1-abcdefghi", { type: "all_events", events: [entry("e1", NOW, "old")] });
+        const a2 = merge(A + ":2", [[A, "1"]], 200, ALL_EVENTS, [entry("e1", NOW, "old")], [], "migration");
+        const a3 = merge(A + ":3", [[A, "2"]], 300, ALL_EVENTS, [entry("e1", NOW, "edited")]);
+        const a4 = value(A + ":4", [[A, "3"]], 310, DELETED, "3-abcdefghi", { type: "deleted_entries", ids: ["x"] });
+        const a5 = merge(A + ":5", [[A, "4"]], 320, DELETED, ["x"], [], "migration");
+        const a6 = merge(A + ":6", [[A, "5"]], 330, DELETED, [], ["x"]);
+        const b1 = merge(B + ":1", [], 1000, ALL_EVENTS, [entry("e1", NOW, "old"), entry("e2", NOW)], [], "migration");
+        const b2 = merge(B + ":2", [[B, "1"]], 1100, DELETED, ["x", "y"], [], "bootstrap");
+        const records = [a1, a2, a3, a4, a5, a6, b1, b2];
+
+        const oracle = summaryOf(await oracleOf(records));
+        const all = oracle.find((o) => o.node === KEY_ALL);
+        expect(all.payload.events.map((e) => [e.id, e.input])).toEqual([["e1", "edited"], ["e2", "text e2"]]);
+        expect(oracle.find((o) => o.node === KEY_DELETED).payload.ids).toEqual(["y"]);
+
+        const declarative = declarativeProject(replicaOf(records), A, inputsOf);
+        expect(declarative.occurrences.map((o) => ({
+            node: o.nodeKeyString, payload: o.payload, modifiedAt: o.modifiedAt, fresh: o.fresh, validInputs: o.validInputs,
+        }))).toEqual(oracle);
+        for (const seed of [31, 32, 33]) {
+            const retained = await retainedSummaries(records, makeRandom(seed));
+            expect(retained.whole).toEqual(oracle);
+            expect(retained.staged).toEqual(oracle);
+            expect(retained.reread).toEqual(oracle);
+        }
+    });
+
+    test("the payload of the selected ValueEvent is a legacy restatement", async () => {
+        // An ordinary restore with less authority than a whole-list ValueEvent still
+        // decides its key; a legacy merge with less authority does not.
+        const restore = merge(A + ":1", [], 100, DELETED, [], ["x"]);
+        const restated = merge(A + ":2", [[A, "1"]], 150, DELETED, ["z"], [], "migration");
+        const head = value(A + ":3", [[A, "2"]], 200, DELETED, "3-abcdefghi", { type: "deleted_entries", ids: ["x", "y"] });
+        const records = [restore, restated, head];
+        const ids = (await oracleOf(records)).occurrences.find((o) => o.nodeKeyString === KEY_DELETED).payload.ids;
+        expect(ids).toEqual(["y", "z"]);
+        expect(declarativeProject(replicaOf(records), A, inputsOf).occurrences
+            .find((o) => o.nodeKeyString === KEY_DELETED).payload.ids).toEqual(["y", "z"]);
+    });
+
+    test.each([41, 42, 43, 44])("folding both ranks with deletes does not depend on order or duplicates (seed %i)", (seed) => {
+        const random = makeRandom(seed);
+        const operator = mergeOperatorOf(DELETED);
+        const keys = ["k1", "k2", "k3"];
+        const reasons = ["operation", "reset", "migration", "bootstrap"];
+        const records = [];
+        for (let i = 1; i <= 20; i++) {
+            const writer = random() < 0.5 ? A : B;
+            const physical = Math.floor(random() * 8);
+            if (random() < 0.1) {
+                records.push(remove(writer + ":" + i, [], physical, DELETED));
+                continue;
+            }
+            const put = keys.filter(() => random() < 0.4);
+            const removed = keys.filter((key) => !put.includes(key) && random() < 0.3);
+            if (put.length === 0 && removed.length === 0) put.push("k1");
+            const reason = reasons[Math.floor(random() * reasons.length)];
+            records.push(merge(writer + ":" + i, [], physical, DELETED, put, removed, reason));
+        }
+        const foldOf = (ordered) => {
+            const folds = new Map();
+            for (const record of ordered) admitIntoFolds(folds, record);
+            const fold = folds.get(KEY_DELETED);
+            return { value: foldedValue(fold, operator), latest: fold === undefined ? undefined : fold.latest };
+        };
+        const expected = foldOf(records);
+        // The literal definition: among merges above every delete, per key the
+        // greatest by rank first and authority second.
+        const live = records.filter((r) => r.kind === "merge" && records
+            .filter((d) => d.kind === "delete").every((d) => authorityOf(r) > authorityOf(d)));
+        const rankOf = (r) => (r.reason === "migration" || r.reason === "bootstrap" ? 0 : 1);
+        const literal = [];
+        for (const key of keys) {
+            let winner;
+            for (const r of live) {
+                if (!r.change.put.includes(key) && !r.change.remove.includes(key)) continue;
+                if (winner === undefined || rankOf(r) > rankOf(winner) ||
+                    (rankOf(r) === rankOf(winner) && authorityOf(r) > authorityOf(winner))) winner = r;
+            }
+            if (winner !== undefined && winner.change.put.includes(key)) literal.push(key);
+        }
+        expect(expected.value.ids).toEqual(literal);
+        for (let round = 0; round < 5; round++) {
+            const withDuplicates = shuffled([...records, ...records.filter(() => random() < 0.5)], random);
+            expect(foldOf(withDuplicates)).toEqual(expected);
+        }
+    });
+});
+
+/**
+ * A number which orders records as `authorityCompare` does for these tests, whose
+ * records differ in physical time or in writer and sequence.
+ * @param {object} record
+ */
+function authorityOf(record) {
+    const writer = String(record.id.author.__value) === A ? 0 : 1;
+    return record.authorityTime.physical * 1e6 + writer * 1e5 + Number(record.id.sequence.__value);
+}

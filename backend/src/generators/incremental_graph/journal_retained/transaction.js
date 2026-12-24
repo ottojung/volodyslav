@@ -120,6 +120,7 @@ function forkProofSummary(summary) {
     for (const [nodeKeyString, fold] of summary.folds) {
         forked.folds.set(nodeKeyString, {
             entries: new Map(fold.entries),
+            legacy: new Map(fold.legacy),
             floor: fold.floor,
             coverage: new Map(fold.coverage),
             latest: fold.latest,

@@ -12,6 +12,29 @@ const { getSerializedEventForIdOrThrow } = require("../event");
 /** @typedef {import('../../incremental_graph/unchanged').Unchanged} Unchanged */
 
 /**
+ * Do two lists hold the same entries, each as many times, whatever their order?
+ *
+ * The context is a set of entries; its order follows `all_events`, which a
+ * database written before merge operators stored in the order entries were added
+ * and which is now ordered by date. A context whose entries only changed order is
+ * the same context, so it keeps its value and the nodes computed from it, such as
+ * the AI calorie estimate, are revalidated rather than computed again.
+ * @param {ReadonlyArray<SerializedEvent>} left
+ * @param {ReadonlyArray<SerializedEvent>} right
+ * @returns {boolean}
+ */
+function sameEventsInAnyOrder(left, right) {
+    if (left.length !== right.length) {
+        return false;
+    }
+    const spelled = (/** @type {ReadonlyArray<SerializedEvent>} */ events) =>
+        events.map((event) => JSON.stringify(event)).sort();
+    const leftSpelled = spelled(left);
+    const rightSpelled = spelled(right);
+    return leftSpelled.every((text, index) => text === rightSpelled[index]);
+}
+
+/**
  * @param {string} eventId
  * @param {BasicContextEntry | undefined} oldValue
  * @param {Array<SerializedEvent>} serializedEvents
@@ -35,10 +58,7 @@ function computeBasicContextForEventId(eventId, oldValue, serializedEvents) {
         contextEventIds.has(candidate.id)
     );
 
-    if (
-        oldValue !== undefined &&
-        JSON.stringify(oldValue.events) === JSON.stringify(contextSerializedEvents)
-    ) {
+    if (oldValue !== undefined && sameEventsInAnyOrder(oldValue.events, contextSerializedEvents)) {
         return makeUnchanged();
     }
 

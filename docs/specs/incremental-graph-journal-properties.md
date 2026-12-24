@@ -51,7 +51,7 @@ It is idempotent, commutative, and associative. Join never rewrites a record.
 
 ### Merge nodes are the fieldwise exception
 
-For a node with a merge operator, union does merge: its value is the per-key greatest-authority fold of its merge records over its head's payload, which is a join (commutative, associative, idempotent) over the information order. `project(J join K)` therefore holds, for such a node, every key of `project(J)` and `project(K)` whose winning change is a put in the union; a key both sides changed takes the change with greater authority. Its dependents are still not a join: a dependent which observed only one side's merges is stale in the union.
+For a node with a merge operator, union does merge: its value is the per-key greatest-authority fold of its merge records over its head's payload, which is a join (commutative, associative, idempotent) over the information order. `project(J join K)` therefore holds, for such a node, every key of `project(J)` and `project(K)` whose winning change is a put in the union; a key both sides changed takes the change of greater rank (an ordinary change above a migration or bootstrap restatement), and of greater authority within one rank. Its dependents are still not a join: a dependent which observed only one side's merges is stale in the union.
 
 ## Causality versus authority
 

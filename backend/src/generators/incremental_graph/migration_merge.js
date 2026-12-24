@@ -10,11 +10,14 @@
  * merge node whose merge records do not already hold its target value, one
  * `MergeEvent(reason="migration")` putting what they lack and removing what the
  * target lacks. Each device that upgrades puts every element it holds, so the first
- * synchronization after both have upgraded keeps both devices' elements.
+ * synchronization after both have upgraded keeps both devices' elements. A
+ * migration record ranks below every ordinary merge record, so a device that
+ * upgrades late does not undo what an earlier-upgraded device changed since.
  */
 
 const {
     admitIntoFolds,
+    currentMergeEntries,
     makeJournalPublicationError,
     mergeChangeToward,
     mergeOperatorOf,
@@ -69,8 +72,14 @@ function mergeIntentsOf(carried, mergeTargets) {
         // The change is taken against the merge records alone, not the head's payload:
         // every device that upgrades puts every element it holds, so two devices'
         // pre-upgrade entries both survive the synchronization that meets them.
+        // The record is of the legacy rank (`journal/merge_fold.js`), below every
+        // ordinary merge record, so it restates this device's old data without
+        // undoing an edit, delete or restore another device made after upgrading
+        // earlier. The keys it names have no ordinary winner here: the target value
+        // is the node's current value, which already agrees with every key an
+        // ordinary record decides.
         const fold = folds.get(nodeKeyToCanonicalString(target.node));
-        const change = mergeChangeToward(fold === undefined ? new Map() : fold.entries, operator, target.value);
+        const change = mergeChangeToward(currentMergeEntries(fold, operator, undefined), operator, target.value);
         if (change !== undefined) {
             intents.push({ kind: "migrate-merge", node: target.node, change, modifiedAt: target.modifiedAt });
         }

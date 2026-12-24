@@ -188,7 +188,7 @@ MergeEvent {
 }
 ```
 
-with deterministic authority after every C1 occurrence. A joining device authors the same record for each joining merge occurrence it authors itself (Pass J1), so the fold then holds the canonical elements and its own together.
+with deterministic authority after every C1 occurrence. A joining device authors the same record for each joining merge occurrence it authors itself (Pass J1), so the fold then holds the canonical elements and its own together. Like a migration MergeEvent (§15a), a bootstrap MergeEvent restates legacy data and is of the legacy rank, below every ordinary merge record.
 
 Replay gives a merge node's elements in its operator's order (entries by date then id, ids ascending), while a pre-Journal replica stores them in the order they were added. The pre-Journal read therefore reads every node with a valid edge from a merge node whose stored payload is not in its operator's order as legacy-stale. C3 invalidates it, so its next pull recomputes it; a reader whose value does not depend on the order recomputes to `Unchanged` and its dependents are revalidated rather than recomputed.
 
@@ -878,6 +878,10 @@ MergeEvent {
 
 after the node's own M1 ValueEvent, if it has one, with authority seeded from the migration publication instant like every other M1 record. The change is taken against the merge records alone, not the head's payload, so every device that upgrades puts every element it holds, and their first synchronization after all have upgraded keeps every device's elements. When the live merges already hold the target value, M1 authors no MergeEvent; a database which already has merge records only restates what its base alone holds.
 
+A migration MergeEvent is of the legacy rank (`incremental-graph-journal-types.md` §MergeEvent): per key it loses to every ordinary merge record (`reason` `"operation"` or `"reset"`) whatever their authorities. The upgrade authors it at upgrade time, so its authority is greater than that of every change other devices made before this device upgraded. Ranked by authority alone, a device which upgrades after another device has upgraded and then edited, deleted or restored an entry would restate its old data over those changes and undo them. Ranked below them, it restates only what no ordinary change has decided: its own pre-upgrade entries and deleted ids still reach every device, and every later user change still wins. The keys it names have no ordinary winner on the migrating device, because the target value is the node's current value, which already agrees with every key an ordinary record decides there.
+
+What the legacy rank cannot recover is a conflict between two devices' pre-upgrade data: when both changed one entry, or one deleted and the other did not, before either upgraded, the restatement with the greater authority (the later upgrade) decides that key, as the whole-list rule of the previous release would have.
+
 `Gtarget.payload(K)` is the source value with its elements in the operator's order, because that is the value the fold gives; the target graph state persists it in that order, with the source's timestamps for a kept node. M1 publishes before M2, so every M2 certificate of a kept reader observes the merge record and the reader stays valid. When the merge node's stored order differs from the operator's, a reader may hold a value computed from the old order, so the release's migration callback invalidates the direct readers instead of keeping them (`migration.md` §Merge nodes); a reader which then recomputes to the value it had returns `Unchanged`, and its dependents, including AI-computed ones, are revalidated rather than recomputed.
 
 A replica restored from a pre-merge snapshot replays its merge nodes from the head's payload, so their values survive the restore, in the operator's order, and the migration that follows authors the same MergeEvent.
@@ -1016,7 +1020,7 @@ Replicas at different versions independently migrate first.
 
 Shared pre-migration records rewritten through the same total codec compare identically after migration, including records for target-removed node families.
 
-Migration-authored semantic records then synchronize normally. No peer must participate in the migration or later return for migration correctness. In particular the migration MergeEvents of two devices (§15a) are two ordinary merges of one node, and their fold holds both devices' elements.
+Migration-authored semantic records then synchronize normally. No peer must participate in the migration or later return for migration correctness. In particular the migration MergeEvents of two devices (§15a) are two merges of one node, both of the legacy rank, and their fold holds both devices' elements; an ordinary merge either device made after upgrading outranks both.
 
 ## 21. Historical certificates after schema change
 

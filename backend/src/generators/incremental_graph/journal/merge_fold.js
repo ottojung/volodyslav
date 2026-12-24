@@ -1,38 +1,54 @@
 /**
  * The fold of a merge node's merge records: its current value.
  *
- * Per key, the change from the merge record with the greatest authority
- * (`authorityCompare`) wins. The fold keeps, per key, that winning record's
- * authority and its put element (or that it removed the key), so admitting one
- * more record costs the size of its change, and admitting records in any order,
- * or one record twice, gives the same fold.
+ * Merge records come in two ranks. An ordinary record (`reason` `"operation"` or
+ * `"reset"`) states a change a user operation or a reset made. A legacy record
+ * (`reason` `"migration"` or `"bootstrap"`) restates data a device held before it
+ * had merge records, at the moment it upgraded or bootstrapped, and so does the
+ * payload of the selected `ValueEvent`, the whole value a release before merge
+ * operators wrote. Per key, an ordinary change outranks every legacy one whatever
+ * their authorities, and within one rank the greater authority (`authorityCompare`)
+ * wins. So a device which upgrades after another device has edited, deleted or
+ * restored entries restates its old data below those edits instead of undoing them.
+ *
+ * The rule is still a per-key maximum under one total order (rank first, then
+ * authority), so the fold is commutative, associative and idempotent. The fold
+ * keeps, per key, the greatest-authority record of each rank, with its put element
+ * (or that it removed the key): `entries` for the ordinary rank and `legacy` for
+ * the legacy rank. A key's winner is its ordinary entry when it has one, else the
+ * greater of its legacy entry and the head's payload. Admitting one more record
+ * costs the size of its change, and admitting records in any order, or one record
+ * twice, gives the same fold.
  *
  * Next to the per-key winners the fold keeps:
  *
  * - `floor`, the greatest-authority `DeleteEvent` of the node. A delete ends the
  *   node's value: only a merge record whose authority is greater than the floor
- *   counts, so a node deleted and created again starts from nothing rather than
- *   reviving the elements of its earlier life. Per key the winner is then the
- *   greatest-authority merge above the floor, which is still a per-key maximum,
- *   so the fold stays order-independent and duplicate-tolerant;
+ *   counts, whatever its rank, so a node deleted and created again starts from
+ *   nothing rather than reviving the elements of its earlier life. The floor
+ *   filters each rank by authority, and each rank keeps its own greatest-authority
+ *   record per key, so whatever a delete ends of one rank it ends of every lower-
+ *   authority record of that rank too, and the fold stays order-independent and
+ *   duplicate-tolerant;
  * - `coverage`, the greatest coordinate per writer among all admitted merge
  *   records, below the floor too, which is what a dependent's certificate has to
  *   have observed for its basis entry on this node to stay effective (counting
  *   the merges below the floor only makes the clause stricter, and keeps it a
  *   maximum which does not depend on admission order); and
  * - `latest`, the admitted merge record above the floor with the greatest
- *   authority, whose `modifiedAt` is the node's modification time when it
- *   outranks the node's selected `ValueEvent`.
+ *   authority, of either rank, whose `modifiedAt` is the node's modification time
+ *   when it outranks the node's selected `ValueEvent`.
  *
  * A merge node's `ValueEvent`s decide whether the node exists and its `ValueId`,
  * `NodeIdentifier` and `createdAt`. The selected one's payload is the base of
- * the value (`currentMergeEntries`): each of its elements counts as a put at its
- * authority, so an occurrence carrying a whole value, such as one written before
- * merge operators existed, keeps that value under replay.
+ * the value (`currentMergeEntries`): each of its elements counts as a legacy put
+ * at its authority, so an occurrence carrying a whole value, such as one written
+ * before merge operators existed, keeps that value under replay. The selected
+ * `ValueEvent` outranks every delete, so its payload is above the floor.
  */
 
 const { authorityCompare } = require("./ordering");
-const { canonicalMergeChange, mergeOperatorOf } = require("./merge_operator");
+const { canonicalMergeChange, mergeOperatorOf, uniqueByKeyLaterWins } = require("./merge_operator");
 const { compareJournalSequence, journalAuthorToString } = require("./types");
 
 /** @typedef {import('./merge_operator').MergeElement} MergeElement */
@@ -67,7 +83,10 @@ const { compareJournalSequence, journalAuthorToString } = require("./types");
 /**
  * The fold of one merge node's admitted merge records.
  * @typedef {object} MergeFold
- * @property {Map<string, MergeEntry>} entries
+ * @property {Map<string, MergeEntry>} entries - Per key, the greatest-authority
+ *   ordinary record above the floor.
+ * @property {Map<string, MergeEntry>} legacy - Per key, the greatest-authority
+ *   legacy record above the floor.
  * @property {MergeAuthority | undefined} floor - The greatest-authority delete of
  *   the node; only merge records above it count.
  * @property {Map<string, JournalSequence>} coverage - Writer name to the greatest
@@ -79,24 +98,38 @@ const { compareJournalSequence, journalAuthorToString } = require("./types");
  * @returns {MergeFold}
  */
 function makeMergeFold() {
-    return { entries: new Map(), floor: undefined, coverage: new Map(), latest: undefined };
+    return { entries: new Map(), legacy: new Map(), floor: undefined, coverage: new Map(), latest: undefined };
+}
+
+/** The merge record reasons whose records restate data held before merge records. */
+const LEGACY_MERGE_REASONS = new Set(["migration", "bootstrap"]);
+
+/**
+ * Is a merge record of this reason of the legacy rank, below every ordinary one?
+ * @param {string} reason
+ * @returns {boolean}
+ */
+function isLegacyMergeReason(reason) {
+    return LEGACY_MERGE_REASONS.has(reason);
 }
 
 /**
- * Offer one key's change to the fold; the greater authority wins.
+ * Offer one key's change to the fold; within its rank the greater authority wins.
  * @param {MergeFold} fold
  * @param {string} key
  * @param {MergeAuthority} winner
  * @param {MergeElement | undefined} element
- * @returns {boolean} whether the fold changed
+ * @param {boolean} legacy - Whether the offering record is of the legacy rank.
+ * @returns {boolean} whether the key's winner changed
  */
-function offerEntry(fold, key, winner, element) {
-    const existing = fold.entries.get(key);
+function offerEntry(fold, key, winner, element, legacy) {
+    const rank = legacy ? fold.legacy : fold.entries;
+    const existing = rank.get(key);
     if (existing !== undefined && authorityCompare(winner, existing.winner) <= 0) {
         return false;
     }
-    fold.entries.set(key, { winner, element });
-    return true;
+    rank.set(key, { winner, element });
+    return !legacy || !fold.entries.has(key);
 }
 
 /**
@@ -149,10 +182,12 @@ function admitMergeDelete(fold, deletion) {
         return ended;
     }
     fold.floor = deletion;
-    for (const [key, entry] of fold.entries) {
-        if (!isAboveFloor(fold, entry.winner)) {
-            fold.entries.delete(key);
-            ended.add(key);
+    for (const rank of [fold.entries, fold.legacy]) {
+        for (const [key, entry] of rank) {
+            if (!isAboveFloor(fold, entry.winner)) {
+                rank.delete(key);
+                ended.add(key);
+            }
         }
     }
     if (fold.latest !== undefined && !isAboveFloor(fold, fold.latest.winner)) {
@@ -170,6 +205,7 @@ function admitMergeDelete(fold, deletion) {
  */
 function admitMergeRecord(fold, operator, record) {
     const winner = { id: record.id, authorityTime: record.authorityTime };
+    const legacy = isLegacyMergeReason(record.reason);
     /** @type {Set<string>} */
     const won = new Set();
     raiseMergeCoverage(fold, winner);
@@ -181,12 +217,12 @@ function admitMergeRecord(fold, operator, record) {
         if (key === undefined) {
             throw new Error("a well-formed merge record put an element its node does not hold");
         }
-        if (offerEntry(fold, key, winner, element)) {
+        if (offerEntry(fold, key, winner, element, legacy)) {
             won.add(key);
         }
     }
     for (const key of record.change.remove) {
-        if (offerEntry(fold, key, winner, undefined)) {
+        if (offerEntry(fold, key, winner, undefined, legacy)) {
             won.add(key);
         }
     }
@@ -195,14 +231,16 @@ function admitMergeRecord(fold, operator, record) {
 }
 
 /**
- * The current entries of a merge node: the fold's per-key winners, with the
- * selected `ValueEvent`'s payload as their base. Each element of that payload
- * counts as a put at the `ValueEvent`'s authority, which is above the floor
- * because the `ValueEvent` is selected over every delete; a merge record with
- * greater authority still decides its keys. A node created by the graph starts
- * from an empty payload, so the base matters for an occurrence that carries a
- * whole value: one written before merge operators existed, or one that bootstrap
- * or reset transports.
+ * The current entries of a merge node: per key, its ordinary winner when it has
+ * one, else the greater-authority of its legacy winner and the selected
+ * `ValueEvent`'s payload. Each element of that payload counts as a legacy put at
+ * the `ValueEvent`'s authority, which is above the floor because the `ValueEvent`
+ * is selected over every delete (a payload holding one key twice, as the release
+ * before merge operators could write, counts the later element); a legacy merge record with greater authority, and
+ * every ordinary merge record, still decide its keys. A node created by the graph
+ * starts from an empty payload, so the base matters for an occurrence that carries
+ * a whole value: one written before merge operators existed, or one that bootstrap
+ * transports.
  * @param {MergeFold | undefined} fold
  * @param {MergeOperator} operator
  * @param {MergeHead | undefined} head - The selected `ValueEvent`, if any.
@@ -210,20 +248,24 @@ function admitMergeRecord(fold, operator, record) {
  */
 function currentMergeEntries(fold, operator, head) {
     /** @type {Map<string, MergeEntry>} */
-    const entries = new Map(fold === undefined ? [] : fold.entries);
+    const entries = new Map(fold === undefined ? [] : fold.legacy);
     const base = head === undefined ? undefined : operator.elementsOf(head.payload);
-    if (head === undefined || base === undefined) {
-        return entries;
-    }
-    const winner = { id: head.id, authorityTime: head.authorityTime };
-    for (const element of base) {
-        const key = operator.keyOf(element);
-        if (key === undefined) {
-            continue;
+    if (head !== undefined && base !== undefined) {
+        const winner = { id: head.id, authorityTime: head.authorityTime };
+        for (const element of uniqueByKeyLaterWins(operator, base)) {
+            const key = operator.keyOf(element);
+            if (key === undefined) {
+                continue;
+            }
+            const existing = entries.get(key);
+            if (existing === undefined || authorityCompare(winner, existing.winner) > 0) {
+                entries.set(key, { winner, element });
+            }
         }
-        const existing = entries.get(key);
-        if (existing === undefined || authorityCompare(winner, existing.winner) > 0) {
-            entries.set(key, { winner, element });
+    }
+    if (fold !== undefined) {
+        for (const [key, entry] of fold.entries) {
+            entries.set(key, entry);
         }
     }
     return entries;
@@ -299,10 +341,11 @@ function mergedOccurrenceOf(valueEvent, fold) {
  * The canonical change which turns `entries` into `target`: it puts every element
  * of `target` the entries do not hold as it is, and removes every key the entries
  * hold which `target` does not. Authored with an authority greater than every
- * record behind the entries, it wins every key it names, so they then hold exactly
- * `target`. Undefined when they already hold it.
+ * record behind the entries, and of a rank no lower than any of them, it wins
+ * every key it names, so they then hold exactly `target`. Undefined when they
+ * already hold it.
  * @param {ReadonlyMap<string, MergeEntry>} entries - Per-key winners, as
- *   `currentMergeEntries` or a fold's own `entries` give them.
+ *   `currentMergeEntries` gives them.
  * @param {MergeOperator} operator
  * @param {ComputedValue} target
  * @returns {import('./merge_operator').MergeChange | undefined}
@@ -341,6 +384,7 @@ function mergeChangeToward(entries, operator, target) {
 }
 
 module.exports = {
+    isLegacyMergeReason,
     admitMergeDelete,
     currentMergeEntries,
     mergeChangeToward,

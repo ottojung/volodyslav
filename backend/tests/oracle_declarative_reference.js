@@ -277,11 +277,24 @@ function liveMergesOf(records, nodeKeyString) {
 }
 
 /**
+ * The rank of a change to a merge node: a legacy restatement (the head's payload,
+ * or a merge record with reason `migration` or `bootstrap`) ranks 0, an ordinary
+ * merge record (`operation` or `reset`) ranks 1.
+ * @param {JournalRecord} record
+ * @param {JournalRecord} head
+ * @returns {number}
+ */
+function mergeRankOf(record, head) {
+    if (record === head) return 0;
+    return record.reason === "migration" || record.reason === "bootstrap" ? 0 : 1;
+}
+
+/**
  * The value of a merge node, literally: for every key the head's payload holds
- * or some live merge record changes, the change of the greatest-authority record
- * among the head (whose payload puts each of its elements) and the live merge
- * records which change that key; the keys whose winning change is a put make the
- * value. Its modification time
+ * or some live merge record changes, the change of the greatest record, by rank
+ * first and authority second, among the head (whose payload puts each of its
+ * elements at the legacy rank) and the live merge records which change that key;
+ * the keys whose winning change is a put make the value. Its modification time
  * is that of the greatest-authority record among the head and the live merge
  * records.
  * @param {JournalRecord[]} records
@@ -307,7 +320,8 @@ function mergedValueOf(records, nodeKeyString, head) {
         // head's authority.
         let winner = undefined;
         let element = undefined;
-        const fromBase = base.find((candidate) => operator.keyOf(candidate) === key);
+        // Of two base elements with one key, the later in the payload counts.
+        const fromBase = base.findLast((candidate) => operator.keyOf(candidate) === key);
         if (fromBase !== undefined) {
             winner = head;
             element = fromBase;
@@ -316,7 +330,8 @@ function mergedValueOf(records, nodeKeyString, head) {
             const put = merge.change.put.find((candidate) => operator.keyOf(candidate) === key);
             const removes = merge.change.remove.includes(key);
             if (put === undefined && !removes) continue;
-            if (winner === undefined || authorityCompare(merge, winner) > 0) {
+            const byRank = winner === undefined ? 1 : mergeRankOf(merge, head) - mergeRankOf(winner, head);
+            if (winner === undefined || byRank > 0 || (byRank === 0 && authorityCompare(merge, winner) > 0)) {
                 winner = merge;
                 element = put;
             }

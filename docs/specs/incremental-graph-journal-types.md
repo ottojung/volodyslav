@@ -248,11 +248,12 @@ A change is canonical: it names at least one key, `put` is ordered by key, `remo
 
 The value of a merge node is the **fold** of its merge records over its selected `ValueEvent`'s payload:
 
-- the selected `ValueEvent`'s payload is the base: each of its elements counts as a put at that `ValueEvent`'s authority;
-- per key, the change from the record with the greatest authority (§Total semantic authority order) wins: a put makes its element current, a remove makes the key absent;
-- only merge records with greater authority than every `DeleteEvent` of the node count. A delete ends the node's value, so a node deleted and created again starts from its new `ValueEvent`'s payload and does not revive the merges of its earlier life.
+- the selected `ValueEvent`'s payload is the base: each of its elements counts as a put at that `ValueEvent`'s authority, of the legacy rank. The release before merge operators could append an entry whose id was already listed, so a payload may hold one key twice; the later of the two elements counts, as the later of two puts of one key does in a canonical change, and the migration (`incremental-graph-journal-migrations.md` §15a) and bootstrap read such a payload the same way;
+- every change has a **rank**. A merge record with `reason` `"operation"` or `"reset"` is of the ordinary rank: it states what a user operation or a reset changed. A merge record with `reason` `"migration"` or `"bootstrap"`, and the base, are of the legacy rank: they restate data a device held before it had merge records, at the moment it upgraded or bootstrapped;
+- per key, the greatest change wins under one total order: rank first (ordinary above legacy), then authority (§Total semantic authority order). A put makes its element current, a remove makes the key absent. So a device which upgrades after another device has edited, deleted or restored an entry restates its old data below that change instead of undoing it;
+- only merge records with greater authority than every `DeleteEvent` of the node count, whatever their rank. A delete ends the node's value, so a node deleted and created again starts from its new `ValueEvent`'s payload and does not revive the merges of its earlier life.
 
-A per-key maximum is commutative, associative and idempotent, so two replicas holding the same records hold the same value whatever order the records arrived in and however often.
+A per-key maximum under a total order is commutative, associative and idempotent, so two replicas holding the same records hold the same value whatever order the records arrived in and however often. The floor filters by authority alone, so an implementation keeps, per key, the greatest-authority live record of each rank: a delete then ends, within each rank, exactly the records it outranks.
 
 The node's `ValueEvent`s still decide whether it exists, its `ValueId`, `NodeIdentifier` and `createdAt`. A merge record does not create a `ValueId`: the node keeps its occurrence, and what makes a dependent stale is that its certificate did not observe the merge (`incremental-graph-journal-replay.md` §Merge coverage). The node's `modifiedAt` is that of the greatest-authority merge record above the floor when it outranks the selected `ValueEvent`, and the `ValueEvent`'s otherwise.
 

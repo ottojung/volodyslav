@@ -89,7 +89,7 @@ This does not directly remove D's incoming proof. It keeps that exact occurrence
 
 A node with a merge operator (`all_events`, `deleted_entries`; `incremental-graph-journal-types.md` §MergeEvent) is written as a change, never by its computor. Its computor gives only the initial empty value of its first materialization, and `Unchanged` afterwards, so the materialization emits the usual `ValueEvent` with an empty payload and its `ValidateEvent`.
 
-`IncrementalGraph.merge(K, put, remove)` is the one ordinary operation which changes a merge node. It first pulls K so that it is materialized. Then, in one transaction and as a daytime activity, so that no pull is in flight while it lands, it:
+`IncrementalGraph.merge(K, put, remove)` is the one ordinary operation which changes a merge node. It first pulls K so that it is materialized. Then, in one transaction and as a daytime activity, so that no pull is in flight while it lands, and while holding K's telescope, so that no other merge of K reads K's value before this one has written it (daytime admits many holders, and a merge is a read-modify-write of K's whole value; `incremental-graph-locking-design.md` §Deadlock Discipline), it:
 
 1. drops every part of the change that changes nothing (a put of an element K already holds, a remove of a key it does not hold); a change left with no key emits nothing;
 2. writes K's new value and modification time, keeping its `ValueId`, `NodeIdentifier` and `createdAt`;
