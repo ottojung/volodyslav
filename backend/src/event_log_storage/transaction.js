@@ -6,7 +6,9 @@
  * `storage.deleteEntry(id)` and `storage.restoreEntry(id)` to queue deletions and
  * restorations, and `storage.setConfig(config)` to queue config updates. Event and
  * config values are persisted through the incremental graph; queued assets are
- * copied before the graph update and cleaned up again if the graph update fails.
+ * copied before the graph update and cleaned up again if the graph update fails. An
+ * asset appears at its target path only once it is complete: it is written elsewhere
+ * and then renamed, so an assets synchronization never sees a part of it.
  *
  * When a transaction returns, what it saved is on disk: each asset is synced before
  * the graph update, and the graph syncs the writes of entries, deletions and config.
@@ -21,7 +23,7 @@
 const path = require("path");
 const event = require("../event");
 const asset = event.asset;
-const { targetPath } = asset;
+const { targetPath, unfinishedDir } = asset;
 const { make: makeEventLogStorage } = require("./class");
 
 /** @typedef {import("../event").Asset} Asset */
@@ -75,11 +77,38 @@ async function syncAssetDirectories(capabilities, assetPath) {
 async function copyAssets(capabilities, assets) {
     for (const asset of assets) {
         const destination = targetPath(capabilities, asset);
+        // One name per event is enough: its assets are written one after another.
+        const unfinished = path.join(unfinishedDir(capabilities), asset.event.id.identifier);
         const buffer = await asset.file.data();
-        const destFile = await capabilities.creator.createFile(destination);
-        await capabilities.writer.writeBuffer(destFile, buffer);
-        await capabilities.writer.syncFile(destFile);
+        try {
+            const file = await capabilities.creator.createFile(unfinished);
+            await capabilities.writer.writeBuffer(file, buffer);
+            await capabilities.writer.syncFile(file);
+            await capabilities.creator.createDirectory(path.dirname(destination));
+            await capabilities.mover.moveFile(file, destination);
+        } catch (error) {
+            // What cannot be deleted now is deleted at the next start.
+            await capabilities.deleter.deleteFile(unfinished).catch(() => {});
+            throw error;
+        }
         await syncAssetDirectories(capabilities, destination);
+    }
+}
+
+/**
+ * Delete what a crash left of assets which were being written. Call it at startup,
+ * when nothing is being written.
+ * @param {Pick<EventLogStorageCapabilities, "deleter" | "environment" | "logger" | "datetime">} capabilities
+ * @returns {Promise<void>}
+ */
+async function deleteUnfinishedAssets(capabilities) {
+    const directory = unfinishedDir(capabilities);
+    try {
+        await capabilities.deleter.deleteDirectory(directory);
+    } catch (error) {
+        // They only take up space, which is no reason not to start.
+        const msg = error instanceof Error ? error.message : String(error);
+        capabilities.logger.logWarning({ directory, error: msg }, "Failed to delete unfinished assets");
     }
 }
 
@@ -201,4 +230,4 @@ async function transaction(capabilities, transformation) {
     }
 }
 
-module.exports = { transaction, isEntryNotFoundError };
+module.exports = { transaction, deleteUnfinishedAssets, isEntryNotFoundError };

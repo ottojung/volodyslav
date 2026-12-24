@@ -11,6 +11,13 @@ const path = require("path");
  * @property {import('../datetime').Datetime} datetime - Datetime utilities.
  */
 
+/**
+ * The directory, directly under the assets root, where a file is written before it is
+ * moved to its target path. Being under the root it is on the same filesystem, and the
+ * assets synchronization leaves it out.
+ */
+const UNFINISHED_DIRECTORY = ".unfinished";
+
 class AssetClass {
     /** @type {Event} */
     event;
@@ -83,7 +90,17 @@ function targetPath(capabilities, asset) {
     return path.join(dir, asset.file.filename);
 }
 
+/**
+ * @param {Capabilities} capabilities
+ * @returns {string}
+ */
+function unfinishedDir(capabilities) {
+    return path.join(capabilities.environment.eventLogAssetsDirectory(), UNFINISHED_DIRECTORY);
+}
+
 module.exports = {
+    UNFINISHED_DIRECTORY,
+    unfinishedDir,
     targetDir,
     targetPath,
     make,
