@@ -1340,22 +1340,21 @@ class RootDatabaseClass {
      * Force a single LevelDB fsync after a bulk unification pass.
      *
      * All writes issued by the unification adapters use sync:false (no per-write
-     * fsync) for performance.  This method submits an empty batch with sync:true,
-     * which causes LevelDB to flush the WAL up to and including all preceding
-     * writes without modifying any data.
+     * fsync) for performance.  This method submits a batch with sync:true, which
+     * causes LevelDB to flush the WAL up to and including all preceding writes.
+     * The batch deletes a key nothing ever writes, so it modifies no data: a batch
+     * with no operations never reaches LevelDB, and would flush nothing.
      *
      * Must be called once after all unification writes are complete.
      *
      * @returns {Promise<void>}
      */
     async _rawSync() {
-        // An empty batch with sync:true is a no-op for data but forces LevelDB
-        // to flush the WAL, ensuring all preceding sync:false writes are durable.
         // keyEncoding:undefined is included so the options object has at least one
         // recognised AbstractBatchOptions property, satisfying TypeScript's weak-type
         // check without changing runtime behaviour.
         const opts = { keyEncoding: undefined, sync: true };
-        await this.db.batch([], opts);
+        await this.db.batch([{ type: 'del', key: unsafeStringToNodeIdentifier('sync') }], opts);
     }
 
     /**
