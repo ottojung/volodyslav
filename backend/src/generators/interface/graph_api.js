@@ -4,6 +4,7 @@
 
 const { serialize } = require("../../event");
 const { withGraph } = require("./graph_access");
+const { pullNode } = require("./domain_queries");
 
 /** @typedef {import('./types').GeneratorsCapabilities} GeneratorsCapabilities */
 /** @typedef {import('../incremental_graph').IncrementalGraph} IncrementalGraph */
@@ -181,7 +182,7 @@ async function internalGetValue(interfaceInstance, head, args = []) {
  * @returns {Promise<import('../incremental_graph/types').ComputedValue>}
  */
 async function internalPullGraphNode(interfaceInstance, head, args = []) {
-    return await withGraph(interfaceInstance, (graph) => graph.pull(head, args));
+    return await pullNode(interfaceInstance, head, args);
 }
 
 /**

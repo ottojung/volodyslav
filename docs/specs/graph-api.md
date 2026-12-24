@@ -227,6 +227,11 @@ and timestamps. This endpoint may trigger recomputation.
 
 **Response `200 OK`:** Same shape as the arity-0 response from §3.4.
 
+`config`, `ontology` and `diary_most_important_info_summary` have a value only once
+someone sets it. Pulling one which nobody has set returns its default `value` without
+materializing the node, so `freshness` is absent and `createdAt` and `modifiedAt` are
+`null`.
+
 **Response `400 Bad Request`** (head exists but requires arguments):
 
 ```json

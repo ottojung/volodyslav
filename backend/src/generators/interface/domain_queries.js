@@ -16,20 +16,23 @@
  */
 
 const { isEventNotFoundError } = require('../individual').event;
-const { makeDefaultEntry: makeDefaultOntologyEntry } = require('../individual').ontology;
 const { deserialize } = require('../../event');
 const { SORTED_EVENTS_CACHE_SIZE } = require('./constants');
 const { withGraph } = require('./graph_access');
+const { defaultOfNeverSetNode } = require('./user_set_nodes');
 
 /**
- * Pull one node of the interface's open graph.
+ * Pull one node of the interface's open graph. A node which only a user sets and
+ * nobody has set gives its default and stays unmaterialized.
  * @param {InterfaceQueryAccess} interfaceInstance
  * @param {string} head
  * @param {Array<import('../incremental_graph/types').ConstValue>} [args]
  * @returns {Promise<import('../incremental_graph/types').ComputedValue>}
  */
 async function pullNode(interfaceInstance, head, args = []) {
-    return await withGraph(interfaceInstance, (graph) => graph.pull(head, args));
+    return await withGraph(interfaceInstance, async (graph) =>
+        await defaultOfNeverSetNode(graph, head, args) ?? await graph.pull(head, args)
+    );
 }
 
 /**
@@ -146,12 +149,10 @@ async function internalGetOntology(interfaceInstance) {
  * @returns {Promise<import('../../ontology/structure').Ontology>}
  */
 async function internalGetOntologyDuringPull(interfaceInstance) {
-    const value = await interfaceInstance._requireInitializedGraph().unsafeGetValue("ontology");
-    if (value === undefined) {
-        return makeDefaultOntologyEntry().ontology;
-    }
-    if (value.type !== "ontology") {
-        throw new Error(`Expected ontology entry but got type: ${value.type}`);
+    const graph = interfaceInstance._requireInitializedGraph();
+    const value = await graph.unsafeGetValue("ontology") ?? await defaultOfNeverSetNode(graph, "ontology", []);
+    if (value === undefined || value.type !== "ontology") {
+        throw new Error(`Expected ontology entry but got type: ${value?.type}`);
     }
     return value.ontology;
 }
@@ -410,6 +411,7 @@ async function internalEntryDiaryContent(interfaceInstance, eventId) {
 }
 
 module.exports = {
+    pullNode,
     internalGetAllEvents,
     internalGetDeletedEntryIds,
     internalGetSortedEvents,
