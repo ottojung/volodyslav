@@ -7,6 +7,7 @@
 const path = require("path");
 const gitmethod = require("./wrappers");
 const { cloneAndConfigureRepository } = require("./clone_setup");
+const { configureRemoteForAllBranches, remoteHoldsCurrentBranch } = require("./branch_setup");
 const { withRetry } = require("../retryer");
 
 /** @typedef {import('../subprocess/command').Command} Command */
@@ -95,6 +96,31 @@ async function hasOriginRemote(capabilities, workDir) {
         "-C", workDir, "-c", "safe.directory=*",
         "remote", "get-url", "origin"
     ).then(() => true).catch(() => false);
+}
+
+/**
+ * Connect the repository at workDir to its remote, if it is not connected yet.
+ *
+ * A repository created by `initializeEmptyRepository` has no remote. Connecting it
+ * fetches the tip of every remote branch without its history, as a clone does.
+ * @param {Capabilities} capabilities
+ * @param {string} workDir - The repository working directory.
+ * @param {string} remotePath
+ * @returns {Promise<void>}
+ */
+async function ensureOriginRemote(capabilities, workDir, remotePath) {
+    if (await hasOriginRemote(capabilities, workDir)) {
+        return;
+    }
+    await capabilities.git.call(
+        "-C", workDir, "-c", "safe.directory=*",
+        "remote", "add", "origin", remotePath
+    );
+    await configureRemoteForAllBranches(capabilities, workDir);
+    await capabilities.git.call(
+        "-C", workDir, "-c", "safe.directory=*",
+        "fetch", "--quiet", "--depth=1", "origin"
+    );
 }
 
 /**
@@ -247,12 +273,16 @@ async function resetAndCleanRepository(capabilities, workingPath) {
 }
 
 /**
- * Synchronize the local repository with remote: pull if exists, else clone.
- * Then push the changes as well.
+ * Synchronize the local repository with remote: pull this host's branch and push it.
+ *
+ * Without a local repository, one is set up and nothing is pushed, because it holds
+ * nothing of its own yet: a clone when the remote holds this host's branch, and an empty
+ * repository connected to the remote when the remote answers that it holds none. The
+ * first later push then creates the branch.
  * @param {Capabilities} capabilities
  * @param {string} workingPath - The path to the working directory.
  * @param {RemoteLocation} origin - Remote location or local location to sync with.
- * @param {{ resetToHostname?: string, mergeHostBranches?: boolean }} [options] - Optional sync options.
+ * @param {{ mergeHostBranches?: boolean }} [options] - Optional sync options.
  * @returns {Promise<void>}
  * @throws {WorkingRepositoryError} If synchronization of the working repository fails.
  * @throws {MergeHostBranchesError} If merging host branches during synchronization fails.
@@ -262,22 +292,16 @@ async function synchronize(capabilities, workingPath, origin, options) {
     const workDir = pathToLocalRepository(capabilities, workingPath);
     const headFile = path.join(gitDir, "HEAD");
     const remotePath = origin.url;
-    const resetToHostname = options && options.resetToHostname;
     const mergeHostBranches = options && options.mergeHostBranches;
 
-    // Determine once, before any retry, whether the local repo exists without
-    // a remote configured.  Repos initialised via initializeEmptyRepository
-    // have no remote; we must add origin and accept the remote state via
-    // fetchAndReconcile to reconcile the otherwise unrelated local history.
-    // Computing this flag here (rather than lazily inside the retry loop)
-    // keeps the retry logic simple and free of nullable state.
-    const localExists = (await capabilities.checker.fileExists(headFile)) !== null;
-    const needsRemoteSetup = localExists && !(await hasOriginRemote(capabilities, workDir));
+    // Decided once, before any retry, so that a repository an attempt of this call
+    // sets up is never pushed while it holds nothing.
+    const existedBefore = (await capabilities.checker.fileExists(headFile)) !== null;
 
     // If the local repository already exists it may have been left in a dirty
     // state by a previous interrupted run.  Reset it once before the retry
-    // loop so that pull/merge/read-tree operations start from a clean baseline.
-    if (localExists) {
+    // loop so that pull/merge operations start from a clean baseline.
+    if (existedBefore) {
         await resetAndCleanRepository(capabilities, workingPath);
     }
 
@@ -285,58 +309,21 @@ async function synchronize(capabilities, workingPath, origin, options) {
      * @param {{ attempt: number, retry: () => void }} args
      */
     async function synchronizeRetry({ attempt, retry }) {
-        const exists = await capabilities.checker.fileExists(headFile);
-
-        // When connecting a local-only repo to a remote for the first time,
-        // ensure origin is configured before any git network operation.
-        // The alreadyAdded guard makes this idempotent across retries.
-        if (needsRemoteSetup && exists) {
-            const alreadyAdded = await hasOriginRemote(capabilities, workDir);
-            if (!alreadyAdded) {
-                await capabilities.git.call(
-                    "-C", workDir, "-c", "safe.directory=*",
-                    "remote", "add", "origin", remotePath
-                );
-            }
-        }
-
         try {
-            if (resetToHostname !== undefined || (exists && needsRemoteSetup)) {
-                if (exists) {
-                    // fetchAndReconcile reconciles the local repo with the remote,
-                    // including the case where they have unrelated histories.
-                    await gitmethod.fetchAndReconcile(
-                        capabilities,
-                        workDir,
-                        resetToHostname
-                    );
-                    if (resetToHostname !== undefined) {
-                        await gitmethod.push(capabilities, workDir);
-                    }
-                } else {
-                    await cloneAndConfigureRepository(
-                        capabilities,
-                        { remotePath, workDir, headFile, resetToHostname }
-                    );
-                    if (resetToHostname !== undefined) {
-                        await gitmethod.fetchAndReconcile(
-                            capabilities,
-                            workDir,
-                            resetToHostname
-                        );
-                        await gitmethod.push(capabilities, workDir);
-                    }
-                }
+            if (existedBefore) {
+                await ensureOriginRemote(capabilities, workDir, remotePath);
+                await gitmethod.pull(capabilities, workDir);
+                await gitmethod.push(capabilities, workDir);
+            } else if (await capabilities.checker.fileExists(headFile)) {
+                await ensureOriginRemote(capabilities, workDir, remotePath);
+            } else if (await remoteHoldsCurrentBranch(capabilities, remotePath)) {
+                await cloneAndConfigureRepository(
+                    capabilities,
+                    { remotePath, workDir, headFile }
+                );
             } else {
-                if (exists) {
-                    await gitmethod.pull(capabilities, workDir);
-                    await gitmethod.push(capabilities, workDir);
-                } else {
-                    await cloneAndConfigureRepository(
-                        capabilities,
-                        { remotePath, workDir, headFile }
-                    );
-                }
+                await initializeEmptyRepository(capabilities, workingPath);
+                await ensureOriginRemote(capabilities, workDir, remotePath);
             }
 
             if (mergeHostBranches) {
@@ -365,6 +352,41 @@ async function synchronize(capabilities, workingPath, origin, options) {
         }
         throw new WorkingRepositoryError(
             `Failed to synchronize repository: ${err}`,
+            origin.url
+        );
+    }
+}
+
+/**
+ * Fetch one host's branch from the remote and return the commit it is at.
+ *
+ * Only the remote-tracking ref moves: this host's own branch and work tree stay as they
+ * are.
+ * @param {Capabilities} capabilities
+ * @param {string} workingPath - The path to the working directory.
+ * @param {RemoteLocation} origin
+ * @param {string} hostname - The host whose branch to fetch.
+ * @returns {Promise<string>}
+ * @throws {WorkingRepositoryError} If the branch cannot be fetched, or does not exist.
+ */
+async function fetchHostCommit(capabilities, workingPath, origin, hostname) {
+    const workDir = pathToLocalRepository(capabilities, workingPath);
+    const remoteRef = `refs/remotes/origin/${hostname}-main`;
+    await getRepository(capabilities, workingPath, origin);
+    try {
+        await ensureOriginRemote(capabilities, workDir, origin.url);
+        await capabilities.git.call(
+            "-C", workDir, "-c", "safe.directory=*",
+            "fetch", "--quiet", "origin", `+refs/heads/${hostname}-main:${remoteRef}`
+        );
+        const { stdout } = await capabilities.git.call(
+            "-C", workDir, "-c", "safe.directory=*",
+            "rev-parse", "--verify", "--quiet", `${remoteRef}^{commit}`
+        );
+        return stdout.trim();
+    } catch (error) {
+        throw new WorkingRepositoryError(
+            `Failed to fetch the branch of host ${hostname}: ${error}`,
             origin.url
         );
     }
@@ -456,6 +478,7 @@ async function getRepository(capabilities, workingPath, initial_state) {
 
 module.exports = {
     synchronize,
+    fetchHostCommit,
     getRepository,
     resetAndCleanRepository,
     isWorkingRepositoryError,

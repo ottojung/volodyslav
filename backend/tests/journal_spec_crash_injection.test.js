@@ -350,7 +350,9 @@ describe("Journal spec: crash injection", () => {
             if (retried.check !== undefined) {
                 failures.push("retry after write " + crashAt + ": " + retried.check);
             }
-            const sameAsFinal = differences(retried, after);
+            // Repeating an operation whose cutover had already happened may write the same
+            // contents into the other replica.
+            const sameAsFinal = differences(isFinal ? { ...retried, active: after.active } : retried, after);
             if (sameAsFinal.length !== 0) {
                 failures.push("retry after write " + crashAt + " differs from the uninterrupted run: " + sameAsFinal.join("; "));
             }

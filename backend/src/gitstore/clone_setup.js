@@ -48,14 +48,11 @@ function isDestinationCollisionError(error) {
  * the destination; otherwise the caller retries/fails.
  *
  * @param {Capabilities} capabilities
- * @param {{ remotePath: string, workDir: string, headFile: string, resetToHostname?: string }} options
+ * @param {{ remotePath: string, workDir: string, headFile: string }} options
  * @returns {Promise<void>}
  */
 async function cloneAndConfigureRepository(capabilities, options) {
-    const { remotePath, workDir, headFile, resetToHostname } = options;
-    const cloneOptions = resetToHostname !== undefined
-        ? { branch: `${resetToHostname}-main` }
-        : undefined;
+    const { remotePath, workDir, headFile } = options;
     // Create the parent directory first so the temp clone dir lives on the
     // same filesystem mount as workDir.  This is required because
     // moveDirectory uses fs.rename, which fails with EXDEV when source and
@@ -65,7 +62,7 @@ async function cloneAndConfigureRepository(capabilities, options) {
     await capabilities.creator.createDirectory(workDirParent);
     const tempDir = await capabilities.creator.createTemporaryDirectory(workDirParent);
     try {
-        await gitmethod.clone(capabilities, remotePath, tempDir, cloneOptions);
+        await gitmethod.clone(capabilities, remotePath, tempDir);
         await configureRemoteForAllBranches(capabilities, tempDir);
         await gitmethod.makePushable(capabilities, tempDir);
         await capabilities.mover.moveDirectory(tempDir, workDir);

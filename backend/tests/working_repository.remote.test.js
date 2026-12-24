@@ -8,6 +8,7 @@ const {
     stubEventLogRepository,
 } = require("./stubs");
 const defaultBranch = require("../src/gitstore/default_branch");
+const { checkpointSession } = require("../src/gitstore/checkpoint");
 jest.setTimeout(30000);
 
 
@@ -252,10 +253,68 @@ describe("working_repository", () => {
             "remote", "get-url", "origin"
         ).then(() => true).catch(() => false);
         expect(hasOriginAfter).toBe(true);
+
+        // The local repository held no files, so the remote branch keeps its own and
+        // becomes the local one.
+        const commitOf = async (/** @type {string} */ directory, /** @type {string} */ ref) =>
+            (await capabilities.git.call("-C", directory, "-c", "safe.directory=*", "rev-parse", ref)).stdout.trim();
+        expect(await commitOf(localWorkDir, "HEAD")).toBe(await commitOf(remoteRepoPath, `refs/heads/${defaultBranch(capabilities)}`));
+    });
+
+    test("a local snapshot taken before the repository was connected is published on top of the remote branch", async () => {
+        const capabilities = getTestCapabilities();
+        await capabilities.logger.setup(capabilities);
+        await stubEventLogRepository(capabilities);
+        const remoteRepoPath = capabilities.environment.eventLogRepository();
+        const remoteRef = `refs/heads/${defaultBranch(capabilities)}`;
+        const git = async (/** @type {string[]} */ ...args) => (await capabilities.git.call("-c", "safe.directory=*", ...args)).stdout.trim();
+        const remoteBefore = await git("-C", remoteRepoPath, "rev-parse", remoteRef);
+
+        await checkpointSession(capabilities, "working-git-repository", "empty", async ({ workDir, commit }) => {
+            const file = await capabilities.creator.createFile(path.join(workDir, "snapshot.txt"));
+            await capabilities.writer.writeFile(file, "local snapshot");
+            await commit("local snapshot");
+        });
+        for (let round = 0; round < 2; round += 1) {
+            await workingRepository.synchronize(capabilities, "working-git-repository", { url: remoteRepoPath });
+            // The remote holds the local files, and everything it held before is an ancestor.
+            expect(await git("-C", remoteRepoPath, "ls-tree", "--name-only", remoteRef)).toBe("snapshot.txt");
+            await git("-C", remoteRepoPath, "merge-base", "--is-ancestor", remoteBefore, remoteRef);
+        }
+    });
+
+    test("setting up a repository whose branch the remote lacks waits for the first push to create it", async () => {
+        const capabilities = getTestCapabilities();
+        await capabilities.logger.setup(capabilities);
+        const remoteRepoPath = capabilities.environment.eventLogRepository();
+        await capabilities.git.call("init", "--bare", "--", remoteRepoPath);
+        const heads = async () => (await capabilities.git.call("ls-remote", "--heads", "--", remoteRepoPath)).stdout.trim();
+
+        await workingRepository.synchronize(capabilities, "working-git-repository", { url: remoteRepoPath });
+        expect(await heads()).toBe("");
+
+        await workingRepository.synchronize(capabilities, "working-git-repository", { url: remoteRepoPath });
+        expect(await heads()).toContain(`refs/heads/${defaultBranch(capabilities)}`);
+    });
+
+    test("an unreachable remote is not taken for a remote without this host's branch", async () => {
+        const capabilities = getTestCapabilities();
+        await capabilities.logger.setup(capabilities);
+
+        const error = await workingRepository.synchronize(
+            capabilities,
+            "working-git-repository",
+            { url: path.join(capabilities.environment.workingDirectory(), "no-such-remote") }
+        ).catch((/** @type {unknown} */ caught) => caught);
+
+        expect(workingRepository.isWorkingRepositoryError(error)).toBe(true);
+        expect(await capabilities.checker.directoryExists(
+            path.join(capabilities.environment.workingDirectory(), "working-git-repository")
+        )).toBeNull();
     });
 
 
-    test("fresh-clone reset-to-hostname succeeds when only the target branch exists in remote", async () => {
+    test("another host's branch can be read when only the target branch exists in remote", async () => {
         const capabilities = getTestCapabilities();
         await capabilities.logger.setup(capabilities);
 
@@ -279,22 +338,23 @@ describe("working_repository", () => {
         await capabilities.git.call("-C", workTree, "push", "origin", "alice-main");
         await capabilities.deleter.deleteDirectory(workTree);
 
-        // Synchronize with resetToHostname="alice" from a fresh (non-existent) local repo
-        await workingRepository.synchronize(
+        // Read alice's branch from a fresh (non-existent) local repo
+        const commit = await workingRepository.fetchHostCommit(
             capabilities,
             "working-git-repository",
             { url: remoteRepoPath },
-            { resetToHostname: "alice" }
+            "alice"
         );
 
-        // Verify the local repo was cloned and the test.txt file is present
         const localWorkDir = path.join(
             capabilities.environment.workingDirectory(),
             "working-git-repository"
         );
-        const localTestFile = path.join(localWorkDir, "test.txt");
-        const content = await capabilities.reader.readFileAsText(localTestFile);
-        expect(content).toBe("alice content");
+        const { stdout } = await capabilities.git.call("-C", localWorkDir, "show", `${commit}:test.txt`);
+        expect(stdout).toBe("alice content");
+        // Reading creates no branch for this host on the remote.
+        const heads = await capabilities.git.call("ls-remote", "--heads", "--", remoteRepoPath);
+        expect(heads.stdout.trim().split("\n")).toHaveLength(1);
     });
 
 });
