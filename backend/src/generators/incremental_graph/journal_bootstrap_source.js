@@ -8,15 +8,15 @@
  * that observation from a replica, and it reads through the replica's own persisted
  * metadata so it introduces no second notion of what a replica contains.
  *
- * The three facts it reports are the three the gate needs and no more:
+ * The two facts it reports are the two the gate needs and no more:
  *
  * - `materializedNodes`, read through the replica's `identifiers_keys_map`, so a
  *   materialized node is a node the replica persists an identifier for;
- * - `retainsJournalRecords`, which is what separates a Journal replica from a
- *   pre-Journal one: a replica which already retains Journal records is not a
- *   pre-Journal source, and startup must not offer it to the bootstrap decision;
  * - `legacyState`, the validated source, absent exactly when the replica materializes
  *   nothing at all.
+ *
+ * It reads the graph alone. Whether a replica which holds Journal records is a
+ * pre-Journal source at all is the gate's to decide first.
  */
 
 /** @typedef {import('./journal/errors').AnyJournalError} JournalError */
@@ -42,8 +42,6 @@ const { readLegacyBootstrapState, restatedValue } = require("./journal");
 /**
  * @typedef {object} ReadPreJournalResult
  * @property {number} materializedNodes - How many nodes the replica persists.
- * @property {boolean} retainsJournalRecords - Whether the replica already retains
- *   Journal records, which makes it a Journal replica rather than a pre-Journal one.
  * @property {LegacyBootstrapState | undefined} legacyState - The validated supported
  *   pre-Journal source, absent when the replica materializes no node.
  */
@@ -51,10 +49,9 @@ const { readLegacyBootstrapState, restatedValue } = require("./journal");
 /**
  * Read the active replica's persisted state for the bootstrap gate.
  *
- * The gate needs three facts and nothing else: whether the replica retains Journal
- * records at all, whether it materializes anything, and — if it materializes something
- * while retaining no Journal record — the validated supported pre-Journal source those
- * materializations are. The source is read through the replica's own persisted
+ * The gate needs two facts and nothing else: whether the replica materializes anything,
+ * and, if it does, the validated supported pre-Journal source those materializations
+ * are. The source is read through the replica's own persisted
  * `identifiers_keys_map`, `last_node_index` and `global/graph_scheme`, so a replica
  * which is not a supported pre-Journal source is rejected by the subfolder's own
  * boundary check rather than by a second rule here.
@@ -64,7 +61,6 @@ const { readLegacyBootstrapState, restatedValue } = require("./journal");
  * @returns {Promise<ReadPreJournalResult | JournalError>}
  */
 async function readPreJournalSourceState(storage, mergeOf) {
-    const retainsJournalRecords = await journalRecordsRetained(storage);
     const graphSchemeString = await storage.global.get(GRAPH_SCHEME_KEY);
     const lastNodeIndex = await storage.global.get(LAST_NODE_INDEX_KEY);
     const serializedLookup = await storage.global.get(IDENTIFIERS_KEY);
@@ -75,7 +71,7 @@ async function readPreJournalSourceState(storage, mergeOf) {
         );
     }
     if (entries.length === 0) {
-        return { materializedNodes: 0, retainsJournalRecords, legacyState: undefined };
+        return { materializedNodes: 0, legacyState: undefined };
     }
     /** @type {Map<string, string>} */
     const keyByIdentifier = new Map();
@@ -140,7 +136,6 @@ async function readPreJournalSourceState(storage, mergeOf) {
     }
     return {
         materializedNodes: entries.length,
-        retainsJournalRecords,
         legacyState,
     };
 }

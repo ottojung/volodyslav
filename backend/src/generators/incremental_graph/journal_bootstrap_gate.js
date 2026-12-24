@@ -11,9 +11,11 @@
  * source, resolves the canonical bootstrap when it is, installs the resolved cut, and
  * reports the outcome. Three of its four outcomes leave the replica alone:
  *
- * - `no-pre-journal-state` — the replica is fresh, empty, or already retains Journal
- *   records, so startup continues with whatever the migration gate selected. Startup
- *   never reads a Journal replica as a pre-Journal source.
+ * - `no-pre-journal-state` — the replica is fresh, empty, or a Journal replica, so
+ *   startup continues with whatever the migration gate selected. Startup never reads a
+ *   Journal replica as a pre-Journal source. A replica an unfinished upgrade left at its
+ *   pre-Journal version is not one, although it holds a Journal
+ *   (`journal_unfinished_upgrade.js`): it is bootstrapped again from its graph.
  * - `unresolved-canonical-bootstrap` — the cohort slot's durable state is unknown, so
  *   nothing was written, the pre-Journal database is still the active persisted state,
  *   and the caller fails startup. §8.2 requires a re-query before any retry, so this
@@ -59,7 +61,9 @@ const {
     resolveCanonicalBootstrapForStartup,
 } = require("./journal_bootstrap_startup");
 const { installCanonicalBootstrap } = require("./journal_bootstrap_install");
-const { parseGraphScheme } = require("./database");
+const { isUnfinishedUpgrade } = require("./journal_unfinished_upgrade");
+const { retainedRecords } = require("./journal_store");
+const { parseGraphScheme, versionToString } = require("./database");
 
 /**
  * @typedef {{status: "no-pre-journal-state"}} NoPreJournalState
@@ -81,21 +85,36 @@ async function runCanonicalBootstrapGate(request) {
     if (storedVersion === undefined) {
         return { status: "no-pre-journal-state" };
     }
-    // An installation which already retains Journal records is past bootstrap. Answer
-    // that from one bounded key read before reading the pre-Journal source state, which
+    // An installation which already retains Journal records is past bootstrap, unless an
+    // unfinished upgrade left them. At the running version, answer that from one bounded
+    // key read before reading the pre-Journal source state, which
     // loads every materialized row. `$id-7429043816351276` permits current-graph
     // work on routine open, so this is an optimisation rather than a requirement:
     // routine open need not pay for the whole graph merely to learn that there is
     // nothing to bootstrap.
     if (await journalRecordsRetained(storage)) {
-        return { status: "no-pre-journal-state" };
+        const unfinished = source !== undefined && await isUnfinishedUpgrade({
+            storedVersion: versionToString(storedVersion),
+            runningVersion: versionToString(rootDatabase.getVersion()),
+            records: retainedRecords(storage.journal),
+            source,
+        });
+        if (isJournalError(unfinished)) {
+            return unresolvedOutcome(unfinished.message, logger);
+        }
+        if (!unfinished) {
+            return { status: "no-pre-journal-state" };
+        }
+        if (logger !== undefined) {
+            logger.logInfo({ storedVersion }, "An earlier upgrade was interrupted; bootstrapping its graph again");
+        }
     }
     const mergeOf = mergeOfNodeDefs(nodeDefs);
     const read = await readPreJournalSourceState(storage, mergeOf);
     if (isJournalError(read)) {
         throw read;
     }
-    if (read.retainsJournalRecords || read.materializedNodes === 0 || read.legacyState === undefined) {
+    if (read.materializedNodes === 0 || read.legacyState === undefined) {
         return { status: "no-pre-journal-state" };
     }
     // Every bootstrap authors under a new writer identity. A pre-Journal database can be
@@ -124,10 +143,7 @@ async function runCanonicalBootstrapGate(request) {
         mergeOf,
     });
     if (isUnresolvedStartupCanonicalBootstrap(resolution)) {
-        if (logger !== undefined) {
-            logger.logInfo({}, "Canonical bootstrap unresolved: " + resolution.detail);
-        }
-        return { status: "unresolved-canonical-bootstrap", detail: resolution.detail };
+        return unresolvedOutcome(resolution.detail, logger);
     }
     if (isJournalError(resolution)) {
         throw resolution;
@@ -143,6 +159,18 @@ async function runCanonicalBootstrapGate(request) {
         );
     }
     return { status: "canonical-bootstrapped", operation: resolution.operation, replica };
+}
+
+/**
+ * @param {string} detail
+ * @param {Logger | undefined} logger
+ * @returns {UnresolvedCanonicalBootstrap}
+ */
+function unresolvedOutcome(detail, logger) {
+    if (logger !== undefined) {
+        logger.logInfo({}, "Canonical bootstrap unresolved: " + detail);
+    }
+    return { status: "unresolved-canonical-bootstrap", detail };
 }
 
 /**

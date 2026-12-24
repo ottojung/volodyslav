@@ -250,7 +250,7 @@ Thus no query result alone can make a candidate canonical, and no local creator 
 
 ## 6. Creator resume and unknown publication outcome
 
-Conditional publication may succeed without the creator receiving the result, so the publication outcome can be unknown while this bootstrap still runs. A crash may also occur after publication and before local cutover; the next startup is then a new bootstrap with a new fingerprint, which finds the published artifact and joins it like any other installation. Its occurrences are the artifact's own, so the join authors no second occurrence of them.
+Conditional publication may succeed without the creator receiving the result, so the publication outcome can be unknown while this bootstrap still runs. A crash may also occur after publication and before local cutover, or after the cutover and before the ordinary migration ended (`database-lifecycle.md` §8.1); the next startup is then a new bootstrap with a new fingerprint, which finds the published artifact and joins it like any other installation. Its occurrences are the artifact's own, so the join authors no second occurrence of them.
 
 On retry/restart, first re-query the canonical source:
 

@@ -93,6 +93,7 @@ const {
 const {
     unifyStores,
     makeDbToDbAdapter,
+    makeRenderedSource,
     makeInMemorySchemaStorage,
 } = require('./unification');
 
@@ -223,6 +224,7 @@ module.exports = {
     commitTransactionLookup,
     unifyStores,
     makeDbToDbAdapter,
+    makeRenderedSource,
     makeInMemorySchemaStorage,
     GRAPH_SCHEME_KEY,
     GraphSchemeError,

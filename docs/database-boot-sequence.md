@@ -151,7 +151,7 @@ After structural validation, follow the gate of `database-lifecycle.md` §8:
 3. If the stored version is a supported older Journal version, resolve and execute the canonical Journal migration chain from that stored version to the running version.
 4. If the stored version is an older Journal version without a complete canonical chain to the running version, fail `JournalVersionCompatibilityError`.
 5. If the stored version is unsupported, fail.
-6. If the state is a supported pre-Journal database, run the canonical-bootstrap-source decision (`database-lifecycle.md` §8.2): the canonical bootstrap artifact must be selected and published before any local Journal cutover or ordinary Journal authoring. An unresolved publication outcome leaves the supported pre-Journal database selected and startup fails before graph APIs are exposed.
+6. If the state is a supported pre-Journal database, including one which an unfinished upgrade left holding a Journal at its pre-Journal version (`database-lifecycle.md` §8.1), run the canonical-bootstrap-source decision (`database-lifecycle.md` §8.2): the canonical bootstrap artifact must be selected and published before any local Journal cutover or ordinary Journal authoring. An unresolved publication outcome leaves the supported pre-Journal database selected and startup fails before graph APIs are exposed.
 7. Absence of stored version is treated as fresh only under genuine fresh-creation rules; it does not erase structured existing state whose metadata is malformed/missing.
 
 ### 7.4 Exposure boundary
@@ -207,7 +207,10 @@ This protocol is restart-safe by re-running deterministic checks from the beginn
 5. **Crash after successful migration, before interface exposure**
     - Next start re-checks state; version already current, no re-migration needed.
 
-6. **Crash during canonical bootstrap publication**
+6. **Crash after the canonical bootstrap cutover, before the ordinary migration's cutover**
+    - The active pair is the bootstrapped one, still at its pre-Journal version. Next start bootstraps its graph again and then migrates, whether or not the pre-Journal release used the database in between.
+
+7. **Crash during canonical bootstrap publication**
     - The supported pre-Journal database remains selected; next start re-queries/resolves the canonical artifact through the owned procedure before another publication attempt or cutover.
 
 ---

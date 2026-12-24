@@ -50,7 +50,7 @@ A local installation is in one of these lifecycle states:
 - **Absent** — no supported local database/writer identity is present locally,
   including after complete loss of the local database;
 - **Legacy/migratable** — a structurally valid supported pre-Journal database
-  exists;
+  exists, possibly with the Journal of an unfinished upgrade (§8.1);
 - **Current** — active database version/schema match the running application
   and graph equals Journal replay;
 - **Incompatible for an operation** — independently valid state cannot
@@ -445,6 +445,27 @@ release's migration callback with the identity format codec. So any stored
 version that differs from the running one, including one written by a newer
 release, is migrated in one step by the running release's callback, which
 decides what to keep, invalidate, replace, delete or create.
+
+An upgrade from pre-Journal state installs the bootstrap first and runs the
+ordinary migration after it. Stopped in between, it leaves a database which holds
+a Journal at the pre-Journal version, and the pre-Journal release can go on using
+it, changing the graph and not the Journal. This is still **supported pre-Journal
+state**: its graph is authoritative, its Journal is a leftover, and the next
+upgrade bootstraps the graph again under a new fingerprint. It is recognized by
+two facts which must both hold:
+
+- it holds `bootstrap` records, and no semantic record with a reason other than
+  `bootstrap` and `migration`. No graph API is exposed before the ordinary migration ends, and
+  every later use records other reasons, so a database with history of its own
+  never qualifies; and
+- its stored version is still the version it was bootstrapped at, which the
+  canonical bootstrap artifact names. Only the ordinary migration changes that
+  version. When the cohort definitely holds no artifact any more, the absence of
+  `migration` records stands in for this.
+
+When the records qualify and the artifact cannot be read, startup fails, as for
+every unresolved bootstrap. A database of a Journal release is never bootstrapped
+again; when its graph and Journal disagree, its migration fails and says so.
 
 Absence of stored version is treated as fresh only under genuine
 fresh-creation rules; it does not erase structured existing state whose
