@@ -33,6 +33,25 @@ function isInvalidTranscriptionPathError(object) {
     return object instanceof InvalidTranscriptionPathError;
 }
 
+class TranscriptionAssetNotFoundError extends Error {
+    /**
+     * @param {string} relativeAssetPath
+     */
+    constructor(relativeAssetPath) {
+        super(`File not found: ${JSON.stringify(relativeAssetPath)}`);
+        this.name = "TranscriptionAssetNotFoundError";
+        this.relativeAssetPath = relativeAssetPath;
+    }
+}
+
+/**
+ * @param {unknown} object
+ * @returns {object is TranscriptionAssetNotFoundError}
+ */
+function isTranscriptionAssetNotFoundError(object) {
+    return object instanceof TranscriptionAssetNotFoundError;
+}
+
 /**
  * @param {TranscriptionCapabilities} capabilities
  * @param {string} relativeAssetPath
@@ -60,9 +79,13 @@ function resolveAssetPath(capabilities, relativeAssetPath) {
 /**
  * Transcribes the audio file at the given asset-root-relative path.
  *
+ * A missing file is a failure like a failed transcription: it throws, so the node
+ * keeps the transcription it has and is tried again on the next pull.
+ *
  * @param {string} relativeAssetPath - Path relative to the event-log assets root
  * @param {TranscriptionCapabilities} capabilities
  * @returns {Promise<TranscriptionEntry>}
+ * @throws {TranscriptionAssetNotFoundError} If the audio file is not on this device.
  */
 async function computeTranscriptionForAssetPath(relativeAssetPath, capabilities) {
     const absoluteAssetPath = resolveAssetPath(capabilities, relativeAssetPath);
@@ -77,7 +100,7 @@ async function computeTranscriptionForAssetPath(relativeAssetPath, capabilities)
     );
 
     if (!file) {
-        return { type: "transcription", value: { "message": `File not found: ${JSON.stringify(relativeAssetPath)}` } };
+        throw new TranscriptionAssetNotFoundError(relativeAssetPath);
     }
 
     const fileStream = capabilities.reader.createReadStream(file);
@@ -95,4 +118,5 @@ async function computeTranscriptionForAssetPath(relativeAssetPath, capabilities)
 module.exports = {
     computeTranscriptionForAssetPath,
     isInvalidTranscriptionPathError,
+    isTranscriptionAssetNotFoundError,
 };

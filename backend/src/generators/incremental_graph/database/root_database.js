@@ -116,7 +116,7 @@ const {
  * @property {ReplicaName} replicaName
  * @property {SchemaSublevelType} namespaceSublevel
  * @property {GlobalSublevelType} globalSublevel
- * @property {SchemaStorage} schemaStorage
+ * @property {ReplicaStorage} schemaStorage
  * @property {IdentifierLookup} identifierLookup
  * @property {number} lastNodeIndex
  * @property {string} fingerprint
@@ -216,6 +216,12 @@ function assertNeverReplicaName(name) {
  */
 
 /**
+ * The storage of one replica. Its `syncedBatch` is a `batch` which returns only once
+ * the write is on disk, so a power loss right after keeps it.
+ * @typedef {SchemaStorage & { syncedBatch: (operations: DatabaseBatchOperation[]) => Promise<void> }} ReplicaStorage
+ */
+
+/**
  * Read the persisted identifier lookup from a replica's global sublevel.
  * Missing or malformed records cause immediate hard failure — no fallback,
  * no scanning, no self-healing.
@@ -254,7 +260,7 @@ async function loadIdentifierLookupFromGlobal(globalSublevel, context) {
  * @param {SchemaSublevelType} namespaceSublevel - The replica's top-level sublevel.
  * @param {GlobalSublevelType} globalSublevel - The replica's global sublevel (`<ns>/global`).
  * @param {Version} version - The current application version.
- * @returns {SchemaStorage}
+ * @returns {ReplicaStorage}
  */
 function buildSchemaStorage(namespaceSublevel, globalSublevel, version) {
     /** @type {SimpleSublevel<ComputedValue, NodeIdentifier>} */
@@ -273,8 +279,8 @@ function buildSchemaStorage(namespaceSublevel, globalSublevel, version) {
     // Reset to false by rebuilding this SchemaStorage inside clearReplicaStorage().
     let touchedSchema = false;
 
-    /** @type {(operations: DatabaseBatchOperation[]) => Promise<void>} */
-    const batch = async (operations) => {
+    /** @type {(operations: DatabaseBatchOperation[], options: import('abstract-level').AbstractBatchOptions<DatabaseKey, DatabaseStoredValue> & { sync: boolean }) => Promise<void>} */
+    const writeBatch = async (operations, options) => {
         if (operations.length === 0) {
             return;
         }
@@ -289,11 +295,12 @@ function buildSchemaStorage(namespaceSublevel, globalSublevel, version) {
             }
             touchedSchema = true;
         }
-        await namespaceSublevel.batch(operations);
+        await namespaceSublevel.batch(operations, options);
     };
 
     return {
-        batch,
+        batch: (operations) => writeBatch(operations, { sync: false }),
+        syncedBatch: (operations) => writeBatch(operations, { sync: true }),
         values: makeTypedDatabase(valuesSublevel),
         freshness: makeTypedDatabase(freshnessSublevel),
         valid: makeTypedDatabase(validSublevel),
@@ -903,7 +910,7 @@ class RootDatabaseClass {
      * This reads `_computed` at call time — it is safe to call across `await`
      * boundaries. Do NOT capture the returned reference across `await` if a
      * concurrent `setCurrentReplicaPointer` could replace `_computed`.
-     * @returns {SchemaStorage}
+     * @returns {ReplicaStorage}
      */
     getSchemaStorage() {
         return this._computed.schemaStorage;
@@ -1341,22 +1348,21 @@ class RootDatabaseClass {
      * Force a single LevelDB fsync after a bulk unification pass.
      *
      * All writes issued by the unification adapters use sync:false (no per-write
-     * fsync) for performance.  This method submits an empty batch with sync:true,
-     * which causes LevelDB to flush the WAL up to and including all preceding
-     * writes without modifying any data.
+     * fsync) for performance.  This method submits a batch with sync:true, which
+     * causes LevelDB to flush the WAL up to and including all preceding writes.
+     * The batch deletes a key nothing ever writes, so it modifies no data: a batch
+     * with no operations never reaches LevelDB, and would flush nothing.
      *
      * Must be called once after all unification writes are complete.
      *
      * @returns {Promise<void>}
      */
     async _rawSync() {
-        // An empty batch with sync:true is a no-op for data but forces LevelDB
-        // to flush the WAL, ensuring all preceding sync:false writes are durable.
         // keyEncoding:undefined is included so the options object has at least one
         // recognised AbstractBatchOptions property, satisfying TypeScript's weak-type
         // check without changing runtime behaviour.
         const opts = { keyEncoding: undefined, sync: true };
-        await this.db.batch([], opts);
+        await this.db.batch([{ type: 'del', key: unsafeStringToNodeIdentifier('sync') }], opts);
     }
 
     /**

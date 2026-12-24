@@ -142,6 +142,7 @@ const { stageValueInvalidations } = require('./emit');
  * @property {BatchBuilder} batch - LevelDB batch accumulator with read-your-writes.
  * @property {TransactionIdentifierLookup} identifierLookup - Overlay-based identifier lookup.
  * @property {TransactionJournal} journal - The staged Journal half of the transaction.
+ * @property {() => void} syncOnCommit - Have the commit reach the disk before the operation returns. For a write the user made, which nothing can recompute if a power loss drops it.
  */
 
 /**
@@ -504,8 +505,9 @@ function makeGraphStorage(rootDatabase, sleeper, datetime, currentInputKeysOfNod
             const { batch, operations, validMutations } = createBatch(activeSchemaStorage);
             const journal = makeTransactionJournal(activeSchemaStorage.journal);
 
+            let isSynced = false;
             /** @type {Transaction} */
-            const tx = { batch, identifierLookup: txLookup, journal };
+            const tx = { batch, identifierLookup: txLookup, journal, syncOnCommit: () => { isSynced = true; } };
 
             try {
                 /** @type {UserOperation} */
@@ -576,7 +578,8 @@ function makeGraphStorage(rootDatabase, sleeper, datetime, currentInputKeysOfNod
                         );
                     }
 
-                    await activeSchemaStorage.batch(operations);
+                    const { batch: unsyncedBatch, syncedBatch } = activeSchemaStorage;
+                    await (isSynced ? syncedBatch : unsyncedBatch)(operations);
                     retainedCache.published(
                         publicationResult, rootDatabase.currentReplicaName()
                     );

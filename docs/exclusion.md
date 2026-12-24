@@ -125,6 +125,7 @@ it keeps callers decoupled from the key and makes the lock easier to find.
 |---|---|---|
 | `backend/src/gitstore/mutex.js` | Per `workingPath` | `checkpoint()` and `transaction()` on the same local repository |
 | `backend/src/generators/incremental_graph/lock.js` | Global (per `SleepCapability` instance) | database open, migration, `invalidate()`, `pull()`, and inspection reads |
+| `backend/src/generators/interface/graph_access.js` | Global (per `SleepCapability` instance) | the interface's open graph, which a synchronization closes and replaces |
 
 ### Lock hierarchy
 
@@ -145,8 +146,27 @@ daytimeActivity (invalidate / inspection read)
                                               blocks nighttime and holiday
 ```
 
-**Acquisition order:** `HOLIDAY_GATE_KEY` is always acquired before
-`DOME_ACTIVITY_KEY`.  Nighttime and daytime operations never acquire `HOLIDAY_GATE_KEY`,
+The generators interface adds one level above these, because a synchronization
+closes the open database and opens another one:
+
+```
+withGraph (every graph operation of the interface)
+  └─ acquires the graph access key in mode "use" → concurrent operations allowed;
+                                                   the graph is obtained inside it
+
+whileReplacingGraph (synchronize / DB reset)
+  └─ acquires the graph access key in mode "replace" → waits for the operations using
+                                                       the graph; later ones wait for it
+```
+
+A request which arrives while a synchronization waits behind a slow pull, or runs,
+therefore waits for it and runs once, against the reopened graph. Computors run
+inside a pull, which already holds graph access and the dome, so they must not call
+interface methods which acquire either again; `getOntologyDuringPull()` reads the
+ontology without a lock for them.
+
+**Acquisition order:** the graph access key is acquired before any other key here,
+and `HOLIDAY_GATE_KEY` is always acquired before `DOME_ACTIVITY_KEY`.  Nighttime and daytime operations never acquire `HOLIDAY_GATE_KEY`,
 so the ordering is acyclic and deadlock-free.
 
 **Exclusion matrix:**

@@ -20,7 +20,7 @@ function makeComputor(capabilities) {
         if (!firstInput || firstInput.type !== "basic_context") {
             throw new Error("Expected first input of type basic_context for calories(e) computor");
         }
-        const ontology = await capabilities.interface.getOntology();
+        const ontology = await capabilities.interface.getOntologyDuringPull();
         return computeCaloriesForEvent(firstInput.eventId, firstInput.events, ontology, capabilities);
     };
 }

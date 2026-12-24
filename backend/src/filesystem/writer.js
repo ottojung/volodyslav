@@ -50,6 +50,8 @@ function isFileWriterError(object) {
  * @typedef {object} FileWriter
  * @property {typeof writeFile} writeFile
  * @property {typeof writeBuffer} writeBuffer
+ * @property {typeof syncFile} syncFile
+ * @property {typeof syncDirectory} syncDirectory
  */
 
 /**
@@ -87,6 +89,61 @@ async function writeBuffer(file, data) {
 }
 
 /**
+ * What a filesystem answers when it has no way to sync the file or directory.
+ */
+const SYNC_UNSUPPORTED_CODES = new Set(["EINVAL", "ENOSYS", "ENOTSUP", "EOPNOTSUPP"]);
+
+/**
+ * What a platform answers when a directory cannot be opened for syncing at all.
+ */
+const DIRECTORY_SYNC_UNSUPPORTED_CODES = new Set([...SYNC_UNSUPPORTED_CODES, "EISDIR", "EPERM", "EACCES", "EBADF"]);
+
+/**
+ * @param {string} targetPath
+ * @param {string} flags
+ * @param {Set<string>} unsupportedCodes
+ * @returns {Promise<void>}
+ */
+async function syncPath(targetPath, flags, unsupportedCodes) {
+    try {
+        const handle = await fs.open(targetPath, flags);
+        try {
+            await handle.sync();
+        } finally {
+            await handle.close();
+        }
+    } catch (err) {
+        if (err !== null && typeof err === "object" && "code" in err && unsupportedCodes.has(String(err.code))) {
+            return;
+        }
+        throw new FileWriterError(
+            `Failed to sync to disk: ${targetPath}: ${String(err)}`,
+            targetPath
+        );
+    }
+}
+
+/**
+ * Returns once the file's written content is on disk, so a power loss right after
+ * keeps it. On a filesystem which cannot sync, returns without that guarantee.
+ * @param {ExistingFile} file
+ * @returns {Promise<void>}
+ */
+async function syncFile(file) {
+    await syncPath(file.path, "r+", SYNC_UNSUPPORTED_CODES);
+}
+
+/**
+ * Returns once the names of the files and directories created in a directory are on
+ * disk. On a platform which cannot sync directories, returns without that guarantee.
+ * @param {string} directoryPath
+ * @returns {Promise<void>}
+ */
+async function syncDirectory(directoryPath) {
+    await syncPath(directoryPath, "r", DIRECTORY_SYNC_UNSUPPORTED_CODES);
+}
+
+/**
  * Creates a FileWriter instance.
  * @returns {FileWriter} - A FileWriter instance.
  */
@@ -94,6 +151,8 @@ function make() {
     return {
         writeFile,
         writeBuffer,
+        syncFile,
+        syncDirectory,
     };
 }
 

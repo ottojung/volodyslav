@@ -3,9 +3,10 @@
  * Provides the computor for the config graph node.
  */
 
-const { makeBox, makeComputor } = require("./wrapper");
+const { makeBox, makeComputor, makeDefaultEntry } = require("./wrapper");
 
 module.exports = {
     makeBox,
     makeComputor,
+    makeDefaultEntry,
 };

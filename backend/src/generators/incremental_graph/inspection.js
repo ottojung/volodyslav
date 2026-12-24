@@ -65,33 +65,47 @@ async function internalGetFreshness(
 }
 
 /**
+ * Read a node's stored value without computing or materializing it.
+ *
+ * Unsafe because it takes no lock: the caller must keep the active replica in
+ * place, either by running inside a pull or by excluding replica replacement.
+ * @param {IncrementalGraphInspectionAccess} incrementalGraph
+ * @param {string} head
+ * @param {Array<ConstValue>} [bindings=[]]
+ * @returns {Promise<import('./types').ComputedValue | undefined>} undefined when the node is not materialized
+ */
+async function internalUnsafeGetValue(incrementalGraph, head, bindings = []) {
+    const nodeName = stringToNodeName(head);
+    const compiledNode = incrementalGraph.headIndex.get(nodeName);
+    if (!compiledNode) {
+        throw makeInvalidNodeError(nodeName);
+    }
+
+    checkArity(compiledNode, bindings);
+
+    const nodeKey = { head: nodeName, args: bindings };
+    const concreteKey = serializeNodeKey(nodeKey);
+    const nodeIdentifier = incrementalGraph.rootDatabase.nodeKeyToId(concreteKey);
+    if (nodeIdentifier === undefined) {
+        return undefined;
+    }
+    const value = await incrementalGraph.storage.values.get(nodeIdentifier);
+    if (value === undefined) {
+        throw new ReplicaStateInvariantError("value inspection", "has no cached value", nodeIdentifierToString(nodeIdentifier));
+    }
+    return value;
+}
+
+/**
  * @param {IncrementalGraphInspectionAccess} incrementalGraph
  * @param {string} head
  * @param {Array<ConstValue>} [bindings=[]]
  * @returns {Promise<import('./types').ComputedValue | undefined>}
  */
 async function internalGetValue(incrementalGraph, head, bindings = []) {
-    return daytimeActivity(incrementalGraph.sleeper, async () => {
-        const nodeName = stringToNodeName(head);
-        const compiledNode = incrementalGraph.headIndex.get(nodeName);
-        if (!compiledNode) {
-            throw makeInvalidNodeError(nodeName);
-        }
-
-        checkArity(compiledNode, bindings);
-
-        const nodeKey = { head: nodeName, args: bindings };
-        const concreteKey = serializeNodeKey(nodeKey);
-        const nodeIdentifier = incrementalGraph.rootDatabase.nodeKeyToId(concreteKey);
-        if (nodeIdentifier === undefined) {
-            return undefined;
-        }
-        const value = await incrementalGraph.storage.values.get(nodeIdentifier);
-        if (value === undefined) {
-            throw new ReplicaStateInvariantError("value inspection", "has no cached value", nodeIdentifierToString(nodeIdentifier));
-        }
-        return value;
-    });
+    return daytimeActivity(incrementalGraph.sleeper, () =>
+        internalUnsafeGetValue(incrementalGraph, head, bindings)
+    );
 }
 
 /**
@@ -218,6 +232,7 @@ module.exports = {
     internalGetSchemaByHead,
     internalGetSchemas,
     internalGetValue,
+    internalUnsafeGetValue,
     internalListMaterializedNodes,
     internalGetCreationTime,
     internalGetModificationTime,

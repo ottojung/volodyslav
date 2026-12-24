@@ -8,12 +8,17 @@
  * config values are persisted through the incremental graph; queued assets are
  * copied before the graph update and cleaned up again if the graph update fails.
  *
+ * When a transaction returns, what it saved is on disk: each asset is synced before
+ * the graph update, and the graph syncs the writes of entries, deletions and config.
+ * A caller may therefore delete its own original of an asset right away.
+ *
  * Deleting an entry does not remove it from `all_events`: its id is added to
  * `deleted_entries`, and the nodes that show entries leave it out. Restoring it
  * takes the id out again. Deleting an entry and adding an entry with the same id
  * in one transaction replaces the entry instead.
  */
 
+const path = require("path");
 const event = require("../event");
 const asset = event.asset;
 const { targetPath } = asset;
@@ -46,6 +51,23 @@ function isEntryNotFoundError(object) {
 }
 
 /**
+ * Sync the directory of a new asset and every directory above it up to the assets
+ * root, any of which may have been created for it.
+ * @param {EventLogStorageCapabilities} capabilities
+ * @param {string} assetPath
+ * @returns {Promise<void>}
+ */
+async function syncAssetDirectories(capabilities, assetPath) {
+    const root = path.resolve(capabilities.environment.eventLogAssetsDirectory());
+    let directory = path.dirname(path.resolve(assetPath));
+    while (directory.startsWith(root + path.sep)) {
+        await capabilities.writer.syncDirectory(directory);
+        directory = path.dirname(directory);
+    }
+    await capabilities.writer.syncDirectory(root);
+}
+
+/**
  * @param {EventLogStorageCapabilities} capabilities
  * @param {Array<Asset>} assets
  * @returns {Promise<void>}
@@ -56,6 +78,8 @@ async function copyAssets(capabilities, assets) {
         const buffer = await asset.file.data();
         const destFile = await capabilities.creator.createFile(destination);
         await capabilities.writer.writeBuffer(destFile, buffer);
+        await capabilities.writer.syncFile(destFile);
+        await syncAssetDirectories(capabilities, destination);
     }
 }
 
