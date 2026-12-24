@@ -9,9 +9,8 @@
 
 const { isMergeEvent } = require("../merge_record");
 const { isDeleteEvent } = require("../records");
-const { admitMergeDelete, admitMergeRecord, makeMergeFold } = require("../merge_fold");
+const { admitMergeDelete, admitMergeRecord, admitUnruledMergeRecord, makeMergeFold } = require("../merge_fold");
 const { nodeKeyToCanonicalString } = require("../basis");
-const { isJournalProjectionError, makeJournalProjectionError } = require("../errors");
 const { streamEveryRecord } = require("./scan");
 
 /** @typedef {import("../errors").AnyJournalError} JournalError */
@@ -38,8 +37,8 @@ function foldOf(folds, nodeKeyString) {
  * Fold one record into the folds keyed by canonical node identity: a merge
  * record joins its node's fold, and a `DeleteEvent` of a node with a merge rule
  * raises that fold's floor (`../merge_fold.js`). Every other record leaves the
- * folds as they are. Throws a `JournalProjectionError` for a merge record whose
- * node has no merge rule.
+ * folds as they are. A merge record of a node without a merge rule counts for its
+ * fold's coverage and latest time only (`admitUnruledMergeRecord`).
  * @param {Map<string, MergeFold>} folds
  * @param {import("../records").JournalRecord} record
  * @param {MergeOf} mergeOf
@@ -56,11 +55,12 @@ function admitIntoFolds(folds, record, mergeOf) {
     if (!isMergeEvent(record)) {
         return false;
     }
-    const nodeKeyString = nodeKeyToCanonicalString(record.node);
+    const fold = foldOf(folds, nodeKeyToCanonicalString(record.node));
     if (mergeOf(record.node) === undefined) {
-        throw makeJournalProjectionError("a merge record names a node without a merge rule", nodeKeyString);
+        admitUnruledMergeRecord(fold, record);
+    } else {
+        admitMergeRecord(fold, record);
     }
-    admitMergeRecord(foldOf(folds, nodeKeyString), record);
     return true;
 }
 
@@ -73,26 +73,11 @@ function admitIntoFolds(folds, record, mergeOf) {
 async function foldMergeRecords(source, mergeOf) {
     /** @type {Map<string, MergeFold>} */
     const folds = new Map();
-    /** @type {JournalError | undefined} */
-    let refused;
     const failure = await streamEveryRecord(source, (record) => {
-        if (refused !== undefined) {
-            return;
-        }
-        try {
-            admitIntoFolds(folds, record, mergeOf);
-        } catch (error) {
-            if (!isJournalProjectionError(error)) {
-                throw error;
-            }
-            refused = error;
-        }
+        admitIntoFolds(folds, record, mergeOf);
     });
     if (failure !== undefined) {
         return { error: failure };
-    }
-    if (refused !== undefined) {
-        return { error: refused };
     }
     return { folds };
 }

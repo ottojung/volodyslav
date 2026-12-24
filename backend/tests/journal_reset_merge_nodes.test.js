@@ -30,7 +30,7 @@ const {
     resetToSource,
 } = require("../src/generators/incremental_graph/journal_reset");
 const { declarativeProject } = require("./oracle_declarative_reference");
-const { buildRetainedReplayState, projectRetainedJournal } = require("./merge_rules_helpers");
+const { buildRetainedReplayState, defaultMergeOf, projectRetainedJournal } = require("./merge_rules_helpers");
 
 const ALL_EVENTS = { head: "all_events", args: [] };
 const DELETED = { head: "deleted_entries", args: [] };
@@ -92,11 +92,12 @@ function replicaOf(records) {
 
 /**
  * @param {Array<object>} records - The source's whole retained journal.
+ * @param {*} [mergeOf]
  */
-async function sourceOf(records) {
+async function sourceOf(records, mergeOf = defaultMergeOf) {
     const journal = makeReplicaSource(replicaOf(records));
     const projection = made(await projectRetainedJournal({
-        source: journal, localWriter: made(makeJournalAuthor(PEER)), currentInputKeysOfNode: () => [],
+        source: journal, localWriter: made(makeJournalAuthor(PEER)), currentInputKeysOfNode: () => [], mergeOf,
     }));
     return makeResetSource({ databaseVersion: "v1", graphSchemeString: "scheme", journal, projection });
 }
@@ -105,11 +106,12 @@ async function sourceOf(records) {
  * Reset a receiver retaining `records` to `source`.
  * @param {Array<object>} records
  * @param {*} source
+ * @param {*} [mergeOf]
  */
-async function resetReceiver(records, source) {
+async function resetReceiver(records, source, mergeOf = defaultMergeOf) {
     const receiver = makeReplicaSource(replicaOf(records));
     const localAuthor = made(makeJournalAuthor(LOCAL));
-    const built = await buildRetainedReplayState({ source: receiver, localWriter: localAuthor, currentInputKeysOfNode: () => [] });
+    const built = await buildRetainedReplayState({ source: receiver, localWriter: localAuthor, currentInputKeysOfNode: () => [], mergeOf });
     if ("error" in built) throw built.error;
     const heads = new Map();
     for (const record of records) {
@@ -177,6 +179,30 @@ function shared() {
         merge(PEER + ":3", [[PEER, "2"]], 120, ALL_EVENTS, [entry("e1")]),
     ];
 }
+
+describe("reset of a node with merge records but no merge rule", () => {
+    const noRules = () => undefined;
+    const created = () => value(PEER + ":1", [], 100, ALL_EVENTS, "1-bbbbbbbbb", { type: "all_events", events: [] });
+    const merged = () => merge(PEER + ":2", [[PEER, "1"]], 120, ALL_EVENTS, [entry("e1")], [], LATER);
+
+    test("authors nothing when the receiver already projects the source's occurrence", async () => {
+        const records = [created(), merged()];
+        const source = await sourceOf(records, noRules);
+        const outcome = await resetReceiver(records, source, noRules);
+        expect(outcome.publication.records.filter((record) => record.kind === "value")).toEqual([]);
+        const occurrence = outcome.projection.occurrences.find((o) => o.nodeKeyString === KEY_ALL);
+        expect(occurrence.modifiedAt).toBe(LATER);
+        expect(occurrence.payload).toEqual({ type: "all_events", events: [] });
+    });
+
+    test("gives the receiver the source's modification time", async () => {
+        const source = await sourceOf([created(), merged()], noRules);
+        const outcome = await resetReceiver([created()], source, noRules);
+        const occurrence = outcome.projection.occurrences.find((o) => o.nodeKeyString === KEY_ALL);
+        expect(occurrence.modifiedAt).toBe(LATER);
+        expect(occurrence.payload).toEqual({ type: "all_events", events: [] });
+    });
+});
 
 describe("reset of merge nodes", () => {
     test("removes entries only the receiver held and adds the source's", async () => {

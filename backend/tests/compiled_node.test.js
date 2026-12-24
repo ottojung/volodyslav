@@ -27,6 +27,19 @@ describe("compiled_node", () => {
     });
 
     describe("compileNodeDef()", () => {
+        test("allows a merge rule only on a node whose output takes no arguments", () => {
+            const merge = { admit: () => undefined, valueOf: () => ({}), toward: () => undefined, apply: () => undefined };
+            const nodeDef = (output) => ({
+                output, inputs: [], computor: async () => ({}), isDeterministic: false, hasSideEffects: false, merge,
+            });
+            expect(compileNodeDef(nodeDef("tally")).source.merge).toBe(merge);
+            expect(() => compileNodeDef(nodeDef("tally(x)"))).toThrow(/merge/);
+            const { mergeOfNodeDefs } = require("../src/generators/incremental_graph");
+            const mergeOf = mergeOfNodeDefs([nodeDef("tally")]);
+            expect(mergeOf({ head: "tally", args: [] })).toBe(merge);
+            expect(mergeOf({ head: "tally", args: ["a"] })).toBeUndefined();
+        });
+
         test("compiles a simple pattern node", () => {
             const nodeDef = {
                 output: "event_context(e)",

@@ -58,6 +58,8 @@ Storage must not collapse these scopes.
 
 A MergeEvent persists its change as the plain JSON its node's merge rule wrote, or `null` (`incremental-graph-journal-types.md` §MergeEvent). A rule writes each change in one spelling (the default graph's keyed sets order `put` by key and `remove` ascending, each key once, `docs/entries.md` §Merging), so one change has one byte spelling.
 
+Compatibility with the first release that had merge records (the one that wrote `{put, remove}` changes from the Journal itself): an ordinary merge record of `all_events` or `deleted_entries` is written byte for byte as that release wrote it. Two kinds of record differ. A reset that only fixes a merge node's modification time writes a merge record whose change is `null` (`incremental-graph-journal-reset.md` §Merge nodes), which that release refuses to read. And a migration's restatement names every key toward the target, including the keys its ordinary-rank change wins, where that release left those keys out of the restatement (`incremental-graph-journal-migrations.md` §15a); the value is the same, but the record is not. So every device has to be upgraded before it synchronizes with an upgraded one, as for every release that changes what the Journal holds.
+
 ## Causal validation support
 
 For semantic `F=(W,q)`:

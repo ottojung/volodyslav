@@ -6,8 +6,11 @@
  * tests check:
  *
  * - the record layer: a merge record carries any plain JSON change and
- *   round-trips through the codec; replay refuses one for a node without a merge
- *   rule or with a change the rule does not accept;
+ *   round-trips through the codec; replay refuses one with a change the rule does
+ *   not accept;
+ * - a node without a merge rule (one a later release removed, say): its merge
+ *   records count for coverage and the modification time only, and replay agrees
+ *   everywhere;
  * - the fold: any order of admission, with duplicates, gives the same value;
  * - replay: the streaming oracle, the declarative reference model and the
  *   retained replay state (built whole, and staged incrementally in shuffled
@@ -29,6 +32,7 @@
 const {
     admitIntoFolds,
     encodeJournalRecord,
+    isJournalProjectionError,
     makeDeleteEvent,
     mergeStateOf,
     restatedValue,
@@ -160,11 +164,12 @@ function replicaOf(records) {
     return made(makeJournalReplica([...byWriter.values()].map((w) => [w.author, w.records])));
 }
 
-async function oracleOf(records) {
+async function oracleOf(records, mergeOf = defaultMergeOf) {
     return made(await projectRetainedJournal({
         source: makeReplicaSource(replicaOf(records)),
         localWriter: made(makeJournalAuthor(A)),
         currentInputKeysOfNode: inputsOf,
+        mergeOf,
     }));
 }
 
@@ -214,17 +219,6 @@ describe("merge records", () => {
         expect(makeMergeEvent(fields, { n: Infinity }, NOW, "operation")).toBeInstanceOf(Error);
     });
 
-    test("are refused by replay for a node without a merge rule", async () => {
-        const created = value(A + ":1", [], 100, DEPENDENT, "2-abcdefghi", { type: "events_count", count: 0 });
-        const merged = merge(A + ":2", [[A, "1"]], 200, DEPENDENT, [], ["x"]);
-        const replayed = await projectRetainedJournal({
-            source: makeReplicaSource(replicaOf([created, merged])),
-            localWriter: made(makeJournalAuthor(A)),
-            currentInputKeysOfNode: inputsOf,
-        });
-        expect(replayed).toBeInstanceOf(Error);
-    });
-
     test("are refused by replay for a change the node's rule does not accept", async () => {
         const created = value(A + ":1", [], 100, DELETED, "1-abcdefghi", { type: "deleted_entries", ids: [] });
         for (const change of [
@@ -245,6 +239,24 @@ describe("merge records", () => {
         }
         const accepted = merge(A + ":2", [[A, "1"]], 200, DELETED, ["a", "b"], ["c"]);
         expect(summaryOf(await oracleOf([created, accepted])).find((o) => o.node === KEY_DELETED).payload.ids).toEqual(["a", "b"]);
+    });
+});
+
+describe("a merge node's selected ValueEvent with a payload its rule cannot restate", () => {
+    test("is a projection error of replay and of the retained state, not a crash", async () => {
+        const created = value(A + ":1", [], 100, ALL_EVENTS, "1-abcdefghi", { type: "events_count", count: 0 });
+        const merged = merge(A + ":2", [[A, "1"]], 200, ALL_EVENTS, [entry("e1", NOW)]);
+        const replayed = await projectRetainedJournal({
+            source: makeReplicaSource(replicaOf([created, merged])),
+            localWriter: made(makeJournalAuthor(A)),
+            currentInputKeysOfNode: inputsOf,
+        });
+        expect(isJournalProjectionError(replayed)).toBe(true);
+        const built = await buildRetainedReplayStateFromRecords({
+            records: [created, merged], localWriter: made(makeJournalAuthor(A)), currentInputKeysOfNode: inputsOf,
+        });
+        const projected = "error" in built ? built : projectRetainedReplay(built.state);
+        expect("error" in projected && isJournalProjectionError(projected.error)).toBe(true);
     });
 });
 
@@ -407,15 +419,15 @@ function deleteAndRecreateJournal() {
  * @param {Array<object>} records
  * @param {() => number} random
  */
-async function retainedSummaries(records, random) {
+async function retainedSummaries(records, random, mergeOf = defaultMergeOf) {
     const built = await buildRetainedReplayStateFromRecords({
-        records, localWriter: made(makeJournalAuthor(A)), currentInputKeysOfNode: inputsOf,
+        records, localWriter: made(makeJournalAuthor(A)), currentInputKeysOfNode: inputsOf, mergeOf,
     });
     if ("error" in built) throw built.error;
     const whole = projectRetainedReplay(built.state);
     if ("error" in whole) throw whole.error;
     const queues = [records.filter((r) => String(r.id.author.__value) === A), records.filter((r) => String(r.id.author.__value) === B)];
-    const state = makeEmptyRetainedReplayState(made(makeJournalAuthor(A)), inputsOf);
+    const state = makeEmptyRetainedReplayState(made(makeJournalAuthor(A)), inputsOf, mergeOf);
     while (queues.some((queue) => queue.length > 0)) {
         const nonEmpty = queues.filter((queue) => queue.length > 0);
         const queue = nonEmpty[Math.floor(random() * nonEmpty.length)];
@@ -426,7 +438,7 @@ async function retainedSummaries(records, random) {
     const staged = projectRetainedReplay(state);
     if ("error" in staged) throw staged.error;
     const reread = made(deserializeRetainedReplayState(serializeRetainedReplayState(state), {
-        localWriter: made(makeJournalAuthor(A)), currentInputKeysOfNode: inputsOf,
+        localWriter: made(makeJournalAuthor(A)), currentInputKeysOfNode: inputsOf, mergeOf,
     }));
     const rereadCut = projectRetainedReplay(reread);
     if ("error" in rereadCut) throw rereadCut.error;
@@ -492,6 +504,70 @@ describe("the base and the floor of a merge node", () => {
             const withDuplicates = shuffled([...records, ...records.filter(() => random() < 0.5)], random);
             expect(foldOf(withDuplicates, DELETED)).toEqual(expected);
         }
+    });
+});
+
+/**
+ * `deleteAndRecreateJournal`'s shape, with a dependent validated against the
+ * recreated node before the merges which follow it, and a distinct modification
+ * time per merge record.
+ */
+function unruledJournal() {
+    const at = (/** @type {number} */ minute) => "2024-01-01T00:" + String(minute).padStart(2, "0") + ":00.000Z";
+    const mergeAt = (id, context, physical, put, minute) =>
+        made(makeMergeEvent(base(id, context, physical, ALL_EVENTS), { put, remove: [] }, at(minute), "operation"));
+    const a1 = value(A + ":1", [], 100, ALL_EVENTS, "1-abcdefghi", { type: "all_events", events: [entry("e0", NOW)] });
+    const a2 = mergeAt(A + ":2", [[A, "1"]], 200, [entry("e1", NOW)], 2);
+    const a3 = remove(A + ":3", [[A, "2"]], 400, ALL_EVENTS);
+    const a4 = value(A + ":4", [[A, "3"]], 500, ALL_EVENTS, "4-abcdefghi", { type: "all_events", events: [] });
+    const a5 = value(A + ":5", [[A, "4"]], 510, DEPENDENT, "2-abcdefghi", { type: "events_count", count: 0 });
+    const a6 = validate(A + ":6", [[A, "5"]], 520, DEPENDENT, A + ":5", [makeValidationBasisEntry(ALL_EVENTS, a4.id)]);
+    const a7 = mergeAt(A + ":7", [[A, "6"]], 600, [entry("e3", NOW)], 7);
+    const b1 = mergeAt(B + ":1", [[A, "2"]], 300, [entry("e2", NOW)], 30);
+    const b2 = mergeAt(B + ":2", [[A, "2"], [B, "1"]], 700, [entry("e4", NOW)], 9);
+    return [a1, a2, a3, a4, a5, a6, a7, b1, b2];
+}
+
+describe("merge records of a node without a merge rule", () => {
+    // A later release which removes a merge node's family, renames it or drops its
+    // rule still carries the node's merge records; its replay must not refuse them.
+    const noRules = () => undefined;
+
+    test.each([31, 32, 33])("count for coverage and the modification time only, everywhere alike (seed %i)", async (seed) => {
+        const records = unruledJournal();
+        const oracle = summaryOf(await oracleOf(records, noRules));
+        const all = oracle.find((occurrence) => occurrence.node === KEY_ALL);
+        // The selected ValueEvent's payload, untouched by any change; the time of the
+        // greatest-authority merge record above it (B's e4, minute 9), not that of
+        // B's e2 (minute 30), which the delete outranks.
+        expect(all.payload).toEqual({ type: "all_events", events: [] });
+        expect(all.modifiedAt).toBe("2024-01-01T00:09:00.000Z");
+        // The dependent did not observe the merges after its validation.
+        expect(oracle.find((occurrence) => occurrence.node === KEY_DEPENDENT).fresh).toBe(false);
+
+        const declarative = declarativeProject(replicaOf(records), A, inputsOf, noRules);
+        expect(declarative.occurrences.map((o) => ({
+            node: o.nodeKeyString, payload: o.payload, modifiedAt: o.modifiedAt, fresh: o.fresh, validInputs: o.validInputs,
+        }))).toEqual(oracle);
+
+        const retained = await retainedSummaries(records, makeRandom(seed), noRules);
+        expect(retained.whole).toEqual(oracle);
+        expect(retained.staged).toEqual(oracle);
+        expect(retained.reread).toEqual(oracle);
+
+        // With the rule, the same records still give the merged value.
+        const ruled = summaryOf(await oracleOf(records)).find((occurrence) => occurrence.node === KEY_ALL);
+        expect(ruled.payload.events.map((e) => e.id)).toEqual(["e3", "e4"]);
+        expect(ruled.modifiedAt).toBe("2024-01-01T00:09:00.000Z");
+    });
+
+    test("a node whose only history is merge records below its delete replays as absent", async () => {
+        const records = unruledJournal().slice(0, 3).concat([unruledJournal()[7]]);
+        const oracle = summaryOf(await oracleOf(records, noRules));
+        expect(oracle.find((occurrence) => occurrence.node === KEY_ALL)).toBeUndefined();
+        const retained = await retainedSummaries(records, makeRandom(41), noRules);
+        expect(retained.whole).toEqual(oracle);
+        expect(retained.reread).toEqual(oracle);
     });
 });
 

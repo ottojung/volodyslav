@@ -282,29 +282,32 @@ function liveMergesOf(records, nodeKeyString) {
  * batch, the change of every live merge record (except those carrying only a
  * time) with its stamp, and the head's payload restated with the head's own stamp
  * of the restatement rank. Its modification time is that of the greatest-authority
- * record among the head and the live merge records.
+ * record among the head and the live merge records. A node without a merge rule
+ * holds its head's payload, with the same modification time.
  * @param {JournalRecord[]} records
  * @param {string} nodeKeyString
  * @param {JournalRecord} head
  * @param {(nodeKey: object) => object | undefined} mergeOf
- * @returns {{payload: object, modifiedAt: string} | undefined}
+ * @returns {{payload: object, modifiedAt: string}}
  */
 function mergedValueOf(records, nodeKeyString, head, mergeOf) {
     const merge = mergeOf(head.node);
-    if (merge === undefined) {
-        return undefined;
-    }
     const merges = liveMergesOf(records, nodeKeyString);
+    let latest = head;
+    for (const record of merges) {
+        if (authorityCompare(record, latest) > 0) latest = record;
+    }
+    if (merge === undefined) {
+        // A node without a merge rule (a family a later release removed, say) holds
+        // its head's payload; its merge records still count for its modification time.
+        return { payload: head.payload, modifiedAt: latest.modifiedAt };
+    }
     const changes = merges
         .filter((record) => record.change !== null)
         .map((record) => ({ stamp: mergeStampOf(record, record.reason), change: record.change }));
     const base = merge.toward(undefined, head.payload);
     if (base !== undefined) {
         changes.push({ stamp: mergeStampOf(head, "bootstrap"), change: base });
-    }
-    let latest = head;
-    for (const record of merges) {
-        if (authorityCompare(record, latest) > 0) latest = record;
     }
     return { payload: merge.valueOf(merge.admit(undefined, changes)), modifiedAt: latest.modifiedAt };
 }
@@ -586,9 +589,9 @@ function declarativeProject(replica, localWriterName, currentInputKeysOfNode, me
             nodeKeyString,
             valueId: journalRecordIdToString(head.id),
             nodeIdentifier: head.nodeIdentifier,
-            payload: merged === undefined ? head.payload : merged.payload,
+            payload: merged.payload,
             createdAt: head.createdAt,
-            modifiedAt: merged === undefined ? head.modifiedAt : merged.modifiedAt,
+            modifiedAt: merged.modifiedAt,
             fresh: freshIn(records, nodeKeyString, currentInputKeysOfNode),
             validInputs: currentInputs
                 .filter((inputKeyString) =>

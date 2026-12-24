@@ -27,6 +27,13 @@
  * A merge record whose change is `null` carries only its `modifiedAt`: it counts
  * for `coverage` and `latest`, and the rule never sees it.
  *
+ * A merge record of a node which has no merge rule in the running schema (one whose
+ * family a later release removed or renamed, whose history the Journal still
+ * carries) is read the same way: it counts for `coverage` and `latest`, no change
+ * is admitted, and the node, if present, holds its selected `ValueEvent`'s payload
+ * (`admitUnruledMergeRecord`). Replay never refuses such a record, so a release
+ * can drop a merge node and still replay and migrate the history it carries.
+ *
  * A merge node's `ValueEvent`s decide whether the node exists and its `ValueId`,
  * `NodeIdentifier` and `createdAt`. The selected one's payload is restated under
  * the changes: `toward(undefined, payload)` is admitted with the `ValueEvent`'s
@@ -202,6 +209,30 @@ function admitMergeRecord(fold, record) {
 }
 
 /**
+ * Admit one merge record of a node which has no merge rule in the running schema,
+ * such as one whose family a later release removed or renamed. Its changes mean
+ * nothing without a rule, so none is kept: the record counts for the fold's
+ * `coverage` and `latest` only, and the fold keeps just the one greatest-authority
+ * record, carrying only its time, which is what `latest` is read back from. Such a
+ * fold has no floor: a merge record a delete outranks is outranked by the node's
+ * selected `ValueEvent` too, so leaving it in `latest` changes no modification time.
+ * @param {MergeFold} fold
+ * @param {MergeEvent} record
+ */
+function admitUnruledMergeRecord(fold, record) {
+    const winner = { id: record.id, authorityTime: record.authorityTime };
+    raiseMergeCoverage(fold, winner);
+    if (fold.latest !== undefined && authorityCompare(winner, fold.latest.winner) <= 0) {
+        return;
+    }
+    fold.latest = { winner, modifiedAt: record.modifiedAt };
+    fold.merges = new Map([[
+        journalRecordIdToString(record.id),
+        { winner, reason: record.reason, change: null, modifiedAt: record.modifiedAt },
+    ]]);
+}
+
+/**
  * Admit one `DeleteEvent` of a merge node: raise the floor, and take out every
  * merge record the new floor outranks. When the rule's state already holds one
  * of them, the state is rebuilt from the records that remain.
@@ -271,6 +302,26 @@ function admitChanges(merge, state, changes, nodeKeyString) {
 }
 
 /**
+ * The change restating a selected `ValueEvent`'s whole payload, turning a payload
+ * the rule cannot restate into a projection error.
+ * @param {NodeMerge} merge
+ * @param {ComputedValue} payload
+ * @param {string} nodeKeyString
+ * @returns {unknown}
+ */
+function restatementOf(merge, payload, nodeKeyString) {
+    try {
+        return merge.toward(undefined, payload);
+    } catch (error) {
+        throw makeJournalProjectionError(
+            "a merge node's selected ValueEvent carries a payload its merge rule cannot restate: " +
+                (error instanceof Error ? error.message : String(error)),
+            nodeKeyString
+        );
+    }
+}
+
+/**
  * The rule's state of every admitted merge record above the floor, admitting the
  * pending ones first. Throws a `JournalProjectionError` when the rule refuses a
  * change.
@@ -292,7 +343,8 @@ function mergeStateOf(fold, merge, nodeKeyString) {
 
 /**
  * The rule's state of a merge node's current value: the fold's state with the
- * selected `ValueEvent`'s payload restated under it.
+ * selected `ValueEvent`'s payload restated under it. Throws a
+ * `JournalProjectionError` when the rule refuses a change or the payload.
  * @param {MergeFold | undefined} fold
  * @param {NodeMerge} merge
  * @param {MergeHead | undefined} head - The selected `ValueEvent`, if any.
@@ -304,7 +356,7 @@ function currentMergeState(fold, merge, head, nodeKeyString) {
     if (head === undefined) {
         return state;
     }
-    const base = merge.toward(undefined, head.payload);
+    const base = restatementOf(merge, head.payload, nodeKeyString);
     if (base === undefined) {
         return state;
     }
@@ -341,9 +393,10 @@ function mergedOccurrenceOf(valueEvent, fold, merge, nodeKeyString) {
 
 /**
  * The payload and modification time a selected `ValueEvent` projects with: the
- * fold's for a node with a merge rule, undefined for every other node, whose
- * occurrence fields are the `ValueEvent`'s own, or the projection error of a
- * change the rule refuses.
+ * fold's for a node with a merge rule; for a node without one which has merge
+ * records, the `ValueEvent`'s payload with the fold's modification time; undefined
+ * for every other node, whose occurrence fields are the `ValueEvent`'s own; or the
+ * projection error of a change the rule refuses.
  * @param {import('./records').ValueEvent} valueEvent
  * @param {MergeFold | undefined} fold
  * @param {import('./merge_contract').MergeOf} mergeOf
@@ -353,7 +406,12 @@ function mergedOccurrenceOf(valueEvent, fold, merge, nodeKeyString) {
 function projectedMergeOccurrence(valueEvent, fold, mergeOf, nodeKeyString) {
     const merge = mergeOf(valueEvent.node);
     if (merge === undefined) {
-        return undefined;
+        // A node without a merge rule whose history has merge records holds its
+        // selected `ValueEvent`'s payload; its merge records still count for its
+        // modification time.
+        return fold === undefined
+            ? undefined
+            : { payload: valueEvent.payload, modifiedAt: foldedModifiedAt(fold, valueEvent) };
     }
     try {
         return mergedOccurrenceOf(valueEvent, fold, merge, nodeKeyString);
@@ -370,6 +428,7 @@ module.exports = {
     admitMerge,
     admitMergeDelete,
     admitMergeRecord,
+    admitUnruledMergeRecord,
     currentMergeState,
     foldedModifiedAt,
     forkMergeFold,

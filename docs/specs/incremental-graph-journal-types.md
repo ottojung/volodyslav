@@ -232,7 +232,7 @@ MergeEvent = SemanticEventBase & {
 }
 ```
 
-The Journal never reads a change. A change is the plain JSON the node's merge rule wrote: the codec and well-formedness check only that it is plain JSON (null, booleans, finite numbers, strings, arrays and plain objects of them), and replay hands it back to the rule. A change of `null` carries only its `modifiedAt` and is never handed to a rule (reset authors one, `incremental-graph-journal-reset.md` §Merge nodes). Replay refuses a merge record whose node has no merge rule, or whose change the rule does not accept.
+The Journal never reads a change. A change is the plain JSON the node's merge rule wrote: the codec and well-formedness check only that it is plain JSON (null, booleans, finite numbers, strings, arrays and plain objects of them), and replay hands it back to the rule. A change of `null` carries only its `modifiedAt` and is never handed to a rule (reset authors one, `incremental-graph-journal-reset.md` §Merge nodes). Replay refuses a merge record whose change the rule does not accept. A merge record of a node which has no merge rule in the running schema (a family a later release removed, say) is not refused: it counts for coverage and the modification time, and the node holds its head's payload (`incremental-graph-journal-replay.md` §Merge nodes).
 
 ### The merge rule contract
 
@@ -254,11 +254,13 @@ NodeMerge = {
 - `toward` is a change which, stamped greater than every change behind `state`, makes the value `target`; `undefined` when the value already is `target`;
 - `apply` is the graph's local write: the value a node holding `value` holds after `change`, with the part of the change that changes it, or `undefined` when it changes nothing, so a no-op writes nothing.
 
-The rule satisfies the laws of `incremental-graph-journal-theorems.md` §Merge rule laws: admission is order-, grouping- and duplicate-independent, `toward` reaches its target, and `apply` is admission of the newest change.
+The rule satisfies the laws of `incremental-graph-journal-theorems.md` §Merge rule laws: admission is order-, grouping- and duplicate-independent, `toward` reaches its target, `apply` is admission of the newest change, stamps are read only through their order, whether a change is refused depends on that change alone, and `valueOf` and `toward` are deterministic as JSON.
+
+A merge rule is allowed only on a node definition whose output takes no arguments: the rule is found by a node key's head, and `merge` writes the one node of that head. Schema compilation refuses a merge rule on any other definition.
 
 ### Merge stamps
 
-The Journal hands each change to the rule with a **stamp** built from Journal data only, and the rule compares stamps with the Journal's `compareMergeStamps` and nothing else. A stamp is the JSON tuple `[rank, physical, logical, author, sequence]`:
+The Journal hands each change to the rule with a **stamp** built from Journal data only, and the rule compares stamps with the Journal's `compareMergeStamps` and nothing else (law 4): it may keep a stamp in its state, but never reads a rank, a time or an author out of one. A stamp is the JSON tuple `[rank, physical, logical, author, sequence]`:
 
 - the rank is 0 for a **restatement** and 1 for an **ordinary** change. A merge record with `reason` `"bootstrap"`, and the payload of the selected `ValueEvent`, restate data a device held before it had merge records, at the moment it upgraded (`incremental-graph-journal-migrations.md` §15a) or bootstrapped. A merge record with `reason` `"operation"`, `"reset"` or `"migration"` states what a user operation, a reset or a migration changed;
 - then the record's authority (§Total semantic authority order).

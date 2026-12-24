@@ -26,6 +26,10 @@
 
 const {
     admitIntoFolds,
+    authorityCompare,
+    isDeleteEvent,
+    isMergeEvent,
+    isValueEvent,
     makeJournalPublicationError,
     mergeStampAbove,
     mergeStampOf,
@@ -35,6 +39,11 @@ const {
 const { deserializeNodeKey, ReplicaStateInvariantError } = require("./database");
 
 /** @typedef {import('./journal/migration_emission').MigrationIntent} MigrationIntent */
+/** @typedef {import('./journal/records').JournalRecord} JournalRecord */
+/** @typedef {import('./journal/records').ValueEvent | import('./journal/records').DeleteEvent} HeadRecord */
+/** @typedef {import('./journal').MergeFold} MergeFold */
+/** @typedef {import('./journal').MergeStamp} MergeStamp */
+/** @typedef {import('./database/types').ComputedValue} ComputedValue */
 /** @typedef {import('./journal').MergeOf} MergeOf */
 /** @typedef {import('./database/types').NodeIdentifier} NodeIdentifier */
 /** @typedef {import('./migration_storage').Decision} Decision */
@@ -54,7 +63,84 @@ const { deserializeNodeKey, ReplicaStateInvariantError } = require("./database")
  * @typedef {object} MigrationMerges
  * @property {MergeOf} mergeOf
  * @property {ReadonlyArray<MigrationMergeTarget>} targets
+ * @property {(nodeKeyString: string) => boolean} preserves - Whether the migration
+ *   keeps the target-present node's occurrence (`keep` or `invalidate`), so that no
+ *   M1 `ValueEvent` restates its value.
  */
+
+/**
+ * The selected head (the greatest-authority `ValueEvent` or `DeleteEvent`) of each
+ * of some nodes in the converted history.
+ * @param {{values(): Iterable<ReadonlyArray<JournalRecord>>}} carried
+ * @param {Set<string>} keys
+ * @returns {Map<string, HeadRecord>}
+ */
+function headsOf(carried, keys) {
+    /** @type {Map<string, HeadRecord>} */
+    const heads = new Map();
+    if (keys.size === 0) {
+        return heads;
+    }
+    for (const records of carried.values()) {
+        for (const record of records) {
+            if (!isValueEvent(record) && !isDeleteEvent(record)) {
+                continue;
+            }
+            const nodeKeyString = nodeKeyToCanonicalString(record.node);
+            const head = heads.get(nodeKeyString);
+            if (keys.has(nodeKeyString) && (head === undefined || authorityCompare(record, head) > 0)) {
+                heads.set(nodeKeyString, record);
+            }
+        }
+    }
+    return heads;
+}
+
+/**
+ * Refuse a migration which keeps the occurrence of a node that the target schema
+ * gives no merge rule while merge records decide its value: one whose greatest
+ * merge record outranks its selected `ValueEvent`. Without a rule the node replays
+ * as that `ValueEvent`'s payload (`journal/merge_fold.js`), which then is not the
+ * value the node holds, so such a migration has to replace the node's value (an M1
+ * `ValueEvent` outranks every carried record) or delete it. A node of a removed
+ * family is not target-present and is not asked about: its history is carried as
+ * it is.
+ * @param {ReadonlyArray<string>} asked - The preserved nodes with merge records and no target rule.
+ * @param {Map<string, MergeFold>} folds
+ * @param {Map<string, HeadRecord>} heads
+ */
+function refuseUnruledPreservedMerges(asked, folds, heads) {
+    for (const nodeKeyString of asked) {
+        const latest = folds.get(nodeKeyString)?.latest;
+        const head = heads.get(nodeKeyString);
+        if (latest !== undefined && (head === undefined || authorityCompare(latest.winner, head) > 0)) {
+            throw makeJournalPublicationError(
+                "a migration keeps " + nodeKeyString + ", whose merge records decide its value, but the target " +
+                    "schema gives it no merge rule: the migration has to replace its value or delete it"
+            );
+        }
+    }
+}
+
+/**
+ * The payload and stamp of the head a target merge node has once M1 is published:
+ * the M1 `ValueEvent` a `create` or `replace` authors, stamped as M1 stamps it,
+ * above every converted record; otherwise the converted history's selected
+ * `ValueEvent`.
+ * @param {ComputedValue | undefined} produced - The M1 `ValueEvent`'s payload, if any.
+ * @param {HeadRecord | undefined} carriedHead
+ * @param {ReadonlyArray<MergeStamp>} stamps - The stamps of the node's live merges.
+ * @returns {{payload: ComputedValue, stamp: MergeStamp} | undefined}
+ */
+function targetHeadOf(produced, carriedHead, stamps) {
+    if (produced !== undefined) {
+        return { payload: produced, stamp: mergeStampAbove(stamps, "bootstrap") };
+    }
+    if (carriedHead !== undefined && isValueEvent(carriedHead)) {
+        return { payload: carriedHead.payload, stamp: mergeStampOf(carriedHead, "bootstrap") };
+    }
+    return undefined;
+}
 
 /**
  * The `migrate-merge` intents of one migration: for every target-present merge
@@ -62,19 +148,42 @@ const { deserializeNodeKey, ReplicaStateInvariantError } = require("./database")
  * value, the changes which make it (`incremental-graph-journal-migrations.md`
  * §15a). The fold is built from every carried record, so it counts exactly the
  * merge records the converted history retains above the node's last delete.
- * @param {{values(): Iterable<ReadonlyArray<import('./journal/records').JournalRecord>>}} carried
+ *
+ * The restatement `L` is taken against the merge records alone, and the ordinary
+ * change `O` against the state replay holds once M1 is published: those records,
+ * the head's payload restated and `L`. `L` and the M1 head are stamped here with
+ * stamps that order against every stamp of that state as their records will
+ * (`mergeStampAbove`), which by the merge rule laws (1, 2 and 4) is what makes the
+ * node hold its target value.
+ * @param {{values(): Iterable<ReadonlyArray<JournalRecord>>}} carried
  * @param {MigrationMerges} merges
+ * @param {ReadonlyArray<MigrationIntent>} [produced] - M1's value/absence intents,
+ *   whose `migrate-value` intents give a created or replaced node its head.
  * @returns {Array<MigrationIntent>}
  */
-function mergeIntentsOf(carried, merges) {
-    if (merges.targets.length === 0) {
-        return [];
-    }
-    /** @type {Map<string, import('./journal').MergeFold>} */
+function mergeIntentsOf(carried, merges, produced = []) {
+    /** @type {Map<string, MergeFold>} */
     const folds = new Map();
+    /** @type {Set<string>} */
+    const unruled = new Set();
     for (const records of carried.values()) {
         for (const record of records) {
             admitIntoFolds(folds, record, merges.mergeOf);
+            if (isMergeEvent(record) && merges.mergeOf(record.node) === undefined) {
+                unruled.add(nodeKeyToCanonicalString(record.node));
+            }
+        }
+    }
+    const asked = [...unruled].filter(merges.preserves);
+    const heads = headsOf(carried, new Set([
+        ...asked, ...merges.targets.map((target) => nodeKeyToCanonicalString(target.node)),
+    ]));
+    refuseUnruledPreservedMerges(asked, folds, heads);
+    /** @type {Map<string, ComputedValue>} */
+    const producedPayloads = new Map();
+    for (const intent of produced) {
+        if (intent.kind === "migrate-value") {
+            producedPayloads.set(nodeKeyToCanonicalString(intent.node), intent.payload);
         }
     }
     /** @type {Array<MigrationIntent>} */
@@ -87,19 +196,31 @@ function mergeIntentsOf(carried, merges) {
                 "a migration merge target names a node without a merge rule: " + nodeKeyString
             );
         }
-        // The changes are taken against the merge records alone, not the head's payload:
-        // every device that upgrades restates the whole value it holds, so two devices'
-        // pre-upgrade values both survive the synchronization that meets them.
+        // The restatement is taken against the merge records alone, not the head's
+        // payload: every device that upgrades restates the whole value it holds, so two
+        // devices' pre-upgrade values both survive the synchronization that meets them.
         const fold = folds.get(nodeKeyString);
         const state = mergeStateOf(fold, merge, nodeKeyString);
         const stamps = fold === undefined
             ? []
             : [...fold.merges.values()].map((admitted) => mergeStampOf(admitted.winner, admitted.reason));
         const restatement = merge.toward(state, target.value);
-        const restated = restatement === undefined
-            ? state
-            : merge.admit(state, [{ stamp: mergeStampAbove(stamps, "bootstrap"), change: restatement }]);
-        const ordinary = merge.toward(restated, target.value);
+        // The ordinary change is taken against what replay will hold: the merge records,
+        // the head's payload restated under them, and the restatement above both.
+        let replayed = state;
+        const below = [...stamps];
+        const head = targetHeadOf(producedPayloads.get(nodeKeyString), heads.get(nodeKeyString), stamps);
+        if (head !== undefined) {
+            const base = merge.toward(undefined, head.payload);
+            if (base !== undefined) {
+                replayed = merge.admit(replayed, [{ stamp: head.stamp, change: base }]);
+            }
+            below.push(head.stamp);
+        }
+        if (restatement !== undefined) {
+            replayed = merge.admit(replayed, [{ stamp: mergeStampAbove(below, "bootstrap"), change: restatement }]);
+        }
+        const ordinary = merge.toward(replayed, target.value);
         if (restatement !== undefined) {
             intents.push({
                 kind: "migrate-merge", node: target.node, change: restatement, modifiedAt: target.modifiedAt, reason: "bootstrap",
@@ -127,6 +248,12 @@ function mergeIntentsOf(carried, merges) {
 async function readMergeTargets(toStorage, decisions, targetLookup, mergeOf) {
     /** @type {Array<MigrationMergeTarget>} */
     const targets = [];
+    /** @param {string} nodeKeyString */
+    const preserves = (nodeKeyString) => {
+        const identifier = targetLookup.keyToId.get(nodeKeyString);
+        const decision = identifier === undefined ? undefined : decisions.get(identifier);
+        return decision !== undefined && (decision.kind === "keep" || decision.kind === "invalidate");
+    };
     for (const [identifier, decision] of decisions) {
         const keyString = targetLookup.idToKey.get(String(identifier));
         if (decision.kind === "delete" || keyString === undefined) {
@@ -145,7 +272,7 @@ async function readMergeTargets(toStorage, decisions, targetLookup, mergeOf) {
         }
         targets.push({ node, value, modifiedAt: timestamps.modifiedAt });
     }
-    return { mergeOf, targets };
+    return { mergeOf, targets, preserves };
 }
 
 module.exports = {

@@ -211,17 +211,20 @@ This does not substitute for pre-Journal creator-resume.
 
 ## Merge tests
 
-`backend/tests/merge_rule_laws.test.js` checks the merge rule laws (`incremental-graph-journal-theorems.md` §Merge rule laws) by one generic procedure for every merge rule of the default graph and for the test-only rules of `backend/tests/merge_rule_toy_rules.js`: admission with shuffled, duplicated and batched stamped changes gives JSON-equal states, `toward` reaches random targets, and `apply` is admission of the newest change; and that merge stamps rank every restatement below every ordinary change.
+`backend/tests/merge_rule_laws.test.js` checks the merge rule laws (`incremental-graph-journal-theorems.md` §Merge rule laws) by one generic procedure for every merge rule of the default graph and for the test-only rules of `backend/tests/merge_rule_toy_rules.js`: admission with shuffled, duplicated and batched stamped changes gives JSON-equal states, `toward` reaches random targets, `apply` is admission of the newest change, renaming every stamp to another in the same order changes neither the value nor `toward`, a refused change is refused from any state in every batching and the accepted ones alone are not, and a state and its JSON round trip give one value and one `toward` change; that the checks of laws 4 to 6 catch rules made to break them; and that merge stamps rank every restatement below every ordinary change.
 
 `backend/tests/merge_rule_toy_node.test.js` shows the Journal is generic: a tally node whose rule exists only in the test's schema keeps both devices' additions across a synchronization, its dependent recomputes, the graph equals the replay of its Journal, and the retained replay state projects what replay does.
 
 `backend/tests/journal_merge_operators.test.js` covers the record layer and replay of `MergeEvent` (`incremental-graph-journal-types.md` §MergeEvent) for the default graph's merge nodes:
 
-- a merge record carries any plain JSON change and round-trips through the canonical codec; replay refuses one for a node without a merge rule and one with a change the rule does not accept;
+- a merge record carries any plain JSON change and round-trips through the canonical codec; replay refuses one with a change the rule does not accept, and a selected `ValueEvent` whose payload the rule cannot restate, as a projection error;
+- without merge rules, the same records (a delete, merges below and above it, a dependent validated before the later merges) replay alike in the oracle, the declarative model and the retained state built whole, staged and read back: the node holds its head's payload, its time is that of its greatest merge record above the head, and the dependent is stale;
 - the fold gives the same value for any admission order and with duplicates, for merges alone and for merges mixed with deletes;
 - entries are ordered by the instant of their date, then id: entries at one instant whose dates are spelled with different offsets are in id order, by a full sort and by merges into the stored list alike;
 - the streaming oracle, the declarative reference model and the retained replay state (built whole, staged incrementally in shuffled batches, and read back from its persisted form) agree on the merged value of edit-versus-edit, delete-versus-restore of one id, a whole-payload base with merges over it, and a node deleted and created again, whose earlier merges, and merges below the delete from a writer which did not see it, do not come back;
 - a dependent validated before another writer's merge is stale until a validation observes that merge.
+
+`backend/tests/merge_rule_removed_node.test.js` runs real migrations of a schema with the tally: one that removes its family migrates and replays the history it carries; one that keeps the tally without its rule is refused, and one that replaces its value migrates and replays; a codec that rewrites the tally's values migrates through M1's restatement; and a node that gains a merge rule keeps its whole value, which the restatement and the head's payload do not count twice. `backend/tests/merge_operators_future_migration.test.js` also checks the refusal of `mergeIntentsOf` directly. `backend/tests/compiled_node.test.js` checks that a merge rule is refused on a node whose output takes arguments.
 
 `backend/tests/merge_operators_graph.test.js` checks `IncrementalGraph.merge` and its emission; `backend/tests/offline_entries_sync.test.js` checks through the shipped synchronization that two devices which each added an entry while offline both keep both.
 
