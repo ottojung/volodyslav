@@ -86,16 +86,19 @@ async function collectAll(iter) {
  * each one day apart.  IDs have their numeric portion zero-padded to four
  * digits (e.g. 'evt-0001', 'evt-0002', …) so lexicographic and numeric
  * ordering agree.
+ * Entry ids are unique: an entry with the id of an entry already stored replaces
+ * it. A second batch therefore passes its own `prefix`.
  * @param {number} count
  * @param {string} [baseIso]
+ * @param {string} [prefix]
  * @returns {object[]}
  */
-function makeSequentialEvents(count, baseIso = "2024-01-01T00:00:00.000Z") {
+function makeSequentialEvents(count, baseIso = "2024-01-01T00:00:00.000Z", prefix = "evt") {
     const base = fromISOString(baseIso);
     return Array.from({ length: count }, (_, i) => {
         const pad = String(i + 1).padStart(4, "0");
         const date = base.advance(fromDays(i));
-        return makeEvent(`evt-${pad}`, date.toISOString());
+        return makeEvent(`${prefix}-${pad}`, date.toISOString());
     });
 }
 

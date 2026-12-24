@@ -156,6 +156,7 @@ Core semantic events are:
 SemanticEvent =
     | ValueEvent
     | DeleteEvent
+    | MergeEvent
     | ValidateEvent
     | InvalidateEvent
 ```
@@ -217,6 +218,46 @@ DeleteEvent = SemanticEventBase & {
 DeleteEvent is semantic absence authority for its NodeKey.
 
 It never erases old ValueEvents/payloads from history.
+
+## MergeEvent
+
+Two source nodes hold sets that more than one device adds to: `all_events`, the entries, and `deleted_entries`, the ids of the deleted entries. Writing either as one whole `ValueEvent` would make two devices' concurrent writes lose one another, because replay keeps the greatest-authority value. These nodes have a **merge operator** and are written as changes:
+
+```text
+MergeChange = {
+    put: ReadonlyArray<MergeElement>,
+    remove: ReadonlyArray<string>
+}
+
+MergeEvent = SemanticEventBase & {
+    kind: "merge",
+    change: MergeChange,
+    modifiedAt: ModifiedTime,
+    reason: "operation" | "bootstrap" | "reset" | "migration"
+}
+```
+
+The merge operators are fixed by node family, like the payload shapes, so the codec, well-formedness, replay and the retained state agree on which nodes merge without consulting a schema:
+
+| Node | Element | Key | Value order |
+| --- | --- | --- | --- |
+| `all_events` | a serialized entry | the entry id | entry date as an instant, then the id (one instant spelled with different offsets is one date; an unreadable date sorts last) |
+| `deleted_entries` | an entry id | the id itself | ascending id |
+
+A change is canonical: it names at least one key, `put` is ordered by key, `remove` ascending, and no key appears twice across both. One change therefore has one persisted spelling. A merge record names a node with a merge operator; a merge record for any other node is malformed.
+
+The value of a merge node is the **fold** of its merge records over its selected `ValueEvent`'s payload:
+
+- the selected `ValueEvent`'s payload is the base: each of its elements counts as a put at that `ValueEvent`'s authority, of the legacy rank. The release before merge operators could append an entry whose id was already listed, so a payload may hold one key twice; the later of the two elements counts, as the later of two puts of one key does in a canonical change, and the migration (`incremental-graph-journal-migrations.md` §15a) and bootstrap read such a payload the same way;
+- every change has a **rank**. A merge record with `reason` `"operation"`, `"reset"` or `"migration"` is of the ordinary rank: it states what a user operation, a reset or a migration changed. A merge record with `reason` `"bootstrap"`, and the base, are of the legacy rank: they restate data a device held before it had merge records, at the moment it upgraded (the migration to merge records authors its restatement as `"bootstrap"`, `incremental-graph-journal-migrations.md` §15a) or bootstrapped;
+- per key, the greatest change wins under one total order: rank first (ordinary above legacy), then authority (§Total semantic authority order). A put makes its element current, a remove makes the key absent. So a device which upgrades after another device has edited, deleted or restored an entry restates its old data below that change instead of undoing it;
+- only merge records with greater authority than every `DeleteEvent` of the node count, whatever their rank. A delete ends the node's value, so a node deleted and created again starts from its new `ValueEvent`'s payload and does not revive the merges of its earlier life.
+
+A per-key maximum under a total order is commutative, associative and idempotent, so two replicas holding the same records hold the same value whatever order the records arrived in and however often. The floor filters by authority alone, so an implementation keeps, per key, the greatest-authority live record of each rank: a delete then ends, within each rank, exactly the records it outranks.
+
+The node's `ValueEvent`s still decide whether it exists, its `ValueId`, `NodeIdentifier` and `createdAt`. A merge record does not create a `ValueId`: the node keeps its occurrence, and what makes a dependent stale is that its certificate did not observe the merge (`incremental-graph-journal-replay.md` §Merge coverage). The node's `modifiedAt` is that of the greatest-authority merge record above the floor when it outranks the selected `ValueEvent`, and the `ValueEvent`'s otherwise.
+
+The graph creates a merge node with an empty payload, so in ordinary operation its value lives in merge records only. A whole payload is the base where an occurrence carries one: an occurrence written before merge operators existed, and one that pre-Journal bootstrap transports. The base is what keeps such a database's value under replay before its migration has run.
 
 ## Self-describing validation basis
 

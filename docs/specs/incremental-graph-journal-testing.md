@@ -209,6 +209,30 @@ Establishing continuation safety must not require contacting/discovering every p
 
 This does not substitute for pre-Journal creator-resume.
 
+## Merge operator tests
+
+`backend/tests/journal_merge_operators.test.js` covers the record layer and replay of `MergeEvent` (`incremental-graph-journal-types.md` §MergeEvent):
+
+- a merge record round-trips through the canonical codec, and is refused for a node without a merge operator and for a change which is not canonical;
+- the fold gives the same value for any admission order and with duplicates, for merges alone and for merges mixed with deletes;
+- entries are ordered by the instant of their date, then id: entries at one instant whose dates are spelled with different offsets are in id order, by a full sort and by merges into the stored list alike;
+- the streaming oracle, the declarative reference model and the retained replay state (built whole, staged incrementally in shuffled batches, and read back from its persisted form) agree on the merged value of edit-versus-edit, delete-versus-restore of one id, a whole-payload base with merges over it, and a node deleted and created again, whose earlier merges, and merges below the delete from a writer which did not see it, do not come back;
+- a dependent validated before another writer's merge is stale until a validation observes that merge.
+
+`backend/tests/merge_operators_graph.test.js` checks `IncrementalGraph.merge` and its emission; `backend/tests/offline_entries_sync.test.js` checks through the shipped synchronization that two devices which each added an entry while offline both keep both.
+
+### Reset of merge nodes
+
+`backend/tests/journal_reset_merge_nodes.test.js`: after a reset, the receiver's value of a merge node equals the source's, including the removal of entries only the receiver held, also when the receiver created the node itself, when the receiver's occurrence has greater authority than the source's, and when the source's value is held only in its occurrence's payload; the reset's committed-result check accepts each result, and the receiver's journal replayed by the oracle and by the declarative model gives the same values. A merge node the source deleted is absent after the reset, and created again it does not revive the receiver's earlier entries.
+
+### Migration of merge nodes
+
+- `backend/tests/migration_fixture_populated_remote.test.js`: migrating the pre-merge fixture authors one `MergeEvent(reason="bootstrap")`, the legacy-rank restatement, putting all 26 entries, lists every entry afterwards, and reproduces the checked-in migrated fixture exactly;
+- `backend/tests/deleted_entries_migration.test.js`: a database from before `deleted_entries` keeps its entries listed and gets an empty `deleted_entries`;
+- `backend/tests/merge_operators_upgrade_sync.test.js`: two devices which each rewrote the whole list while offline both keep their entries through their first synchronization after both upgraded; and when the stored list is out of date order, the migration invalidates the direct readers, which recompute, while `calories(e)`, whose `basic_context(e)` recomputes to the same value, is revalidated without calling the AI estimator again;
+- `backend/tests/journal_bootstrap_merge_order.test.js`: the pre-Journal read reads the readers of a merge node stored out of its operator's order as legacy-stale;
+- `backend/tests/merge_operators_future_migration.test.js`: a later migration which rewrites entries that entry operations wrote (and drops one) starts up, and the migrated device and a device which syncs from it hold the rewritten entries; the migration authors the keys an ordinary record decides as `MergeEvent(reason="migration")` and every other key as `MergeEvent(reason="bootstrap")`, so a database written before merge records is still restated wholly at the legacy rank, and the two records bring the fold to the target.
+
 ## Reset tests
 
 Generated reset tests cover held-snapshot compatibility, old-history retention, repeat no-op, preservation of the matching raw-union selected ValueId, exact target absence, partial validity, stale persistence, and unseen later concurrency.

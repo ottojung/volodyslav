@@ -98,7 +98,7 @@ describe("sorted_events_descending graph node", () => {
         const before = await iface._incrementalGraph.pull("sorted_events_descending");
         expect(before.events).toHaveLength(3);
 
-        await writeEventsAndUpdate(capabilities, makeSequentialEvents(2, "2025-06-01T00:00:00.000Z"));
+        await writeEventsAndUpdate(capabilities, makeSequentialEvents(2, "2025-06-01T00:00:00.000Z", "new"));
         const after = await iface._incrementalGraph.pull("sorted_events_descending");
         expect(after.events).toHaveLength(5);
     });

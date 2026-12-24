@@ -25,6 +25,8 @@ const {
     happenedBefore,
     isDeleteEvent,
     isInvalidateEvent,
+    isMergeEvent,
+    mergeOperatorOf,
     isValidateEvent,
     isValueEvent,
     isWriterStateRecord,
@@ -227,12 +229,120 @@ function scoreCertificate(records, nodeKeyString, currentInputs, certificate) {
         if (uncoveredProofBarrier(records, nodeKeyString, inputKeyString, certificate)) {
             continue;
         }
+        if (uncoveredMerge(records, inputKeyString, certificate)) {
+            continue;
+        }
         effectiveCount++;
     }
     return {
         effectiveCount,
         coversValue: !uncoveredValueInvalidation(records, nodeKeyString, certificate),
     };
+}
+
+/**
+ * `MergeEvents(D)`, the merge records of one node, as a literal array.
+ * @param {JournalRecord[]} records
+ * @param {string} nodeKeyString
+ * @returns {JournalRecord[]}
+ */
+function mergesOf(records, nodeKeyString) {
+    return historyOf(records, nodeKeyString).filter((record) => isMergeEvent(record));
+}
+
+/**
+ * A basis entry on a merge node `D` is effective only when every merge record of
+ * `D` happened before the certificate.
+ * @param {JournalRecord[]} records
+ * @param {string} inputKeyString
+ * @param {JournalRecord} certificate
+ * @returns {boolean}
+ */
+function uncoveredMerge(records, inputKeyString, certificate) {
+    return mergesOf(records, inputKeyString).some((merge) => !happenedBefore(merge, certificate));
+}
+
+/**
+ * `LiveMergeEvents(D)`: the merge records of one node whose authority is greater
+ * than that of every `DeleteEvent` of the node, as a literal array. A delete ends
+ * a merge node's value, so a node created again does not revive what it held.
+ * @param {JournalRecord[]} records
+ * @param {string} nodeKeyString
+ * @returns {JournalRecord[]}
+ */
+function liveMergesOf(records, nodeKeyString) {
+    const deletes = historyOf(records, nodeKeyString).filter((record) => isDeleteEvent(record));
+    return mergesOf(records, nodeKeyString)
+        .filter((merge) => deletes.every((deletion) => authorityCompare(merge, deletion) > 0));
+}
+
+/**
+ * The rank of a change to a merge node: a legacy restatement (the head's payload,
+ * or a merge record with reason `bootstrap`) ranks 0, an ordinary merge record
+ * (`operation`, `reset` or `migration`) ranks 1.
+ * @param {JournalRecord} record
+ * @param {JournalRecord} head
+ * @returns {number}
+ */
+function mergeRankOf(record, head) {
+    if (record === head) return 0;
+    return record.reason === "bootstrap" ? 0 : 1;
+}
+
+/**
+ * The value of a merge node, literally: for every key the head's payload holds
+ * or some live merge record changes, the change of the greatest record, by rank
+ * first and authority second, among the head (whose payload puts each of its
+ * elements at the legacy rank) and the live merge records which change that key;
+ * the keys whose winning change is a put make the value. Its modification time
+ * is that of the greatest-authority record among the head and the live merge
+ * records.
+ * @param {JournalRecord[]} records
+ * @param {string} nodeKeyString
+ * @param {JournalRecord} head
+ * @returns {{payload: object, modifiedAt: string} | undefined}
+ */
+function mergedValueOf(records, nodeKeyString, head) {
+    const operator = mergeOperatorOf(head.node);
+    if (operator === undefined) {
+        return undefined;
+    }
+    const merges = liveMergesOf(records, nodeKeyString);
+    const base = operator.elementsOf(head.payload) ?? [];
+    const keys = new Set(base.map((element) => operator.keyOf(element)));
+    for (const merge of merges) {
+        for (const element of merge.change.put) keys.add(operator.keyOf(element));
+        for (const key of merge.change.remove) keys.add(key);
+    }
+    const elements = [];
+    for (const key of keys) {
+        // The head's payload is the base: each of its elements is a put at the
+        // head's authority.
+        let winner = undefined;
+        let element = undefined;
+        // Of two base elements with one key, the later in the payload counts.
+        const fromBase = base.findLast((candidate) => operator.keyOf(candidate) === key);
+        if (fromBase !== undefined) {
+            winner = head;
+            element = fromBase;
+        }
+        for (const merge of merges) {
+            const put = merge.change.put.find((candidate) => operator.keyOf(candidate) === key);
+            const removes = merge.change.remove.includes(key);
+            if (put === undefined && !removes) continue;
+            const byRank = winner === undefined ? 1 : mergeRankOf(merge, head) - mergeRankOf(winner, head);
+            if (winner === undefined || byRank > 0 || (byRank === 0 && authorityCompare(merge, winner) > 0)) {
+                winner = merge;
+                element = put;
+            }
+        }
+        if (element !== undefined) elements.push(element);
+    }
+    let latest = head;
+    for (const merge of merges) {
+        if (authorityCompare(merge, latest) > 0) latest = merge;
+    }
+    return { payload: operator.valueOf(elements), modifiedAt: latest.modifiedAt };
 }
 
 /**
@@ -295,8 +405,9 @@ function selectedCertificateOf(records, nodeKeyString, currentInputs) {
     }
     /**
      * `basisEntryEffective(K,C,D)` is a conjunction: the basis entry must name
-     * the input's *current* ValueId, and no uncovered proof barrier may suppress
-     * the edge. Recomputing the winning certificate's effective inputs therefore
+     * the input's *current* ValueId, no uncovered proof barrier may suppress
+     * the edge, and the certificate must have observed every merge record of a
+     * merge input. Recomputing the winning certificate's effective inputs therefore
      * has to apply both conjuncts, not only the barrier half. An `"unknown"`
      * entry never satisfies the first, so it proves nothing.
      * @type {Set<string>} */
@@ -314,6 +425,9 @@ function selectedCertificateOf(records, nodeKeyString, currentInputs) {
             continue;
         }
         if (uncoveredProofBarrier(records, nodeKeyString, inputKeyString, best.candidate)) {
+            continue;
+        }
+        if (uncoveredMerge(records, inputKeyString, best.candidate)) {
             continue;
         }
         effectiveInputs.add(inputKeyString);
@@ -502,13 +616,14 @@ function declarativeProject(replica, localWriterName, currentInputKeysOfNode) {
             continue;
         }
         const currentInputs = currentInputKeysOfNode(nodeKeyString);
+        const merged = mergedValueOf(records, nodeKeyString, head);
         projected.push({
             nodeKeyString,
             valueId: journalRecordIdToString(head.id),
             nodeIdentifier: head.nodeIdentifier,
-            payload: head.payload,
+            payload: merged === undefined ? head.payload : merged.payload,
             createdAt: head.createdAt,
-            modifiedAt: head.modifiedAt,
+            modifiedAt: merged === undefined ? head.modifiedAt : merged.modifiedAt,
             fresh: freshIn(records, nodeKeyString, currentInputKeysOfNode),
             validInputs: currentInputs
                 .filter((inputKeyString) =>
@@ -535,6 +650,7 @@ module.exports = {
     historyOf,
     isPresentIn,
     lastNodeIndexOf,
+    mergedValueOf,
     selectedCertificateOf,
     validationsOf,
     valueIdOf,

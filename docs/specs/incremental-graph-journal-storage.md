@@ -56,6 +56,8 @@ Invalidate scopes encode distinctly:
 
 Storage must not collapse these scopes.
 
+A MergeEvent persists its change in canonical form (`incremental-graph-journal-types.md` §MergeEvent): `put` ordered by key, `remove` ascending, each key once. One change has one byte spelling.
+
 ## Causal validation support
 
 For semantic `F=(W,q)`:
@@ -195,6 +197,8 @@ D in eligibleEffectiveProofUnion(K)
 ```
 
 `eligibleProofEdgeCount` is only the incrementally maintained index representation of replay's `eligibleEffectiveProofUnion`; it is not a third semantic proof relation. Counts are required rather than a boolean because one certificate may cease to be eligible/effective while another still proves the same edge. The summary is derived state, never semantic authority.
+
+Next to the proof counts the summary keeps, per node with a merge operator, its **fold** (`incremental-graph-journal-replay.md` §Merge nodes): per key and per rank the greatest-authority live merge record's coordinate, authority and element (or that it removed the key), the floor (the authority of the greatest delete), the greatest coordinate per writer among the node's merge records (its merge coverage), and the greatest live merge record with its `modifiedAt`. Admitting one merge record updates the fold in the size of its change, in any order and any number of times; a delete drops the keys its floor outranks. A node which received a merge seeds the affected closure of the next projection cut like a node whose occurrence changed, because its dependents' certificates are decided by whether they observed every merge. The persisted retained state stores the folds, and its codec version names that format.
 
 The active summary, or an observationally equivalent indexed representation, is updated incrementally/durably whenever publication or maintenance changes a relevant certificate, invalidation/barrier, selected occurrence, current input ValueId, or schema/input shape. Imported/reset-authored records update a staged summary before cutover. Journal-aware migration may rebuild it while traversing H. A missing/stale summary requires explicit rebuild/maintenance; reset/synchronization/routine open MUST NOT fall back to scanning unrelated retained history.
 

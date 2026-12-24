@@ -2,18 +2,6 @@
   "type": "all_events",
   "events": [
     {
-      "id": "fx-anchor-latest",
-      "date": "2025-04-20T22:10:00+0000",
-      "original": "Shipped recap and backlog tidy #focus #project-x",
-      "input": "Shipped recap and backlog tidy #focus #project-x",
-      "creator": {
-        "name": "Volodyslav",
-        "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
-        "version": "0.0.0-dev",
-        "hostname": "fixturehost"
-      }
-    },
-    {
       "id": "fx-anchor-earliest",
       "date": "2025-01-02T06:45:00+0000",
       "original": "Early start note before sunrise #focus",
@@ -62,10 +50,22 @@
       }
     },
     {
-      "id": "evtalphabb",
-      "date": "2025-03-28T12:00:00+0000",
-      "original": "Lunch walk felt good #health",
-      "input": "Lunch walk felt good #health",
+      "id": "evtalphaff",
+      "date": "2025-01-25T21:10:00+0000",
+      "original": "Debug diary: traced issue, added notes! #project-x",
+      "input": "Debug diary: traced issue, added notes! #project-x",
+      "creator": {
+        "name": "Volodyslav",
+        "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
+        "version": "0.0.0-dev",
+        "hostname": "fixturehost"
+      }
+    },
+    {
+      "id": "evtalphaqq",
+      "date": "2025-01-30T17:05:00+0000",
+      "original": "Context weaving across weeks #focus",
+      "input": "Context weaving across weeks #focus",
       "creator": {
         "name": "Volodyslav",
         "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
@@ -134,6 +134,18 @@
       }
     },
     {
+      "id": "evtalphaoo",
+      "date": "2025-02-20T20:20:00+0000",
+      "original": "Watched a talk; keyword repeat project but no tag.",
+      "input": "Watched a talk; keyword repeat project but no tag.",
+      "creator": {
+        "name": "Volodyslav",
+        "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
+        "version": "0.0.0-dev",
+        "hostname": "fixturehost"
+      }
+    },
+    {
       "id": "fx-anchor-health-a",
       "date": "2025-03-01T07:05:00+0000",
       "original": "Jog around the park before rain #health",
@@ -146,34 +158,22 @@
       }
     },
     {
-      "id": "fx-anchor-no-tags",
-      "date": "2025-03-05T19:30:00+0000",
-      "original": "Read two chapters and sketched architecture ideas.",
-      "input": "Read two chapters and sketched architecture ideas.",
-      "creator": {
-        "name": "Volodyslav",
-        "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
-        "version": "0.0.0-dev",
-        "hostname": "fixturehost"
-      }
-    },
-    {
-      "id": "evtalphaff",
-      "date": "2025-01-25T21:10:00+0000",
-      "original": "Debug diary: traced issue, added notes! #project-x",
-      "input": "Debug diary: traced issue, added notes! #project-x",
-      "creator": {
-        "name": "Volodyslav",
-        "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
-        "version": "0.0.0-dev",
-        "hostname": "fixturehost"
-      }
-    },
-    {
       "id": "evtalphagg",
       "date": "2025-03-05T07:55:00+0000",
       "original": "Stacked habits today #focus #health",
       "input": "Stacked habits today #focus #health",
+      "creator": {
+        "name": "Volodyslav",
+        "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
+        "version": "0.0.0-dev",
+        "hostname": "fixturehost"
+      }
+    },
+    {
+      "id": "fx-anchor-no-tags",
+      "date": "2025-03-05T19:30:00+0000",
+      "original": "Read two chapters and sketched architecture ideas.",
+      "input": "Read two chapters and sketched architecture ideas.",
       "creator": {
         "name": "Volodyslav",
         "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
@@ -198,6 +198,30 @@
       "date": "2025-03-12T22:45:00+0000",
       "original": "Late tea and writing, no hashtag this time.",
       "input": "Late tea and writing, no hashtag this time.",
+      "creator": {
+        "name": "Volodyslav",
+        "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
+        "version": "0.0.0-dev",
+        "hostname": "fixturehost"
+      }
+    },
+    {
+      "id": "evtalphapp",
+      "date": "2025-03-18T15:35:00+0000",
+      "original": "Meal prep and hydration audit #health",
+      "input": "Meal prep and hydration audit #health",
+      "creator": {
+        "name": "Volodyslav",
+        "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
+        "version": "0.0.0-dev",
+        "hostname": "fixturehost"
+      }
+    },
+    {
+      "id": "evtalphabb",
+      "date": "2025-03-28T12:00:00+0000",
+      "original": "Lunch walk felt good #health",
+      "input": "Lunch walk felt good #health",
       "creator": {
         "name": "Volodyslav",
         "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
@@ -266,46 +290,22 @@
       }
     },
     {
-      "id": "evtalphaoo",
-      "date": "2025-02-20T20:20:00+0000",
-      "original": "Watched a talk; keyword repeat project but no tag.",
-      "input": "Watched a talk; keyword repeat project but no tag.",
-      "creator": {
-        "name": "Volodyslav",
-        "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
-        "version": "0.0.0-dev",
-        "hostname": "fixturehost"
-      }
-    },
-    {
-      "id": "evtalphapp",
-      "date": "2025-03-18T15:35:00+0000",
-      "original": "Meal prep and hydration audit #health",
-      "input": "Meal prep and hydration audit #health",
-      "creator": {
-        "name": "Volodyslav",
-        "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
-        "version": "0.0.0-dev",
-        "hostname": "fixturehost"
-      }
-    },
-    {
-      "id": "evtalphaqq",
-      "date": "2025-01-30T17:05:00+0000",
-      "original": "Context weaving across weeks #focus",
-      "input": "Context weaving across weeks #focus",
-      "creator": {
-        "name": "Volodyslav",
-        "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
-        "version": "0.0.0-dev",
-        "hostname": "fixturehost"
-      }
-    },
-    {
       "id": "evtalpharr",
       "date": "2025-04-18T11:11:00+0000",
       "original": "Final pre-release smoke pass #focus",
       "input": "Final pre-release smoke pass #focus",
+      "creator": {
+        "name": "Volodyslav",
+        "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
+        "version": "0.0.0-dev",
+        "hostname": "fixturehost"
+      }
+    },
+    {
+      "id": "fx-anchor-latest",
+      "date": "2025-04-20T22:10:00+0000",
+      "original": "Shipped recap and backlog tidy #focus #project-x",
+      "input": "Shipped recap and backlog tidy #focus #project-x",
       "creator": {
         "name": "Volodyslav",
         "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",

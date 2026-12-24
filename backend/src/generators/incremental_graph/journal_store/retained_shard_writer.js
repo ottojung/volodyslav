@@ -27,6 +27,7 @@ function hasNodeShard(state, node) {
         state.heads, state.selected, state.certificates,
         state.proofs.selected, state.proofs.certificates,
         state.proofs.nodeScoped, state.proofs.valueScoped, state.proofs.proofScoped,
+        state.proofs.folds,
     ].some(map => map.has(node)) || state.touched.has(node);
 }
 

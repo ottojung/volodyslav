@@ -42,12 +42,9 @@
  */
 
 const { makeJournalRecordValidationError } = require("./errors");
-const {
-    isBaselineValidationReason,
-    isInvalidateScope,
-    isNodeKey,
-    ownedNodeKey,
-} = require("./basis");
+const { isBaselineValidationReason, isInvalidateScope } = require("./basis");
+const { isMergeEvent } = require("./merge_record");
+const { readSemanticEventBase } = require("./semantic_base");
 const {
     computedValueRejection,
     invalidBasisDetail,
@@ -59,12 +56,7 @@ const {
     readEnumMember,
     readRecordId,
 } = require("./record_fields");
-const {
-    isAuthorityTime,
-    isJournalFrontier,
-    isJournalRecordId,
-    journalRecordIdToString,
-} = require("./types");
+const { isJournalRecordId, journalRecordIdToString } = require("./types");
 
 /** @typedef {import('./errors').AnyJournalError} JournalError */
 /** @typedef {import('./types').AuthorityTime} AuthorityTime */
@@ -76,14 +68,9 @@ const {
 /** @typedef {import('../database/types').ComputedValue} ComputedValue */
 /** @typedef {import('../database/types').NodeIdentifier} NodeIdentifier */
 
-/**
- * The fields every semantic event carries, before its kind-specific body.
- * @typedef {object} SemanticEventFields
- * @property {JournalRecordId | string} id
- * @property {JournalFrontier} context
- * @property {AuthorityTime} authorityTime
- * @property {NodeKey} node
- */
+/** @typedef {import('./semantic_base').SemanticEventFields} SemanticEventFields */
+/** @typedef {import('./semantic_base').ResolvedEventFields} ResolvedEventFields */
+/** @typedef {import('./merge_record').MergeEvent} MergeEvent */
 
 const VALUE_REASONS = ["compute", "bootstrap", "reset", "migration"];
 const DELETE_REASONS = ["operation", "reset", "migration", "sync"];
@@ -214,7 +201,7 @@ class WriterStateRecordClass {
 /**
  * A semantic event carries a causally closed context, an authority time and a
  * node.
- * @typedef {ValueEvent | DeleteEvent | ValidateEvent | InvalidateEvent} SemanticEvent
+ * @typedef {ValueEvent | DeleteEvent | ValidateEvent | InvalidateEvent | MergeEvent} SemanticEvent
  */
 
 /**
@@ -245,7 +232,8 @@ function isSemanticEvent(value) {
         isValueEvent(value) ||
         isDeleteEvent(value) ||
         isValidateEvent(value) ||
-        isInvalidateEvent(value)
+        isInvalidateEvent(value) ||
+        isMergeEvent(value)
     );
 }
 
@@ -287,67 +275,6 @@ function isInvalidateEvent(value) {
  */
 function isWriterStateRecord(value) {
     return value instanceof WriterStateRecordClass;
-}
-
-/**
- * The shared body of a semantic event with its id already resolved.
- * @typedef {object} ResolvedEventFields
- * @property {JournalRecordId} id
- * @property {JournalFrontier} context
- * @property {AuthorityTime} authorityTime
- * @property {NodeKey} node
- */
-
-/**
- * Validate the shared body of a semantic event.
- * @param {SemanticEventFields} fields
- * @returns {{ok: true, base: ResolvedEventFields} | {ok: false, error: JournalError}}
- */
-function readSemanticEventBase(fields) {
-    if (!isPlainRecord(fields)) {
-        return {
-            ok: false,
-            error: makeJournalRecordValidationError("record is not an object", "unknown"),
-        };
-    }
-    const id = readRecordId(fields.id, "unknown");
-    if (!isJournalRecordId(id)) {
-        return { ok: false, error: id };
-    }
-    const label = journalRecordIdToString(id);
-    if (!isJournalFrontier(fields.context)) {
-        return {
-            ok: false,
-            error: makeJournalRecordValidationError(
-                "context is missing or is not a journal frontier",
-                label
-            ),
-        };
-    }
-    if (!isAuthorityTime(fields.authorityTime)) {
-        return {
-            ok: false,
-            error: makeJournalRecordValidationError(
-                "authority time is missing or malformed",
-                label
-            ),
-        };
-    }
-    if (!isNodeKey(fields.node)) {
-        return {
-            ok: false,
-            error: makeJournalRecordValidationError("node is missing or is not a node key", label),
-        };
-    }
-    return {
-        ok: true,
-        base: {
-            id,
-            context: fields.context,
-            authorityTime: fields.authorityTime,
-            node: ownedNodeKey(fields.node),
-        },
-    };
 }
 
 /**

@@ -35,6 +35,7 @@ const {
     serializeIdentifierLookup,
 } = require("./database");
 const { makeInvalidMigrationDecisionError } = require("./migration_errors");
+const { inMergeOrder } = require("./journal");
 
 /** @typedef {import('./database').ReadableSchemaStorage} ReadableSchemaStorage */
 /** @typedef {import('./database/types').NodeIdentifier} NodeIdentifier */
@@ -87,6 +88,23 @@ function makeLazyMigrationSource(prevStorage, sourceLookup, decisions, desiredVa
      * @returns {Promise<ComputedValue | undefined>}
      */
     async function readFinalValue(key, decision) {
+        const value = await readDecidedValue(key, decision);
+        const targetKeyString = targetLookup.idToKey.get(String(key));
+        if (value === undefined || targetKeyString === undefined) {
+            return value;
+        }
+        // A node with a merge operator holds the fold of its merge records, whose
+        // elements are in the operator's order, and the migration's merge record
+        // makes the fold hold exactly these elements.
+        return inMergeOrder(deserializeNodeKey(targetKeyString), value);
+    }
+
+    /**
+     * @param {NodeIdentifier} key
+     * @param {Decision} decision
+     * @returns {Promise<ComputedValue | undefined>}
+     */
+    async function readDecidedValue(key, decision) {
         if (decision.kind === "create" || decision.kind === "replace") {
             const occurrence = producedOccurrences.get(key);
             if (occurrence !== undefined) {

@@ -1,0 +1,1 @@
+{"id":"testfingerprnt:16","kind":"validate","node":"{\"head\":\"event\",\"args\":[\"id123\"]}","context":[["testfingerprnt","15"]],"authorityTime":{"physical":1775714460000,"logical":"13"},"value":"testfingerprnt:5","basis":[{"input":"{\"head\":\"all_events\",\"args\":[]}","value":"testfingerprnt:1"}],"reason":"migration"}

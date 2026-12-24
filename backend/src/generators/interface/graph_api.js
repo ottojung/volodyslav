@@ -2,6 +2,8 @@
  * Graph-facing API methods for the generators interface.
  */
 
+const { serialize } = require("../../event");
+
 /** @typedef {import('./types').GeneratorsCapabilities} GeneratorsCapabilities */
 /** @typedef {import('../incremental_graph').IncrementalGraph} IncrementalGraph
 
@@ -16,11 +18,9 @@
  *   used to obtain the sleeper for acquiring MUTEX_KEY during critical sections.
  * @property {() => Promise<IncrementalGraph>} ensureInitialized
  * @property {() => IncrementalGraph} _requireInitializedGraph
- * @property {import('../individual/all_events/wrapper').AllEventsBox | null} _allEventsBox
  * @property {import('../individual/config/wrapper').ConfigBox | null} _configBox
  * @property {import('../individual/diary_most_important_info_summary/wrapper').DiarySummaryBox | null} _diarySummaryBox
  * @property {import('../individual/ontology/wrapper').OntologyBox | null} _ontologyBox
- * @property {import('../individual/deleted_entries/wrapper').DeletedEntriesBox | null} _deletedEntriesBox
  */
 
 /**
@@ -41,21 +41,21 @@ async function invalidateAndPull(interfaceInstance, name, setter) {
 }
 
 /**
+ * Merge entries into `all_events`: each is added, or replaces the entry with its
+ * id. One graph merge, so it is one change on the Journal, never the whole list.
+ * No entries is no change, and returns without touching the graph.
  * @param {InterfaceGraphAccess} interfaceInstance
- * @param {Array<import('../../event').Event>} newEntries
+ * @param {Array<import('../../event').Event>} entries
  * @returns {Promise<void>}
  */
-async function internalUpdate(interfaceInstance, newEntries) {
-    await invalidateAndPull(
-        interfaceInstance,
-        "all_events",
-        () => {
-            if (interfaceInstance._allEventsBox === null) {
-                throw new Error("Impossible: expected all_events box to be initialized");
-            }
-            interfaceInstance._allEventsBox.value = newEntries;
-        }
-    );
+async function internalMergeEntries(interfaceInstance, entries) {
+    if (entries.length === 0) {
+        // Nothing to merge: no graph access, so no initialization either.
+        return;
+    }
+    const graph = await interfaceInstance.ensureInitialized();
+    const capabilities = interfaceInstance._getCapabilities();
+    await graph.merge("all_events", entries.map((entry) => serialize(capabilities, entry)), []);
 }
 
 /**
@@ -113,22 +113,21 @@ async function internalSetOntology(interfaceInstance, ontology) {
 }
 
 /**
- * Replace the set of deleted entry ids.
+ * Change the set of deleted entry ids: one graph merge putting `deletedIds` and
+ * removing `restoredIds`. No ids is no change, and returns without touching the
+ * graph.
  * @param {InterfaceGraphAccess} interfaceInstance
- * @param {Array<string>} ids
+ * @param {Array<string>} deletedIds
+ * @param {Array<string>} restoredIds
  * @returns {Promise<void>}
  */
-async function internalSetDeletedEntryIds(interfaceInstance, ids) {
-    await invalidateAndPull(
-        interfaceInstance,
-        "deleted_entries",
-        () => {
-            if (interfaceInstance._deletedEntriesBox === null) {
-                throw new Error("Impossible: expected deleted_entries box to be initialized");
-            }
-            interfaceInstance._deletedEntriesBox.value = ids;
-        }
-    );
+async function internalChangeDeletedEntryIds(interfaceInstance, deletedIds, restoredIds) {
+    if (deletedIds.length === 0 && restoredIds.length === 0) {
+        // Nothing to change: no graph access, so no initialization either.
+        return;
+    }
+    const graph = await interfaceInstance.ensureInitialized();
+    await graph.merge("deleted_entries", deletedIds, restoredIds);
 }
 
 /**
@@ -236,6 +235,6 @@ module.exports = {
     internalSetConfig,
     internalSetDiarySummary,
     internalSetOntology,
-    internalSetDeletedEntryIds,
-    internalUpdate,
+    internalChangeDeletedEntryIds,
+    internalMergeEntries,
 };

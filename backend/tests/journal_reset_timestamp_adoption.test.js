@@ -42,10 +42,13 @@ const {
     journalAuthorToString,
     isValueEvent,
     nodeKeyToCanonicalString,
+    isMergeEvent,
+    mergeOperatorOf,
 } = require("../src/generators/incremental_graph/journal");
 const { readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
 
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
+const { mergeEvents } = require("./all_events_test_helpers");
 const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventContextComputor = require("../src/generators/individual/event_context/wrapper").computor;
 
@@ -85,18 +88,17 @@ const HEADS = ["all_events", "meta_events", "event_context"];
  * The graph both databases run: three real heads whose computors need neither a filesystem
  * nor an AI capability, so a publication in either database is the production one.
  *
- * The box is returned beside the graph because a test changes the event text between two
- * pulls, which is how a fixture occurrence acquires a `createdAt` and a `modifiedAt` that
- * are not the same instant.
+ * The entries are returned beside the graph because a test merges them in and then
+ * merges a changed version later, which is how a fixture occurrence acquires a
+ * `createdAt` and a `modifiedAt` that are not the same instant.
  *
  * @param {object} capabilities
  * @param {object} db
  * @param {string} original - The event text this installation's own event carries.
- * @returns {Promise<{graph: import("../src/generators/incremental_graph").IncrementalGraph, box: object}>}
+ * @returns {Promise<{graph: import("../src/generators/incremental_graph").IncrementalGraph, events: Array<object>}>}
  */
 async function makeRealGraph(capabilities, db, original) {
-    const box = allEventsModule.makeBox();
-    box.value = [
+    const events = [
         {
             id: eventId.fromString("aaaaaaaaa:1"),
             date: fromISOString("2020-01-01T09:00:00.000Z"),
@@ -109,7 +111,7 @@ async function makeRealGraph(capabilities, db, original) {
         {
             output: "all_events",
             inputs: [],
-            computor: allEventsModule.makeComputor(box, {}),
+            computor: allEventsModule.computor,
             isDeterministic: false,
             hasSideEffects: false,
         },
@@ -128,7 +130,7 @@ async function makeRealGraph(capabilities, db, original) {
             hasSideEffects: false,
         },
     ]);
-    return { graph, box };
+    return { graph, events };
 }
 
 /**
@@ -162,9 +164,11 @@ function capabilitiesFor(label) {
 async function buildPulledDatabase(capabilities, firstText, secondText, createdInstant, modifiedInstant) {
     capabilities.datetime.setDateTime(fromISOString(createdInstant));
     const db = await getRootDatabase(capabilities);
-    const { graph, box } = await makeRealGraph(capabilities, db, firstText);
+    const { graph, events } = await makeRealGraph(capabilities, db, firstText);
+    await mergeEvents(graph, events);
     await graph.pull("event_context");
-    box.value = [
+    capabilities.datetime.setDateTime(fromISOString(modifiedInstant));
+    await mergeEvents(graph, [
         {
             id: eventId.fromString("aaaaaaaaa:1"),
             date: fromISOString("2020-01-01T09:00:00.000Z"),
@@ -172,9 +176,7 @@ async function buildPulledDatabase(capabilities, firstText, secondText, createdI
             input: secondText,
             creator: CREATOR,
         },
-    ];
-    capabilities.datetime.setDateTime(fromISOString(modifiedInstant));
-    await graph.invalidate("all_events");
+    ]);
     await graph.pull("event_context");
     return db;
 }
@@ -369,10 +371,23 @@ describe('reset adopts the held occurrence timestamps rather than either clock',
             for (const replacement of replacements) {
                 const row = sourceRows.get(nodeKeyToCanonicalString(replacement.node));
                 expect(replacement.nodeIdentifier).toEqual(row.nodeIdentifier);
-                expect(replacement.payload).toEqual(row.payload);
+                // A merge node's value is the fold of its merge records, so its
+                // replacement settles only the occurrence and carries no entries.
+                const isMerge = mergeOperatorOf(replacement.node) !== undefined;
+                expect(replacement.payload).toEqual(
+                    isMerge ? { type: "all_events", events: [] } : row.payload
+                );
                 expect(replacement.createdAt).toBe(row.timestamps.createdAt);
                 expect(replacement.modifiedAt).toBe(row.timestamps.modifiedAt);
             }
+            // A reset merge record carries the held entries and their modification time.
+            const merges = records.filter((record) =>
+                isMergeEvent(record) && record.reason === "reset" &&
+                journalAuthorToString(record.id.author) === receiverFingerprint);
+            const allEventsRow = sourceRows.get(nodeKeyToCanonicalString({ head: "all_events", args: [] }));
+            expect(merges).toHaveLength(1);
+            expect(merges[0].change.put).toEqual(allEventsRow.payload.events);
+            expect(merges[0].modifiedAt).toBe(allEventsRow.timestamps.modifiedAt);
         } finally {
             await reopened.close();
         }

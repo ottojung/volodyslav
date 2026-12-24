@@ -440,6 +440,14 @@ Across any collection of supported database states that can coexist or later be 
 
 This is the proof obligation corresponding to `$id-4173361406347342`. Allocation and lifecycle transitions must preserve it across all compatible supported states; continuation-safe restoration may reuse an allocation from a discarded suffix only when the earlier meaning cannot later coexist with or be combined with the restored continuation.
 
+## Law 46: merge fold convergence
+
+For a node K with a merge operator, `payload(K)` (`incremental-graph-journal-replay.md` §Merge nodes) is a function of the set of retained records alone: of the selected head, the node's DeleteEvents and its MergeEvents. It does not depend on the order in which the records were admitted or on how often one was admitted, because per key it is the greatest change, by rank (ordinary above legacy) and then authority, among the head's base and the merges above the floor, and a greatest element under a total order is commutative, associative and idempotent. The floor is a greatest element too, and it filters records by authority alone, so whether a record counts does not depend on admission order either. Two replicas which hold the same records hold the same value of every merge node.
+
+Consequently synchronization of merge records converges without synchronization-authored merges (Law 42 applies unchanged), and a change a device merged is lost only to a change of the same key with greater rank, then authority (an ordinary change outranks every legacy restatement whatever its authority, and within one rank the greater authority wins), or to a later delete of the whole node. Elements under different keys never displace each other: two devices which put different entries both keep them.
+
+The coverage clause is order-independent too: `mergesCovered(C,D)` asks whether every merge of D happened before C, which depends only on the record set.
+
 ## Verification ownership
 
 Concrete regression/property coverage is maintained in `incremental-graph-journal-testing.md`. This file states proof obligations only and is not a second regression inventory.

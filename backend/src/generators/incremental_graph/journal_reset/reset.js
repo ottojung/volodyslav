@@ -314,7 +314,9 @@ async function resetToSource(request) {
     // ---- Pass 1: target presence and value occurrences -------------------
     /** @type {Map<string, ResetValueId>} */
     const valueIds = new Map();
-    const passOne = authorPassOne({ domain, valueIds, allocateInto });
+    const passOne = authorPassOne({
+        domain, valueIds, foldOf: (nodeKeyString) => staged.proofs.folds.get(nodeKeyString), allocateInto,
+    });
     if ("error" in passOne) {
         return passOne;
     }

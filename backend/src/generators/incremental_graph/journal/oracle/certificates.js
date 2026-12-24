@@ -91,6 +91,10 @@ function isSelectedCertificate(value) {
  * @typedef {object} SelectedOccurrences
  * @property {(nodeKeyString: string) => import("../types").JournalRecordId | undefined} valueIdOf
  * @property {(name: string) => import("../types").JournalAuthor | undefined} authorOf
+ * @property {(nodeKeyString: string) => import("./invalidations").CoordinateMaximum | undefined} [mergeCoverageOf]
+ *   - The greatest coordinate per writer of a merge node's merge records. A basis
+ *   entry on a merge node is effective only when the certificate observed every one
+ *   of them, because the node's value changes without its `ValueId` changing.
  */
 
 /**
@@ -139,6 +143,10 @@ function effectiveInputsOf(candidate, summaries, occurrences, currentInputKeysOf
             continue;
         }
         if (journalRecordIdToString(value) !== journalRecordIdToString(inputValueId)) {
+            continue;
+        }
+        const merges = occurrences.mergeCoverageOf === undefined ? undefined : occurrences.mergeCoverageOf(inputKeyString);
+        if (merges !== undefined && !summaryIsCovered(merges, candidate.context, occurrences.authorOf)) {
             continue;
         }
         const summary = summaries.get(nodeKeyString);

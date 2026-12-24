@@ -26,6 +26,7 @@
 /** @typedef {import('./journal').LegacyBootstrapState} LegacyBootstrapState */
 
 const {
+    deserializeNodeKey,
     GRAPH_SCHEME_KEY,
     IDENTIFIERS_KEY,
     LAST_NODE_INDEX_KEY,
@@ -35,7 +36,7 @@ const {
     stringToNodeKeyString,
 } = require("./database");
 const { isJournalError, makeJournalPublicationError } = require("./journal");
-const { readLegacyBootstrapState } = require("./journal");
+const { readLegacyBootstrapState, isInMergeOrder, mergeOperatorOf } = require("./journal");
 
 /**
  * @typedef {object} ReadPreJournalResult
@@ -118,7 +119,7 @@ async function readPreJournalSourceState(storage) {
     const legacyState = readLegacyBootstrapState({
         graphSchemeString,
         lastNodeIndex,
-        nodes: observedNodes,
+        nodes: withReorderedReadersStale(observedNodes),
     });
     if (isJournalError(legacyState)) {
         return legacyState;
@@ -128,6 +129,55 @@ async function readPreJournalSourceState(storage) {
         retainsJournalRecords,
         legacyState,
     };
+}
+
+/**
+ * The observed nodes, with every reader of a reordered merge node read as stale.
+ *
+ * A node with a merge operator replays with its elements in the operator's order
+ * (`journal/merge_fold.js`). A pre-Journal replica stores them in the order they
+ * were added, and a node computed from that order, such as a sort which keeps
+ * equal dates in input order, may hold a value the replayed order would not
+ * give. Such a reader is read as legacy-stale, so bootstrap certifies it and then
+ * invalidates its value, and its next pull recomputes it; a reader whose value
+ * does not depend on the order recomputes to an Unchanged result.
+ *
+ * @template {{nodeKeyString: string | undefined, payload: import('./database/types').ComputedValue, upToDate: boolean, validInputs: Array<string>}} T
+ * @param {Array<T>} observedNodes
+ * @returns {Array<T>}
+ */
+function withReorderedReadersStale(observedNodes) {
+    /** @type {Set<string>} */
+    const reordered = new Set();
+    for (const node of observedNodes) {
+        if (node.nodeKeyString === undefined) {
+            continue;
+        }
+        const operator = mergeOperatorOfText(node.nodeKeyString);
+        if (operator !== undefined && !isInMergeOrder(operator, node.payload)) {
+            reordered.add(node.nodeKeyString);
+        }
+    }
+    if (reordered.size === 0) {
+        return observedNodes;
+    }
+    return observedNodes.map((node) => node.upToDate && node.validInputs.some((input) => reordered.has(input))
+        ? { ...node, upToDate: false }
+        : node);
+}
+
+/**
+ * The merge operator of a persisted node key, or undefined for a key that is not
+ * a merge node's (or does not parse, which reading the legacy state reports).
+ * @param {string} nodeKeyString
+ * @returns {ReturnType<typeof mergeOperatorOf>}
+ */
+function mergeOperatorOfText(nodeKeyString) {
+    try {
+        return mergeOperatorOf(deserializeNodeKey(stringToNodeKeyString(nodeKeyString)));
+    } catch {
+        return undefined;
+    }
 }
 
 /**
@@ -199,4 +249,5 @@ async function journalRecordsRetained(storage) {
 module.exports = {
     journalRecordsRetained,
     readPreJournalSourceState,
+    withReorderedReadersStale,
 };

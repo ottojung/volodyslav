@@ -475,6 +475,7 @@ function makeGraphStorage(rootDatabase, sleeper, datetime, currentInputKeysOfNod
          *   |---------------------|--------------------------|
          *   | pullNode (pull.js)  | dome nighttime + telescope(node) |
          *   | internalUnsafeInvalidate (invalidate.js) | dome daytime |
+         *   | internalMerge (merge.js) | dome daytime + telescope(node) |
          *   | makeSemanticStorage (test helper) | none (test-only; single-threaded) |
          *
          * The dome lock prevents `setCurrentReplicaPointer` (which needs

@@ -45,14 +45,17 @@ const {
 /**
  * Creates the default graph definition for the incremental graph.
  *
- * The `all_events` node is persisted directly in the incremental graph.
- * `InterfaceClass.update(newEntries)` writes the full serialized event list
- * into the graph, so recomputes never need to read a separate event-log file.
+ * The `all_events` node is persisted directly in the incremental graph. It has
+ * a merge operator: `InterfaceClass.mergeEntries(entries)` merges entries into
+ * it, and its value is the fold of those merges, ordered by entry date then id,
+ * so two devices which add entries while offline both keep theirs.
  *
  * The `deleted_entries` node is persisted directly in the incremental graph.
- * It holds the ids of the entries the user has deleted. Deleting an entry keeps
- * it in `all_events` and adds its id here; every node that shows entries takes
- * `deleted_entries` as an input and leaves those entries out.
+ * It holds the ids of the entries the user has deleted, and has a merge operator
+ * too: deleting an entry merges its id in, restoring it merges the id out.
+ * Deleting an entry keeps it in `all_events` and adds its id here; every node
+ * that shows entries takes `deleted_entries` as an input and leaves those
+ * entries out.
  *
  * The `config` node is persisted directly in the incremental graph.
  * `InterfaceClass.setConfig(config)` writes the full config value via the
@@ -78,13 +81,11 @@ const {
  *
  * @param {Capabilities} capabilities - Various capabilities that computors use.
  * @param {import('../individual/config/wrapper').ConfigBox} configBox
- * @param {import('../individual/all_events/wrapper').AllEventsBox} allEventsBox
  * @param {import('../individual/diary_most_important_info_summary/wrapper').DiarySummaryBox} diarySummaryBox
  * @param {import('../individual/ontology/wrapper').OntologyBox} ontologyBox
- * @param {import('../individual/deleted_entries/wrapper').DeletedEntriesBox} deletedEntriesBox
  * @returns {Array<import('../incremental_graph/types').NodeDef>}
  */
-function createDefaultGraphDefinition(capabilities, configBox, allEventsBox, diarySummaryBox, ontologyBox, deletedEntriesBox) {
+function createDefaultGraphDefinition(capabilities, configBox, diarySummaryBox, ontologyBox) {
     return [
         {
             output: "config",
@@ -103,14 +104,14 @@ function createDefaultGraphDefinition(capabilities, configBox, allEventsBox, dia
         {
             output: "all_events",
             inputs: [],
-            computor: allEvents.makeComputor(allEventsBox, capabilities),
+            computor: allEvents.computor,
             isDeterministic: false,
             hasSideEffects: false,
         },
         {
             output: "deleted_entries",
             inputs: [],
-            computor: deletedEntries.makeComputor(deletedEntriesBox, capabilities),
+            computor: deletedEntries.computor,
             isDeterministic: false,
             hasSideEffects: false,
         },

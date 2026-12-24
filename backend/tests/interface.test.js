@@ -147,7 +147,7 @@ describe("generators/interface", () => {
             const iface = capabilities.interface;
             await iface.ensureInitialized();
 
-            await iface.update([
+            await iface.mergeEntries([
                 makeEvent("event-1", "First event"),
                 makeEvent("event-2", "Second event"),
             ]);
@@ -167,14 +167,14 @@ describe("generators/interface", () => {
             const iface = capabilities.interface;
             await iface.ensureInitialized();
 
-            await iface.update([makeEvent("event-1", "original text")]);
+            await iface.mergeEntries([makeEvent("event-1", "original text")]);
 
             let result = await iface._incrementalGraph.pull("all_events");
             expect(result.events).toHaveLength(1);
             expect(result.events[0].id).toBe("event-1");
 
             // Replace event-1 with new content and add event-2
-            await iface.update([
+            await iface.mergeEntries([
                 makeEvent("event-1", "updated text"),
                 makeEvent("event-2", "new event"),
             ]);
@@ -194,7 +194,7 @@ describe("generators/interface", () => {
             const iface = capabilities.interface;
             await iface.ensureInitialized();
 
-            await iface.update([]);
+            await iface.mergeEntries([]);
 
             const result = await iface._incrementalGraph.pull("all_events");
             expect(result).toBeDefined();
@@ -209,44 +209,54 @@ describe("generators/interface", () => {
             const iface = capabilities.interface;
             await iface.ensureInitialized();
 
-            await iface.update([makeEvent("event-1", "first")]);
+            await iface.mergeEntries([makeEvent("event-1", "first")]);
             await iface.pullGraphNode("all_events");
 
-            await iface.update([makeEvent("event-2", "second")]);
+            await iface.mergeEntries([makeEvent("event-2", "second")]);
 
             // With the fix, update() immediately pulls, so the node is always up-to-date.
             await expect(iface.getFreshness("all_events")).resolves.toBe(
                 "up-to-date"
             );
+            // Entries are merged in, so the first entry stays beside the second.
             await expect(iface.pullGraphNode("all_events")).resolves.toMatchObject({
                 type: "all_events",
-                events: [{ id: "event-2" }],
+                events: [{ id: "event-1" }, { id: "event-2" }],
             });
             await expect(iface.getFreshness("all_events")).resolves.toBe(
                 "up-to-date"
             );
         });
 
-        test("is a no-op before ensureInitialized()", async () => {
+        test("an empty merge returns without touching or initializing the graph", async () => {
             const capabilities = await getTestCapabilities();
             const iface = capabilities.interface;
-            // Should not throw before initialization
-            await expect(iface.update([])).resolves.toBeUndefined();
+            await expect(iface.mergeEntries([])).resolves.toBeUndefined();
+            await expect(iface.changeDeletedEntryIds([], [])).resolves.toBeUndefined();
+            // Nothing was merged, so the graph was not opened for it.
+            expect(iface._incrementalGraph).toBeNull();
+
+            await iface.ensureInitialized();
+            const graph = iface._incrementalGraph;
+            const merge = jest.spyOn(graph, "merge");
+            await iface.mergeEntries([]);
+            await iface.changeDeletedEntryIds([], []);
+            expect(merge).not.toHaveBeenCalled();
         });
 
-        test("does not fail when synchronizeDatabase() runs concurrently between invalidate and pull", async () => {
-            // Regression test for the race condition where synchronizeDatabase() sets
-            // _incrementalGraph to null between the invalidate() and pull() calls in
-            // internalUpdate(), causing "Impossible: expected non-null".
+        test("does not fail when synchronizeDatabase() runs concurrently with an entry merge", async () => {
+            // Regression test: a synchronization started while an entry merge is in
+            // flight must wait for it, rather than set _incrementalGraph to null
+            // under it, and the merged entry must survive the synchronization.
             const capabilities = await getTestCapabilities();
             const iface = capabilities.interface;
             await iface.ensureInitialized();
 
             // Use deferred promises to control timing deterministically.
             /** @type {() => void} */
-            let resolveInvalidateDone;
-            const invalidateDone = new Promise((resolve) => {
-                resolveInvalidateDone = resolve;
+            let resolveMergeDone;
+            const mergeDone = new Promise((resolve) => {
+                resolveMergeDone = resolve;
             });
             /** @type {() => void} */
             let resolveAllowReturn;
@@ -254,43 +264,39 @@ describe("generators/interface", () => {
                 resolveAllowReturn = resolve;
             });
 
-            // Intercept invalidate() to create a controlled pause: after invalidate
-            // completes (releasing daytime activity), we signal that the race window is open,
-            // then wait before returning so the test can inject a concurrent sync.
+            // Intercept merge() to create a controlled pause: after the merge completes
+            // (releasing its graph locks), we signal that the race window is open, then
+            // wait before returning so the test can inject a concurrent sync.
             const graph = iface._incrementalGraph;
-            const originalInvalidate = graph.invalidate.bind(graph);
-            graph.invalidate = async (...args) => {
-                const result = await originalInvalidate(...args);
+            const originalMerge = graph.merge.bind(graph);
+            graph.merge = async (...args) => {
+                const result = await originalMerge(...args);
                 // Observe mode has now been released — the race window is open.
-                resolveInvalidateDone();
+                resolveMergeDone();
                 // Hold here until the test releases us.
                 await allowReturn;
                 return result;
             };
 
-            // Start update() — it will block inside our patched invalidate().
-            const updatePromise = iface.update([makeEvent("event-1", "concurrent")]);
+            // Start the entry merge — it will block inside our patched merge().
+            const mergePromise = iface.mergeEntries([makeEvent("event-1", "concurrent")]);
 
-            // Wait until invalidate has finished (daytime activity released).
-            await invalidateDone;
+            // Wait until the graph merge has finished.
+            await mergeDone;
 
-            // Start synchronizeDatabase() NOW — this is the race: sync can acquire
-            // holiday activity (since daytime activity is released) and set _incrementalGraph
-            // to null before update() reaches pull().
-            // With the fix (MUTEX_KEY held by update()), sync is blocked here.
+            // Start synchronizeDatabase() NOW: it must not replace the graph while
+            // mergeEntries() is still running.
             const syncPromise = iface.synchronizeDatabase();
 
             // Give the event loop a chance to process any immediately-runnable microtasks
             // (in particular, let synchronizeDatabase try to acquire its locks).
             await new Promise((resolve) => setImmediate(resolve));
 
-            // Allow invalidate() to return — update() will now proceed to pull().
-            // Without the fix, _incrementalGraph is null here → ERROR.
-            // With the fix, sync is still blocked → _incrementalGraph is non-null → OK.
+            // Let merge() return.
             resolveAllowReturn();
 
-            // update() should succeed.
-            await expect(updatePromise).resolves.toBeUndefined();
+            // The entry merge should succeed.
+            await expect(mergePromise).resolves.toBeUndefined();
 
             // Let sync finish too.
             await syncPromise;
@@ -310,7 +316,7 @@ describe("generators/interface", () => {
             const iface = capabilities.interface;
             await iface.ensureInitialized();
 
-            await iface.update([
+            await iface.mergeEntries([
                 makeEvent("event-1", "First event"),
                 makeEvent("event-2", "Second event"),
             ]);
@@ -538,7 +544,7 @@ describe("generators/interface", () => {
             const capabilities = await getTestCapabilities();
             const first = makeInterface(() => capabilities);
             await first.ensureInitialized();
-            await first.update([
+            await first.mergeEntries([
                 makeEvent("event-1", "First event"),
                 makeEvent("event-2", "Second event"),
             ]);
@@ -582,7 +588,7 @@ describe("generators/interface", () => {
             const capabilities = await getTestCapabilities();
             const first = makeInterface(() => capabilities);
             await first.ensureInitialized();
-            await first.update([
+            await first.mergeEntries([
                 makeEvent("event-1", "First event"),
                 makeEvent("event-2", "Second event"),
             ]);
@@ -602,7 +608,7 @@ describe("generators/interface", () => {
 
             const second = makeInterface(() => capabilities);
             await second.ensureInitialized();
-            await second.update([
+            await second.mergeEntries([
                 makeEvent("event-1", "First event"),
                 makeEvent("event-2", "Second event"),
                 makeEvent("event-3", "Third event"),
@@ -635,7 +641,7 @@ describe("generators/interface", () => {
             const capabilities = await getTestCapabilities();
             const first = makeInterface(() => capabilities);
             await first.ensureInitialized();
-            await first.update([makeEvent("retained-event", "retained node")]);
+            await first.mergeEntries([makeEvent("retained-event", "retained node")]);
 
             const snapshot = await continuationSafeSnapshotOf(first._database);
             const retainedAllocatorWatermark = snapshot.writerState.allocatorWatermark;
@@ -652,7 +658,7 @@ describe("generators/interface", () => {
             const abandoned = makeInterface(() => capabilities);
             await abandoned.ensureInitialized();
             const abandonedGraph = abandoned._incrementalGraph;
-            abandoned._allEventsBox.value = [makeEvent("lost-event", "lost suffix node")];
+            await abandoned.mergeEntries([makeEvent("lost-event", "lost suffix node")]);
             await abandonedGraph.pull("sorted_events_descending");
             const destroyedAllocatorWatermark = await abandoned._database
                 .getSchemaStorage()

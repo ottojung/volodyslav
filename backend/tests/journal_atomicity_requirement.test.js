@@ -42,6 +42,7 @@ const { validateJournalReplica, isValueEvent, isInvalidateEvent } = require("../
 const { journalSequenceToString } = require("../src/generators/incremental_graph/journal");
 
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
+const { mergeEvents } = require("./all_events_test_helpers");
 const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventContextComputor = require("../src/generators/individual/event_context/wrapper").computor;
 
@@ -64,8 +65,7 @@ const CREATOR = {
  * @returns {{computor: Function}}
  */
 function realAllEventsComputor() {
-    const box = allEventsModule.makeBox();
-    box.value = [
+    const events = [
         {
             id: eventId.fromString("aaaaaaaaa:1"),
             date: fromISOString("2020-01-01T09:00:00.000Z"),
@@ -81,7 +81,7 @@ function realAllEventsComputor() {
             creator: CREATOR,
         },
     ];
-    return { computor: allEventsModule.makeComputor(box, {}) };
+    return { computor: allEventsModule.computor, events };
 }
 
 /**
@@ -90,8 +90,8 @@ function realAllEventsComputor() {
  * @returns {Promise<import("../src/generators/incremental_graph").IncrementalGraph>}
  */
 async function makeRealGraph(capabilities, db) {
-    const { computor: allEventsComputor } = realAllEventsComputor();
-    return await createIncrementalGraph(capabilities, db, [
+    const { computor: allEventsComputor, events } = realAllEventsComputor();
+    const graph = await createIncrementalGraph(capabilities, db, [
         {
             output: "all_events",
             inputs: [],
@@ -114,6 +114,8 @@ async function makeRealGraph(capabilities, db) {
             hasSideEffects: false,
         },
     ]);
+    await mergeEvents(graph, events);
+    return graph;
 }
 
 /**
@@ -204,6 +206,9 @@ describe("graph and journal publication is one atomic write", () => {
         // records are members of one batch, a failed batch must leave both absent;
         // a design which wrote the journal after the graph batch would leave the
         // graph transition durable here with no journal side.
+        // `all_events` is already materialized by the merge of its entries, so the
+        // failing transition is the first materialization of its dependents.
+        const before = await readRecoveredJournal(db);
         const namespaceSublevel = db.getSchemaStorage();
         const batch = namespaceSublevel.batch;
         namespaceSublevel.batch = async () => {
@@ -215,9 +220,9 @@ describe("graph and journal publication is one atomic write", () => {
             namespaceSublevel.batch = batch;
         }
 
-        expect(await graph.getFreshness("all_events")).toBeUndefined();
+        expect(await graph.getFreshness("meta_events")).toBeUndefined();
         const { records } = await readRecoveredJournal(db);
-        expect(records.length).toBe(0);
+        expect(records.length).toBe(before.records.length);
     });
 
     test("a failed publication leaves no durable sequence hole for the retry", async () => {

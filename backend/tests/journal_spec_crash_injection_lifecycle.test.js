@@ -49,6 +49,7 @@ const {
 } = require("../src/generators/incremental_graph/journal");
 const { verifyTargetReplica } = require("../src/generators/incremental_graph/migration_verification");
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
+const { mergeEvents } = require("./all_events_test_helpers");
 const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
@@ -501,8 +502,7 @@ const CREATOR = {
  * @param {*} db
  */
 async function makeRealGraph(capabilities, db) {
-    const box = allEventsModule.makeBox();
-    box.value = [
+    const events = [
         {
             id: eventId.fromString("aaaaaaaaa:1"),
             date: fromISOString("2020-01-01T09:00:00.000Z"),
@@ -519,10 +519,10 @@ async function makeRealGraph(capabilities, db) {
         },
     ];
     const graph = await createIncrementalGraph(capabilities, db, [
-        { output: "all_events", inputs: [], computor: allEventsModule.makeComputor(box, {}), isDeterministic: false, hasSideEffects: false },
+        { output: "all_events", inputs: [], computor: allEventsModule.computor, isDeterministic: false, hasSideEffects: false },
         { output: "meta_events", inputs: ["all_events"], computor: metaEventsComputor, isDeterministic: true, hasSideEffects: false },
     ]);
-    await graph.pull("all_events");
+    await mergeEvents(graph, events);
     await graph.pull("meta_events");
 }
 
@@ -531,10 +531,8 @@ async function makeRealGraph(capabilities, db) {
  * gate compares an artifact against.
  */
 function nodeDefsOf() {
-    const box = allEventsModule.makeBox();
-    box.value = [];
     return [
-        { output: "all_events", inputs: [], computor: allEventsModule.makeComputor(box, {}), isDeterministic: false, hasSideEffects: false },
+        { output: "all_events", inputs: [], computor: allEventsModule.computor, isDeterministic: false, hasSideEffects: false },
         { output: "meta_events", inputs: ["all_events"], computor: metaEventsComputor, isDeterministic: true, hasSideEffects: false },
     ];
 }

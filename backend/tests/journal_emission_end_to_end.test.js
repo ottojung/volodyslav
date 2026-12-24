@@ -51,8 +51,7 @@ const {
 const { makeNodeIdentifier } = require("../src/generators/incremental_graph/database/node_identifier");
 
 const { createDefaultGraphDefinition } = require("../src/generators/interface/default_graph");
-const allEventsModule = require("../src/generators/individual/all_events/wrapper");
-const deletedEntriesModule = require("../src/generators/individual/deleted_entries/wrapper");
+const { serialize } = require("../src/event");
 
 /** The outputs the real graph declares for the six heads this suite materializes. */
 const MATERIALIZED_HEADS = new Set(["all_events", "deleted_entries", "meta_events", "event_context", "event(e)", "entry_description(e)"]);
@@ -157,9 +156,7 @@ function realEvents() {
  * @returns {{graphScheme: object, computors: Record<string, Function>}}
  */
 function realGraph() {
-    const box = allEventsModule.makeBox();
-    box.value = realEvents();
-    const nodeDefs = createDefaultGraphDefinition({}, undefined, box, undefined, undefined, deletedEntriesModule.makeBox())
+    const nodeDefs = createDefaultGraphDefinition({})
         .filter((nodeDef) => MATERIALIZED_HEADS.has(nodeDef.output));
     if (nodeDefs.length !== MATERIALIZED_HEADS.size) {
         throw new Error("the real graph no longer defines exactly the heads this suite materializes");
@@ -206,7 +203,13 @@ function materializationOrder() {
  */
 async function runRealComputors() {
     const { graphScheme, computors } = realGraph();
-    const allEvents = await computors.all_events(undefined, undefined, []);
+    // `all_events` has a merge operator: its computor gives the initial empty value,
+    // and the entries reach it as one merge, whose fold is what its dependents read.
+    const initialAllEvents = await computors.all_events(undefined, undefined, []);
+    const allEvents = {
+        type: "all_events",
+        events: realEvents().map((event) => serialize({}, event)),
+    };
     const eventValue = await computors.event([allEvents], undefined, ["aaaaaaaaa:1"]);
     const deletedEntries = await computors.deleted_entries(undefined, undefined, []);
     const metaEvents = await computors.meta_events([allEvents, deletedEntries], undefined, []);
@@ -214,6 +217,7 @@ async function runRealComputors() {
     const eventContext = await computors.event_context([metaEvents], undefined, []);
     return {
         all_events: allEvents,
+        __initialAllEvents: initialAllEvents,
         deleted_entries: deletedEntries,
         event: eventValue,
         meta_events: metaEvents,
@@ -321,8 +325,37 @@ function openStore() {
  */
 async function materializeWholeGraph() {
     for (const entry of materializationOrder()) {
+        if (entry.key === "all_events") {
+            await publishMaterialization(entry, livePayloads.__initialAllEvents);
+            await publishMerge(entry, livePayloads.all_events.events);
+            continue;
+        }
         await publishMaterialization(entry, livePayloads[entry.key.split(":")[0]]);
     }
+}
+
+/**
+ * Emit one merge of entries into a merge node as its own publication.
+ * @param {{node: object, key: string}} entry
+ * @param {Array<object>} put
+ * @returns {Promise<void>}
+ */
+async function publishMerge(entry, put) {
+    const publication = finalizeEmission({
+        state: writerState,
+        intents: [{ kind: "merge", node: entry.node, change: { put, remove: [] }, modifiedAt: MODIFIED_AT }],
+        publicationInstant: PUBLICATION_INSTANT,
+        allocatorWatermark: writerState.allocatorWatermark,
+    });
+    if (publication instanceof Error) {
+        throw new Error("emission rejected a settled merge into " + entry.key + ": " + publication.message);
+    }
+    const failure = await openStore().publish(publication);
+    if (failure !== undefined) {
+        throw new Error("the store could not make the publication durable: " + failure.message);
+    }
+    everyRecord.push(...publication.records);
+    writerState = publication.writerState;
 }
 
 describe("the end-to-end Journal path over real computor output", () => {

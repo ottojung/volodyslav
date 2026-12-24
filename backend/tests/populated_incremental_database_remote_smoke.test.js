@@ -185,7 +185,7 @@ describe("populated incremental-database remote smoke", () => {
             },
         ];
 
-        await iface.update([...allEvents, ...newEvents]);
+        await iface.mergeEntries([...allEvents, ...newEvents]);
         expect(await iface.getEventsCount()).toBe(28);
         expect(await iface.getEvent(ANCHOR_IDS.focusA)).toBeTruthy();
         expect(await iface.getEvent("fx-smoke-new-1")).toBeTruthy();

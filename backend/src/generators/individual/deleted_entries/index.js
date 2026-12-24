@@ -5,13 +5,11 @@
  * leave those entries out.
  */
 
-const { makeBox, makeComputor, canonicalIds } = require("./wrapper");
+const { computor } = require("./wrapper");
 const { deletedIdsOf, visibleEvents } = require("./visible");
 
 module.exports = {
-    makeBox,
-    makeComputor,
-    canonicalIds,
+    computor,
     deletedIdsOf,
     visibleEvents,
 };

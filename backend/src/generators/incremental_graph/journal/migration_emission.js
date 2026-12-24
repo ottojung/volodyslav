@@ -50,6 +50,7 @@ const {
     makeValueEvent,
     makeWriterStateRecord,
 } = require("./records");
+const { makeMergeEvent } = require("./merge_record");
 const { allocateAuthority, contextOf, epochMillisecondsOf } = require("./emission");
 const {
     frontierJoin,
@@ -163,7 +164,44 @@ const {
  */
 
 /**
- * @typedef {MigrationValueIntent | MigrationDeleteIntent | MigrationInvalidateIntent} MigrationIntent
+ * One part of the change which makes a target-present node with a merge operator
+ * hold its target value: M1 authors one `MergeEvent` per intent
+ * (`incremental-graph-journal-migrations.md` §15a). A database written before merge
+ * operators existed holds such a node's value only in `ValueEvent` payloads, which
+ * an ordinary merge record outranks, so this is the record that keeps an upgraded
+ * database's entries and deletions.
+ *
+ * The properties that this typedef carries are:
+ * - `node` names a target-present node with a merge operator;
+ * - `change` is a canonical part of the change which turns the fold of the
+ *   converted history into the target value; authored above every converted
+ *   record, and of the rank of what it replaces, it wins every key it names;
+ * - `reason` is `"bootstrap"` (the legacy rank) when no key of `change` has an
+ *   ordinary winner in that fold, and `"migration"` (the ordinary rank) when every
+ *   key of `change` has one; one node has at most one intent of each reason;
+ * - `modifiedAt` is the target occurrence's modification time.
+ *
+ * The proof of those properties is guaranteed by:
+ * - this typedef cannot enforce the properties by construction;
+ * - therefore every function that constructs a `MigrationMergeIntent` is part of the
+ *   proof. The current construction site is:
+ *   - `mergeIntentsOf(...)` in `migration_merge.js`: satisfies the property
+ *     because it folds the converted history the target carries, takes each target
+ *     value and modification time from the target graph state the cutover wrote,
+ *     computes the change with `mergeChangeToward`, emitting no intent when the
+ *     fold already holds the target value, and splits it by whether the fold has an
+ *     ordinary winner for each key.
+ *
+ * @typedef {object} MigrationMergeIntent
+ * @property {"migrate-merge"} kind
+ * @property {NodeKey} node
+ * @property {import('./merge_operator').MergeChange} change
+ * @property {string} modifiedAt
+ * @property {"bootstrap" | "migration"} reason
+ */
+
+/**
+ * @typedef {MigrationValueIntent | MigrationDeleteIntent | MigrationInvalidateIntent | MigrationMergeIntent} MigrationIntent
  */
 
 /**
@@ -373,6 +411,8 @@ function finalizeMigrationEmission(request) {
             );
         } else if (intent.kind === "migrate-invalidate") {
             record = makeInvalidateEvent(base, makeNodeScope(), "migration");
+        } else if (intent.kind === "migrate-merge") {
+            record = makeMergeEvent(base, intent.change, intent.modifiedAt, intent.reason);
         } else {
             record = makeDeleteEvent(base, "migration");
         }

@@ -21,6 +21,7 @@ const { makeUniqueFunctor } = require("../../unique_functor");
  *   getFreshness()
  *   listMaterializedNodes()
  *   invalidate()
+ *   merge(), which also holds the telescope of the node it changes
  *
  * Nighttime activity:
  *   pull()
@@ -107,6 +108,9 @@ function nighttimeActivity(sleeper, procedure) {
  *
  * Acquisition order:
  *   dome nighttime → telescope(node) → darkroom(replica), if a commit follows.
+ *   dome daytime → telescope(node) → darkroom(replica), for a merge of node:
+ *   no pull holds a telescope while the dome is in daytime, so a merge waits
+ *   only for another merge of the same node.
  *
  * Recursive pulls acquire telescopes for each dependency node; different keys
  * never contend, and a self-deadlock would require a dependency cycle (which

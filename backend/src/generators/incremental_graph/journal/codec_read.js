@@ -15,6 +15,7 @@ const {
 } = require("./basis");
 const { makeJournalRecordValidationError } = require("./errors");
 const { contextToText, unexpectedMemberError } = require("./record_fields");
+const { makeMergeEvent } = require("./merge_record");
 const {
     makeDeleteEvent,
     makeInvalidateEvent,
@@ -44,6 +45,7 @@ const VALUE_MEMBERS = [...SEMANTIC_MEMBERS, "nodeIdentifier", "payload", "create
 const DELETE_MEMBERS = [...SEMANTIC_MEMBERS, "reason"];
 const VALIDATE_MEMBERS = [...SEMANTIC_MEMBERS, "value", "basis", "reason"];
 const INVALIDATE_MEMBERS = [...SEMANTIC_MEMBERS, "scope", "reason"];
+const MERGE_MEMBERS = [...SEMANTIC_MEMBERS, "change", "modifiedAt", "reason"];
 const WRITER_STATE_MEMBERS = ["id", "kind", "lastNodeIndex"];
 
 /**
@@ -77,6 +79,9 @@ function membersForKind(kind) {
     }
     if (kind === "writer-state") {
         return WRITER_STATE_MEMBERS;
+    }
+    if (kind === "merge") {
+        return MERGE_MEMBERS;
     }
     return undefined;
 }
@@ -330,6 +335,9 @@ function currentFormatReadRecord(value) {
     }
     if (value["kind"] === "delete") {
         return makeDeleteEvent(fields, value["reason"]);
+    }
+    if (value["kind"] === "merge") {
+        return makeMergeEvent(fields, value["change"], value["modifiedAt"], value["reason"]);
     }
     if (value["kind"] === "validate") {
         const target = readRecordIdText(value["value"], label);

@@ -101,6 +101,12 @@ The retained state a checkpoint enumerates is the process's copy (`### The proce
 
 A write that changed a replica without a Journal record would not be rendered, so each such write is one the render base's lifetime or the tree's own check catches: a range clear does not pass through any hook, so every clear which may reach the rendered replica first drops the base; a move of the replica pointer drops it too, except the move a staged synchronization makes, whose replica is the projection of a Journal that extends the rendered one, and which keeps the base naming the new replica; and the version, graph scheme and fingerprint, which migrations and opening write directly, are compared with the tree's. A Journal that another build extended needs no hook to be rendered from, because it is the Journal the checkpoint reads. A checkpoint which finds the Journal state changed between its render and its commit records no base. The render base is not part of any replica or of the rendered snapshot.
 
+### An entry change is a merge of its own size
+
+`all_events` and `deleted_entries` have merge operators (`incremental-graph-journal-types.md` §MergeEvent), so adding, editing, deleting or restoring an entry authors one `MergeEvent` holding only the entries or ids it changes. The Journal record of one entry change is therefore about one entry long, not the whole entry list, and a synchronization imports the merge records themselves rather than one whole-list `ValueEvent` per change. The retained state keeps each merge node's fold, so admitting one merge costs the size of its change in the fold.
+
+The rest of a merge is not yet of its own size. The node's stored value is still the whole list, so each merge writes the whole list again, and the merge node's retained shard, which holds the whole fold, is rewritten whole too; both writes grow with the number of entries (§Known gaps). And a merge record which changes no value still counts as a change for the readers: a reset record restating one key as it stands only to carry the modification time, or an upgrade's restatement of keys whose values another device's records already hold, is a new merge of the node, so after the synchronization that brings it every reader of the node is stale and recomputes (to an unchanged value, which keeps its own dependents).
+
 ## Known gaps
 
 The following ordinary paths still exceed the design targets. Each is a candidate for #1607 work:
@@ -115,7 +121,8 @@ The following ordinary paths still exceed the design targets. Each is a candidat
 - local projection re-resolves the transitive dependents of touched nodes rather than their direct dependents;
 - in the production graph one new event changes and imports about one node and one record per existing event, because every event's context depends on the whole event list, so a synchronization's change grows with the number of events until that fan-out is removed;
 - opening a database reads about five keys per node;
-- each node's retained proof-summary shard keeps every certificate ever admitted for it and is rewritten whole on each change;
+- each node's retained proof-summary shard keeps every certificate ever admitted for it and is rewritten whole on each change; the shard of a merge node holds its whole fold, one entry per key, so a merge of one entry rewrites a shard the size of the entry list;
+- projecting a merge node's value builds the whole value from the fold, sorting every element, and the retained state copies a merge node's fold for each operation it stages, so one merge costs time in the number of entries even though the Journal grows by the size of the change. The graph's own write of a merge (`applyMergeChange`) reads the stored elements' keys without validating them and puts or removes each changed element by binary search, so it costs one copy of the list and O(log n) comparisons per changed key, but it still writes the whole list as the node's value;
 - a synchronization's projection cut sorts every head and derives freshness over every node, in memory, and its publication rebuilds the identifier map from the whole projection;
 - the identifier map is one key, rewritten (and re-rendered as one file) whenever a node is created or a synchronization changes the node set;
 - each semantic record stores a full W-wide context;

@@ -212,6 +212,15 @@ The implementation keeps this acquisition discipline:
 Inspection reads and invalidates only take the global mode lock, so they cannot
 participate in a node-level cycle.
 
+A merge (`IncrementalGraph.merge`, `incremental-graph-journal-emission.md`
+§Merge) reads its node's whole value and writes the folded value back, so two
+merges of one node must not overlap, and `"daytime"` alone admits many holders.
+A merge therefore acquires `"daytime"` and then the telescope mutex of the node it
+changes, and nothing else after it but the darkroom at commit. This follows the
+discipline above. No pull can hold any telescope while `"daytime"` is held, so the
+merge waits only for other merges of the same node, which hold one telescope and
+wait for nothing.
+
 Pulls may recursively pull dependencies while already holding pull locks. The
 incremental graph is a DAG, so any wait edge from node `A` to node `B` implies
 that `A` depends on `B`. A deadlock cycle would therefore imply a dependency

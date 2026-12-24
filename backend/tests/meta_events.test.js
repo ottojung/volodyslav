@@ -195,3 +195,48 @@ describe("generators/individual/meta_events", () => {
         });
     });
 });
+
+describe("meta_events over entries read again from storage", () => {
+    const { serialize, deserialize } = require("../src/event");
+    const { fromISOString } = require("../src/datetime");
+
+    /**
+     * @param {string} id
+     * @param {string} date
+     */
+    function liveEvent(id, date) {
+        return {
+            id: eventId.fromString(id),
+            date: fromISOString(date),
+            original: "text " + id,
+            input: "text " + id,
+            creator: { name: "test", uuid: "00000000-0000-0000-0000-000000000001", version: "0.0.0", hostname: "h" },
+        };
+    }
+
+    /** @param {import('../src/event').Event} event */
+    function reread(event) {
+        return deserialize(serialize({}, event));
+    }
+
+    test("records no edit for an entry whose stored form did not change", () => {
+        const first = liveEvent("first", "2024-01-01T10:00:00.000+02:00");
+        // meta_events is stored as JSON, so its events come back with persisted dates.
+        const metaEvents = JSON.parse(JSON.stringify(computeMetaEvents([reread(first)], [])));
+        // Another device's entry arrives; "first" is read again from storage.
+        const next = computeMetaEvents([reread(first), reread(liveEvent("other", "2023-06-01T00:00:00.000Z"))], metaEvents);
+        expect(next.map((metaEvent) => metaEvent.action + ":" + metaEvent.event.id.identifier)).toEqual([
+            "add:first", "add:other",
+        ]);
+        expect(isUnchanged(computeMetaEvents([reread(first), reread(liveEvent("other", "2023-06-01T00:00:00.000Z"))], next)))
+            .toBe(true);
+    });
+
+    test("records an edit when only the date changed, the same instant at another offset included", () => {
+        const first = liveEvent("first", "2024-01-01T10:00:00.000+02:00");
+        const metaEvents = computeMetaEvents([reread(first)], []);
+        const moved = { ...first, date: fromISOString("2024-01-01T08:00:00.000Z") };
+        const next = computeMetaEvents([reread(moved)], metaEvents);
+        expect(next.map((metaEvent) => metaEvent.action)).toEqual(["add", "edit"]);
+    });
+});

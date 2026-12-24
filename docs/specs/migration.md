@@ -169,6 +169,19 @@ DELETE propagation runs at finalization (after the callback returns), via a BFS 
 
 This preserves the materialization invariant that every materialized node has all of its concrete inputs materialized. If a dependent already has an explicit `KEEP`, `REPLACE`, or `INVALIDATE` decision, `DecisionConflictError` is thrown.
 
+### Merge nodes
+
+`all_events` and `deleted_entries` have merge operators: their value is the fold of their merge records (`docs/specs/incremental-graph-journal-types.md` §MergeEvent). Every decision which leaves such a node present — `keep`, `invalidate`, `replace`, `create` — makes the cutover author the merge records that bring the fold of the node's merge records to its target value (`docs/specs/incremental-graph-journal-migrations.md` §15a), unless the merge records already hold it. For a database written before merge operators existed, that is one `MergeEvent(reason="bootstrap")` putting every entry and every deleted id, so an upgraded database shows all its entries and deletions, and two devices which upgrade separately both keep their entries once they meet.
+
+The target value is the decided value with its elements in the operator's order: entries by the instant of their date, then id, ids ascending. The release before merge operators could append an entry whose id was already listed, so the target holds each id once, the later of two entries with one id winning. A kept merge node keeps its timestamps.
+
+The cutover splits the change by what each key replaces:
+
+- a key no operation, reset or earlier migration has decided is restated in a `MergeEvent(reason="bootstrap")`, of the legacy rank: per entry or id it loses to every merge an operation, a reset or a migration wrote, whatever their times. So a device which upgrades after another device has upgraded and then edited, deleted or restored an entry keeps those changes once they sync, while its own old entries and deleted ids still reach every device. Two devices' conflicting edits of one entry from before either upgraded are decided by the later upgrade, while a delete made before upgrading always reaches every device, whatever the upgrade order;
+- a key such a merge already decides, and which the decision changes, is written in a `MergeEvent(reason="migration")`, of the ordinary rank, which wins it. Only a migration that rewrites merge-node data, such as a later one that changes the entry format with `replace` on `all_events`, writes it. Without it the rewritten entries would lose to the records they rewrite, and startup would fail with a `JournalProjectionError` because the migrated graph would not equal its Journal. Its records carry the time each device runs the migration, so such a migration must run on every device before any device edits the rewritten entries again; otherwise a device that runs it later undoes an edit made after an earlier device ran it (`incremental-graph-journal-migrations.md` §15a).
+
+A value whose stored order differs from that order may have readers computed from the old order. `migrationCallback` keeps `all_events` and `deleted_entries` with `keepMergeNodeType`, which reports whether any kept value is out of the operator's order, and then invalidates, instead of keeping, their direct readers whose value can follow the order: `sorted_events_descending`, `events_count`, `meta_events` and `basic_context` (`event` finds its entry by id, so it is kept). Their dependents are kept, so a reader which recomputes to the value it had (`Unchanged`) leaves them valid: an AI-computed node such as `calories` or `entry_description` is revalidated, not recomputed, unless its own input actually changed. When the stored values are already in order, the readers are kept, and their target certificates observe the migration's merge record. When `deleted_entries` is new, the same readers and `event_context` are invalidated as before.
+
 ---
 
 ## Canonical Journal migration chain
