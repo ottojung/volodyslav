@@ -42,35 +42,21 @@ function makeEvent(id) {
 
 /**
  * A bare remote which holds no branch of either device, so each device starts as a
- * fresh installation and the two meet only through synchronization. Each device's
- * branch is created after its installation, because synchronization checks it out.
+ * fresh installation and the two meet only through synchronization, which creates
+ * each device's branch.
  * @returns {Promise<string>}
  */
 async function makeRemote() {
-    return await pushEmptyBranch(null, "main");
-}
-
-/**
- * Push an empty commit as `branch` to `remote`, creating the bare remote first when
- * `remote` is null.
- * @param {string | null} existingRemote
- * @param {string} branch
- * @returns {Promise<string>}
- */
-async function pushEmptyBranch(existingRemote, branch) {
     const capabilities = getMockedRootCapabilities();
-    const remote = existingRemote ?? path.join(fs.mkdtempSync(path.join(os.tmpdir(), "offline-entries-remote-")), "remote.git");
+    const remote = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "offline-entries-remote-")), "remote.git");
     const workTree = fs.mkdtempSync(path.join(os.tmpdir(), "offline-entries-seed-"));
     const git = (/** @type {string[]} */ ...args) =>
         capabilities.git.call("-C", workTree, "-c", "user.name=v", "-c", "user.email=v", ...args);
     try {
-        if (existingRemote === null) {
-            await capabilities.git.call("init", "--bare", "--quiet", "--", remote);
-        }
-        await capabilities.git.call("init", "--quiet", "--initial-branch", branch, "--", workTree);
+        await capabilities.git.call("init", "--bare", "--quiet", "--", remote);
+        await capabilities.git.call("init", "--quiet", "--initial-branch", "main", "--", workTree);
         await git("commit", "--quiet", "--allow-empty", "-m", "seed");
-        await git("remote", "add", "origin", "--", remote);
-        await git("push", "--quiet", "origin", branch);
+        await git("push", "--quiet", remote, "main");
     } finally {
         fs.rmSync(workTree, { recursive: true, force: true });
     }
@@ -96,7 +82,6 @@ async function makeDevice(hostname, remote) {
     await emptyDb.close();
     capabilities.interface = makeInterface(() => capabilities);
     await capabilities.interface.ensureInitialized();
-    await pushEmptyBranch(remote, hostname + "-main");
     return capabilities;
 }
 

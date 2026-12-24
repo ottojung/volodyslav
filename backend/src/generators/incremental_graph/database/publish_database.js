@@ -7,6 +7,7 @@
 
 const { workingRepository } = require('../../../gitstore');
 const { checkpointDatabase, CHECKPOINT_WORKING_PATH } = require('./gitstore');
+const { SyncMergeAggregateError } = require('./sync_merge');
 
 /** @typedef {import('./synchronize').Capabilities} Capabilities */
 /** @typedef {import('./root_database').RootDatabase} RootDatabase */
@@ -31,6 +32,41 @@ async function publishDatabase(capabilities, message, rootDatabase, remoteLocati
     await workingRepository.synchronize(capabilities, CHECKPOINT_WORKING_PATH, remoteLocation);
 }
 
+/**
+ * Publish the live database after the merges, and report how they went.
+ *
+ * A failure to publish does not hide the hosts which failed to merge: it is reported
+ * next to them, under this host's name.
+ *
+ * @param {Capabilities} capabilities
+ * @param {{ rootDatabase: RootDatabase, receiverChanged: boolean }} state
+ * @param {RemoteLocation} remoteLocation
+ * @param {SyncMergeAggregateError | null} mergeFailure
+ * @returns {Promise<void>}
+ */
+async function publishMergedDatabase(capabilities, state, remoteLocation, mergeFailure) {
+    if (state.receiverChanged) {
+        try {
+            await publishDatabase(capabilities, 'sync checkpoint', state.rootDatabase, remoteLocation);
+        } catch (error) {
+            if (mergeFailure === null) {
+                throw error;
+            }
+            throw new SyncMergeAggregateError([
+                ...mergeFailure.failures,
+                {
+                    hostname: capabilities.environment.hostname(),
+                    message: `publishing the merged database failed: ${error instanceof Error ? error.message : String(error)}`,
+                },
+            ]);
+        }
+    }
+    if (mergeFailure !== null) {
+        throw mergeFailure;
+    }
+}
+
 module.exports = {
     publishDatabase,
+    publishMergedDatabase,
 };
