@@ -418,7 +418,7 @@ describe("upgrading two devices to merge records", () => {
         const { capabilities } = device;
         capabilities.aiCalories.estimateCalories = jest.fn().mockResolvedValue(321);
         // `calories(e)` reads the ontology through the interface.
-        capabilities.interface = { getOntology: async () => null };
+        capabilities.interface = { getOntologyDuringPull: async () => null };
 
         // The previous release stored entries in the order they were added, which
         // here is not date order.
@@ -459,7 +459,7 @@ describe("upgrading two devices to merge records", () => {
         const device = await makeDevice("host-a", remote);
         const { capabilities } = device;
         capabilities.aiCalories.estimateCalories = jest.fn().mockResolvedValue(321);
-        capabilities.interface = { getOntology: async () => null };
+        capabilities.interface = { getOntologyDuringPull: async () => null };
         const withText = (/** @type {string} */ id, /** @type {string} */ date, /** @type {string} */ text) =>
             ({ ...makeEvent(id, date), original: text, input: text });
         // Two context entries sharing a hashtag with the food entry, stored out of date order.

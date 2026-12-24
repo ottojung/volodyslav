@@ -3,19 +3,18 @@
  */
 
 const { serialize } = require("../../event");
+const { withGraph } = require("./graph_access");
 
 /** @typedef {import('./types').GeneratorsCapabilities} GeneratorsCapabilities */
-/** @typedef {import('../incremental_graph').IncrementalGraph} IncrementalGraph
+/** @typedef {import('../incremental_graph').IncrementalGraph} IncrementalGraph */
 
-// No global serialization primitive is needed here: invalidation and the
-// follow-up pull run under their own graph phase locks, and
-// synchronizeDatabase() operates under holidayActivity() so it cannot
-// overlap with either phase.
+// Every operation obtains the graph through withGraph(), so it waits for a
+// synchronization rather than running against the graph it closes. Within one
+// graph, invalidation and the follow-up pull run under their own phase locks.
 
 /**
  * @typedef {object} InterfaceGraphAccess
- * @property {() => GeneratorsCapabilities} _getCapabilities - Returns the capabilities object,
- *   used to obtain the sleeper for acquiring MUTEX_KEY during critical sections.
+ * @property {() => GeneratorsCapabilities} _getCapabilities - Returns the capabilities object.
  * @property {() => Promise<IncrementalGraph>} ensureInitialized
  * @property {() => IncrementalGraph} _requireInitializedGraph
  * @property {import('../individual/config/wrapper').ConfigBox | null} _configBox
@@ -24,20 +23,19 @@ const { serialize } = require("../../event");
  */
 
 /**
+ * Give a node the value its box holds: the box is filled first, so whichever pull
+ * recomputes the node after the invalidation writes that value.
  * @param {InterfaceGraphAccess} interfaceInstance
  * @param {string} name
- * @param {() => void} setter}
+ * @param {() => void} fillBox
  * @returns {Promise<void>}
  */
-async function invalidateAndPull(interfaceInstance, name, setter) {
-    // The invalidate + pull pair is not treated as an atomic unit.
-    // synchronizeDatabase() runs under holidayActivity(), so it cannot
-    // overlap either phase.
-    const g1 = await interfaceInstance.ensureInitialized();
-    await g1.invalidate(name);
-    const g2 = await interfaceInstance.ensureInitialized();
-    setter();
-    await g2.pull(name);
+async function writeBoxedNode(interfaceInstance, name, fillBox) {
+    await withGraph(interfaceInstance, async (graph) => {
+        fillBox();
+        await graph.invalidate(name);
+        await graph.pull(name);
+    });
 }
 
 /**
@@ -53,9 +51,9 @@ async function internalMergeEntries(interfaceInstance, entries) {
         // Nothing to merge: no graph access, so no initialization either.
         return;
     }
-    const graph = await interfaceInstance.ensureInitialized();
     const capabilities = interfaceInstance._getCapabilities();
-    await graph.merge("all_events", { put: entries.map((entry) => serialize(capabilities, entry)), remove: [] });
+    const put = entries.map((entry) => serialize(capabilities, entry));
+    await withGraph(interfaceInstance, (graph) => graph.merge("all_events", { put, remove: [] }));
 }
 
 /**
@@ -64,7 +62,7 @@ async function internalMergeEntries(interfaceInstance, entries) {
  * @returns {Promise<void>}
  */
 async function internalSetConfig(interfaceInstance, config) {
-    await invalidateAndPull(
+    await writeBoxedNode(
         interfaceInstance,
         "config",
         () => {
@@ -82,7 +80,7 @@ async function internalSetConfig(interfaceInstance, config) {
  * @returns {Promise<void>}
  */
 async function internalSetDiarySummary(interfaceInstance, value) {
-    await invalidateAndPull(
+    await writeBoxedNode(
         interfaceInstance,
         "diary_most_important_info_summary",
         () => {
@@ -100,7 +98,7 @@ async function internalSetDiarySummary(interfaceInstance, value) {
  * @returns {Promise<void>}
  */
 async function internalSetOntology(interfaceInstance, ontology) {
-    await invalidateAndPull(
+    await writeBoxedNode(
         interfaceInstance,
         "ontology",
         () => {
@@ -126,8 +124,9 @@ async function internalChangeDeletedEntryIds(interfaceInstance, deletedIds, rest
         // Nothing to change: no graph access, so no initialization either.
         return;
     }
-    const graph = await interfaceInstance.ensureInitialized();
-    await graph.merge("deleted_entries", { put: deletedIds, remove: restoredIds });
+    await withGraph(interfaceInstance, (graph) =>
+        graph.merge("deleted_entries", { put: deletedIds, remove: restoredIds })
+    );
 }
 
 /**
@@ -152,8 +151,7 @@ function internalGetSchemaByHead(interfaceInstance, head) {
  * @returns {Promise<Array<[string, Array<import('../incremental_graph/types').ConstValue>]>>}
  */
 async function internalListMaterializedNodes(interfaceInstance) {
-    const graph = await interfaceInstance.ensureInitialized();
-    return await graph.listMaterializedNodes();
+    return await withGraph(interfaceInstance, (graph) => graph.listMaterializedNodes());
 }
 
 /**
@@ -163,8 +161,7 @@ async function internalListMaterializedNodes(interfaceInstance) {
  * @returns {Promise<import('../incremental_graph/types').FreshnessStatus>}
  */
 async function internalGetFreshness(interfaceInstance, head, args = []) {
-    const graph = await interfaceInstance.ensureInitialized();
-    return await graph.getFreshness(head, args);
+    return await withGraph(interfaceInstance, (graph) => graph.getFreshness(head, args));
 }
 
 /**
@@ -174,8 +171,7 @@ async function internalGetFreshness(interfaceInstance, head, args = []) {
  * @returns {Promise<import('../incremental_graph/types').ComputedValue | undefined>}
  */
 async function internalGetValue(interfaceInstance, head, args = []) {
-    const graph = await interfaceInstance.ensureInitialized();
-    return await graph.getValue(head, args);
+    return await withGraph(interfaceInstance, (graph) => graph.getValue(head, args));
 }
 
 /**
@@ -185,8 +181,7 @@ async function internalGetValue(interfaceInstance, head, args = []) {
  * @returns {Promise<import('../incremental_graph/types').ComputedValue>}
  */
 async function internalPullGraphNode(interfaceInstance, head, args = []) {
-    const graph = await interfaceInstance.ensureInitialized();
-    return await graph.pull(head, args);
+    return await withGraph(interfaceInstance, (graph) => graph.pull(head, args));
 }
 
 /**
@@ -196,8 +191,7 @@ async function internalPullGraphNode(interfaceInstance, head, args = []) {
  * @returns {Promise<void>}
  */
 async function internalInvalidateGraphNode(interfaceInstance, head, args = []) {
-    const graph = await interfaceInstance.ensureInitialized();
-    return await graph.invalidate(head, args);
+    return await withGraph(interfaceInstance, (graph) => graph.invalidate(head, args));
 }
 
 /**
@@ -207,8 +201,7 @@ async function internalInvalidateGraphNode(interfaceInstance, head, args = []) {
  * @returns {Promise<import('../../datetime').DateTime>}
  */
 async function internalGetCreationTime(interfaceInstance, head, args = []) {
-    const graph = await interfaceInstance.ensureInitialized();
-    return await graph.getCreationTime(head, args);
+    return await withGraph(interfaceInstance, (graph) => graph.getCreationTime(head, args));
 }
 
 /**
@@ -218,8 +211,7 @@ async function internalGetCreationTime(interfaceInstance, head, args = []) {
  * @returns {Promise<import('../../datetime').DateTime>}
  */
 async function internalGetModificationTime(interfaceInstance, head, args = []) {
-    const graph = await interfaceInstance.ensureInitialized();
-    return await graph.getModificationTime(head, args);
+    return await withGraph(interfaceInstance, (graph) => graph.getModificationTime(head, args));
 }
 
 module.exports = {
