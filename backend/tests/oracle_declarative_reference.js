@@ -278,15 +278,15 @@ function liveMergesOf(records, nodeKeyString) {
 
 /**
  * The rank of a change to a merge node: a legacy restatement (the head's payload,
- * or a merge record with reason `migration` or `bootstrap`) ranks 0, an ordinary
- * merge record (`operation` or `reset`) ranks 1.
+ * or a merge record with reason `bootstrap`) ranks 0, an ordinary merge record
+ * (`operation`, `reset` or `migration`) ranks 1.
  * @param {JournalRecord} record
  * @param {JournalRecord} head
  * @returns {number}
  */
 function mergeRankOf(record, head) {
     if (record === head) return 0;
-    return record.reason === "migration" || record.reason === "bootstrap" ? 0 : 1;
+    return record.reason === "bootstrap" ? 0 : 1;
 }
 
 /**

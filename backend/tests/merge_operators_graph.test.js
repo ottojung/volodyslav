@@ -15,7 +15,7 @@ const os = require("os");
 const path = require("path");
 
 const { makeInterface } = require("../src/generators/interface");
-const { getRootDatabase, LIVE_DATABASE_WORKING_PATH } = require("../src/generators/incremental_graph");
+const { getRootDatabase, isNotAMergeNodeError, LIVE_DATABASE_WORKING_PATH } = require("../src/generators/incremental_graph");
 const { transaction } = require("../src/event_log_storage");
 const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
@@ -127,7 +127,10 @@ describe("the graph's merge operation", () => {
     test("refuses a node without a merge operator", async () => {
         const { db, graph } = await makeGraph();
         try {
-            await expect(graph.merge("events_count", [], ["x"])).rejects.toThrow("has no merge operator");
+            const refused = await graph.merge("events_count", [], ["x"]).then(() => undefined, (error) => error);
+            expect(isNotAMergeNodeError(refused)).toBe(true);
+            expect(refused.message).toContain("has no merge operator");
+            expect(isNotAMergeNodeError(new Error("has no merge operator"))).toBe(false);
         } finally {
             await db.close();
         }

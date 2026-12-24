@@ -103,7 +103,9 @@ A write that changed a replica without a Journal record would not be rendered, s
 
 ### An entry change is a merge of its own size
 
-`all_events` and `deleted_entries` have merge operators (`incremental-graph-journal-types.md` §MergeEvent), so adding, editing, deleting or restoring an entry authors one `MergeEvent` holding only the entries or ids it changes. The Journal therefore grows by about one entry per added entry, not by the whole entry list, and a synchronization imports the merge records themselves rather than one whole-list `ValueEvent` per change. The retained state keeps each merge node's fold, so admitting one merge costs the size of its change.
+`all_events` and `deleted_entries` have merge operators (`incremental-graph-journal-types.md` §MergeEvent), so adding, editing, deleting or restoring an entry authors one `MergeEvent` holding only the entries or ids it changes. The Journal record of one entry change is therefore about one entry long, not the whole entry list, and a synchronization imports the merge records themselves rather than one whole-list `ValueEvent` per change. The retained state keeps each merge node's fold, so admitting one merge costs the size of its change in the fold.
+
+The rest of a merge is not yet of its own size. The node's stored value is still the whole list, so each merge writes the whole list again, and the merge node's retained shard, which holds the whole fold, is rewritten whole too; both writes grow with the number of entries (§Known gaps). And a merge record which changes no value still counts as a change for the readers: a reset record restating one key as it stands only to carry the modification time, or an upgrade's restatement of keys whose values another device's records already hold, is a new merge of the node, so after the synchronization that brings it every reader of the node is stale and recomputes (to an unchanged value, which keeps its own dependents).
 
 ## Known gaps
 

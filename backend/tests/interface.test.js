@@ -228,26 +228,35 @@ describe("generators/interface", () => {
             );
         });
 
-        test("is a no-op before ensureInitialized()", async () => {
+        test("an empty merge returns without touching or initializing the graph", async () => {
             const capabilities = await getTestCapabilities();
             const iface = capabilities.interface;
-            // Should not throw before initialization
             await expect(iface.mergeEntries([])).resolves.toBeUndefined();
+            await expect(iface.changeDeletedEntryIds([], [])).resolves.toBeUndefined();
+            // Nothing was merged, so the graph was not opened for it.
+            expect(iface._incrementalGraph).toBeNull();
+
+            await iface.ensureInitialized();
+            const graph = iface._incrementalGraph;
+            const merge = jest.spyOn(graph, "merge");
+            await iface.mergeEntries([]);
+            await iface.changeDeletedEntryIds([], []);
+            expect(merge).not.toHaveBeenCalled();
         });
 
         test("does not fail when synchronizeDatabase() runs concurrently with an entry merge", async () => {
-            // Regression test for the race condition where synchronizeDatabase() sets
-            // _incrementalGraph to null between the invalidate() and pull() calls in
-            // internalUpdate(), causing "Impossible: expected non-null".
+            // Regression test: a synchronization started while an entry merge is in
+            // flight must wait for it, rather than set _incrementalGraph to null
+            // under it, and the merged entry must survive the synchronization.
             const capabilities = await getTestCapabilities();
             const iface = capabilities.interface;
             await iface.ensureInitialized();
 
             // Use deferred promises to control timing deterministically.
             /** @type {() => void} */
-            let resolveInvalidateDone;
-            const invalidateDone = new Promise((resolve) => {
-                resolveInvalidateDone = resolve;
+            let resolveMergeDone;
+            const mergeDone = new Promise((resolve) => {
+                resolveMergeDone = resolve;
             });
             /** @type {() => void} */
             let resolveAllowReturn;
@@ -263,35 +272,31 @@ describe("generators/interface", () => {
             graph.merge = async (...args) => {
                 const result = await originalMerge(...args);
                 // Observe mode has now been released — the race window is open.
-                resolveInvalidateDone();
+                resolveMergeDone();
                 // Hold here until the test releases us.
                 await allowReturn;
                 return result;
             };
 
-            // Start update() — it will block inside our patched invalidate().
-            const updatePromise = iface.mergeEntries([makeEvent("event-1", "concurrent")]);
+            // Start the entry merge — it will block inside our patched merge().
+            const mergePromise = iface.mergeEntries([makeEvent("event-1", "concurrent")]);
 
-            // Wait until invalidate has finished (daytime activity released).
-            await invalidateDone;
+            // Wait until the graph merge has finished.
+            await mergeDone;
 
-            // Start synchronizeDatabase() NOW — this is the race: sync can acquire
-            // holiday activity (since daytime activity is released) and set _incrementalGraph
-            // to null before update() reaches pull().
-            // With the fix (MUTEX_KEY held by update()), sync is blocked here.
+            // Start synchronizeDatabase() NOW: it must not replace the graph while
+            // mergeEntries() is still running.
             const syncPromise = iface.synchronizeDatabase();
 
             // Give the event loop a chance to process any immediately-runnable microtasks
             // (in particular, let synchronizeDatabase try to acquire its locks).
             await new Promise((resolve) => setImmediate(resolve));
 
-            // Allow invalidate() to return — update() will now proceed to pull().
-            // Without the fix, _incrementalGraph is null here → ERROR.
-            // With the fix, sync is still blocked → _incrementalGraph is non-null → OK.
+            // Let merge() return.
             resolveAllowReturn();
 
-            // update() should succeed.
-            await expect(updatePromise).resolves.toBeUndefined();
+            // The entry merge should succeed.
+            await expect(mergePromise).resolves.toBeUndefined();
 
             // Let sync finish too.
             await syncPromise;

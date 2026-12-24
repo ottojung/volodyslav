@@ -234,7 +234,7 @@ describe("populated rendered fixture migration", () => {
             await fsPromises.readFile(path.join(migratedJournal, "record|testfingerprnt|z102011"), "utf8")
         );
         expect(mergeRecord.kind).toBe("merge");
-        expect(mergeRecord.reason).toBe("migration");
+        expect(mergeRecord.reason).toBe("bootstrap");
         expect(mergeRecord.change.put).toHaveLength(26);
         expect(mergeRecord.change.remove).toEqual([]);
     });

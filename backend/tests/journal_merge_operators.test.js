@@ -18,8 +18,9 @@
  *   of each of its elements at its authority, and a `DeleteEvent` ends the
  *   value, so a node deleted and created again does not revive the merges of
  *   its earlier life;
- * - the ranks: a legacy restatement (a migration or bootstrap merge record, or the
- *   selected `ValueEvent`'s payload) ranks below every ordinary merge record, so a
+ * - the ranks: a legacy restatement (a bootstrap merge record, or the selected
+ *   `ValueEvent`'s payload) ranks below every ordinary merge record (operation,
+ *   reset or migration), so a
  *   device which upgrades late does not undo another device's later edits, and
  *   the fold stays order-independent with deletes in play.
  */
@@ -27,6 +28,7 @@
 const {
     admitIntoFolds,
     admitMergeRecord,
+    applyMergeChange,
     canonicalMergeChange,
     inMergeOrder,
     encodeJournalRecord,
@@ -249,6 +251,26 @@ describe("the merge fold", () => {
         ]));
         // a is 2024-01-02T21:00Z, so it sorts by its instant, not by its date text.
         expect(foldedValue(fold, operator).events.map((e) => e.id)).toEqual(["b", "a", "c"]);
+    });
+
+    test("orders entries at one instant by id, whatever offset spells their dates", () => {
+        // All three are 2024-01-02T00:00Z. By date text "+02:00" < "+05:00" < "Z",
+        // which would order them c, a, b; the order is instant, then id.
+        const operator = mergeOperatorOf(ALL_EVENTS);
+        const elements = [
+            entry("a", "2024-01-02T05:00:00.000+05:00"),
+            entry("b", "2024-01-02T00:00:00.000Z"),
+            entry("c", "2024-01-02T02:00:00.000+02:00"),
+        ];
+        const fold = makeMergeFold();
+        admitMergeRecord(fold, operator, merge(A + ":1", [], 1, ALL_EVENTS, elements));
+        expect(foldedValue(fold, operator).events.map((e) => e.id)).toEqual(["a", "b", "c"]);
+        // A merge into the stored list puts each entry where a full sort does.
+        let stored = operator.valueOf([]);
+        for (const element of [elements[2], elements[0], elements[1]]) {
+            stored = applyMergeChange(operator, stored, [element], []).value;
+        }
+        expect(stored.events.map((e) => e.id)).toEqual(["a", "b", "c"]);
     });
 });
 
@@ -482,15 +504,15 @@ describe("a whole payload holding one key twice", () => {
 
 describe("the ranks of merge records", () => {
     test("a legacy restatement with greater authority does not undo an ordinary change", async () => {
-        // A upgraded first (its migration record a2), then edited e1 and restored x.
+        // A upgraded first (its restatement a2), then edited e1 and restored x.
         // B upgraded an hour later and restated its old e1 and its deletion of x.
         const a1 = value(A + ":1", [], 100, ALL_EVENTS, "1-abcdefghi", { type: "all_events", events: [entry("e1", NOW, "old")] });
-        const a2 = merge(A + ":2", [[A, "1"]], 200, ALL_EVENTS, [entry("e1", NOW, "old")], [], "migration");
+        const a2 = merge(A + ":2", [[A, "1"]], 200, ALL_EVENTS, [entry("e1", NOW, "old")], [], "bootstrap");
         const a3 = merge(A + ":3", [[A, "2"]], 300, ALL_EVENTS, [entry("e1", NOW, "edited")]);
         const a4 = value(A + ":4", [[A, "3"]], 310, DELETED, "3-abcdefghi", { type: "deleted_entries", ids: ["x"] });
-        const a5 = merge(A + ":5", [[A, "4"]], 320, DELETED, ["x"], [], "migration");
+        const a5 = merge(A + ":5", [[A, "4"]], 320, DELETED, ["x"], [], "bootstrap");
         const a6 = merge(A + ":6", [[A, "5"]], 330, DELETED, [], ["x"]);
-        const b1 = merge(B + ":1", [], 1000, ALL_EVENTS, [entry("e1", NOW, "old"), entry("e2", NOW)], [], "migration");
+        const b1 = merge(B + ":1", [], 1000, ALL_EVENTS, [entry("e1", NOW, "old"), entry("e2", NOW)], [], "bootstrap");
         const b2 = merge(B + ":2", [[B, "1"]], 1100, DELETED, ["x", "y"], [], "bootstrap");
         const records = [a1, a2, a3, a4, a5, a6, b1, b2];
 
@@ -515,7 +537,7 @@ describe("the ranks of merge records", () => {
         // An ordinary restore with less authority than a whole-list ValueEvent still
         // decides its key; a legacy merge with less authority does not.
         const restore = merge(A + ":1", [], 100, DELETED, [], ["x"]);
-        const restated = merge(A + ":2", [[A, "1"]], 150, DELETED, ["z"], [], "migration");
+        const restated = merge(A + ":2", [[A, "1"]], 150, DELETED, ["z"], [], "bootstrap");
         const head = value(A + ":3", [[A, "2"]], 200, DELETED, "3-abcdefghi", { type: "deleted_entries", ids: ["x", "y"] });
         const records = [restore, restated, head];
         const ids = (await oracleOf(records)).occurrences.find((o) => o.nodeKeyString === KEY_DELETED).payload.ids;
@@ -554,7 +576,7 @@ describe("the ranks of merge records", () => {
         // greatest by rank first and authority second.
         const live = records.filter((r) => r.kind === "merge" && records
             .filter((d) => d.kind === "delete").every((d) => authorityOf(r) > authorityOf(d)));
-        const rankOf = (r) => (r.reason === "migration" || r.reason === "bootstrap" ? 0 : 1);
+        const rankOf = (r) => (r.reason === "bootstrap" ? 0 : 1);
         const literal = [];
         for (const key of keys) {
             let winner;

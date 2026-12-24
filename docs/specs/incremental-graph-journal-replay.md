@@ -87,8 +87,8 @@ floor(K)           = greatest DeleteEvent(K) by authorityCompare, if any
 LiveMerges(K)      = { M in MergeEvents(K) | floor(K) absent or authorityCompare(M, floor(K)) > 0 }
 
 rank(head(K))      = legacy
-rank(M)            = legacy   when M.reason is "migration" or "bootstrap"
-                   = ordinary when M.reason is "operation" or "reset"
+rank(M)            = legacy   when M.reason is "bootstrap"
+                   = ordinary when M.reason is "operation", "reset" or "migration"
 
 winner(K, k)       = greatest by (rank, then authorityCompare), ordinary above legacy, among
                        head(K), when head(K).payload holds an element with key k,
@@ -98,7 +98,7 @@ payload(K)         = operator(K).valueOf({ element of winner(K,k) for k | winner
 modifiedAt(K)      = modifiedAt of the greatest of head(K) and LiveMerges(K)
 ```
 
-`valueOf` orders the elements in the operator's fixed order, so `payload(K)` is a function of the record set alone. The fold is a per-key maximum under a total order, so replay may admit `MergeEvents(K)` in any order, admit one twice, or keep only the per-key greatest-authority live record of each rank, the floor, the greatest live record and the coverage below, and reach the same value. (Keeping one winner per key across both ranks would not do: a delete which ends an ordinary winner would leave no record of a legacy one above the floor.) The rank makes a legacy restatement, the base or a migration or bootstrap merge record, lose to every ordinary change of its key whatever their authorities, so an upgrade, which authors its migration record at upgrade time, does not undo an edit, delete or restore that another device made after upgrading earlier.
+`valueOf` orders the elements in the operator's fixed order, so `payload(K)` is a function of the record set alone. The fold is a per-key maximum under a total order, so replay may admit `MergeEvents(K)` in any order, admit one twice, or keep only the per-key greatest-authority live record of each rank, the floor, the greatest live record and the coverage below, and reach the same value. (Keeping one winner per key across both ranks would not do: a delete which ends an ordinary winner would leave no record of a legacy one above the floor.) The rank makes a legacy restatement, the base or a bootstrap merge record, lose to every ordinary change of its key whatever their authorities, so an upgrade, which authors its restatement at upgrade time, does not undo an edit, delete or restore that another device made after upgrading earlier.
 
 ## Raw selected-head view
 

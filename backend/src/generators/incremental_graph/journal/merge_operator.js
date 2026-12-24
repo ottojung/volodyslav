@@ -72,11 +72,14 @@ function instantOf(date) {
 }
 
 /**
- * The merged entry order: entry date first, entry id second, the same on every
- * device. Two spellings of one instant fall back to the date text so the order
- * stays total.
- * @param {{date: number, text: string, id: string}} left
- * @param {{date: number, text: string, id: string}} right
+ * The merged entry order: the instant of the entry date first, the entry id
+ * second, the same on every device. Two spellings of one instant (one date with
+ * different offsets) are the same instant, so the id orders them. An entry whose
+ * date is not readable has no instant and sorts after every one that has, by id.
+ * The id is the element's key, so the order is total on elements with distinct
+ * keys.
+ * @param {{date: number, id: string}} left
+ * @param {{date: number, id: string}} right
  * @returns {number}
  */
 function compareEntryOrder(left, right) {
@@ -88,9 +91,6 @@ function compareEntryOrder(left, right) {
     if (leftValid !== rightValid) {
         return leftValid ? -1 : 1;
     }
-    if (left.text !== right.text) {
-        return left.text < right.text ? -1 : 1;
-    }
     if (left.id !== right.id) {
         return left.id < right.id ? -1 : 1;
     }
@@ -100,21 +100,23 @@ function compareEntryOrder(left, right) {
 /**
  * The order key of an entry. Computing it parses the entry's date, so it is kept
  * per element object: a merge compares one new entry with about log n stored ones,
- * and a sort compares each entry many times.
- * @type {WeakMap<object, {date: number, text: string, id: string}>}
+ * and a sort compares each entry many times. A merge (`./merge_apply.js`) and a
+ * full sort (`valueOf`) both compare through `compareEntryOrder` on these keys, so
+ * they agree.
+ * @type {WeakMap<object, {date: number, id: string}>}
  */
 const ENTRY_ORDER_KEYS = new WeakMap();
 
 /**
  * @param {SerializedEvent} element
- * @returns {{date: number, text: string, id: string}}
+ * @returns {{date: number, id: string}}
  */
 function entryOrderOf(element) {
     const cached = ENTRY_ORDER_KEYS.get(element);
     if (cached !== undefined) {
         return cached;
     }
-    const order = { date: instantOf(element.date), text: element.date, id: element.id };
+    const order = { date: instantOf(element.date), id: element.id };
     ENTRY_ORDER_KEYS.set(element, order);
     return order;
 }

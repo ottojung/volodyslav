@@ -2,11 +2,13 @@
  * Entries added on two devices while they are offline from each other.
  *
  * Each device adds an entry through the entry transaction (`event_log_storage`), which
- * writes the whole entry list (`all_events`) as one value. The devices then synchronize
- * through the shipped path: `Interface.synchronizeDatabase`, one shared bare Git remote,
- * and the Journal synchronization.
+ * merges just that entry into the entry list (`all_events`) as one merge record. The
+ * devices then synchronize through the shipped path: `Interface.synchronizeDatabase`,
+ * one shared bare Git remote, and the Journal synchronization.
  *
- * Both entries must be in the list on both devices afterwards.
+ * Both entries must be in the list on both devices afterwards. Before merge records
+ * (#1739) the list was written whole, and synchronization kept only the list with the
+ * greater authority, so one of the two entries was lost.
  */
 
 const fs = require("fs");

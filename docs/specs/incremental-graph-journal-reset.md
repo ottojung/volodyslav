@@ -183,6 +183,8 @@ MergeEvent {
 
 It is of the ordinary rank, the highest (`incremental-graph-journal-types.md` §MergeEvent), and its authority is above every record the receiver observed, so it wins every key it names, and the receiver's value then equals `PS.payload(K)`: an entry only the receiver held is removed, and an entry only the source held is put. When `current(K)` already equals `PS.payload(K)` but the modification time differs, the change restates one key exactly as it stands, which changes no value and carries the time. When both agree, reset authors no MergeEvent.
 
+This holds whatever the source has not seen. When the source is behind the receiver, an entry the receiver held from a third device, which the source has not received yet, is one only the receiver held, so the reset removes it; and the reset's merge record outranks the third device's put the receiver had observed, so once they synchronize the entry is gone on every device, the third device's own included, until some device changes it again. This is the reset's meaning (the receiver equals the source), the same as for every other node, not a loss synchronization causes; resetting to a source that has seen everything to keep avoids it.
+
 The merge record is ordered after the node's ValueEvent in the publication. The committed-result check (§Resulting projection) compares the merged value, so a merge node whose fold does not reach the target fails the reset.
 
 ### Target-absent K

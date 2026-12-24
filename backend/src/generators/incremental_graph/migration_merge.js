@@ -7,12 +7,21 @@
  * written before merge operators existed holds such a node's value only in that
  * payload, so two devices which each wrote a whole list keep only the list with the
  * greater authority once they meet. M1 therefore authors, for every target-present
- * merge node whose merge records do not already hold its target value, one
- * `MergeEvent(reason="migration")` putting what they lack and removing what the
- * target lacks. Each device that upgrades puts every element it holds, so the first
- * synchronization after both have upgraded keeps both devices' elements. A
- * migration record ranks below every ordinary merge record, so a device that
- * upgrades late does not undo what an earlier-upgraded device changed since.
+ * merge node whose merge records do not already hold its target value, the change
+ * putting what they lack and removing what the target lacks, as up to two
+ * `MergeEvent`s:
+ *
+ * - the keys no ordinary merge record decides, restated as
+ *   `MergeEvent(reason="bootstrap")`. On a database written before merge records
+ *   this is every key: each device that upgrades puts every element it holds, so
+ *   the first synchronization after both have upgraded keeps both devices'
+ *   elements, and the record ranks below every ordinary merge record, so a device
+ *   that upgrades late does not undo what an earlier-upgraded device changed since;
+ * - the keys an ordinary merge record decides and the migration changes, as
+ *   `MergeEvent(reason="migration")`, of the ordinary rank. Only a migration which
+ *   rewrites what the node holds (a later entry-format migration, say) authors
+ *   it, and with the greatest authority it wins those keys, so the migrated graph
+ *   equals its Journal.
  */
 
 const {
@@ -37,6 +46,41 @@ const { deserializeNodeKey, ReplicaStateInvariantError } = require("./database")
  * @property {import('./database/types').ComputedValue} value
  * @property {string} modifiedAt
  */
+
+/**
+ * Split a canonical change into the part naming keys an ordinary merge record
+ * decides (`migration`, the ordinary rank) and the rest (`bootstrap`, the legacy
+ * rank), leaving out a part which names no key. Each part is canonical.
+ * @param {import('./journal/merge_operator').MergeOperator} operator
+ * @param {import('./journal/merge_operator').MergeChange} change
+ * @param {(key: string) => boolean} decidedByOrdinary
+ * @returns {Array<["migration" | "bootstrap", import('./journal/merge_operator').MergeChange]>}
+ */
+function splitMergeChange(operator, change, decidedByOrdinary) {
+    /** @type {{put: import('./journal/merge_operator').MergeElement[], remove: string[]}} */
+    const ordinary = { put: [], remove: [] };
+    /** @type {{put: import('./journal/merge_operator').MergeElement[], remove: string[]}} */
+    const legacy = { put: [], remove: [] };
+    for (const element of change.put) {
+        const key = operator.keyOf(element);
+        if (key === undefined) {
+            throw makeJournalPublicationError("a migration merge change puts an element its node does not hold");
+        }
+        (decidedByOrdinary(key) ? ordinary : legacy).put.push(element);
+    }
+    for (const key of change.remove) {
+        (decidedByOrdinary(key) ? ordinary : legacy).remove.push(key);
+    }
+    /** @type {Array<["migration" | "bootstrap", import('./journal/merge_operator').MergeChange]>} */
+    const parts = [];
+    if (legacy.put.length > 0 || legacy.remove.length > 0) {
+        parts.push(["bootstrap", legacy]);
+    }
+    if (ordinary.put.length > 0 || ordinary.remove.length > 0) {
+        parts.push(["migration", ordinary]);
+    }
+    return parts;
+}
 
 /**
  * The `migrate-merge` intents of one migration: for every target-present merge
@@ -72,16 +116,23 @@ function mergeIntentsOf(carried, mergeTargets) {
         // The change is taken against the merge records alone, not the head's payload:
         // every device that upgrades puts every element it holds, so two devices'
         // pre-upgrade entries both survive the synchronization that meets them.
-        // The record is of the legacy rank (`journal/merge_fold.js`), below every
-        // ordinary merge record, so it restates this device's old data without
-        // undoing an edit, delete or restore another device made after upgrading
-        // earlier. The keys it names have no ordinary winner here: the target value
-        // is the node's current value, which already agrees with every key an
-        // ordinary record decides.
         const fold = folds.get(nodeKeyToCanonicalString(target.node));
         const change = mergeChangeToward(currentMergeEntries(fold, operator, undefined), operator, target.value);
-        if (change !== undefined) {
-            intents.push({ kind: "migrate-merge", node: target.node, change, modifiedAt: target.modifiedAt });
+        if (change === undefined) {
+            continue;
+        }
+        // Each key's change keeps the rank of what it replaces. A key no ordinary
+        // merge record decides is restated at the legacy rank (`bootstrap`), below
+        // every ordinary record, so a device which upgrades late restates its old
+        // data without undoing an edit, delete or restore another device made after
+        // upgrading earlier. A key an ordinary record decides is changed only by a
+        // migration that rewrites it (a later entry-format migration, say), and
+        // that change is the migration's own, so it is authored at the ordinary
+        // rank (`migration`) and, with the greatest authority, wins the key.
+        const ordinary = fold === undefined ? new Map() : fold.entries;
+        const parts = splitMergeChange(operator, change, (key) => ordinary.has(key));
+        for (const [reason, part] of parts) {
+            intents.push({ kind: "migrate-merge", node: target.node, change: part, modifiedAt: target.modifiedAt, reason });
         }
     }
     return intents;

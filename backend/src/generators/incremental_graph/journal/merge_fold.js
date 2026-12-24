@@ -1,14 +1,14 @@
 /**
  * The fold of a merge node's merge records: its current value.
  *
- * Merge records come in two ranks. An ordinary record (`reason` `"operation"` or
- * `"reset"`) states a change a user operation or a reset made. A legacy record
- * (`reason` `"migration"` or `"bootstrap"`) restates data a device held before it
- * had merge records, at the moment it upgraded or bootstrapped, and so does the
- * payload of the selected `ValueEvent`, the whole value a release before merge
- * operators wrote. Per key, an ordinary change outranks every legacy one whatever
- * their authorities, and within one rank the greater authority (`authorityCompare`)
- * wins. So a device which upgrades after another device has edited, deleted or
+ * Merge records come in two ranks. An ordinary record (`reason` `"operation"`,
+ * `"reset"` or `"migration"`) states a change a user operation, a reset or a
+ * migration made. A legacy record (`reason` `"bootstrap"`) restates data a device
+ * held before it had merge records, at the moment it upgraded or bootstrapped,
+ * and so does the payload of the selected `ValueEvent`, the whole value a release
+ * before merge operators wrote. Per key, an ordinary change outranks every legacy
+ * one whatever their authorities, and within one rank the greater authority
+ * (`authorityCompare`) wins. So a device which upgrades after another device has edited, deleted or
  * restored entries restates its old data below those edits instead of undoing them.
  *
  * The rule is still a per-key maximum under one total order (rank first, then
@@ -101,8 +101,12 @@ function makeMergeFold() {
     return { entries: new Map(), legacy: new Map(), floor: undefined, coverage: new Map(), latest: undefined };
 }
 
-/** The merge record reasons whose records restate data held before merge records. */
-const LEGACY_MERGE_REASONS = new Set(["migration", "bootstrap"]);
+/**
+ * The merge record reasons whose records restate data held before merge records:
+ * `bootstrap`, which a bootstrap and the migration to merge records author for
+ * that restatement (`../migration_merge.js`).
+ */
+const LEGACY_MERGE_REASONS = new Set(["bootstrap"]);
 
 /**
  * Is a merge record of this reason of the legacy rank, below every ordinary one?

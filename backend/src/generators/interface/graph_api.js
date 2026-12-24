@@ -43,11 +43,16 @@ async function invalidateAndPull(interfaceInstance, name, setter) {
 /**
  * Merge entries into `all_events`: each is added, or replaces the entry with its
  * id. One graph merge, so it is one change on the Journal, never the whole list.
+ * No entries is no change, and returns without touching the graph.
  * @param {InterfaceGraphAccess} interfaceInstance
  * @param {Array<import('../../event').Event>} entries
  * @returns {Promise<void>}
  */
 async function internalMergeEntries(interfaceInstance, entries) {
+    if (entries.length === 0) {
+        // Nothing to merge: no graph access, so no initialization either.
+        return;
+    }
     const graph = await interfaceInstance.ensureInitialized();
     const capabilities = interfaceInstance._getCapabilities();
     await graph.merge("all_events", entries.map((entry) => serialize(capabilities, entry)), []);
@@ -109,13 +114,18 @@ async function internalSetOntology(interfaceInstance, ontology) {
 
 /**
  * Change the set of deleted entry ids: one graph merge putting `deletedIds` and
- * removing `restoredIds`.
+ * removing `restoredIds`. No ids is no change, and returns without touching the
+ * graph.
  * @param {InterfaceGraphAccess} interfaceInstance
  * @param {Array<string>} deletedIds
  * @param {Array<string>} restoredIds
  * @returns {Promise<void>}
  */
 async function internalChangeDeletedEntryIds(interfaceInstance, deletedIds, restoredIds) {
+    if (deletedIds.length === 0 && restoredIds.length === 0) {
+        // Nothing to change: no graph access, so no initialization either.
+        return;
+    }
     const graph = await interfaceInstance.ensureInitialized();
     await graph.merge("deleted_entries", deletedIds, restoredIds);
 }

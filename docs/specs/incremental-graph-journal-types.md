@@ -241,7 +241,7 @@ The merge operators are fixed by node family, like the payload shapes, so the co
 
 | Node | Element | Key | Value order |
 | --- | --- | --- | --- |
-| `all_events` | a serialized entry | the entry id | entry date (as an instant), then the date text, then the id |
+| `all_events` | a serialized entry | the entry id | entry date as an instant, then the id (one instant spelled with different offsets is one date; an unreadable date sorts last) |
 | `deleted_entries` | an entry id | the id itself | ascending id |
 
 A change is canonical: it names at least one key, `put` is ordered by key, `remove` ascending, and no key appears twice across both. One change therefore has one persisted spelling. A merge record names a node with a merge operator; a merge record for any other node is malformed.
@@ -249,7 +249,7 @@ A change is canonical: it names at least one key, `put` is ordered by key, `remo
 The value of a merge node is the **fold** of its merge records over its selected `ValueEvent`'s payload:
 
 - the selected `ValueEvent`'s payload is the base: each of its elements counts as a put at that `ValueEvent`'s authority, of the legacy rank. The release before merge operators could append an entry whose id was already listed, so a payload may hold one key twice; the later of the two elements counts, as the later of two puts of one key does in a canonical change, and the migration (`incremental-graph-journal-migrations.md` §15a) and bootstrap read such a payload the same way;
-- every change has a **rank**. A merge record with `reason` `"operation"` or `"reset"` is of the ordinary rank: it states what a user operation or a reset changed. A merge record with `reason` `"migration"` or `"bootstrap"`, and the base, are of the legacy rank: they restate data a device held before it had merge records, at the moment it upgraded or bootstrapped;
+- every change has a **rank**. A merge record with `reason` `"operation"`, `"reset"` or `"migration"` is of the ordinary rank: it states what a user operation, a reset or a migration changed. A merge record with `reason` `"bootstrap"`, and the base, are of the legacy rank: they restate data a device held before it had merge records, at the moment it upgraded (the migration to merge records authors its restatement as `"bootstrap"`, `incremental-graph-journal-migrations.md` §15a) or bootstrapped;
 - per key, the greatest change wins under one total order: rank first (ordinary above legacy), then authority (§Total semantic authority order). A put makes its element current, a remove makes the key absent. So a device which upgrades after another device has edited, deleted or restored an entry restates its old data below that change instead of undoing it;
 - only merge records with greater authority than every `DeleteEvent` of the node count, whatever their rank. A delete ends the node's value, so a node deleted and created again starts from its new `ValueEvent`'s payload and does not revive the merges of its earlier life.
 
