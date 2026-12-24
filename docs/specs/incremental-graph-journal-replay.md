@@ -106,7 +106,7 @@ payload(K)         = head(K).payload                                  (K has no 
 modifiedAt(K)      = modifiedAt of the greatest of head(K) and LiveMerges(K)
 ```
 
-An implementation keeps for such a node only the coverage and its greatest merge record: every merge record a delete outranks is outranked by the selected head too, so it never decides the modification time. Whether such a node may stay in the schema is the migration's to decide: a migration which keeps the occurrence of a target-present node without a merge rule, while a merge record outranks its head, is refused (`incremental-graph-journal-migrations.md` §15a).
+An implementation keeps for such a node only the coverage and its greatest merge record: every merge record a delete outranks is outranked by the selected head too, so it never decides the modification time. Whether such a node may stay in the schema is the migration's to decide: a migration which keeps the occurrence of a target-present node without a merge rule but with merge records is refused unless its head's payload is the value the migration keeps (`incremental-graph-journal-migrations.md` §15a).
 
 ## Raw selected-head view
 

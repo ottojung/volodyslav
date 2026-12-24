@@ -10,7 +10,8 @@
  *   Journal, which still carries the tally's merge records, replays as its graph;
  * - the target schema keeps the tally without a merge rule: keeping its value is
  *   refused, since replay would give the tally's whole-value payload rather than
- *   what its merges made, and replacing its value migrates and replays.
+ *   what its merges made, also when a reset left that payload above every merge
+ *   record, and replacing its value migrates and replays.
  */
 const fs = require("fs");
 const path = require("path");
@@ -19,9 +20,22 @@ const {
     getRootDatabase,
     GRAPH_SCHEME_KEY,
     parseGraphScheme,
+    renderToFilesystem,
+    scanFromFilesystem,
 } = require("../src/generators/incremental_graph/database");
 const { createIncrementalGraph, makeUnchanged, mergeOfNodeDefs } = require("../src/generators/incremental_graph");
-const { makeJournalAuthor } = require("../src/generators/incremental_graph/journal");
+const {
+    authorityCompare,
+    isMergeEvent,
+    isValueEvent,
+    makeJournalAuthor,
+} = require("../src/generators/incremental_graph/journal");
+const { readCommittedWriterState, readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
+const {
+    resetJournalReceiverToSnapshot,
+    syncJournalReceiverToSource,
+} = require("../src/generators/incremental_graph/journal_publish");
+const { fromISOString } = require("../src/datetime");
 const { verifyTargetReplica } = require("../src/generators/incremental_graph/migration_verification");
 const { runMigration } = require("../src/generators/incremental_graph/migration_runner");
 const { makeJournalFormatCodec } = require("../src/generators/incremental_graph/migration_codec");
@@ -122,6 +136,37 @@ async function migrate(capabilities, nodeDefs, decide, codec) {
 }
 
 /**
+ * Copy `source`'s active replica into `receiver`'s inactive one.
+ * @param {*} capabilities
+ * @param {*} source
+ * @param {*} receiver
+ */
+async function holdSnapshotOf(capabilities, source, receiver) {
+    const workTree = await capabilities.creator.createTemporaryDirectory();
+    try {
+        const directory = path.join(workTree, "r");
+        await renderToFilesystem(capabilities, source, directory, source.currentReplicaName());
+        await scanFromFilesystem(capabilities, receiver, directory, receiver.otherReplicaName());
+    } finally {
+        await capabilities.deleter.deleteDirectory(workTree);
+    }
+}
+
+/**
+ * The tally's records in the active replica's retained Journal.
+ * @param {*} db
+ */
+async function tallyRecordsOf(db) {
+    const storage = db.getSchemaStorage();
+    const committed = await readCommittedWriterState(storage.journal, db.getFingerprint());
+    if (committed instanceof Error) throw committed;
+    const records = await readRetainedJournal(storage.journal, committed);
+    if (records instanceof Error) throw records;
+    return [...records.values()].flat().filter((/** @type {*} */ record) =>
+        record.node !== undefined && String(record.node.head) === "tally");
+}
+
+/**
  * Check that the active replica's graph is the replay of its Journal under the
  * rules of `nodeDefs`.
  * @param {*} capabilities
@@ -174,6 +219,57 @@ describe("a release which drops a merge node or its rule", () => {
         } finally {
             await db.close();
         }
+    });
+
+    test("keeping it is refused too after a reset left a head above every merge record", async () => {
+        // Device A creates the tally and adds 2. Device B creates its own tally later,
+        // takes A's history by a synchronization, and is then reset to A. B's own
+        // create outranks A's, so the reset writes a ValueEvent giving the node A's
+        // occurrence identity, holding the rule's value of no change, and no merge
+        // record, since the merges already make 2. That ValueEvent outranks every
+        // merge record while the merges still decide the value, so without the rule
+        // the node would replay as 0.
+        const deviceA = makeCapabilities();
+        const deviceB = makeCapabilities();
+        deviceA.datetime.setDateTime(fromISOString("2024-01-01T00:00:00.000Z"));
+        deviceB.datetime.setDateTime(fromISOString("2024-01-02T00:00:00.000Z"));
+        const mergeOf = mergeOfNodeDefs(SOURCE);
+        const dbA = await getRootDatabase(deviceA);
+        const dbB = await getRootDatabase(deviceB);
+        try {
+            const graphA = await createIncrementalGraph(deviceA, dbA, SOURCE);
+            await graphA.merge("tally", 2);
+            await graphA.pull("doubled");
+            await graphA.pull("unrelated");
+            const graphB = await createIncrementalGraph(deviceB, dbB, SOURCE);
+            await graphB.pull("doubled");
+            await graphB.pull("unrelated");
+            const request = () => ({
+                database: dbB, capabilities: deviceB, receiver: dbB.currentReplicaName(), source: dbB.otherReplicaName(), mergeOf,
+            });
+            await holdSnapshotOf(deviceB, dbA, dbB);
+            await syncJournalReceiverToSource(request());
+            await holdSnapshotOf(deviceB, dbA, dbB);
+            await resetJournalReceiverToSnapshot(request());
+            const reset = await createIncrementalGraph(deviceB, dbB, SOURCE);
+            expect(await reset.pull("tally")).toEqual({ type: "events_count", count: 2 });
+
+            const records = await tallyRecordsOf(dbB);
+            const values = records.filter(isValueEvent);
+            const head = values.reduce((best, record) => (authorityCompare(record, best) > 0 ? record : best));
+            expect(head.payload).toEqual({ type: "events_count", count: 0 });
+            for (const record of records.filter(isMergeEvent)) {
+                expect(authorityCompare(head, record)).toBeGreaterThan(0);
+            }
+            await dbB.getSchemaStorage().global.put("version", "1");
+        } finally {
+            await dbA.close();
+            await dbB.close();
+        }
+        const TARGET = [tallyWithoutRule, doubled, unrelated];
+        await expect(migrate(deviceB, TARGET, async (storage, identifier) => {
+            await storage.keep(identifier);
+        })).rejects.toThrow(/no merge rule/);
     });
 
     test("replacing that node's value migrates and replays", async () => {

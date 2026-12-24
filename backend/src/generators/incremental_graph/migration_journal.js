@@ -224,7 +224,7 @@ async function buildMigrationJournal(sourceStorage, targetStorage, fingerprint, 
     const targetWriterState = await publishMigrationM1(
         targetStorage,
         sourceWriterState,
-        [...intents, ...mergeIntentsOf(carried, mergeTargets, intents)],
+        [...intents, ...await mergeIntentsOf(carried, mergeTargets, intents)],
         publicationInstant,
         allocatorWatermark,
         forceWriterStateRecord

@@ -16,8 +16,8 @@
  *   rule does not accept;
  * - `valueOf(state)` returns the node value of a state;
  * - `toward(state, target)` returns a change which, stamped greater than every
- *   change behind `state`, makes the node's value `target`, or `undefined` when
- *   `state`'s value already is `target`. It throws on a target which is not a
+ *   change behind `state`, makes the node's value `target`, or `undefined` exactly
+ *   when `state`'s value already is `target`. It throws on a target which is not a
  *   value of the node: a target is JSON the Journal read, possibly another
  *   device's, and the Journal turns that into a projection error
  *   (`changeToward`, `restatedValue`);
@@ -33,7 +33,11 @@
  *    number of times, gives JSON-equal states.
  * 2. `toward` reaches its target: for a value `T` of the node and a stamp `s`
  *    greater than every stamp in `S`, `valueOf(admit(S, [{s, toward(S, T)}]))`
- *    equals `T` (or `valueOf(S)` equals `T` when `toward` returns `undefined`).
+ *    equals `T` (or `valueOf(S)` equals `T` when `toward` returns `undefined`);
+ *    and `toward(S, valueOf(S))` is `undefined`, also for `S` undefined: a state
+ *    already at its target needs no change. Reset and migration author a merge
+ *    record only for a change, so a node already at its target gets none, and
+ *    replay restates a head's payload only when `toward(undefined, payload)` is one.
  * 3. `apply` is admission of the newest change: for a stamp `s` greater than
  *    every stamp in `S`, `apply(valueOf(S), c)` gives the value
  *    `valueOf(admit(S, [{s, c}]))`, and a change which `apply` returns admits to

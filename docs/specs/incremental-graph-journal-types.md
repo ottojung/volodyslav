@@ -264,10 +264,10 @@ NodeMerge = {
 
 - `admit` returns the state holding `state`'s changes and `changes` (`undefined` is the state holding none), and throws on a change it does not accept;
 - `valueOf` is the node value of a state;
-- `toward` is a change which, stamped greater than every change behind `state`, makes the value `target`; `undefined` when the value already is `target`. A target is JSON the Journal read, possibly from another device, so `toward` throws on one that is not a value of its node; the Journal turns that into a `JournalProjectionError` (`changeToward`, `restatedValue`);
+- `toward` is a change which, stamped greater than every change behind `state`, makes the value `target`; `undefined` exactly when the value already is `target`, so `toward(state, valueOf(state))` is always `undefined`. A target is JSON the Journal read, possibly from another device, so `toward` throws on one that is not a value of its node; the Journal turns that into a `JournalProjectionError` (`changeToward`, `restatedValue`);
 - `apply` is the graph's local write: the value a node holding `value` holds after `change`, with the part of the change that changes it, or `undefined` when it changes nothing, so a no-op writes nothing.
 
-The rule satisfies the laws of `incremental-graph-journal-theorems.md` §Merge rule laws: admission is order-, grouping- and duplicate-independent, `toward` reaches its target, `apply` is admission of the newest change, stamps are read only through their order, whether a change is refused depends on that change alone, and `valueOf` and `toward` are deterministic as JSON.
+The rule satisfies the laws of `incremental-graph-journal-theorems.md` §Merge rule laws: admission is order-, grouping- and duplicate-independent, `toward` reaches its target and gives no change toward the value the state already has, `apply` is admission of the newest change, stamps are read only through their order, whether a change is refused depends on that change alone, and `valueOf` and `toward` are deterministic as JSON.
 
 A merge rule is allowed only on a node definition whose output takes no arguments: the rule is found by a node key's head, and `merge` writes the one node of that head. Schema compilation refuses a merge rule on any other definition.
 
