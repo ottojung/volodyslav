@@ -44,7 +44,7 @@ const {
     resetJournalReceiverToSnapshot,
 } = require("./reset_receiver");
 
-const { isSourceSnapshotIncorporated } = require("./incorporated_source");
+const { isBehindCheckpoint, isSourceSnapshotIncorporated } = require("./incorporated_source");
 const { keysChangedSinceRender } = require("./render_changes");
 const { stageRetainedRecords } = require("./staged_records");
 
@@ -56,6 +56,7 @@ const {
 } = require("./sync_receiver");
 
 module.exports = {
+    isBehindCheckpoint,
     isSourceSnapshotIncorporated,
     ResetSourceIsNotAJournalSnapshotError,
     SyncSourceIsNotAJournalSnapshotError,

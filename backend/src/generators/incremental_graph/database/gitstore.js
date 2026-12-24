@@ -34,6 +34,7 @@ const {
     renderChangedKeys,
     renderToFilesystem,
 } = require('./render');
+const { readHeldSourceSummary } = require('./held_source_summary');
 
 /** @typedef {import('../../../gitstore/transaction_retry').RemoteLocation} RemoteLocation */
 /** @typedef {import('./root_database').RootDatabase} RootDatabase */
@@ -115,6 +116,65 @@ function pathToLiveDatabase(capabilities) {
 }
 
 /**
+ * The live database lacks history this host already saved in its checkpoint repository.
+ */
+class DatabaseBehindCheckpointError extends Error {
+    constructor() {
+        super(
+            "The local database is an older copy than the one this host already saved in " +
+            "Git, so it was not saved over it. Its newer entries are in this host's branch " +
+            "of the generators repository. To go on from there, stop the server, move the " +
+            `${LIVE_DATABASE_WORKING_PATH} directory away and start the server: it restores ` +
+            "the saved database. Entries added after the older copy was put back exist only in " +
+            "the directory you moved away."
+        );
+        this.name = "DatabaseBehindCheckpointError";
+    }
+}
+
+/**
+ * @param {unknown} object
+ * @returns {object is DatabaseBehindCheckpointError}
+ */
+function isDatabaseBehindCheckpointError(object) {
+    return object instanceof DatabaseBehindCheckpointError;
+}
+
+/**
+ * Refuse to render a database over a checkpoint which holds more of its own history.
+ *
+ * The checkpoint a render replaces holds this host's own earlier database, so a database
+ * without that checkpoint's last records is an older copy somebody put back. Rendering
+ * it would take those records off this host's branch, and the next ones it writes would
+ * reuse their record ids.
+ *
+ * A checkpoint which continues the recorded render base needs no such check: the base is
+ * stored in the database itself, so an older copy does not name the current commit.
+ *
+ * @param {CheckpointCapabilities} capabilities
+ * @param {RootDatabase} database
+ * @param {string} workDir
+ * @returns {Promise<void>}
+ * @throws {DatabaseBehindCheckpointError}
+ */
+async function refuseDatabaseBehindCheckpoint(capabilities, database, workDir) {
+    const replica = database.currentReplicaName();
+    const checkpoint = await readHeldSourceSummary(
+        capabilities, workDir, 'HEAD', path.posix.join(DATABASE_SUBPATH, 'r'), replica
+    );
+    if (checkpoint === undefined) {
+        return;
+    }
+    // Lazy require: the Journal publication front requires the database barrel.
+    const { isBehindCheckpoint } = require('../journal_publish');
+    if (await isBehindCheckpoint(
+        database.schemaStorageForReplica(replica), database.getFingerprint(), checkpoint
+    )) {
+        throw new DatabaseBehindCheckpointError();
+    }
+}
+
+/**
  * Record the current rendered state of the database as a git commit.
  *
  * The rendered snapshot is written into `generators-database/rendered/` inside
@@ -179,6 +239,7 @@ async function checkpointDatabase(
                     keysChangedSinceRender
                 );
                 if (changed === undefined) {
+                    await refuseDatabaseBehindCheckpoint(capabilities, database, workDir);
                     await renderToFilesystem(capabilities, database, outputDir, activeReplica);
                 } else {
                     capabilities.logger.logDebug(
@@ -267,6 +328,7 @@ async function checkpointMigration(
 }
 
 module.exports = {
+    isDatabaseBehindCheckpointError,
     checkpointDatabase,
     checkpointMigration,
     CHECKPOINT_WORKING_PATH,
