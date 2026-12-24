@@ -130,6 +130,8 @@ Ordered behavior:
 
 3. Any query/read failure or indeterminate result is fatal.
 
+Fresh creation publishes nothing. The installation's first synchronization creates its published history (`database-lifecycle.md` §9).
+
 There is no `resetToHostname` attempt and no fallback to normal synchronization from an empty local database. An existing but damaged, truncated, or older local database does not enter this path; it is corrupted/unsupported.
 
 ### 7.2 Open + structural validation
@@ -200,6 +202,7 @@ This protocol is restart-safe by re-running deterministic checks from the beginn
 4. **Crash after cutover commit, before follow-up side effects**
     - The new pair is active on next start; startup continues from structural/version checks.
     - Follow-up side effects in this context are limited to rendered snapshot refresh, git-visible checkpoint updates, and observability emissions.
+    - Migration checkpoints are local and need no remote. When the checkpoint repository is missing, a migration creates one, and the next synchronization connects it to this installation's published history (`gitstore.md` §How `synchronize` pulls and pushes).
 
 5. **Crash after successful migration, before interface exposure**
     - Next start re-checks state; version already current, no re-migration needed.
