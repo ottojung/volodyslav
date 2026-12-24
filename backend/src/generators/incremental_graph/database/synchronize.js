@@ -4,7 +4,8 @@
  * Renders the current live database into the tracked filesystem snapshot,
  * pushes our branch to the remote generators repository, then performs a
  * structured, per-host graph merge using the incremental-graph merge engine
- * instead of git-level textual merges.
+ * instead of git-level textual merges. When a merge changed the live database, the
+ * result is rendered and pushed as well, so our branch holds what the database holds.
  *
  * Callers are responsible for acquiring a lock around this call so that
  * LevelDB is not written to while synchronization is in progress.
@@ -20,7 +21,7 @@ const {
     DATABASE_SUBPATH,
     LIVE_DATABASE_WORKING_PATH,
 } = require('./gitstore');
-const { publishDatabase } = require('./publish_database');
+const { publishDatabase, publishMergedDatabase } = require('./publish_database');
 const {
     JournalDatabaseNotStartedError,
     isJournalDatabaseNotStartedError,
@@ -124,8 +125,11 @@ async function remoteSnapshotIncorporated(capabilities, rootDatabase, workDir, r
 }
 
 /**
+ * Merge every other host's branch into the live database, and record in
+ * `state.receiverChanged` whether any of them changed it.
+ *
  * @param {Capabilities} capabilities
- * @param {{ rootDatabase: RootDatabase, journalSync?: import('../journal_publish').SyncReceiverToSource, journalSyncFromHeld?: SyncReceiverFromHeld, journalSourceIncorporated?: SourceIncorporatedCheck }} state
+ * @param {{ rootDatabase: RootDatabase, receiverChanged: boolean, journalSync?: import('../journal_publish').SyncReceiverToSource, journalSyncFromHeld?: SyncReceiverFromHeld, journalSourceIncorporated?: SourceIncorporatedCheck }} state
  * @returns {Promise<void>}
  */
 async function mergeRemoteHostBranches(capabilities, state) {
@@ -246,6 +250,7 @@ async function mergeRemoteHostBranches(capabilities, state) {
                 );
             }
             if (switchedReplica) {
+                state.receiverChanged = true;
                 await state.rootDatabase.close();
                 state.rootDatabase = await getRootDatabase(capabilities);
             }
@@ -376,12 +381,23 @@ async function synchronizeNoLock(capabilities, options) {
 
         const state = {
             rootDatabase,
+            receiverChanged: false,
             journalSync: options?.journalSync,
             journalSyncFromHeld: options?.journalSyncFromHeld,
             journalSourceIncorporated: options?.journalSourceIncorporated,
         };
         try {
-            await mergeRemoteHostBranches(capabilities, state);
+            /** @type {SyncMergeAggregateError | null} */
+            let mergeFailure = null;
+            try {
+                await mergeRemoteHostBranches(capabilities, state);
+            } catch (error) {
+                if (!isSyncMergeAggregateError(error)) {
+                    throw error;
+                }
+                mergeFailure = error;
+            }
+            await publishMergedDatabase(capabilities, state, remoteLocation, mergeFailure);
         } finally {
             rootDatabase = state.rootDatabase;
         }
