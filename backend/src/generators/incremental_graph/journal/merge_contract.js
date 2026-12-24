@@ -17,7 +17,10 @@
  * - `valueOf(state)` returns the node value of a state;
  * - `toward(state, target)` returns a change which, stamped greater than every
  *   change behind `state`, makes the node's value `target`, or `undefined` exactly
- *   when `state`'s value already is `target`;
+ *   when `state`'s value already is `target`. It throws on a target which is not a
+ *   value of the node: a target is JSON the Journal read, possibly another
+ *   device's, and the Journal turns that into a projection error
+ *   (`changeToward`, `restatedValue`);
  * - `apply(value, change)` returns the value a node holding `value` holds after a
  *   local write of `change`, with the part of the change that changes it, or
  *   `undefined` when the change changes nothing.
@@ -58,9 +61,10 @@
  *    JSON text, and law 1 gives only JSON-equal states.
  */
 
+const { makeJournalProjectionError } = require("./errors");
 const { mergeStampAbove } = require("./merge_stamp");
 
-/** @typedef {import('../database/types').ComputedValue} ComputedValue */
+/** @typedef {import('./immutable').JsonValue} JsonValue */
 /** @typedef {import('./merge_stamp').MergeStamp} MergeStamp */
 /** @typedef {import('./types').NodeKey} NodeKey */
 
@@ -72,11 +76,19 @@ const { mergeStampAbove } = require("./merge_stamp");
  */
 
 /**
- * @typedef {object} NodeMerge
- * @property {(state: unknown, changes: ReadonlyArray<StampedChange>) => unknown} admit
- * @property {(state: unknown) => ComputedValue} valueOf
- * @property {(state: unknown, target: ComputedValue) => unknown} toward
- * @property {(value: ComputedValue, change: unknown) => {value: ComputedValue, change: unknown} | undefined} apply
+ * A merge rule whose values are of type `V`. The Journal holds values as opaque
+ * JSON, so what it hands a rule is plain JSON it read from a record, possibly one
+ * another device wrote: `admit` takes changes and `toward` takes a target of any
+ * JSON, and each refuses (throws on) one that is not a change or a value of its
+ * node. `valueOf` and `apply` give values of type `V`, and `apply` is only ever
+ * handed a value the node holds, by the graph's own local write.
+ * @template [V=JsonValue]
+ * @typedef {{
+ *     admit(state: unknown, changes: ReadonlyArray<StampedChange>): unknown,
+ *     valueOf(state: unknown): V,
+ *     toward(state: unknown, target: JsonValue): unknown,
+ *     apply(value: V, change: unknown): {value: V, change: unknown} | undefined,
+ * }} NodeMerge
  */
 
 /**
@@ -87,49 +99,63 @@ const { mergeStampAbove } = require("./merge_stamp");
  */
 
 /**
- * Is `value` plain JSON: null, a boolean, a finite number, a string, or an array or
- * plain object of plain JSON?
- * @param {unknown} value
- * @returns {boolean}
+ * The text of what a rule threw.
+ * @param {unknown} error
+ * @returns {string}
  */
-function isPlainJson(value) {
-    if (value === null || typeof value === "boolean" || typeof value === "string") {
-        return true;
+function refusalText(error) {
+    return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * The rule's change toward `target` from `state` (`toward`), turning a target the
+ * rule refuses into a `JournalProjectionError`. A target is plain JSON that may
+ * have come from another device, so the rule is the one to say whether it is a
+ * value of its node.
+ * @param {NodeMerge} merge
+ * @param {unknown} state
+ * @param {JsonValue} target
+ * @param {string} nodeKeyString
+ * @returns {unknown}
+ */
+function changeToward(merge, state, target, nodeKeyString) {
+    try {
+        return merge.toward(state, target);
+    } catch (error) {
+        throw makeJournalProjectionError(
+            "a merge node's value is not one its merge rule accepts: " + refusalText(error),
+            nodeKeyString
+        );
     }
-    if (typeof value === "number") {
-        return Number.isFinite(value);
-    }
-    if (Array.isArray(value)) {
-        return value.every(isPlainJson);
-    }
-    if (typeof value !== "object") {
-        return false;
-    }
-    const prototype = Object.getPrototypeOf(value);
-    if (prototype !== Object.prototype && prototype !== null) {
-        return false;
-    }
-    return Object.values(value).every(isPlainJson);
 }
 
 /**
  * The value a node holds when its whole value `value` is restated: the value of
  * the state holding only `toward(undefined, value)` as a restatement. A whole
  * value written before the node had merge records, or one a bootstrap transports,
- * replays as this value.
+ * replays as this value. Throws a `JournalProjectionError` when the rule refuses
+ * `value`.
  * @param {NodeMerge} merge
- * @param {ComputedValue} value
- * @returns {ComputedValue}
+ * @param {JsonValue} value
+ * @param {string} nodeKeyString
+ * @returns {JsonValue}
  */
-function restatedValue(merge, value) {
-    const change = merge.toward(undefined, value);
-    if (change === undefined) {
-        return merge.valueOf(undefined);
+function restatedValue(merge, value, nodeKeyString) {
+    const change = changeToward(merge, undefined, value, nodeKeyString);
+    try {
+        if (change === undefined) {
+            return merge.valueOf(undefined);
+        }
+        return merge.valueOf(merge.admit(undefined, [{ stamp: mergeStampAbove([], "bootstrap"), change }]));
+    } catch (error) {
+        throw makeJournalProjectionError(
+            "a merge node's value is not one its merge rule can restate: " + refusalText(error),
+            nodeKeyString
+        );
     }
-    return merge.valueOf(merge.admit(undefined, [{ stamp: mergeStampAbove([], "bootstrap"), change }]));
 }
 
 module.exports = {
-    isPlainJson,
+    changeToward,
     restatedValue,
 };

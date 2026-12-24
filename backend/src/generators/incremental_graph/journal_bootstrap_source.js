@@ -26,6 +26,7 @@
 /** @typedef {import('./journal').LegacyBootstrapState} LegacyBootstrapState */
 
 const {
+    computedValueViolation,
     deserializeNodeKey,
     GRAPH_SCHEME_KEY,
     IDENTIFIERS_KEY,
@@ -35,7 +36,7 @@ const {
     nodeKeyStringToString,
     stringToNodeKeyString,
 } = require("./database");
-const { isJournalError, makeJournalPublicationError } = require("./journal");
+const { isJournalError, makeJournalPublicationError, makeJournalVersionCompatibilityError } = require("./journal");
 const { readLegacyBootstrapState, restatedValue } = require("./journal");
 
 /**
@@ -107,6 +108,18 @@ async function readPreJournalSourceState(storage, mergeOf) {
                     " without a value, timestamps or a freshness flag, so it is not a supported source"
             );
         }
+        // The Journal holds node values as opaque JSON, so the graph checks each legacy
+        // value here, before bootstrap restates or records it.
+        const violation = computedValueViolation(payload);
+        if (violation !== undefined) {
+            return makeJournalVersionCompatibilityError(
+                "the pre-Journal source persists a value for the identifier " +
+                    identifierText +
+                    " which is not a node value the graph accepts (" + violation + "), so it is not a supported source",
+                "a supported pre-Journal source",
+                "a replica outside the supported pre-Journal source boundary"
+            );
+        }
         observedNodes.push({
             nodeKeyString: keyByIdentifier.get(identifierText),
             nodeIdentifier: identifier,
@@ -144,7 +157,7 @@ async function readPreJournalSourceState(storage, mergeOf) {
  * certifies it and then invalidates its value, and its next pull recomputes it; a
  * reader whose value does not depend on the order recomputes to an Unchanged result.
  *
- * @template {{nodeKeyString: string | undefined, payload: import('./database/types').ComputedValue, upToDate: boolean, validInputs: Array<string>}} T
+ * @template {{nodeKeyString: string | undefined, payload: import('./journal').JsonValue, upToDate: boolean, validInputs: Array<string>}} T
  * @param {Array<T>} observedNodes
  * @param {import('./journal').MergeOf} mergeOf
  * @returns {Array<T>}
@@ -158,7 +171,7 @@ function withReorderedReadersStale(observedNodes, mergeOf) {
         }
         const merge = mergeOfText(node.nodeKeyString, mergeOf);
         if (merge !== undefined &&
-            JSON.stringify(restatedValue(merge, node.payload)) !== JSON.stringify(node.payload)) {
+            JSON.stringify(restatedValue(merge, node.payload, node.nodeKeyString)) !== JSON.stringify(node.payload)) {
             reordered.add(node.nodeKeyString);
         }
     }

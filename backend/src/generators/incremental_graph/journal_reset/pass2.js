@@ -132,7 +132,7 @@ function isProofBarriers(value) {
  * @property {NodeKey} nodeKey
  * @property {ResetValueId} valueId
  * @property {import("../database/types").NodeIdentifier} nodeIdentifier
- * @property {import("../database/types").ComputedValue} payload
+ * @property {import("../journal").JsonValue} payload
  * @property {string} createdAt
  * @property {string} modifiedAt
  * @property {Set<string>} validInputs

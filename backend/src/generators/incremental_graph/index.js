@@ -96,7 +96,10 @@ const {
 /** @typedef {import('./class').IncrementalGraph} IncrementalGraph */
 /** @typedef {import('./unchanged').Unchanged} Unchanged */
 
-/** @typedef {import('./journal').NodeMerge} NodeMerge */
+/**
+ * @template [V=import('./journal').JsonValue]
+ * @typedef {import('./journal').NodeMerge<V>} NodeMerge
+ */
 /** @typedef {import('./journal').MergeOf} MergeOf */
 /** @typedef {import('./journal').MergeStamp} MergeStamp */
 /** @typedef {import('./journal').StampedChange} StampedChange */

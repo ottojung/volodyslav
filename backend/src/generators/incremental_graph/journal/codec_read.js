@@ -320,14 +320,10 @@ function currentFormatReadRecord(value) {
     }
     const fields = { id, context, authorityTime, node };
     if (value["kind"] === "value") {
-        const payload = value["payload"];
-        if (!isPlainRecord(payload)) {
-            return makeJournalRecordValidationError("payload is not a computed value", label);
-        }
         return makeValueEvent(
             fields,
             value["nodeIdentifier"],
-            payload,
+            value["payload"],
             value["createdAt"],
             value["modifiedAt"],
             value["reason"]

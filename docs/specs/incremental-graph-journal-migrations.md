@@ -524,7 +524,7 @@ JournalFormatCodec {
     rewriteNodeKey(sourceKey: NodeKey) -> NodeKey
     rewriteComputedValue(
         sourceKey: NodeKey,
-        payload: ComputedValue
+        payload: Json
     ) -> ComputedValue
 }
 ```
@@ -545,6 +545,8 @@ K1 != K2
 This is a contract of the codec definition, not a property established solely by scanning one replica's retained history. A concrete migration rejects any collision it observes as defensive validation, but absence of a local collision does not prove the distributed injectivity requirement. A many-to-one node merge is semantic migration, not representation rewrite.
 
 `rewriteComputedValue` likewise changes representation only and preserves the historical semantic value represented by the source ValueEvent. Semantic creation, replacement, or merging belongs to semantic migration decisions rather than the format codec.
+
+The Journal holds a payload as opaque JSON (`incremental-graph-journal-types.md` §ValueEvent), so `rewriteComputedValue` receives the source payload as JSON and returns JSON, and the codec does not check what it returns, nor does the identity default. Retained history may hold a payload no replay selects, such as a superseded record another device wrote, and a check of every rewritten payload would let such a record block every later migration. The graph checks the values that enter it (`incremental-graph-journal-types.md` §Value shapes): each value the migration transports into the target graph is checked after its rewrite, and a value which is not a current-version `ComputedValue` fails the migration before cutover with the reason (`InvalidMigrationDecisionError`). A selected payload is the target graph's value, which §22 step 5 compares with the replay of the rewritten history, so a malformed selected payload cannot pass either.
 
 The whole-history rewrite pipeline:
 

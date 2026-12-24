@@ -14,7 +14,7 @@
 
 const {
     encodeJournalRecord,
-    isComputedValue,
+    isJournalVersionCompatibilityError,
     isNodeKey,
     makeDeleteEvent,
     makeInvalidateEvent,
@@ -47,7 +47,7 @@ const {
 /** @typedef {import('./journal/basis').ValidationBasis} ValidationBasis */
 /** @typedef {import('./database/node_key').NodeKey} NodeKey */
 /** @typedef {import('./database/identifier_lookup').IdentifierLookup} IdentifierLookup */
-/** @typedef {import('./database/types').ComputedValue} ComputedValue */
+/** @typedef {import('./journal').JsonValue} JsonValue */
 /** @typedef {import('./database/types').JournalText} JournalText */
 /** @typedef {import('./database/types').NodeIdentifier} NodeIdentifier */
 /** @typedef {import('./database/types').NodeKeyString} NodeKeyString */
@@ -72,7 +72,7 @@ const RECORD_KEY_PREFIX = "record|";
  *
  * @typedef {object} HistoryRewriter
  * @property {(sourceNodeKey: NodeKey) => NodeKey | CodecRejection} nodeKey
- * @property {(sourceNodeKey: NodeKey, payload: ComputedValue) => ComputedValue | CodecRejection} payload
+ * @property {(sourceNodeKey: NodeKey, payload: JsonValue) => JsonValue | CodecRejection} payload
  * @property {(sourceNodeKeyString: NodeKeyString) => NodeKeyString | CodecRejection} nodeKeyString
  * @property {(recordText: string, label: string) => string | CodecRejection} recordText
  * @property {(occurrenceKeyText: string, label: string) => string | CodecRejection} occurrenceKeyText
@@ -164,8 +164,8 @@ function makeHistoryRewriter(codec) {
 
     /**
      * @param {NodeKey} sourceNodeKey
-     * @param {ComputedValue} payload
-     * @returns {ComputedValue | CodecRejection}
+     * @param {JsonValue} payload
+     * @returns {JsonValue | CodecRejection}
      */
     function payload(sourceNodeKey, payload) {
         const sourceText = nodeKeyToCanonicalString(sourceNodeKey);
@@ -189,15 +189,6 @@ function makeHistoryRewriter(codec) {
                 "a promise"
             );
         }
-        if (typeof rewritten !== "object" || rewritten === null || Array.isArray(rewritten)
-            || isComputedValue(rewritten) !== true) {
-            return makeJournalVersionCompatibilityError(
-                "the migration definition's rewriteComputedValue did not return a computed value for source node key " +
-                    sourceText,
-                "a computed value for " + sourceText,
-                String(typeof rewritten)
-            );
-        }
         return rewritten;
     }
 
@@ -215,7 +206,7 @@ function makeHistoryRewriter(codec) {
         };
         if (source.kind === "value") {
             const rewrittenPayload = payload(source.node, source.payload);
-            if (rewrittenPayload instanceof Error) {
+            if (isJournalVersionCompatibilityError(rewrittenPayload)) {
                 return rewrittenPayload;
             }
             const event = makeValueEvent(

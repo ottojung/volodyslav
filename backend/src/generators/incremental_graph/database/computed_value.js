@@ -8,18 +8,21 @@
  * behind it and a member shape can never exist without its tag.
  *
  * A shape declares every representation of its member which the repository
- * produces, because the record layer is handed a member in two of them: the live
- * value a computor returned, and the value parsed back out of the persisted text
- * of a record being replayed. Declaring one representation of a nominal member,
- * or of a member whose declared type admits `undefined`, would reject half of the
- * values the repository itself produces.
+ * produces, because the graph checks a value in two of them: the live value a
+ * computor returned, and the value parsed back out of persisted text, which is
+ * what a value arriving from the Journal is. Declaring one representation of a
+ * nominal member, or of a member whose declared type admits `undefined`, would
+ * reject half of the values the repository itself produces.
  *
- * A value event's payload must be a current-version `ComputedValue`, so this is
- * the check the record layer applies at its boundary. Nothing downstream of the
- * record layer re-validates a payload, which means a payload that reaches the
- * graph is consumed as the real value it claims to be; a payload whose inner
- * member does not match its declared union member is therefore a silently wrong
- * value rather than a rejected one.
+ * The Journal holds a node value as opaque JSON and never checks its shape. The
+ * graph checks it where a value enters the graph: a computor's result
+ * (`../recompute.js`), a migration's rewritten value (`../migration_codec.js`),
+ * and every value a Journal projection lowers into a replica's `values` sublevel
+ * — on synchronization, reset, bootstrap, rebuild and recovery
+ * (`requireComputedValue`). A merge node's value is what its rule makes of
+ * changes the rule itself checks. Nothing downstream re-validates a value, so a value
+ * whose inner member does not match its declared union member would be consumed
+ * as the real value it claims to be; that is why each of these entries checks it.
  */
 
 /** @typedef {import('./types').ComputedValue} ComputedValue */
@@ -83,7 +86,7 @@ const SERIALIZED_EVENT = closedObjectShape({
 });
 
 /**
- * An `EventId` in the two representations the record layer is handed. The live
+ * An `EventId` in the two representations the graph checks. The live
  * value is the nominal `EventId` its typedef names, carrying `identifier` and the
  * brand member which makes the type nominal. The persisted value is what
  * `JSON.stringify` writes for it, which is the `identifier` alone: the brand
@@ -102,7 +105,7 @@ const EVENT_ID = oneOfShape([
 ]);
 
 /**
- * A `DateTime` in the two representations the record layer is handed, for the
+ * A `DateTime` in the two representations the graph checks, for the
  * same reason as `EVENT_ID`: live it is the nominal `DateTime` wrapping a Luxon
  * date and time, and persisted it is the one ISO instant string that Luxon
  * writes for that wrapper.
@@ -124,7 +127,7 @@ const DATE_TIME = oneOfShape([
  * date are the nominal objects the `Event` typedef at `../../../event/structure`
  * declares, so a computor which returns a deserialized event is inside its
  * rights, and the persisted form of the same event is accepted beside it because
- * the record layer is handed that form too when it replays persisted text.
+ * the graph checks that form too when a projection lowers a persisted payload.
  */
 const EVENT = closedObjectShape({
     id: EVENT_ID,
@@ -303,9 +306,9 @@ const COMPUTED_VALUE_TYPE_TAGS = new Set(COMPUTED_VALUE_MEMBER_SHAPES.keys());
  * Why an untrusted value is not a current-version `ComputedValue`, or
  * `undefined` when it is one.
  *
- * The record layer is handed a payload in two representations of one declared
- * value: the live value a computor returned, and the value parsed back out of a
- * persisted record when that record is replayed. A shape therefore declares every
+ * The graph checks a value in two representations of one declared value: the
+ * live value a computor returned, and the value parsed back out of a persisted
+ * record, which is what a Journal projection lowers. A shape therefore declares every
  * representation of a member which the repository actually produces, and still
  * rejects everything else.
  * @param {unknown} value
@@ -334,9 +337,46 @@ function isComputedValue(value) {
     return computedValueViolation(value) === undefined;
 }
 
+class InvalidComputedValueError extends Error {
+    /**
+     * @param {string} violation
+     */
+    constructor(violation) {
+        super("not a valid current-version computed value: " + violation);
+        this.name = "InvalidComputedValueError";
+        this.violation = violation;
+    }
+}
+
+/**
+ * @param {unknown} object
+ * @returns {object is InvalidComputedValueError}
+ */
+function isInvalidComputedValueError(object) {
+    return object instanceof InvalidComputedValueError;
+}
+
+/**
+ * The value, as the `ComputedValue` it is, where the graph accepts a value it did
+ * not compute itself: a value a Journal projection lowers into the graph, or a
+ * migration's rewritten value. A value which is not one is a defect of whoever
+ * wrote it, so the write it was going to be part of is abandoned.
+ * @param {unknown} value
+ * @returns {ComputedValue}
+ * @throws {InvalidComputedValueError}
+ */
+function requireComputedValue(value) {
+    if (!isComputedValue(value)) {
+        throw new InvalidComputedValueError(computedValueViolation(value) ?? "rejected");
+    }
+    return value;
+}
+
 module.exports = {
     COMPUTED_VALUE_MEMBER_SHAPES,
     COMPUTED_VALUE_TYPE_TAGS,
     computedValueViolation,
     isComputedValue,
+    isInvalidComputedValueError,
+    requireComputedValue,
 };

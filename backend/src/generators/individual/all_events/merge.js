@@ -88,7 +88,7 @@ const merge = makeKeyedSetMerge({
     name: "all_events",
     readElement: (element) => (isSerializedEntry(element) ? element : undefined),
     keyOf: (entry) => entry.id,
-    elementsOf: (value) => (value.type === "all_events" ? value.events : undefined),
+    elementsOf: (value) => ("type" in value && value.type === "all_events" && "events" in value ? value.events : undefined),
     compare: (left, right) => compareEntryOrder(entryOrderOf(left), entryOrderOf(right)),
     valueOfOrdered: (ordered) => ({ type: "all_events", events: ordered }),
 });

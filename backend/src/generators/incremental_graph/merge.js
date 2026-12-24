@@ -26,7 +26,7 @@
  */
 
 /** @typedef {import('./types').ComputedValue} ComputedValue */
-/** @typedef {import('./journal/merge_contract').NodeMerge} NodeMerge */
+/** @typedef {import('./journal/merge_contract').NodeMerge<ComputedValue>} NodeMerge */
 
 const {
     nodeIdentifierToString,

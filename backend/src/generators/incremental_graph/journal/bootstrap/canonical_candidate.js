@@ -57,6 +57,7 @@ const {
 } = require("../records");
 const { isLegacyBootstrapState } = require("./legacy_state");
 const { makeMergeEvent } = require("../merge_record");
+const { changeToward } = require("../merge_contract");
 
 /** @typedef {import('../errors').AnyJournalError} JournalError */
 /** @typedef {import('../records').JournalRecord} JournalRecord */
@@ -314,7 +315,7 @@ function stageCanonicalBootstrap(request) {
     // with deterministic authority after every C1 occurrence.
     for (const legacyNode of canonicalValueOrder(legacyState)) {
         const merge = mergeOf(legacyNode.node);
-        const change = merge === undefined ? undefined : merge.toward(undefined, legacyNode.payload);
+        const change = merge === undefined ? undefined : changeToward(merge, undefined, legacyNode.payload, String(legacyNode.nodeKeyString));
         if (change === undefined) {
             continue;
         }

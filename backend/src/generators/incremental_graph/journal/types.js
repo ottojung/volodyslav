@@ -11,7 +11,6 @@ const { makeJournalRecordValidationError } = require("./errors");
 
 /** @typedef {import('./errors').AnyJournalError} JournalError */
 /** @typedef {import('../database/node_key').NodeKey} NodeKey */
-/** @typedef {import('../database/types').ComputedValue} ComputedValue */
 /** @typedef {import('../database/types').NodeIdentifier} NodeIdentifier */
 
 const SEQUENCE_PATTERN = /^(?:0|[1-9][0-9]*)$/;

@@ -211,7 +211,7 @@ function deriveFreshness(input) {
  * @property {import("../types").NodeKey} nodeKey
  * @property {import("../types").JournalRecordId} valueId
  * @property {import("../../database/types").NodeIdentifier} nodeIdentifier
- * @property {import("../../database/types").ComputedValue} payload
+ * @property {import("../immutable").JsonValue} payload
  * @property {string} createdAt
  * @property {string} modifiedAt
  * @property {boolean} fresh
@@ -314,7 +314,7 @@ function isProjection(value) {
  * @param {import("../records").ValueEvent} valueEvent
  * @param {string} nodeKeyString
  * @param {NodeFreshness} nodeFreshness
- * @param {{payload: import("../../database/types").ComputedValue, modifiedAt: string} | undefined} merged
+ * @param {{payload: import("../immutable").JsonValue, modifiedAt: string} | undefined} merged
  * @returns {ProjectedOccurrence}
  */
 function occurrenceOf(valueEvent, nodeKeyString, nodeFreshness, merged) {

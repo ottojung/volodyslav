@@ -35,7 +35,7 @@ For ValueEvent at least:
 
 - NodeKey is canonical/valid;
 - NodeIdentifier is valid;
-- payload is valid current-version `ComputedValue`;
+- payload is plain JSON (`incremental-graph-journal-types.md` §ValueEvent). Its shape is not a record-validity property: the graph checks it where a value enters the graph (`incremental-graph-journal-types.md` §Value shapes);
 - timestamps are valid canonical instants; their relative order is unconstrained;
 - reason is valid.
 

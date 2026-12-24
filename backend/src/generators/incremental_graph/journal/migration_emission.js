@@ -35,7 +35,7 @@
 /** @typedef {import('./types').JournalRecordId} JournalRecordId */
 /** @typedef {import('./types').JournalSequence} JournalSequence */
 /** @typedef {import('../database/node_key').NodeKey} NodeKey */
-/** @typedef {import('../database/types').ComputedValue} ComputedValue */
+/** @typedef {import('./immutable').JsonValue} JsonValue */
 /** @typedef {import('../database/types').NodeIdentifier} NodeIdentifier */
 /** @typedef {import('./emission').CommittedWriterState} CommittedWriterState */
 /** @typedef {import('./emission').FinalizedPublication} FinalizedPublication */
@@ -81,7 +81,7 @@ const {
  * The properties that this typedef carries are:
  * - `node` is a target-representation `NodeKey` which is present in the migration
  *   target graph and whose occurrence converted history does not already name;
- * - `payload` is the target-version `ComputedValue` of exactly that occurrence;
+ * - `payload` is the target-version value of exactly that occurrence;
  * - `reason` names why the occurrence is authored: `migration` when the migration
  *   genuinely produces the occurrence at the cut, and `bootstrap` when the migration
  *   transports a persisted legacy occurrence which no converted record names.
@@ -105,7 +105,7 @@ const {
  * @property {"migrate-value"} kind
  * @property {NodeKey} node - The target-representation node key.
  * @property {NodeIdentifier} nodeIdentifier - The materialization this occurrence belongs to.
- * @property {ComputedValue} payload - The target-version value.
+ * @property {JsonValue} payload - The target-version value.
  * @property {string} createdAt - Canonical whole-millisecond instant the occurrence was created.
  * @property {string} modifiedAt - Canonical whole-millisecond instant the occurrence was last modified.
  * @property {"migration" | "bootstrap"} reason - Why this occurrence is authored.

@@ -71,7 +71,7 @@ async function keepMergeNodeType(nodeName, storage, mergeOf) {
         }
         const value = await storage.get(nodeKey);
         if (!isComputedValueOf(value, nodeName) ||
-            JSON.stringify(restatedValue(merge, value)) !== JSON.stringify(value)) {
+            JSON.stringify(restatedValue(merge, value, String(serializeNodeKey(resolved)))) !== JSON.stringify(value)) {
             reordered = true;
         }
     }

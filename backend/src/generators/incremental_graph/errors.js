@@ -288,11 +288,15 @@ class InvalidComputorReturnValue extends Error {
     /**
      * @param {NodeIdentifier | import('./types').NodeKeyString} nodeIdentity
      * @param {unknown} value
+     * @param {string} [violation] - What is wrong with a value which is not null or undefined.
      */
-    constructor(nodeIdentity, value) {
+    constructor(nodeIdentity, value, violation) {
         super(
-            `Computor for node '${nodeIdentity}' returned an invalid value: ${value}. ` +
-                `Computors must return a valid ComputedValue or Unchanged, not null or undefined.`
+            violation === undefined
+                ? `Computor for node '${nodeIdentity}' returned an invalid value: ${value}. ` +
+                    `Computors must return a valid ComputedValue or Unchanged, not null or undefined.`
+                : `Computor for node '${nodeIdentity}' returned an invalid value: ${violation}. ` +
+                    `Computors must return a valid ComputedValue or Unchanged.`
         );
         this.name = "InvalidComputorReturnValueError";
         this.nodeKey = nodeIdentity;
@@ -304,10 +308,11 @@ class InvalidComputorReturnValue extends Error {
  * Constructs an InvalidComputorReturnValue error.
  * @param {NodeIdentifier | import('./types').NodeKeyString} nodeIdentity
  * @param {unknown} value
+ * @param {string} [violation]
  * @returns {InvalidComputorReturnValue}
  */
-function makeInvalidComputorReturnValueError(nodeIdentity, value) {
-    return new InvalidComputorReturnValue(nodeIdentity, value);
+function makeInvalidComputorReturnValueError(nodeIdentity, value, violation) {
+    return new InvalidComputorReturnValue(nodeIdentity, value, violation);
 }
 
 /**

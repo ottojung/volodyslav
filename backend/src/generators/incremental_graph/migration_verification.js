@@ -79,7 +79,7 @@ function makeCurrentInputKeysOfNode(graphScheme) {
  * The occurrence facts of one semantic node, as the target graph persists them.
  *
  * @typedef {object} PersistedOccurrence
- * @property {import('./database/types').ComputedValue} payload
+ * @property {import('./journal').JsonValue} payload
  * @property {import('./database/types').NodeIdentifier} nodeIdentifier
  * @property {string} createdAt
  * @property {string} modifiedAt

@@ -14,24 +14,26 @@
 const { canonicalChange, isInvalidKeyedSetChangeError, readRequestedChange } = require("./change");
 const { applyChange } = require("./apply");
 const { admit, heldElements, makeStates } = require("./state");
-const { sameElement, uniqueByKeyLaterWins, valueOfElements } = require("./shape");
+const { sameElement, uniqueByKeyLaterWins, valueOfElements, wholeElementsOf } = require("./shape");
 
 /** @typedef {import('../../incremental_graph/types').ComputedValue} ComputedValue */
-/** @typedef {import('../../incremental_graph').NodeMerge} NodeMerge */
+/** @typedef {import('../../incremental_graph').NodeMerge<ComputedValue>} NodeMerge */
 
 /**
  * The change which turns the set a state holds into `target`: it puts every
  * element of `target` the state does not hold as it is, and removes every key the
  * state holds which `target` does not. Undefined when the state already holds it.
+ * `target` is plain JSON the Journal read, possibly another device's, so one that
+ * is not a value of this set is refused with an `Error`.
  * @template E
  * @param {import('./shape').KeyedSetShape<E>} shape
  * @param {import('./state').KeyedSetStates<E>} states
  * @param {unknown} state
- * @param {ComputedValue} target
+ * @param {unknown} target
  * @returns {import('./change').KeyedSetChange<E> | undefined}
  */
 function toward(shape, states, state, target) {
-    const wanted = shape.elementsOf(target);
+    const wanted = wholeElementsOf(shape, target);
     if (wanted === undefined) {
         throw new Error("the target value of " + shape.name + " is not a value of it");
     }

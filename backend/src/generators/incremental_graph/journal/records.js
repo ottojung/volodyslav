@@ -15,9 +15,12 @@
  *   `authorityTime` is an `AuthorityTime` and `node` is a `NodeKey`.
  *   Established by the four `make…Event` functions, which reject arguments of
  *   any other type.
- * - `ValueEvent`: the two persisted timestamps are canonical whole-millisecond
- *   instants and `reason` is one of the four value reasons. Established by
- *   `makeValueEvent`. Those timestamps are physical data with no ordering
+ * - `ValueEvent`: `payload` is a deeply frozen copy of plain JSON the record
+ *   owns, the two persisted timestamps are canonical whole-millisecond instants
+ *   and `reason` is one of the four value reasons. Established by
+ *   `makeValueEvent`, which stores `ownedJson(payload)` and rejects a payload
+ *   with no JSON form. The payload is opaque: the record layer checks that it is
+ *   JSON and nothing about its shape, which is the graph's to decide. Those timestamps are physical data with no ordering
  *   invariant, so an occurrence with `createdAt > modifiedAt` is valid.
  * - `ValidateEvent`: `value` is a `JournalRecordId` and `basis` is a
  *   canonical-ordered basis with at most one entry per semantic input.
@@ -46,17 +49,15 @@ const { isBaselineValidationReason, isInvalidateScope } = require("./basis");
 const { isMergeEvent } = require("./merge_record");
 const { readSemanticEventBase } = require("./semantic_base");
 const {
-    computedValueRejection,
     invalidBasisDetail,
     isCanonicalTimestamp,
-    isComputedValue,
     isNodeIdentifier,
     isPlainRecord,
-    ownedComputedValue,
     readEnumMember,
     readRecordId,
 } = require("./record_fields");
 const { isJournalRecordId, journalRecordIdToString } = require("./types");
+const { ownedJson } = require("./immutable");
 
 /** @typedef {import('./errors').AnyJournalError} JournalError */
 /** @typedef {import('./types').AuthorityTime} AuthorityTime */
@@ -65,7 +66,7 @@ const { isJournalRecordId, journalRecordIdToString } = require("./types");
 /** @typedef {import('./types').NodeKey} NodeKey */
 /** @typedef {import('./basis').InvalidateScope} InvalidateScope */
 /** @typedef {import('./basis').ValidationBasis} ValidationBasis */
-/** @typedef {import('../database/types').ComputedValue} ComputedValue */
+/** @typedef {import('./immutable').JsonValue} JsonValue */
 /** @typedef {import('../database/types').NodeIdentifier} NodeIdentifier */
 
 /** @typedef {import('./semantic_base').SemanticEventFields} SemanticEventFields */
@@ -98,7 +99,7 @@ class ValueEventClass {
     /**
      * @param {ResolvedEventFields} base
      * @param {NodeIdentifier} nodeIdentifier
-     * @param {ComputedValue} payload
+     * @param {JsonValue} payload
      * @param {string} createdAt
      * @param {string} modifiedAt
      * @param {string} reason
@@ -295,8 +296,9 @@ function makeValueEvent(fields, nodeIdentifier, payload, createdAt, modifiedAt, 
     if (!isNodeIdentifier(nodeIdentifier)) {
         return makeJournalRecordValidationError("node identifier is missing or malformed", label);
     }
-    if (!isComputedValue(payload)) {
-        return makeJournalRecordValidationError(computedValueRejection(payload), label);
+    const ownedPayload = ownedJson(payload);
+    if (ownedPayload === undefined) {
+        return makeJournalRecordValidationError("payload has no JSON form", label);
     }
     if (!isCanonicalTimestamp(createdAt) || !isCanonicalTimestamp(modifiedAt)) {
         return makeJournalRecordValidationError(
@@ -312,7 +314,7 @@ function makeValueEvent(fields, nodeIdentifier, payload, createdAt, modifiedAt, 
         new ValueEventClass(
             read.base,
             nodeIdentifier,
-            ownedComputedValue(payload),
+            ownedPayload,
             createdAt,
             modifiedAt,
             readReason.value

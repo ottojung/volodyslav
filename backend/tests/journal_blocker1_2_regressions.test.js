@@ -3,9 +3,11 @@
  * review of the Journal record layer at 4f249032.
  *
  * - Blocker 1: `ComputedValue` was discriminated on its `type` tag alone, so a
- *   persisted payload whose members did not match the union member it named was
- *   accepted by the record layer, survived the canonical codec and was then
- *   consumed as the value it claimed to be.
+ *   payload whose members did not match the union member it named was accepted
+ *   and then consumed as the value it claimed to be. The record layer now holds a
+ *   payload as opaque JSON, and the graph's value check (`computedValueViolation`)
+ *   is what refuses such a payload where it enters the graph
+ *   (`journal_opaque_payload.test.js`), so the tests below pin that check.
  * - Blocker 2: `validateCurrentShapeBasis` and `isEligibleCertificate` were two
  *   implementations of the same current-shape rule which disagreed, in both
  *   directions, on concrete inputs, and the journal suite could not tell which
@@ -318,17 +320,13 @@ describe("blocker 1: the payload is validated against the union member it names"
         ["a meta event with an action no meta event declares", { type: "meta_events", meta_events: [{ action: "injected", event: EVENT }] }],
         ["a context entry whose context is not an array of events", { type: "event_context", contexts: [{ eventId: "a", context: [SERIALIZED_EVENT] }] }],
         ["a last-entries binding which is not a number", { type: "last_entries", n: "10", events: [] }],
-    ])("a payload with %s is rejected end to end", (_label, payload) => {
+    ])("a payload with %s is rejected by the graph's value check, and the record layer holds it as opaque JSON", (_label, payload) => {
         // Each of these names a current union member and is therefore accepted by a
         // predicate which reads only the discriminant.
-        const built = valueAt(WRITER_A + ":1", [], NODE_K, payload);
-        expect(isJournalRecordValidationError(built)).toBe(true);
         expect(computedValueViolation(payload)).toBeDefined();
-        expect(
-            isJournalRecordValidationError(
-                currentFormatValidateRecord(valueBodyWithPayload(WRITER_A + ":1", payload))
-            )
-        ).toBe(true);
+        const built = valueAt(WRITER_A + ":1", [], NODE_K, payload);
+        expect(isJournalRecordValidationError(built)).toBe(false);
+        expect(currentFormatValidateRecord(valueBodyWithPayload(WRITER_A + ":1", payload))).toBeUndefined();
     });
 
     test("a payload which is not an object at all is rejected", () => {

@@ -269,7 +269,7 @@ JournalFormatCodec {
     rewriteNodeKey(sourceKey: NodeKey) -> NodeKey
     rewriteComputedValue(
         sourceKey: NodeKey,
-        payload: ComputedValue
+        payload: Json
     ) -> ComputedValue
 }
 
