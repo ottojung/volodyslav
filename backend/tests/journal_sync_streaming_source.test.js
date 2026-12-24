@@ -33,8 +33,6 @@ const {
 } = require("../src/generators/incremental_graph/database");
 const {
     createIncrementalGraph,
-    resetJournalReceiverToSnapshot,
-    syncJournalReceiverToSource,
 } = require("../src/generators/incremental_graph");
 const {
     makeJournalRecordKey,
@@ -46,7 +44,6 @@ const {
     makeJournalAuthor,
     makeJournalSequence,
     makeReplicaSource,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal");
 
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
@@ -58,6 +55,7 @@ const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
+const { projectRetainedJournal, resetJournalReceiverToSnapshot, syncJournalReceiverToSource } = require("./merge_rules_helpers");
 
 jest.setTimeout(120000);
 
@@ -92,6 +90,7 @@ async function makeRealGraph(capabilities, db, original) {
             output: "all_events",
             inputs: [],
             computor: allEventsModule.computor,
+            merge: require("../src/generators/individual").allEvents.merge,
             isDeterministic: false,
             hasSideEffects: false,
         },

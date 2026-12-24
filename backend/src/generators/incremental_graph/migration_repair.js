@@ -66,6 +66,7 @@ const {
  * @param {Map<NodeIdentifier, import('./database/types').Freshness>} request.targetFreshness
  * @param {CommittedWriterState} request.state - The committed state the M1 publication left.
  * @param {number} request.publicationInstant
+ * @param {import('./journal').MergeOf} request.mergeOf - The target schema's merge rule per node.
  * @returns {Promise<{records: ReadonlyArray<JournalRecord>, writerState: CommittedWriterState, retainedState: import('./journal_retained').RetainedReplayState} | {error: JournalError}>}
  */
 async function repairMigrationJournal(request) {
@@ -77,6 +78,7 @@ async function repairMigrationJournal(request) {
         desiredValid,
         targetFreshness,
         publicationInstant,
+        mergeOf,
     } = request;
     let state = request.state;
     const currentInputKeysOfNode = makeCurrentInputKeysOfNode(graphScheme);
@@ -89,6 +91,7 @@ async function repairMigrationJournal(request) {
         source: makeReplicaSource(retained),
         localWriter,
         currentInputKeysOfNode,
+        mergeOf,
     });
     if ("error" in built) {
         return { error: built.error };

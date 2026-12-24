@@ -209,15 +209,22 @@ Establishing continuation safety must not require contacting/discovering every p
 
 This does not substitute for pre-Journal creator-resume.
 
-## Merge operator tests
+## Merge tests
 
-`backend/tests/journal_merge_operators.test.js` covers the record layer and replay of `MergeEvent` (`incremental-graph-journal-types.md` §MergeEvent):
+`backend/tests/merge_rule_laws.test.js` checks the merge rule laws (`incremental-graph-journal-theorems.md` §Merge rule laws) by one generic procedure for every merge rule of the default graph and for the test-only rules of `backend/tests/merge_rule_toy_rules.js`: admission with shuffled, duplicated and batched stamped changes gives JSON-equal states, `toward` reaches random targets, `apply` is admission of the newest change, renaming every stamp to another in the same order changes neither the value nor `toward`, a refused change is refused from any state in every batching and the accepted ones alone are not, and a state and its JSON round trip give one value and one `toward` change; that the checks of laws 4 to 6 catch rules made to break them; and that merge stamps rank every restatement below every ordinary change.
 
-- a merge record round-trips through the canonical codec, and is refused for a node without a merge operator and for a change which is not canonical;
+`backend/tests/merge_rule_toy_node.test.js` shows the Journal is generic: a tally node whose rule exists only in the test's schema keeps both devices' additions across a synchronization, its dependent recomputes, the graph equals the replay of its Journal, and the retained replay state projects what replay does.
+
+`backend/tests/journal_merge_operators.test.js` covers the record layer and replay of `MergeEvent` (`incremental-graph-journal-types.md` §MergeEvent) for the default graph's merge nodes:
+
+- a merge record carries any plain JSON change and round-trips through the canonical codec; replay refuses one with a change the rule does not accept, and a selected `ValueEvent` whose payload the rule cannot restate, as a projection error;
+- without merge rules, the same records (a delete, merges below and above it, a dependent validated before the later merges) replay alike in the oracle, the declarative model and the retained state built whole, staged and read back: the node holds its head's payload, its time is that of its greatest merge record above the head, and the dependent is stale;
 - the fold gives the same value for any admission order and with duplicates, for merges alone and for merges mixed with deletes;
 - entries are ordered by the instant of their date, then id: entries at one instant whose dates are spelled with different offsets are in id order, by a full sort and by merges into the stored list alike;
 - the streaming oracle, the declarative reference model and the retained replay state (built whole, staged incrementally in shuffled batches, and read back from its persisted form) agree on the merged value of edit-versus-edit, delete-versus-restore of one id, a whole-payload base with merges over it, and a node deleted and created again, whose earlier merges, and merges below the delete from a writer which did not see it, do not come back;
 - a dependent validated before another writer's merge is stale until a validation observes that merge.
+
+`backend/tests/merge_rule_removed_node.test.js` runs real migrations of a schema with the tally: one that removes its family migrates and replays the history it carries; one that keeps the tally without its rule is refused, and one that replaces its value migrates and replays; a codec that rewrites the tally's values migrates through M1's restatement; and a node that gains a merge rule keeps its whole value, which the restatement and the head's payload do not count twice. `backend/tests/merge_operators_future_migration.test.js` also checks the refusal of `mergeIntentsOf` directly. `backend/tests/compiled_node.test.js` checks that a merge rule is refused on a node whose output takes arguments.
 
 `backend/tests/merge_operators_graph.test.js` checks `IncrementalGraph.merge` and its emission; `backend/tests/offline_entries_sync.test.js` checks through the shipped synchronization that two devices which each added an entry while offline both keep both.
 
@@ -227,11 +234,11 @@ This does not substitute for pre-Journal creator-resume.
 
 ### Migration of merge nodes
 
-- `backend/tests/migration_fixture_populated_remote.test.js`: migrating the pre-merge fixture authors one `MergeEvent(reason="bootstrap")`, the legacy-rank restatement, putting all 26 entries, lists every entry afterwards, and reproduces the checked-in migrated fixture exactly;
+- `backend/tests/migration_fixture_populated_remote.test.js`: migrating the pre-merge fixture authors one `MergeEvent(reason="bootstrap")`, the restatement, putting all 26 entries, lists every entry afterwards, and reproduces the checked-in migrated fixture exactly;
 - `backend/tests/deleted_entries_migration.test.js`: a database from before `deleted_entries` keeps its entries listed and gets an empty `deleted_entries`;
 - `backend/tests/merge_operators_upgrade_sync.test.js`: two devices which each rewrote the whole list while offline both keep their entries through their first synchronization after both upgraded; and when the stored list is out of date order, the migration invalidates the direct readers, which recompute, while `calories(e)`, whose `basic_context(e)` recomputes to the same value, is revalidated without calling the AI estimator again;
-- `backend/tests/journal_bootstrap_merge_order.test.js`: the pre-Journal read reads the readers of a merge node stored out of its operator's order as legacy-stale;
-- `backend/tests/merge_operators_future_migration.test.js`: a later migration which rewrites entries that entry operations wrote (and drops one) starts up, and the migrated device and a device which syncs from it hold the rewritten entries; the migration authors the keys an ordinary record decides as `MergeEvent(reason="migration")` and every other key as `MergeEvent(reason="bootstrap")`, so a database written before merge records is still restated wholly at the legacy rank, and the two records bring the fold to the target.
+- `backend/tests/journal_bootstrap_merge_order.test.js`: the pre-Journal read reads the readers of a merge node stored out of its rule's order as legacy-stale;
+- `backend/tests/merge_operators_future_migration.test.js`: a later migration which rewrites entries that entry operations wrote (and drops one) starts up, and the migrated device and a device which syncs from it hold the rewritten entries; the migration authors the restatement toward the target as `MergeEvent(reason="bootstrap")` and what it cannot change, the keys an ordinary record decides, as `MergeEvent(reason="migration")`, so a database written before merge records is still restated wholly as a restatement, and the two records bring the node to the target.
 
 ## Reset tests
 

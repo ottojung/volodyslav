@@ -2,45 +2,55 @@
  * The merge records of a Journal-aware migration
  * (`incremental-graph-journal-migrations.md` §15a).
  *
- * A node with a merge operator (`journal/merge_operator.js`) has the fold of its
- * merge records as its value, over its selected `ValueEvent`'s payload. A database
- * written before merge operators existed holds such a node's value only in that
- * payload, so two devices which each wrote a whole list keep only the list with the
+ * A node with a merge rule (`journal/merge_contract.js`) has as its value what its
+ * rule makes of its merge records, over its selected `ValueEvent`'s payload. A
+ * database written before the node had merge records holds its value only in that
+ * payload, so two devices which each wrote a whole value keep only the one with the
  * greater authority once they meet. M1 therefore authors, for every target-present
- * merge node whose merge records do not already hold its target value, the change
- * putting what they lack and removing what the target lacks, as up to two
- * `MergeEvent`s:
+ * merge node whose merge records do not already make its target value, the changes
+ * which make it, as up to two `MergeEvent`s, asking the rule for each:
  *
- * - the keys no ordinary merge record decides, restated as
- *   `MergeEvent(reason="bootstrap")`. On a database written before merge records
- *   this is every key: each device that upgrades puts every element it holds, so
- *   the first synchronization after both have upgraded keeps both devices'
- *   elements, and the record ranks below every ordinary merge record, so a device
- *   that upgrades late does not undo what an earlier-upgraded device changed since;
- * - the keys an ordinary merge record decides and the migration changes, as
- *   `MergeEvent(reason="migration")`, of the ordinary rank. Only a migration which
- *   rewrites what the node holds (a later entry-format migration, say) authors
- *   it, and with the greatest authority it wins those keys, so the migrated graph
- *   equals its Journal.
+ * - `L = toward(S, target)` for the state `S` of the merge records alone, restated
+ *   as `MergeEvent(reason="bootstrap")`. On a database written before merge records
+ *   `S` holds nothing and `L` restates the whole value, so the first
+ *   synchronization after two devices have upgraded keeps what both held; and the
+ *   restatement is stamped below every ordinary change, so a device that upgrades
+ *   late does not undo what an earlier-upgraded device changed since;
+ * - `O = toward(S + L, target)` for the state holding `S` and that restatement, as
+ *   `MergeEvent(reason="migration")`, an ordinary change. It is left only where an
+ *   ordinary record decides the value and the restatement could not change it,
+ *   which only a migration that rewrites what the node holds (a later entry-format
+ *   migration, say) authors; with the greatest authority it wins there, so the
+ *   migrated graph equals its Journal.
  */
 
 const {
     admitIntoFolds,
-    currentMergeEntries,
+    authorityCompare,
+    isDeleteEvent,
+    isMergeEvent,
+    isValueEvent,
     makeJournalPublicationError,
-    mergeChangeToward,
-    mergeOperatorOf,
+    mergeStampAbove,
+    mergeStampOf,
+    mergeStateOf,
     nodeKeyToCanonicalString,
 } = require("./journal");
 const { deserializeNodeKey, ReplicaStateInvariantError } = require("./database");
 
 /** @typedef {import('./journal/migration_emission').MigrationIntent} MigrationIntent */
+/** @typedef {import('./journal/records').JournalRecord} JournalRecord */
+/** @typedef {import('./journal/records').ValueEvent | import('./journal/records').DeleteEvent} HeadRecord */
+/** @typedef {import('./journal').MergeFold} MergeFold */
+/** @typedef {import('./journal').MergeStamp} MergeStamp */
+/** @typedef {import('./database/types').ComputedValue} ComputedValue */
+/** @typedef {import('./journal').MergeOf} MergeOf */
 /** @typedef {import('./database/types').NodeIdentifier} NodeIdentifier */
 /** @typedef {import('./migration_storage').Decision} Decision */
 
 /**
- * One target-present node with a merge operator, with the value and modification
- * time the cutover wrote into the target graph state.
+ * One target-present node with a merge rule, with the value and modification time
+ * the cutover wrote into the target graph state.
  * @typedef {object} MigrationMergeTarget
  * @property {import('./database/node_key').NodeKey} node
  * @property {import('./database/types').ComputedValue} value
@@ -48,115 +58,230 @@ const { deserializeNodeKey, ReplicaStateInvariantError } = require("./database")
  */
 
 /**
- * Split a canonical change into the part naming keys an ordinary merge record
- * decides (`migration`, the ordinary rank) and the rest (`bootstrap`, the legacy
- * rank), leaving out a part which names no key. Each part is canonical.
- * @param {import('./journal/merge_operator').MergeOperator} operator
- * @param {import('./journal/merge_operator').MergeChange} change
- * @param {(key: string) => boolean} decidedByOrdinary
- * @returns {Array<["migration" | "bootstrap", import('./journal/merge_operator').MergeChange]>}
+ * The target-present merge nodes of one migration, with the target schema's merge
+ * rules.
+ * @typedef {object} MigrationMerges
+ * @property {MergeOf} mergeOf
+ * @property {ReadonlyArray<MigrationMergeTarget>} targets
+ * @property {(nodeKeyString: string) => Promise<ComputedValue | undefined>} preserved - The
+ *   value the cutover wrote for a target-present node whose occurrence the migration
+ *   keeps (`keep` or `invalidate`), so that no M1 `ValueEvent` restates it; undefined
+ *   for every other node.
  */
-function splitMergeChange(operator, change, decidedByOrdinary) {
-    /** @type {{put: import('./journal/merge_operator').MergeElement[], remove: string[]}} */
-    const ordinary = { put: [], remove: [] };
-    /** @type {{put: import('./journal/merge_operator').MergeElement[], remove: string[]}} */
-    const legacy = { put: [], remove: [] };
-    for (const element of change.put) {
-        const key = operator.keyOf(element);
-        if (key === undefined) {
-            throw makeJournalPublicationError("a migration merge change puts an element its node does not hold");
+
+/**
+ * The selected head (the greatest-authority `ValueEvent` or `DeleteEvent`) of each
+ * of some nodes in the converted history.
+ * @param {{values(): Iterable<ReadonlyArray<JournalRecord>>}} carried
+ * @param {Set<string>} keys
+ * @returns {Map<string, HeadRecord>}
+ */
+function headsOf(carried, keys) {
+    /** @type {Map<string, HeadRecord>} */
+    const heads = new Map();
+    if (keys.size === 0) {
+        return heads;
+    }
+    for (const records of carried.values()) {
+        for (const record of records) {
+            if (!isValueEvent(record) && !isDeleteEvent(record)) {
+                continue;
+            }
+            const nodeKeyString = nodeKeyToCanonicalString(record.node);
+            const head = heads.get(nodeKeyString);
+            if (keys.has(nodeKeyString) && (head === undefined || authorityCompare(record, head) > 0)) {
+                heads.set(nodeKeyString, record);
+            }
         }
-        (decidedByOrdinary(key) ? ordinary : legacy).put.push(element);
     }
-    for (const key of change.remove) {
-        (decidedByOrdinary(key) ? ordinary : legacy).remove.push(key);
+    return heads;
+}
+
+/**
+ * Refuse a migration which keeps the occurrence of a node that the target schema
+ * gives no merge rule, but that has merge records, unless the node's selected
+ * `ValueEvent` carries exactly the value the cutover kept (as JSON). Without a rule
+ * the node replays as that `ValueEvent`'s payload (`journal/merge_fold.js`), while
+ * under its old rule every merge record above its last delete counted, whatever the
+ * head's authority: a head outranking every merge record (one a reset wrote to fix
+ * the node's identity, say) still need not hold the node's value. Such a migration
+ * has to replace the node's value (an M1 `ValueEvent` outranks every carried
+ * record) or delete it. A node the migration replaces, creates or deletes, or one
+ * of a removed family, is not asked about: its head is M1's or its history is
+ * carried as it is.
+ * @param {ReadonlyArray<[string, ComputedValue]>} asked - The kept nodes with merge
+ *   records and no target rule, with the value the cutover kept.
+ * @param {Map<string, HeadRecord>} heads
+ */
+function refuseUnruledPreservedMerges(asked, heads) {
+    for (const [nodeKeyString, kept] of asked) {
+        const head = heads.get(nodeKeyString);
+        if (head === undefined || !isValueEvent(head) || JSON.stringify(head.payload) !== JSON.stringify(kept)) {
+            throw makeJournalPublicationError(
+                "a migration keeps " + nodeKeyString + ", whose merge records decide its value, but the target " +
+                    "schema gives it no merge rule: the migration has to replace its value or delete it"
+            );
+        }
     }
-    /** @type {Array<["migration" | "bootstrap", import('./journal/merge_operator').MergeChange]>} */
-    const parts = [];
-    if (legacy.put.length > 0 || legacy.remove.length > 0) {
-        parts.push(["bootstrap", legacy]);
+}
+
+/**
+ * The payload and stamp of the head a target merge node has once M1 is published:
+ * the M1 `ValueEvent` a `create` or `replace` authors, stamped as M1 stamps it,
+ * above every converted record; otherwise the converted history's selected
+ * `ValueEvent`.
+ * @param {ComputedValue | undefined} produced - The M1 `ValueEvent`'s payload, if any.
+ * @param {HeadRecord | undefined} carriedHead
+ * @param {ReadonlyArray<MergeStamp>} stamps - The stamps of the node's live merges.
+ * @returns {{payload: ComputedValue, stamp: MergeStamp} | undefined}
+ */
+function targetHeadOf(produced, carriedHead, stamps) {
+    if (produced !== undefined) {
+        return { payload: produced, stamp: mergeStampAbove(stamps, "bootstrap") };
     }
-    if (ordinary.put.length > 0 || ordinary.remove.length > 0) {
-        parts.push(["migration", ordinary]);
+    if (carriedHead !== undefined && isValueEvent(carriedHead)) {
+        return { payload: carriedHead.payload, stamp: mergeStampOf(carriedHead, "bootstrap") };
     }
-    return parts;
+    return undefined;
 }
 
 /**
  * The `migrate-merge` intents of one migration: for every target-present merge
- * node whose fold over the converted history does not hold its target value, the
- * change which makes it hold that value (`incremental-graph-journal-migrations.md`
+ * node whose merge records over the converted history do not make its target
+ * value, the changes which make it (`incremental-graph-journal-migrations.md`
  * §15a). The fold is built from every carried record, so it counts exactly the
  * merge records the converted history retains above the node's last delete.
- * @param {{values(): Iterable<ReadonlyArray<import('./journal/records').JournalRecord>>}} carried
- * @param {ReadonlyArray<MigrationMergeTarget>} mergeTargets
- * @returns {Array<MigrationIntent>}
+ *
+ * The restatement `L` is taken against the merge records alone, and the ordinary
+ * change `O` against the state replay holds once M1 is published: those records,
+ * the head's payload restated and `L`. `L` and the M1 head are stamped here with
+ * stamps that order against every stamp of that state as their records will
+ * (`mergeStampAbove`), which by the merge rule laws (1, 2 and 4) is what makes the
+ * node hold its target value.
+ * @param {{values(): Iterable<ReadonlyArray<JournalRecord>>}} carried
+ * @param {MigrationMerges} merges
+ * @param {ReadonlyArray<MigrationIntent>} [produced] - M1's value/absence intents,
+ *   whose `migrate-value` intents give a created or replaced node its head.
+ * @returns {Promise<Array<MigrationIntent>>}
  */
-function mergeIntentsOf(carried, mergeTargets) {
-    if (mergeTargets.length === 0) {
-        return [];
-    }
-    /** @type {Map<string, import('./journal/merge_fold').MergeFold>} */
+async function mergeIntentsOf(carried, merges, produced = []) {
+    /** @type {Map<string, MergeFold>} */
     const folds = new Map();
+    /** @type {Set<string>} */
+    const unruled = new Set();
     for (const records of carried.values()) {
         for (const record of records) {
-            admitIntoFolds(folds, record);
+            admitIntoFolds(folds, record, merges.mergeOf);
+            if (isMergeEvent(record) && merges.mergeOf(record.node) === undefined) {
+                unruled.add(nodeKeyToCanonicalString(record.node));
+            }
+        }
+    }
+    /** @type {Array<[string, ComputedValue]>} */
+    const asked = [];
+    for (const nodeKeyString of unruled) {
+        const kept = await merges.preserved(nodeKeyString);
+        if (kept !== undefined) {
+            asked.push([nodeKeyString, kept]);
+        }
+    }
+    const heads = headsOf(carried, new Set([
+        ...asked.map(([nodeKeyString]) => nodeKeyString),
+        ...merges.targets.map((target) => nodeKeyToCanonicalString(target.node)),
+    ]));
+    refuseUnruledPreservedMerges(asked, heads);
+    /** @type {Map<string, ComputedValue>} */
+    const producedPayloads = new Map();
+    for (const intent of produced) {
+        if (intent.kind === "migrate-value") {
+            producedPayloads.set(nodeKeyToCanonicalString(intent.node), intent.payload);
         }
     }
     /** @type {Array<MigrationIntent>} */
     const intents = [];
-    for (const target of mergeTargets) {
-        const operator = mergeOperatorOf(target.node);
-        if (operator === undefined) {
+    for (const target of merges.targets) {
+        const nodeKeyString = nodeKeyToCanonicalString(target.node);
+        const merge = merges.mergeOf(target.node);
+        if (merge === undefined) {
             throw makeJournalPublicationError(
-                "a migration merge target names a node without a merge operator: " +
-                    nodeKeyToCanonicalString(target.node)
+                "a migration merge target names a node without a merge rule: " + nodeKeyString
             );
         }
-        // The change is taken against the merge records alone, not the head's payload:
-        // every device that upgrades puts every element it holds, so two devices'
-        // pre-upgrade entries both survive the synchronization that meets them.
-        const fold = folds.get(nodeKeyToCanonicalString(target.node));
-        const change = mergeChangeToward(currentMergeEntries(fold, operator, undefined), operator, target.value);
-        if (change === undefined) {
-            continue;
+        // The restatement is taken against the merge records alone, not the head's
+        // payload: every device that upgrades restates the whole value it holds, so two
+        // devices' pre-upgrade values both survive the synchronization that meets them.
+        const fold = folds.get(nodeKeyString);
+        const state = mergeStateOf(fold, merge, nodeKeyString);
+        const stamps = fold === undefined
+            ? []
+            : [...fold.merges.values()].map((admitted) => mergeStampOf(admitted.winner, admitted.reason));
+        const restatement = merge.toward(state, target.value);
+        // The ordinary change is taken against what replay will hold: the merge records,
+        // the head's payload restated under them, and the restatement above both.
+        let replayed = state;
+        const below = [...stamps];
+        const head = targetHeadOf(producedPayloads.get(nodeKeyString), heads.get(nodeKeyString), stamps);
+        if (head !== undefined) {
+            const base = merge.toward(undefined, head.payload);
+            if (base !== undefined) {
+                replayed = merge.admit(replayed, [{ stamp: head.stamp, change: base }]);
+            }
+            below.push(head.stamp);
         }
-        // Each key's change keeps the rank of what it replaces. A key no ordinary
-        // merge record decides is restated at the legacy rank (`bootstrap`), below
-        // every ordinary record, so a device which upgrades late restates its old
-        // data without undoing an edit, delete or restore another device made after
-        // upgrading earlier. A key an ordinary record decides is changed only by a
-        // migration that rewrites it (a later entry-format migration, say), and
-        // that change is the migration's own, so it is authored at the ordinary
-        // rank (`migration`) and, with the greatest authority, wins the key.
-        const ordinary = fold === undefined ? new Map() : fold.entries;
-        const parts = splitMergeChange(operator, change, (key) => ordinary.has(key));
-        for (const [reason, part] of parts) {
-            intents.push({ kind: "migrate-merge", node: target.node, change: part, modifiedAt: target.modifiedAt, reason });
+        if (restatement !== undefined) {
+            replayed = merge.admit(replayed, [{ stamp: mergeStampAbove(below, "bootstrap"), change: restatement }]);
+        }
+        const ordinary = merge.toward(replayed, target.value);
+        if (restatement !== undefined) {
+            intents.push({
+                kind: "migrate-merge", node: target.node, change: restatement, modifiedAt: target.modifiedAt, reason: "bootstrap",
+            });
+        }
+        if (ordinary !== undefined) {
+            intents.push({
+                kind: "migrate-merge", node: target.node, change: ordinary, modifiedAt: target.modifiedAt, reason: "migration",
+            });
         }
     }
     return intents;
 }
 
 /**
- * The target-present nodes with a merge operator, with the value and modification
+ * The target-present nodes with a merge rule, with the value and modification
  * time the cutover just wrote into the target graph state, which M1's merge
- * records make their folds hold.
+ * records make their merge records make.
  * @param {import('./database/root_database').SchemaStorage} toStorage
  * @param {Map<NodeIdentifier, Decision>} decisions
  * @param {import('./database/identifier_lookup').IdentifierLookup} targetLookup
- * @returns {Promise<Array<MigrationMergeTarget>>}
+ * @param {MergeOf} mergeOf - The target schema's merge rule per node.
+ * @returns {Promise<MigrationMerges>}
  */
-async function readMergeTargets(toStorage, decisions, targetLookup) {
+async function readMergeTargets(toStorage, decisions, targetLookup, mergeOf) {
     /** @type {Array<MigrationMergeTarget>} */
     const targets = [];
+    /** @param {string} nodeKeyString */
+    const preserved = async (nodeKeyString) => {
+        const identifier = targetLookup.keyToId.get(nodeKeyString);
+        const decision = identifier === undefined ? undefined : decisions.get(identifier);
+        if (identifier === undefined || decision === undefined ||
+            (decision.kind !== "keep" && decision.kind !== "invalidate")) {
+            return undefined;
+        }
+        const value = await toStorage.values.get(identifier);
+        if (value === undefined) {
+            throw new ReplicaStateInvariantError(
+                "kept migration node", "has no value in the target replica", nodeKeyString
+            );
+        }
+        return value;
+    };
     for (const [identifier, decision] of decisions) {
         const keyString = targetLookup.idToKey.get(String(identifier));
         if (decision.kind === "delete" || keyString === undefined) {
             continue;
         }
         const node = deserializeNodeKey(keyString);
-        if (mergeOperatorOf(node) === undefined) {
+        if (mergeOf(node) === undefined) {
             continue;
         }
         const value = await toStorage.values.get(identifier);
@@ -168,7 +293,7 @@ async function readMergeTargets(toStorage, decisions, targetLookup) {
         }
         targets.push({ node, value, modifiedAt: timestamps.modifiedAt });
     }
-    return targets;
+    return { mergeOf, targets, preserved };
 }
 
 module.exports = {

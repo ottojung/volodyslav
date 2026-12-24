@@ -234,6 +234,7 @@ function schemeInputKeysOf(graphScheme, nodeKey) {
  *   supported pre-Journal replica rather than permission to create canonical history.
  * @property {(nodeKeyString: string) => ReadonlyArray<string> | undefined} currentInputKeysOfNode -
  *   The current graph schema's direct inputs per materialized node.
+ * @property {import('./journal').MergeOf} mergeOf - The current graph schema's merge rule per node.
  * @property {CanonicalBootstrapCandidate} [stagedCandidate] - A candidate this replica
  *   already staged, supplied when §6 retries a publication whose outcome is unknown.
  */
@@ -258,7 +259,7 @@ function schemeInputKeysOf(graphScheme, nodeKey) {
  * @returns {Promise<StartupCanonicalBootstrap | UnresolvedStartupCanonicalBootstrap | JournalError>}
  */
 async function resolveCanonicalBootstrapForStartup(request) {
-    const { legacyState, localWriter, target, source, currentInputKeysOfNode } = request;
+    const { legacyState, localWriter, target, source, currentInputKeysOfNode, mergeOf } = request;
     if (!isLegacyBootstrapState(legacyState)) {
         return makeJournalPublicationError(
             "canonical bootstrap at startup requires a validated supported pre-Journal source state"
@@ -285,6 +286,7 @@ async function resolveCanonicalBootstrapForStartup(request) {
                 legacyState,
                 creatorWriter: localWriter,
                 targetVersion: target.databaseVersion,
+                mergeOf,
             }),
         stagedCandidate: request.stagedCandidate,
     });
@@ -300,9 +302,9 @@ async function resolveCanonicalBootstrapForStartup(request) {
         );
     }
     if (arbitration.kind === "use-canonical-artifact" && arbitration.operation === "join-canonical-bootstrap") {
-        return await joinResolution(arbitration.artifact, localWriter, legacyState, currentInputKeysOfNode);
+        return await joinResolution(arbitration.artifact, localWriter, legacyState, currentInputKeysOfNode, mergeOf);
     }
-    return await resumeResolution(arbitration.artifact, localWriter, legacyState, currentInputKeysOfNode);
+    return await resumeResolution(arbitration.artifact, localWriter, legacyState, currentInputKeysOfNode, mergeOf);
 }
 
 /**
@@ -310,14 +312,16 @@ async function resolveCanonicalBootstrapForStartup(request) {
  * @param {JournalAuthor} localWriter
  * @param {LegacyBootstrapState} legacyState
  * @param {(nodeKeyString: string) => ReadonlyArray<string> | undefined} currentInputKeysOfNode
+ * @param {import('./journal').MergeOf} mergeOf
  * @returns {Promise<StartupCanonicalBootstrap | JournalError>}
  */
-async function joinResolution(artifact, localWriter, legacyState, currentInputKeysOfNode) {
+async function joinResolution(artifact, localWriter, legacyState, currentInputKeysOfNode, mergeOf) {
     const joined = await joinCanonicalBootstrap({
         legacyState,
         artifact,
         joiningWriter: localWriter,
         currentInputKeysOfNode,
+        mergeOf,
     });
     if (isJournalError(joined)) {
         return joined;
@@ -341,14 +345,16 @@ async function joinResolution(artifact, localWriter, legacyState, currentInputKe
  * @param {JournalAuthor} localWriter
  * @param {LegacyBootstrapState} legacyState
  * @param {(nodeKeyString: string) => ReadonlyArray<string> | undefined} currentInputKeysOfNode
+ * @param {import('./journal').MergeOf} mergeOf
  * @returns {Promise<StartupCanonicalBootstrap | JournalError>}
  */
-async function resumeResolution(artifact, localWriter, legacyState, currentInputKeysOfNode) {
+async function resumeResolution(artifact, localWriter, legacyState, currentInputKeysOfNode, mergeOf) {
     const resumed = await resumeCanonicalBootstrapCreator({
         legacyState,
         artifact,
         localWriter,
         currentInputKeysOfNode,
+        mergeOf,
     });
     if (isJournalError(resumed)) {
         return resumed;

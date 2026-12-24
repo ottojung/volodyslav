@@ -1,4 +1,4 @@
-const {verifyTargetReplica}=require('../src/generators/incremental_graph/migration_verification');
+const { verifyTargetReplica } = require("./merge_rules_helpers");
 const {getRootDatabase,parseGraphScheme,GRAPH_SCHEME_KEY,LAST_NODE_INDEX_KEY}=require('../src/generators/incremental_graph/database');
 const {createIncrementalGraph}=require('../src/generators/incremental_graph');
 const {makeJournalAuthor}=require('../src/generators/incremental_graph/journal');

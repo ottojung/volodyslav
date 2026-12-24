@@ -6,10 +6,12 @@
  */
 
 const { computor } = require("./wrapper");
+const { merge } = require("./merge");
 const { deletedIdsOf, visibleEvents } = require("./visible");
 
 module.exports = {
     computor,
+    merge,
     deletedIdsOf,
     visibleEvents,
 };

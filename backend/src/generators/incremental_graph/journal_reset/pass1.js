@@ -27,7 +27,7 @@
 /** @typedef {import('./authoring').ResetDeleteRequest} ResetDeleteRequest */
 /** @typedef {import('./authoring').ResetValueRequest} ResetValueRequest */
 
-const { isValueEvent, mergeOperatorOf } = require("../journal");
+const { foldedModifiedAt, isValueEvent } = require("../journal");
 const { mergeOccurrenceMatches } = require("./pass1_merge");
 const { nodeIdentifierToString } = require("../database");
 
@@ -108,15 +108,17 @@ function payloadEquals(left, right) {
  * deliberately absent: a preserved `ValueId` is not required to equal `PS.valueId(K)`.
  *
  * @param {ValueEvent} selected
+ * @param {string} modifiedAt - The modification time the selected occurrence
+ *   projects with: its own, or that of a merge record which outranks it.
  * @param {ProjectedOccurrence} target
  * @returns {boolean}
  */
-function hasTargetOccurrenceState(selected, target) {
+function hasTargetOccurrenceState(selected, modifiedAt, target) {
     return (
         nodeIdentifierToString(selected.nodeIdentifier) === nodeIdentifierToString(target.nodeIdentifier) &&
         payloadEquals(selected.payload, target.payload) &&
         selected.createdAt === target.createdAt &&
-        selected.modifiedAt === target.modifiedAt
+        modifiedAt === target.modifiedAt
     );
 }
 
@@ -218,24 +220,27 @@ function iterateResetDomain(plan) {
  * The `ValueEvent` reset must author for one domain member, if any.
  *
  * @param {ResetDomainEntry} entry
- * @param {import('../journal/merge_fold').MergeFold | undefined} fold - The node's merge fold.
+ * @param {import('../journal').NodeMerge | undefined} merge - The node's merge rule, if it has one.
+ * @param {import('../journal').MergeFold | undefined} [fold] - The node's merge fold, if it has
+ *   merge records: for a node without a merge rule they still decide its modification time.
  * @returns {ResetValueRequest | undefined}
  */
-function valueRequestOf(entry, fold) {
+function valueRequestOf(entry, merge, fold) {
     const target = entry.target;
     if (target === undefined) {
         return undefined;
     }
     const selection = entry.selection;
     const winner = selection === undefined ? undefined : selection.winner;
-    // A merge node's value is its fold, which `./pass1_merge.js` repairs, so its
-    // `ValueEvent` settles only its occurrence identity and carries no entries.
-    const mergeMatch = mergeOccurrenceMatches(entry, fold);
-    const operator = mergeOperatorOf(target.nodeKey);
+    // A merge node's value is what its rule makes of its merge records, which
+    // `./pass1_merge.js` repairs, so its `ValueEvent` settles only its occurrence
+    // identity and its payload is the rule's value of no change.
+    const mergeMatch = mergeOccurrenceMatches(entry, merge);
     if (mergeMatch === true) {
         return undefined;
     }
-    if (mergeMatch === undefined && winner !== undefined && isValueEvent(winner) && hasTargetOccurrenceState(winner, target)) {
+    if (mergeMatch === undefined && winner !== undefined && isValueEvent(winner) &&
+        hasTargetOccurrenceState(winner, fold === undefined ? winner.modifiedAt : foldedModifiedAt(fold, winner), target)) {
         return undefined;
     }
     const node = selection === undefined ? target.nodeKey : selection.nodeKey;
@@ -243,7 +248,7 @@ function valueRequestOf(entry, fold) {
         kind: "value",
         node,
         nodeIdentifier: target.nodeIdentifier,
-        payload: operator === undefined ? target.payload : operator.valueOf([]),
+        payload: merge === undefined ? target.payload : merge.valueOf(undefined),
         createdAt: target.createdAt,
         modifiedAt: target.modifiedAt,
     };

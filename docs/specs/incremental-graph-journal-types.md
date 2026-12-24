@@ -221,43 +221,64 @@ It never erases old ValueEvents/payloads from history.
 
 ## MergeEvent
 
-Two source nodes hold sets that more than one device adds to: `all_events`, the entries, and `deleted_entries`, the ids of the deleted entries. Writing either as one whole `ValueEvent` would make two devices' concurrent writes lose one another, because replay keeps the greatest-authority value. These nodes have a **merge operator** and are written as changes:
+A node that more than one device writes to concurrently can be written as changes instead of whole values. Writing it as one whole `ValueEvent` would make two devices' concurrent writes lose one another, because replay keeps the greatest-authority value. Such a node's definition carries a **merge rule** (`NodeDef.merge`), and its writes are merge records:
 
 ```text
-MergeChange = {
-    put: ReadonlyArray<MergeElement>,
-    remove: ReadonlyArray<string>
-}
-
 MergeEvent = SemanticEventBase & {
     kind: "merge",
-    change: MergeChange,
+    change: Json | null,
     modifiedAt: ModifiedTime,
     reason: "operation" | "bootstrap" | "reset" | "migration"
 }
 ```
 
-The merge operators are fixed by node family, like the payload shapes, so the codec, well-formedness, replay and the retained state agree on which nodes merge without consulting a schema:
+The Journal never reads a change. A change is the plain JSON the node's merge rule wrote: the codec and well-formedness check only that it is plain JSON (null, booleans, finite numbers, strings, arrays and plain objects of them), and replay hands it back to the rule. A change of `null` carries only its `modifiedAt` and is never handed to a rule (reset authors one, `incremental-graph-journal-reset.md` §Merge nodes). Replay refuses a merge record whose change the rule does not accept. A merge record of a node which has no merge rule in the running schema (a family a later release removed, say) is not refused: it counts for coverage and the modification time, and the node holds its head's payload (`incremental-graph-journal-replay.md` §Merge nodes).
 
-| Node | Element | Key | Value order |
-| --- | --- | --- | --- |
-| `all_events` | a serialized entry | the entry id | entry date as an instant, then the id (one instant spelled with different offsets is one date; an unreadable date sorts last) |
-| `deleted_entries` | an entry id | the id itself | ascending id |
+### The merge rule contract
 
-A change is canonical: it names at least one key, `put` is ordered by key, `remove` ascending, and no key appears twice across both. One change therefore has one persisted spelling. A merge record names a node with a merge operator; a merge record for any other node is malformed.
+A merge rule is four pure functions over plain JSON, supplied by the application's node definitions and found by the Journal through the running release's compiled schema (`MergeOf`, by node key):
 
-The value of a merge node is the **fold** of its merge records over its selected `ValueEvent`'s payload:
+```text
+StampedChange = { stamp: MergeStamp, change: Json }
 
-- the selected `ValueEvent`'s payload is the base: each of its elements counts as a put at that `ValueEvent`'s authority, of the legacy rank. The release before merge operators could append an entry whose id was already listed, so a payload may hold one key twice; the later of the two elements counts, as the later of two puts of one key does in a canonical change, and the migration (`incremental-graph-journal-migrations.md` §15a) and bootstrap read such a payload the same way;
-- every change has a **rank**. A merge record with `reason` `"operation"`, `"reset"` or `"migration"` is of the ordinary rank: it states what a user operation, a reset or a migration changed. A merge record with `reason` `"bootstrap"`, and the base, are of the legacy rank: they restate data a device held before it had merge records, at the moment it upgraded (the migration to merge records authors its restatement as `"bootstrap"`, `incremental-graph-journal-migrations.md` §15a) or bootstrapped;
-- per key, the greatest change wins under one total order: rank first (ordinary above legacy), then authority (§Total semantic authority order). A put makes its element current, a remove makes the key absent. So a device which upgrades after another device has edited, deleted or restored an entry restates its old data below that change instead of undoing it;
-- only merge records with greater authority than every `DeleteEvent` of the node count, whatever their rank. A delete ends the node's value, so a node deleted and created again starts from its new `ValueEvent`'s payload and does not revive the merges of its earlier life.
+NodeMerge = {
+    admit(state: Json | undefined, changes: ReadonlyArray<StampedChange>): Json | undefined,
+    valueOf(state: Json | undefined): ComputedValue,
+    toward(state: Json | undefined, target: ComputedValue): Json | undefined,
+    apply(value: ComputedValue, change: Json): { value: ComputedValue, change: Json } | undefined
+}
+```
 
-A per-key maximum under a total order is commutative, associative and idempotent, so two replicas holding the same records hold the same value whatever order the records arrived in and however often. The floor filters by authority alone, so an implementation keeps, per key, the greatest-authority live record of each rank: a delete then ends, within each rank, exactly the records it outranks.
+- `admit` returns the state holding `state`'s changes and `changes` (`undefined` is the state holding none), and throws on a change it does not accept;
+- `valueOf` is the node value of a state;
+- `toward` is a change which, stamped greater than every change behind `state`, makes the value `target`; `undefined` exactly when the value already is `target`, so `toward(state, valueOf(state))` is always `undefined`;
+- `apply` is the graph's local write: the value a node holding `value` holds after `change`, with the part of the change that changes it, or `undefined` when it changes nothing, so a no-op writes nothing.
 
-The node's `ValueEvent`s still decide whether it exists, its `ValueId`, `NodeIdentifier` and `createdAt`. A merge record does not create a `ValueId`: the node keeps its occurrence, and what makes a dependent stale is that its certificate did not observe the merge (`incremental-graph-journal-replay.md` §Merge coverage). The node's `modifiedAt` is that of the greatest-authority merge record above the floor when it outranks the selected `ValueEvent`, and the `ValueEvent`'s otherwise.
+The rule satisfies the laws of `incremental-graph-journal-theorems.md` §Merge rule laws: admission is order-, grouping- and duplicate-independent, `toward` reaches its target and gives no change toward the value the state already has, `apply` is admission of the newest change, stamps are read only through their order, whether a change is refused depends on that change alone, and `valueOf` and `toward` are deterministic as JSON.
 
-The graph creates a merge node with an empty payload, so in ordinary operation its value lives in merge records only. A whole payload is the base where an occurrence carries one: an occurrence written before merge operators existed, and one that pre-Journal bootstrap transports. The base is what keeps such a database's value under replay before its migration has run.
+A merge rule is allowed only on a node definition whose output takes no arguments: the rule is found by a node key's head, and `merge` writes the one node of that head. Schema compilation refuses a merge rule on any other definition.
+
+### Merge stamps
+
+The Journal hands each change to the rule with a **stamp** built from Journal data only, and the rule compares stamps with the Journal's `compareMergeStamps` and nothing else (law 4): it may keep a stamp in its state, but never reads a rank, a time or an author out of one. A stamp is the JSON tuple `[rank, physical, logical, author, sequence]`:
+
+- the rank is 0 for a **restatement** and 1 for an **ordinary** change. A merge record with `reason` `"bootstrap"`, and the payload of the selected `ValueEvent`, restate data a device held before it had merge records, at the moment it upgraded (`incremental-graph-journal-migrations.md` §15a) or bootstrapped. A merge record with `reason` `"operation"`, `"reset"` or `"migration"` states what a user operation, a reset or a migration changed;
+- then the record's authority (§Total semantic authority order).
+
+So every ordinary change outranks every restatement, and within a rank the greater authority wins. The order is total, and two changes have equal stamps only when they are one record's.
+
+### The value of a merge node
+
+The value of a merge node is what its rule makes of these stamped changes:
+
+- the change of every merge record whose authority is greater than that of every `DeleteEvent` of the node (the **floor**), whatever its rank. A delete ends the node's value, so a node deleted and created again does not revive the changes of its earlier life;
+- the selected `ValueEvent`'s payload, restated: `toward(undefined, payload)` with that `ValueEvent`'s own stamp of the restatement rank. The selected `ValueEvent` outranks every delete, so it is above the floor.
+
+The node's `ValueEvent`s still decide whether it exists, its `ValueId`, `NodeIdentifier` and `createdAt`. A merge record does not create a `ValueId`: the node keeps its occurrence, and what makes a dependent stale is that its certificate did not observe the merge (`incremental-graph-journal-replay.md` §Merge coverage). The node's `modifiedAt` is that of the greatest-authority merge record above the floor when it outranks the selected `ValueEvent`, and the `ValueEvent`'s otherwise; a merge record with a `null` change counts here as any other.
+
+The graph creates a merge node with the rule's value of no change (`valueOf(undefined)`), so in ordinary operation its value lives in merge records only. A whole payload matters where an occurrence carries one: an occurrence written before the node had merge records, and one that pre-Journal bootstrap transports. Restating it is what keeps such a database's value under replay before its migration has run.
+
+The default graph's merge rules, those of `all_events` and `deleted_entries`, are described in `docs/entries.md` §Merging.
 
 ## Self-describing validation basis
 

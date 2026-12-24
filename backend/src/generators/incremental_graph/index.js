@@ -60,10 +60,14 @@ const { runCanonicalBootstrapGate } = require('./journal_bootstrap_gate');
 const { gitInstallationRecoverySource } = require('./journal_git_recovery');
 const { gitCanonicalBootstrapSource } = require('./journal_git_bootstrap');
 const {
+    compareMergeStamps,
     isCohortBootstrapSource,
     isJournalVersionCompatibilityError,
     makeJournalPublicationError,
+    readMergeStamp,
 } = require('./journal');
+const { mergeOfNodeDefs } = require('./graph_schema');
+const { computedValueViolation } = require('./database');
 const { makeIdentityJournalFormatCodec } = require('./migration_codec');
 const {
     isSourceSnapshotIncorporated,
@@ -92,7 +96,16 @@ const {
 /** @typedef {import('./class').IncrementalGraph} IncrementalGraph */
 /** @typedef {import('./unchanged').Unchanged} Unchanged */
 
+/** @typedef {import('./journal').NodeMerge} NodeMerge */
+/** @typedef {import('./journal').MergeOf} MergeOf */
+/** @typedef {import('./journal').MergeStamp} MergeStamp */
+/** @typedef {import('./journal').StampedChange} StampedChange */
+
 module.exports = {
+    compareMergeStamps,
+    computedValueViolation,
+    mergeOfNodeDefs,
+    readMergeStamp,
     isNotAMergeNodeError,
     isCohortBootstrapSource,
     isJournalVersionCompatibilityError,

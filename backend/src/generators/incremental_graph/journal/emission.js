@@ -148,14 +148,15 @@ const {
  */
 
 /**
- * A settled change of a node with a merge operator: the change the operation
- * applied, which the node's value folds in (`./merge_fold.js`). Its dependents'
+ * A settled change of a node with a merge rule: the change the operation applied,
+ * which the node's value is made of with the rest (`./merge_fold.js`). Its dependents'
  * certificates stop being effective proof until they observe it.
  *
  * @typedef {object} MergeIntent
  * @property {"merge"} kind
  * @property {NodeKey} node
- * @property {import('./merge_operator').MergeChange} change
+ * @property {unknown} change - Plain JSON the node's merge rule wrote, or `null` for a
+ *   change which carries only `modifiedAt`.
  * @property {string} modifiedAt
  */
 

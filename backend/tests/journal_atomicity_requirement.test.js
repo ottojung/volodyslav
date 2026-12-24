@@ -96,6 +96,7 @@ async function makeRealGraph(capabilities, db) {
             output: "all_events",
             inputs: [],
             computor: allEventsComputor,
+            merge: require("../src/generators/individual").allEvents.merge,
             isDeterministic: false,
             hasSideEffects: false,
         },

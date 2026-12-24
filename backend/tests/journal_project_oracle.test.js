@@ -27,11 +27,11 @@ const {
 const {
     makeReplicaSource,
     makeUnionSource,
-    projectRetainedJournal,
     readerOverIterable,
 } = require("../src/generators/incremental_graph/journal/oracle");
 
 const { declarativeProject } = require("./oracle_declarative_reference");
+const { projectRetainedJournal } = require("./merge_rules_helpers");
 
 const NODE_A = { head: "event", args: [{ id: 1 }] };
 const NODE_B = { head: "event", args: [{ id: 2 }] };

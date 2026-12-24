@@ -1,12 +1,16 @@
 /**
- * Merge operators at the Journal level (#1739).
+ * Merge records of the default graph's merge nodes at the Journal level.
  *
- * `all_events` and `deleted_entries` are written as `MergeEvent`s, and their value
- * is the per-key greatest-authority fold of those records. These tests check:
+ * `all_events` and `deleted_entries` are written as `MergeEvent`s, and their merge
+ * rules are keyed sets: per key, the change with the greatest stamp wins. These
+ * tests check:
  *
- * - the record layer: a merge record round-trips through the codec, and is
- *   refused for a node without a merge operator or for a change which is not
- *   canonical;
+ * - the record layer: a merge record carries any plain JSON change and
+ *   round-trips through the codec; replay refuses one with a change the rule does
+ *   not accept;
+ * - a node without a merge rule (one a later release removed, say): its merge
+ *   records count for coverage and the modification time only, and replay agrees
+ *   everywhere;
  * - the fold: any order of admission, with duplicates, gives the same value;
  * - replay: the streaming oracle, the declarative reference model and the
  *   retained replay state (built whole, and staged incrementally in shuffled
@@ -27,37 +31,31 @@
 
 const {
     admitIntoFolds,
-    admitMergeRecord,
-    applyMergeChange,
-    canonicalMergeChange,
-    inMergeOrder,
     encodeJournalRecord,
+    isJournalProjectionError,
     makeDeleteEvent,
-    foldedValue,
+    mergeStateOf,
+    restatedValue,
     makeAuthorityTime,
     makeJournalFrontierFromText,
     makeJournalReplica,
     makeJournalAuthor,
     makeMergeEvent,
-    makeMergeFold,
     makeReplicaSource,
     makeValidateEvent,
     makeValidationBasisEntry,
     makeValueEvent,
-    mergeOperatorOf,
     nodeKeyToCanonicalString,
     tryDecodeJournalRecord,
 } = require("../src/generators/incremental_graph/journal");
-const { projectRetainedJournal } = require("../src/generators/incremental_graph/journal/oracle");
+const { defaultMergeOf, buildRetainedReplayStateFromRecords, deserializeRetainedReplayState, makeEmptyRetainedReplayState, projectRetainedJournal } = require("./merge_rules_helpers");
 const {
-    buildRetainedReplayStateFromRecords,
-    deserializeRetainedReplayState,
-    makeEmptyRetainedReplayState,
     projectRetainedReplay,
     serializeRetainedReplayState,
     stageRetainedRecords,
 } = require("../src/generators/incremental_graph/journal_retained");
 const { declarativeProject } = require("./oracle_declarative_reference");
+const { fromISOString } = require("../src/datetime");
 
 const ALL_EVENTS = { head: "all_events", args: [] };
 const DELETED = { head: "deleted_entries", args: [] };
@@ -68,6 +66,21 @@ const KEY_DEPENDENT = nodeKeyToCanonicalString(DEPENDENT);
 const A = "aaaaaaaaa";
 const B = "bbbbbbbbb";
 const NOW = "2024-01-01T00:00:00.000Z";
+
+/**
+ * The value the node's merge rule makes of these records, admitted in their order,
+ * with the fold's latest record.
+ * @param {Array<object>} records
+ * @param {{head: string, args: Array<unknown>}} node
+ */
+function foldOf(records, node) {
+    const folds = new Map();
+    for (const record of records) admitIntoFolds(folds, record, defaultMergeOf);
+    const key = nodeKeyToCanonicalString(node);
+    const fold = folds.get(key);
+    const rule = defaultMergeOf(node);
+    return { value: rule.valueOf(mergeStateOf(fold, rule, key)), latest: fold === undefined ? undefined : fold.latest };
+}
 
 /** @param {string} nodeKeyString */
 function inputsOf(nodeKeyString) {
@@ -151,11 +164,12 @@ function replicaOf(records) {
     return made(makeJournalReplica([...byWriter.values()].map((w) => [w.author, w.records])));
 }
 
-async function oracleOf(records) {
+async function oracleOf(records, mergeOf = defaultMergeOf) {
     return made(await projectRetainedJournal({
         source: makeReplicaSource(replicaOf(records)),
         localWriter: made(makeJournalAuthor(A)),
         currentInputKeysOfNode: inputsOf,
+        mergeOf,
     }));
 }
 
@@ -196,13 +210,17 @@ describe("merge records", () => {
         expect(encodeJournalRecord(decoded)).toBe(encodeJournalRecord(record));
     });
 
-    test("are refused for a node without a merge operator", () => {
-        const refused = makeMergeEvent(base(A + ":1", [], 100, DEPENDENT), { put: [], remove: ["x"] }, NOW, "operation");
-        expect(refused).toBeInstanceOf(Error);
+    test("carry any plain JSON change, and nothing else", () => {
+        const fields = base(A + ":1", [], 100, DEPENDENT);
+        expect(makeMergeEvent(fields, { anything: [1, "two", null] }, NOW, "operation")).not.toBeInstanceOf(Error);
+        expect(makeMergeEvent(fields, null, NOW, "operation")).not.toBeInstanceOf(Error);
+        expect(makeMergeEvent(fields, undefined, NOW, "operation")).toBeInstanceOf(Error);
+        expect(makeMergeEvent(fields, { when: fromISOString(NOW) }, NOW, "operation")).toBeInstanceOf(Error);
+        expect(makeMergeEvent(fields, { n: Infinity }, NOW, "operation")).toBeInstanceOf(Error);
     });
 
-    test("are refused for a change which is not canonical", () => {
-        const fields = base(A + ":1", [], 100, DELETED);
+    test("are refused by replay for a change the node's rule does not accept", async () => {
+        const created = value(A + ":1", [], 100, DELETED, "1-abcdefghi", { type: "deleted_entries", ids: [] });
         for (const change of [
             { put: [], remove: [] },
             { put: ["b", "a"], remove: [] },
@@ -211,16 +229,40 @@ describe("merge records", () => {
             { put: [entry("e1", NOW)], remove: [] },
             { put: ["a"] },
         ]) {
-            expect(makeMergeEvent(fields, change, NOW, "operation")).toBeInstanceOf(Error);
+            const merged = made(makeMergeEvent(base(A + ":2", [[A, "1"]], 200, DELETED), change, NOW, "operation"));
+            const replayed = await projectRetainedJournal({
+                source: makeReplicaSource(replicaOf([created, merged])),
+                localWriter: made(makeJournalAuthor(A)),
+                currentInputKeysOfNode: inputsOf,
+            });
+            expect(replayed).toBeInstanceOf(Error);
         }
-        expect(makeMergeEvent(fields, { put: ["a", "b"], remove: ["c"] }, NOW, "operation")).not.toBeInstanceOf(Error);
+        const accepted = merge(A + ":2", [[A, "1"]], 200, DELETED, ["a", "b"], ["c"]);
+        expect(summaryOf(await oracleOf([created, accepted])).find((o) => o.node === KEY_DELETED).payload.ids).toEqual(["a", "b"]);
+    });
+});
+
+describe("a merge node's selected ValueEvent with a payload its rule cannot restate", () => {
+    test("is a projection error of replay and of the retained state, not a crash", async () => {
+        const created = value(A + ":1", [], 100, ALL_EVENTS, "1-abcdefghi", { type: "events_count", count: 0 });
+        const merged = merge(A + ":2", [[A, "1"]], 200, ALL_EVENTS, [entry("e1", NOW)]);
+        const replayed = await projectRetainedJournal({
+            source: makeReplicaSource(replicaOf([created, merged])),
+            localWriter: made(makeJournalAuthor(A)),
+            currentInputKeysOfNode: inputsOf,
+        });
+        expect(isJournalProjectionError(replayed)).toBe(true);
+        const built = await buildRetainedReplayStateFromRecords({
+            records: [created, merged], localWriter: made(makeJournalAuthor(A)), currentInputKeysOfNode: inputsOf,
+        });
+        const projected = "error" in built ? built : projectRetainedReplay(built.state);
+        expect("error" in projected && isJournalProjectionError(projected.error)).toBe(true);
     });
 });
 
 describe("the merge fold", () => {
     test.each([1, 2, 3, 4, 5])("does not depend on order or duplicates (seed %i)", (seed) => {
         const random = makeRandom(seed);
-        const operator = mergeOperatorOf(DELETED);
         const keys = ["k1", "k2", "k3", "k4"];
         const records = [];
         for (let i = 1; i <= 12; i++) {
@@ -230,45 +272,38 @@ describe("the merge fold", () => {
             if (put.length === 0 && remove.length === 0) put.push("k1");
             records.push(merge(writer + ":" + i, [], Math.floor(random() * 5), DELETED, put, remove));
         }
-        const reference = makeMergeFold();
-        for (const record of records) admitMergeRecord(reference, operator, record);
-        const expected = foldedValue(reference, operator);
+        const expected = foldOf(records, DELETED).value;
         for (let round = 0; round < 5; round++) {
-            const fold = makeMergeFold();
             const withDuplicates = shuffled([...records, ...records.filter(() => random() < 0.5)], random);
-            for (const record of withDuplicates) admitMergeRecord(fold, operator, record);
-            expect(foldedValue(fold, operator)).toEqual(expected);
+            expect(foldOf(withDuplicates, DELETED).value).toEqual(expected);
         }
     });
 
     test("orders entries by date first and id second", () => {
-        const operator = mergeOperatorOf(ALL_EVENTS);
-        const fold = makeMergeFold();
-        admitMergeRecord(fold, operator, merge(A + ":1", [], 1, ALL_EVENTS, [
+        const record = merge(A + ":1", [], 1, ALL_EVENTS, [
             entry("a", "2024-01-03T00:00:00+03:00"),
             entry("b", "2024-01-01T00:00:00.000Z"),
             entry("c", "2024-01-02T22:00:00.000Z"),
-        ]));
+        ]);
         // a is 2024-01-02T21:00Z, so it sorts by its instant, not by its date text.
-        expect(foldedValue(fold, operator).events.map((e) => e.id)).toEqual(["b", "a", "c"]);
+        expect(foldOf([record], ALL_EVENTS).value.events.map((e) => e.id)).toEqual(["b", "a", "c"]);
     });
 
     test("orders entries at one instant by id, whatever offset spells their dates", () => {
         // All three are 2024-01-02T00:00Z. By date text "+02:00" < "+05:00" < "Z",
         // which would order them c, a, b; the order is instant, then id.
-        const operator = mergeOperatorOf(ALL_EVENTS);
+        const rule = defaultMergeOf(ALL_EVENTS);
         const elements = [
             entry("a", "2024-01-02T05:00:00.000+05:00"),
             entry("b", "2024-01-02T00:00:00.000Z"),
             entry("c", "2024-01-02T02:00:00.000+02:00"),
         ];
-        const fold = makeMergeFold();
-        admitMergeRecord(fold, operator, merge(A + ":1", [], 1, ALL_EVENTS, elements));
-        expect(foldedValue(fold, operator).events.map((e) => e.id)).toEqual(["a", "b", "c"]);
+        expect(foldOf([merge(A + ":1", [], 1, ALL_EVENTS, elements)], ALL_EVENTS).value.events.map((e) => e.id))
+            .toEqual(["a", "b", "c"]);
         // A merge into the stored list puts each entry where a full sort does.
-        let stored = operator.valueOf([]);
+        let stored = rule.valueOf(undefined);
         for (const element of [elements[2], elements[0], elements[1]]) {
-            stored = applyMergeChange(operator, stored, [element], []).value;
+            stored = rule.apply(stored, { put: [element], remove: [] }).value;
         }
         expect(stored.events.map((e) => e.id)).toEqual(["a", "b", "c"]);
     });
@@ -362,7 +397,7 @@ describe("replay of merge records", () => {
 
 /**
  * A's `all_events` holds e1 through a merge and e0 through its creating
- * occurrence's payload, as a database written before merge operators did. A then
+ * occurrence's payload, as a database written before merge records did. A then
  * deletes the node and creates it again, and merges e3. B, which saw A's merge of
  * e1 but not the delete, merges e2 twice: once with less authority than the
  * delete, once with more.
@@ -384,15 +419,15 @@ function deleteAndRecreateJournal() {
  * @param {Array<object>} records
  * @param {() => number} random
  */
-async function retainedSummaries(records, random) {
+async function retainedSummaries(records, random, mergeOf = defaultMergeOf) {
     const built = await buildRetainedReplayStateFromRecords({
-        records, localWriter: made(makeJournalAuthor(A)), currentInputKeysOfNode: inputsOf,
+        records, localWriter: made(makeJournalAuthor(A)), currentInputKeysOfNode: inputsOf, mergeOf,
     });
     if ("error" in built) throw built.error;
     const whole = projectRetainedReplay(built.state);
     if ("error" in whole) throw whole.error;
     const queues = [records.filter((r) => String(r.id.author.__value) === A), records.filter((r) => String(r.id.author.__value) === B)];
-    const state = makeEmptyRetainedReplayState(made(makeJournalAuthor(A)), inputsOf);
+    const state = makeEmptyRetainedReplayState(made(makeJournalAuthor(A)), inputsOf, mergeOf);
     while (queues.some((queue) => queue.length > 0)) {
         const nonEmpty = queues.filter((queue) => queue.length > 0);
         const queue = nonEmpty[Math.floor(random() * nonEmpty.length)];
@@ -403,7 +438,7 @@ async function retainedSummaries(records, random) {
     const staged = projectRetainedReplay(state);
     if ("error" in staged) throw staged.error;
     const reread = made(deserializeRetainedReplayState(serializeRetainedReplayState(state), {
-        localWriter: made(makeJournalAuthor(A)), currentInputKeysOfNode: inputsOf,
+        localWriter: made(makeJournalAuthor(A)), currentInputKeysOfNode: inputsOf, mergeOf,
     }));
     const rereadCut = projectRetainedReplay(reread);
     if ("error" in rereadCut) throw rereadCut.error;
@@ -450,7 +485,6 @@ describe("the base and the floor of a merge node", () => {
 
     test.each([21, 22, 23])("folding merges and deletes does not depend on order or duplicates (seed %i)", (seed) => {
         const random = makeRandom(seed);
-        const operator = mergeOperatorOf(DELETED);
         const keys = ["k1", "k2", "k3"];
         const records = [];
         for (let i = 1; i <= 14; i++) {
@@ -465,34 +499,92 @@ describe("the base and the floor of a merge node", () => {
             if (put.length === 0 && removed.length === 0) put.push("k1");
             records.push(merge(writer + ":" + i, [], physical, DELETED, put, removed));
         }
-        const foldOf = (ordered) => {
-            const folds = new Map();
-            for (const record of ordered) admitIntoFolds(folds, record);
-            const fold = folds.get(KEY_DELETED);
-            return { value: foldedValue(fold, operator), latest: fold === undefined ? undefined : fold.latest };
-        };
-        const expected = foldOf(records);
+        const expected = foldOf(records, DELETED);
         for (let round = 0; round < 5; round++) {
             const withDuplicates = shuffled([...records, ...records.filter(() => random() < 0.5)], random);
-            expect(foldOf(withDuplicates)).toEqual(expected);
+            expect(foldOf(withDuplicates, DELETED)).toEqual(expected);
         }
+    });
+});
+
+/**
+ * `deleteAndRecreateJournal`'s shape, with a dependent validated against the
+ * recreated node before the merges which follow it, and a distinct modification
+ * time per merge record.
+ */
+function unruledJournal() {
+    const at = (/** @type {number} */ minute) => "2024-01-01T00:" + String(minute).padStart(2, "0") + ":00.000Z";
+    const mergeAt = (id, context, physical, put, minute) =>
+        made(makeMergeEvent(base(id, context, physical, ALL_EVENTS), { put, remove: [] }, at(minute), "operation"));
+    const a1 = value(A + ":1", [], 100, ALL_EVENTS, "1-abcdefghi", { type: "all_events", events: [entry("e0", NOW)] });
+    const a2 = mergeAt(A + ":2", [[A, "1"]], 200, [entry("e1", NOW)], 2);
+    const a3 = remove(A + ":3", [[A, "2"]], 400, ALL_EVENTS);
+    const a4 = value(A + ":4", [[A, "3"]], 500, ALL_EVENTS, "4-abcdefghi", { type: "all_events", events: [] });
+    const a5 = value(A + ":5", [[A, "4"]], 510, DEPENDENT, "2-abcdefghi", { type: "events_count", count: 0 });
+    const a6 = validate(A + ":6", [[A, "5"]], 520, DEPENDENT, A + ":5", [makeValidationBasisEntry(ALL_EVENTS, a4.id)]);
+    const a7 = mergeAt(A + ":7", [[A, "6"]], 600, [entry("e3", NOW)], 7);
+    const b1 = mergeAt(B + ":1", [[A, "2"]], 300, [entry("e2", NOW)], 30);
+    const b2 = mergeAt(B + ":2", [[A, "2"], [B, "1"]], 700, [entry("e4", NOW)], 9);
+    return [a1, a2, a3, a4, a5, a6, a7, b1, b2];
+}
+
+describe("merge records of a node without a merge rule", () => {
+    // A later release which removes a merge node's family, renames it or drops its
+    // rule still carries the node's merge records; its replay must not refuse them.
+    const noRules = () => undefined;
+
+    test.each([31, 32, 33])("count for coverage and the modification time only, everywhere alike (seed %i)", async (seed) => {
+        const records = unruledJournal();
+        const oracle = summaryOf(await oracleOf(records, noRules));
+        const all = oracle.find((occurrence) => occurrence.node === KEY_ALL);
+        // The selected ValueEvent's payload, untouched by any change; the time of the
+        // greatest-authority merge record above it (B's e4, minute 9), not that of
+        // B's e2 (minute 30), which the delete outranks.
+        expect(all.payload).toEqual({ type: "all_events", events: [] });
+        expect(all.modifiedAt).toBe("2024-01-01T00:09:00.000Z");
+        // The dependent did not observe the merges after its validation.
+        expect(oracle.find((occurrence) => occurrence.node === KEY_DEPENDENT).fresh).toBe(false);
+
+        const declarative = declarativeProject(replicaOf(records), A, inputsOf, noRules);
+        expect(declarative.occurrences.map((o) => ({
+            node: o.nodeKeyString, payload: o.payload, modifiedAt: o.modifiedAt, fresh: o.fresh, validInputs: o.validInputs,
+        }))).toEqual(oracle);
+
+        const retained = await retainedSummaries(records, makeRandom(seed), noRules);
+        expect(retained.whole).toEqual(oracle);
+        expect(retained.staged).toEqual(oracle);
+        expect(retained.reread).toEqual(oracle);
+
+        // With the rule, the same records still give the merged value.
+        const ruled = summaryOf(await oracleOf(records)).find((occurrence) => occurrence.node === KEY_ALL);
+        expect(ruled.payload.events.map((e) => e.id)).toEqual(["e3", "e4"]);
+        expect(ruled.modifiedAt).toBe("2024-01-01T00:09:00.000Z");
+    });
+
+    test("a node whose only history is merge records below its delete replays as absent", async () => {
+        const records = unruledJournal().slice(0, 3).concat([unruledJournal()[7]]);
+        const oracle = summaryOf(await oracleOf(records, noRules));
+        expect(oracle.find((occurrence) => occurrence.node === KEY_ALL)).toBeUndefined();
+        const retained = await retainedSummaries(records, makeRandom(41), noRules);
+        expect(retained.whole).toEqual(oracle);
+        expect(retained.reread).toEqual(oracle);
     });
 });
 
 describe("a whole payload holding one key twice", () => {
     test("counts the later element, alone and under a bootstrap restatement", async () => {
-        const operator = mergeOperatorOf(ALL_EVENTS);
+        const rule = defaultMergeOf(ALL_EVENTS);
         const payload = { type: "all_events", events: [entry("e1", NOW, "first"), entry("e2", NOW), entry("e1", NOW, "later")] };
         const head = value(A + ":1", [], 100, ALL_EVENTS, "1-abcdefghi", payload);
         // What canonical bootstrap's Pass C1m authors for that payload.
         const restated = made(makeMergeEvent(
-            base(A + ":2", [[A, "1"]], 200, ALL_EVENTS), canonicalMergeChange(operator, payload.events, []), NOW, "bootstrap"
+            base(A + ":2", [[A, "1"]], 200, ALL_EVENTS), rule.toward(undefined, payload), NOW, "bootstrap"
         ));
         for (const records of [[head], [head, restated]]) {
             const oracle = summaryOf(await oracleOf(records));
             const all = oracle.find((o) => o.node === KEY_ALL);
             expect(all.payload.events.map((e) => [e.id, e.input])).toEqual([["e1", "later"], ["e2", "text e2"]]);
-            expect(all.payload).toEqual(inMergeOrder(ALL_EVENTS, payload));
+            expect(all.payload).toEqual(restatedValue(rule, payload));
             const declarative = declarativeProject(replicaOf(records), A, inputsOf);
             expect(declarative.occurrences.find((o) => o.nodeKeyString === KEY_ALL).payload).toEqual(all.payload);
             const retained = await retainedSummaries(records, makeRandom(51));
@@ -548,7 +640,6 @@ describe("the ranks of merge records", () => {
 
     test.each([41, 42, 43, 44])("folding both ranks with deletes does not depend on order or duplicates (seed %i)", (seed) => {
         const random = makeRandom(seed);
-        const operator = mergeOperatorOf(DELETED);
         const keys = ["k1", "k2", "k3"];
         const reasons = ["operation", "reset", "migration", "bootstrap"];
         const records = [];
@@ -565,13 +656,7 @@ describe("the ranks of merge records", () => {
             const reason = reasons[Math.floor(random() * reasons.length)];
             records.push(merge(writer + ":" + i, [], physical, DELETED, put, removed, reason));
         }
-        const foldOf = (ordered) => {
-            const folds = new Map();
-            for (const record of ordered) admitIntoFolds(folds, record);
-            const fold = folds.get(KEY_DELETED);
-            return { value: foldedValue(fold, operator), latest: fold === undefined ? undefined : fold.latest };
-        };
-        const expected = foldOf(records);
+        const expected = foldOf(records, DELETED);
         // The literal definition: among merges above every delete, per key the
         // greatest by rank first and authority second.
         const live = records.filter((r) => r.kind === "merge" && records
@@ -590,7 +675,7 @@ describe("the ranks of merge records", () => {
         expect(expected.value.ids).toEqual(literal);
         for (let round = 0; round < 5; round++) {
             const withDuplicates = shuffled([...records, ...records.filter(() => random() < 0.5)], random);
-            expect(foldOf(withDuplicates)).toEqual(expected);
+            expect(foldOf(withDuplicates, DELETED)).toEqual(expected);
         }
     });
 });

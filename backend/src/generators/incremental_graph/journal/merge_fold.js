@@ -1,77 +1,76 @@
 /**
- * The fold of a merge node's merge records: its current value.
+ * The fold of a merge node's merge records: what its value is made of.
  *
- * Merge records come in two ranks. An ordinary record (`reason` `"operation"`,
- * `"reset"` or `"migration"`) states a change a user operation, a reset or a
- * migration made. A legacy record (`reason` `"bootstrap"`) restates data a device
- * held before it had merge records, at the moment it upgraded or bootstrapped,
- * and so does the payload of the selected `ValueEvent`, the whole value a release
- * before merge operators wrote. Per key, an ordinary change outranks every legacy
- * one whatever their authorities, and within one rank the greater authority
- * (`authorityCompare`) wins. So a device which upgrades after another device has edited, deleted or
- * restored entries restates its old data below those edits instead of undoing them.
- *
- * The rule is still a per-key maximum under one total order (rank first, then
- * authority), so the fold is commutative, associative and idempotent. The fold
- * keeps, per key, the greatest-authority record of each rank, with its put element
- * (or that it removed the key): `entries` for the ordinary rank and `legacy` for
- * the legacy rank. A key's winner is its ordinary entry when it has one, else the
- * greater of its legacy entry and the head's payload. Admitting one more record
- * costs the size of its change, and admitting records in any order, or one record
- * twice, gives the same fold.
- *
- * Next to the per-key winners the fold keeps:
+ * A node with a merge rule (`./merge_contract.js`) is written as changes, and its
+ * value is what the rule makes of them. The Journal decides which changes count
+ * and with which stamp (`./merge_stamp.js`); the rule decides what they mean. Per
+ * merge node the fold keeps:
  *
  * - `floor`, the greatest-authority `DeleteEvent` of the node. A delete ends the
  *   node's value: only a merge record whose authority is greater than the floor
- *   counts, whatever its rank, so a node deleted and created again starts from
- *   nothing rather than reviving the elements of its earlier life. The floor
- *   filters each rank by authority, and each rank keeps its own greatest-authority
- *   record per key, so whatever a delete ends of one rank it ends of every lower-
- *   authority record of that rank too, and the fold stays order-independent and
- *   duplicate-tolerant;
+ *   counts, so a node deleted and created again starts from nothing rather than
+ *   reviving the changes of its earlier life. When the floor rises, the changes it
+ *   ends are taken out by admitting the remaining ones again into a new state;
+ * - `merges`, every admitted merge record above the floor, by record id, so one
+ *   record admitted twice counts once and a rising floor can rebuild the state;
+ * - `state`, the rule's state holding the changes of `merges` except those still
+ *   `pending`, which are admitted in one batch when the state is next read;
  * - `coverage`, the greatest coordinate per writer among all admitted merge
  *   records, below the floor too, which is what a dependent's certificate has to
  *   have observed for its basis entry on this node to stay effective (counting
  *   the merges below the floor only makes the clause stricter, and keeps it a
  *   maximum which does not depend on admission order); and
  * - `latest`, the admitted merge record above the floor with the greatest
- *   authority, of either rank, whose `modifiedAt` is the node's modification time
- *   when it outranks the node's selected `ValueEvent`.
+ *   authority, whose `modifiedAt` is the node's modification time when it
+ *   outranks the node's selected `ValueEvent`.
+ *
+ * A merge record whose change is `null` carries only its `modifiedAt`: it counts
+ * for `coverage` and `latest`, and the rule never sees it.
+ *
+ * A merge record of a node which has no merge rule in the running schema (one whose
+ * family a later release removed or renamed, whose history the Journal still
+ * carries) is read the same way: it counts for `coverage` and `latest`, no change
+ * is admitted, and the node, if present, holds its selected `ValueEvent`'s payload
+ * (`admitUnruledMergeRecord`). Replay never refuses such a record, so a release
+ * can drop a merge node and still replay and migrate the history it carries.
  *
  * A merge node's `ValueEvent`s decide whether the node exists and its `ValueId`,
- * `NodeIdentifier` and `createdAt`. The selected one's payload is the base of
- * the value (`currentMergeEntries`): each of its elements counts as a legacy put
- * at its authority, so an occurrence carrying a whole value, such as one written
- * before merge operators existed, keeps that value under replay. The selected
- * `ValueEvent` outranks every delete, so its payload is above the floor.
+ * `NodeIdentifier` and `createdAt`. The selected one's payload is restated under
+ * the changes: `toward(undefined, payload)` is admitted with the `ValueEvent`'s
+ * own stamp of the restatement rank, so an occurrence carrying a whole value,
+ * such as one written before the node had merge records or one a bootstrap
+ * transports, keeps that value under replay. The selected `ValueEvent` outranks
+ * every delete, so its payload is above the floor.
  */
 
 const { authorityCompare } = require("./ordering");
-const { canonicalMergeChange, mergeOperatorOf, uniqueByKeyLaterWins } = require("./merge_operator");
-const { compareJournalSequence, journalAuthorToString } = require("./types");
+const { isJournalProjectionError, makeJournalProjectionError } = require("./errors");
+const { mergeStampOf } = require("./merge_stamp");
+const { compareJournalSequence, journalAuthorToString, journalRecordIdToString } = require("./types");
 
-/** @typedef {import('./merge_operator').MergeElement} MergeElement */
-/** @typedef {import('./merge_operator').MergeOperator} MergeOperator */
+/** @typedef {import('./merge_contract').NodeMerge} NodeMerge */
+/** @typedef {import('./merge_contract').StampedChange} StampedChange */
 /** @typedef {import('./merge_record').MergeEvent} MergeEvent */
 /** @typedef {import('./types').AuthorityTime} AuthorityTime */
 /** @typedef {import('./types').JournalRecordId} JournalRecordId */
 /** @typedef {import('./types').JournalSequence} JournalSequence */
+/** @typedef {import('./types').NodeKey} NodeKey */
 /** @typedef {import('../database/types').ComputedValue} ComputedValue */
 
 /**
- * The part of a merge record which ranks it.
+ * The part of a record which ranks it.
  * @typedef {object} MergeAuthority
  * @property {JournalRecordId} id
  * @property {AuthorityTime} authorityTime
  */
 
 /**
- * The winning change of one key: the element its winner put, or `undefined`
- * when the winner removed the key.
- * @typedef {object} MergeEntry
+ * One admitted merge record, as far as the fold reads it.
+ * @typedef {object} AdmittedMerge
  * @property {MergeAuthority} winner
- * @property {MergeElement | undefined} element
+ * @property {string} reason
+ * @property {unknown} change - `null` for a record which carries only its time.
+ * @property {string} modifiedAt
  */
 
 /**
@@ -83,57 +82,81 @@ const { compareJournalSequence, journalAuthorToString } = require("./types");
 /**
  * The fold of one merge node's admitted merge records.
  * @typedef {object} MergeFold
- * @property {Map<string, MergeEntry>} entries - Per key, the greatest-authority
- *   ordinary record above the floor.
- * @property {Map<string, MergeEntry>} legacy - Per key, the greatest-authority
- *   legacy record above the floor.
- * @property {MergeAuthority | undefined} floor - The greatest-authority delete of
- *   the node; only merge records above it count.
+ * @property {MergeAuthority | undefined} floor
  * @property {Map<string, JournalSequence>} coverage - Writer name to the greatest
  *   coordinate of that writer's admitted merge records.
+ * @property {Map<string, AdmittedMerge>} merges - The admitted merge records above
+ *   the floor, by record id.
+ * @property {Map<string, AdmittedMerge>} pending - The members of `merges` which
+ *   `state` does not hold yet.
+ * @property {unknown} state - The rule's state of the members of `merges` which
+ *   are not pending.
  * @property {MergeLatest | undefined} latest
+ */
+
+/**
+ * The selected `ValueEvent` of a merge node, as far as its value reads it.
+ * @typedef {object} MergeHead
+ * @property {JournalRecordId} id
+ * @property {AuthorityTime} authorityTime
+ * @property {ComputedValue} payload
  */
 
 /**
  * @returns {MergeFold}
  */
 function makeMergeFold() {
-    return { entries: new Map(), legacy: new Map(), floor: undefined, coverage: new Map(), latest: undefined };
+    return {
+        floor: undefined,
+        coverage: new Map(),
+        merges: new Map(),
+        pending: new Map(),
+        state: undefined,
+        latest: undefined,
+    };
 }
 
 /**
- * The merge record reasons whose records restate data held before merge records:
- * `bootstrap`, which a bootstrap and the migration to merge records author for
- * that restatement (`../migration_merge.js`).
+ * A copy of a fold which admits further records without changing the original.
+ * The rule's state is shared: a rule never changes a state it is handed.
+ * @param {MergeFold} fold
+ * @returns {MergeFold}
  */
-const LEGACY_MERGE_REASONS = new Set(["bootstrap"]);
+function forkMergeFold(fold) {
+    return {
+        floor: fold.floor,
+        coverage: new Map(fold.coverage),
+        merges: new Map(fold.merges),
+        pending: new Map(fold.pending),
+        state: fold.state,
+        latest: fold.latest,
+    };
+}
 
 /**
- * Is a merge record of this reason of the legacy rank, below every ordinary one?
- * @param {string} reason
+ * Is a merge record of this authority above the fold's floor, so that it counts?
+ * @param {MergeFold} fold
+ * @param {MergeAuthority} winner
  * @returns {boolean}
  */
-function isLegacyMergeReason(reason) {
-    return LEGACY_MERGE_REASONS.has(reason);
+function isAboveFloor(fold, winner) {
+    return fold.floor === undefined || authorityCompare(winner, fold.floor) > 0;
 }
 
 /**
- * Offer one key's change to the fold; within its rank the greater authority wins.
- * @param {MergeFold} fold
- * @param {string} key
- * @param {MergeAuthority} winner
- * @param {MergeElement | undefined} element
- * @param {boolean} legacy - Whether the offering record is of the legacy rank.
- * @returns {boolean} whether the key's winner changed
+ * The admitted merge record above the floor with the greatest authority.
+ * @param {Iterable<AdmittedMerge>} merges
+ * @returns {MergeLatest | undefined}
  */
-function offerEntry(fold, key, winner, element, legacy) {
-    const rank = legacy ? fold.legacy : fold.entries;
-    const existing = rank.get(key);
-    if (existing !== undefined && authorityCompare(winner, existing.winner) <= 0) {
-        return false;
+function latestOf(merges) {
+    /** @type {MergeLatest | undefined} */
+    let latest;
+    for (const merge of merges) {
+        if (latest === undefined || authorityCompare(merge.winner, latest.winner) > 0) {
+            latest = { winner: merge.winner, modifiedAt: merge.modifiedAt };
+        }
     }
-    rank.set(key, { winner, element });
-    return !legacy || !fold.entries.has(key);
+    return latest;
 }
 
 /**
@@ -151,164 +174,193 @@ function raiseMergeCoverage(fold, winner) {
 }
 
 /**
- * Raise the fold's latest record by one admitted merge record above the floor.
+ * Admit one admitted merge record into the fold of its node.
  * @param {MergeFold} fold
- * @param {MergeAuthority} winner
- * @param {string} modifiedAt
+ * @param {AdmittedMerge} merge
  */
-function raiseMergeLatest(fold, winner, modifiedAt) {
-    if (fold.latest === undefined || authorityCompare(winner, fold.latest.winner) > 0) {
-        fold.latest = { winner, modifiedAt };
+function admitMerge(fold, merge) {
+    raiseMergeCoverage(fold, merge.winner);
+    if (!isAboveFloor(fold, merge.winner)) {
+        return;
     }
-}
-
-/**
- * Is a merge record of this authority above the fold's floor, so that it counts?
- * @param {MergeFold} fold
- * @param {MergeAuthority} winner
- * @returns {boolean}
- */
-function isAboveFloor(fold, winner) {
-    return fold.floor === undefined || authorityCompare(winner, fold.floor) > 0;
-}
-
-/**
- * Admit one `DeleteEvent` of a merge node: raise the floor, and drop every key
- * whose winner, and the latest record, the new floor outranks.
- * @param {MergeFold} fold
- * @param {MergeAuthority} deletion
- * @returns {Set<string>} the keys whose winning change the delete ended
- */
-function admitMergeDelete(fold, deletion) {
-    /** @type {Set<string>} */
-    const ended = new Set();
-    if (!isAboveFloor(fold, deletion)) {
-        return ended;
+    const id = journalRecordIdToString(merge.winner.id);
+    if (fold.merges.has(id)) {
+        return;
     }
-    fold.floor = deletion;
-    for (const rank of [fold.entries, fold.legacy]) {
-        for (const [key, entry] of rank) {
-            if (!isAboveFloor(fold, entry.winner)) {
-                rank.delete(key);
-                ended.add(key);
-            }
-        }
+    fold.merges.set(id, merge);
+    fold.pending.set(id, merge);
+    if (fold.latest === undefined || authorityCompare(merge.winner, fold.latest.winner) > 0) {
+        fold.latest = { winner: merge.winner, modifiedAt: merge.modifiedAt };
     }
-    if (fold.latest !== undefined && !isAboveFloor(fold, fold.latest.winner)) {
-        fold.latest = undefined;
-    }
-    return ended;
 }
 
 /**
  * Admit one merge record into the fold of its node.
  * @param {MergeFold} fold
- * @param {MergeOperator} operator
  * @param {MergeEvent} record
- * @returns {Set<string>} the keys whose winning change this record became
  */
-function admitMergeRecord(fold, operator, record) {
+function admitMergeRecord(fold, record) {
+    admitMerge(fold, {
+        winner: { id: record.id, authorityTime: record.authorityTime },
+        reason: record.reason,
+        change: record.change,
+        modifiedAt: record.modifiedAt,
+    });
+}
+
+/**
+ * Admit one merge record of a node which has no merge rule in the running schema,
+ * such as one whose family a later release removed or renamed. Its changes mean
+ * nothing without a rule, so none is kept: the record counts for the fold's
+ * `coverage` and `latest` only, and the fold keeps just the one greatest-authority
+ * record, carrying only its time, which is what `latest` is read back from. Such a
+ * fold has no floor: a merge record a delete outranks is outranked by the node's
+ * selected `ValueEvent` too, so leaving it in `latest` changes no modification time.
+ * @param {MergeFold} fold
+ * @param {MergeEvent} record
+ */
+function admitUnruledMergeRecord(fold, record) {
     const winner = { id: record.id, authorityTime: record.authorityTime };
-    const legacy = isLegacyMergeReason(record.reason);
-    /** @type {Set<string>} */
-    const won = new Set();
     raiseMergeCoverage(fold, winner);
-    if (!isAboveFloor(fold, winner)) {
-        return won;
+    if (fold.latest !== undefined && authorityCompare(winner, fold.latest.winner) <= 0) {
+        return;
     }
-    for (const element of record.change.put) {
-        const key = operator.keyOf(element);
-        if (key === undefined) {
-            throw new Error("a well-formed merge record put an element its node does not hold");
-        }
-        if (offerEntry(fold, key, winner, element, legacy)) {
-            won.add(key);
-        }
-    }
-    for (const key of record.change.remove) {
-        if (offerEntry(fold, key, winner, undefined, legacy)) {
-            won.add(key);
-        }
-    }
-    raiseMergeLatest(fold, winner, record.modifiedAt);
-    return won;
+    fold.latest = { winner, modifiedAt: record.modifiedAt };
+    fold.merges = new Map([[
+        journalRecordIdToString(record.id),
+        { winner, reason: record.reason, change: null, modifiedAt: record.modifiedAt },
+    ]]);
 }
 
 /**
- * The current entries of a merge node: per key, its ordinary winner when it has
- * one, else the greater-authority of its legacy winner and the selected
- * `ValueEvent`'s payload. Each element of that payload counts as a legacy put at
- * the `ValueEvent`'s authority, which is above the floor because the `ValueEvent`
- * is selected over every delete (a payload holding one key twice, as the release
- * before merge operators could write, counts the later element); a legacy merge record with greater authority, and
- * every ordinary merge record, still decide its keys. A node created by the graph
- * starts from an empty payload, so the base matters for an occurrence that carries
- * a whole value: one written before merge operators existed, or one that bootstrap
- * transports.
+ * Admit one `DeleteEvent` of a merge node: raise the floor, and take out every
+ * merge record the new floor outranks. When the rule's state already holds one
+ * of them, the state is rebuilt from the records that remain.
+ * @param {MergeFold} fold
+ * @param {MergeAuthority} deletion
+ */
+function admitMergeDelete(fold, deletion) {
+    if (!isAboveFloor(fold, deletion)) {
+        return;
+    }
+    fold.floor = deletion;
+    let rebuild = false;
+    for (const [id, merge] of fold.merges) {
+        if (!isAboveFloor(fold, merge.winner)) {
+            fold.merges.delete(id);
+            rebuild = rebuild || !fold.pending.delete(id);
+        }
+    }
+    if (rebuild) {
+        fold.state = undefined;
+        fold.pending = new Map(fold.merges);
+    }
+    if (fold.latest !== undefined && !isAboveFloor(fold, fold.latest.winner)) {
+        fold.latest = latestOf(fold.merges.values());
+    }
+}
+
+/**
+ * The stamped changes of some admitted merge records, leaving out those which
+ * carry only their time.
+ * @param {Iterable<AdmittedMerge>} merges
+ * @returns {Array<StampedChange>}
+ */
+function stampedChangesOf(merges) {
+    /** @type {Array<StampedChange>} */
+    const changes = [];
+    for (const merge of merges) {
+        if (merge.change !== null) {
+            changes.push({ stamp: mergeStampOf(merge.winner, merge.reason), change: merge.change });
+        }
+    }
+    return changes;
+}
+
+/**
+ * Hand `changes` to the rule, turning a change it does not accept into a
+ * projection error.
+ * @param {NodeMerge} merge
+ * @param {unknown} state
+ * @param {ReadonlyArray<StampedChange>} changes
+ * @param {string} nodeKeyString
+ * @returns {unknown}
+ */
+function admitChanges(merge, state, changes, nodeKeyString) {
+    if (changes.length === 0) {
+        return state;
+    }
+    try {
+        return merge.admit(state, changes);
+    } catch (error) {
+        throw makeJournalProjectionError(
+            "a merge record's change is not one its node's merge rule accepts: " +
+                (error instanceof Error ? error.message : String(error)),
+            nodeKeyString
+        );
+    }
+}
+
+/**
+ * The change restating a selected `ValueEvent`'s whole payload, turning a payload
+ * the rule cannot restate into a projection error.
+ * @param {NodeMerge} merge
+ * @param {ComputedValue} payload
+ * @param {string} nodeKeyString
+ * @returns {unknown}
+ */
+function restatementOf(merge, payload, nodeKeyString) {
+    try {
+        return merge.toward(undefined, payload);
+    } catch (error) {
+        throw makeJournalProjectionError(
+            "a merge node's selected ValueEvent carries a payload its merge rule cannot restate: " +
+                (error instanceof Error ? error.message : String(error)),
+            nodeKeyString
+        );
+    }
+}
+
+/**
+ * The rule's state of every admitted merge record above the floor, admitting the
+ * pending ones first. Throws a `JournalProjectionError` when the rule refuses a
+ * change.
  * @param {MergeFold | undefined} fold
- * @param {MergeOperator} operator
+ * @param {NodeMerge} merge
+ * @param {string} nodeKeyString
+ * @returns {unknown}
+ */
+function mergeStateOf(fold, merge, nodeKeyString) {
+    if (fold === undefined) {
+        return undefined;
+    }
+    if (fold.pending.size > 0) {
+        fold.state = admitChanges(merge, fold.state, stampedChangesOf(fold.pending.values()), nodeKeyString);
+        fold.pending = new Map();
+    }
+    return fold.state;
+}
+
+/**
+ * The rule's state of a merge node's current value: the fold's state with the
+ * selected `ValueEvent`'s payload restated under it. Throws a
+ * `JournalProjectionError` when the rule refuses a change or the payload.
+ * @param {MergeFold | undefined} fold
+ * @param {NodeMerge} merge
  * @param {MergeHead | undefined} head - The selected `ValueEvent`, if any.
- * @returns {Map<string, MergeEntry>}
+ * @param {string} nodeKeyString
+ * @returns {unknown}
  */
-function currentMergeEntries(fold, operator, head) {
-    /** @type {Map<string, MergeEntry>} */
-    const entries = new Map(fold === undefined ? [] : fold.legacy);
-    const base = head === undefined ? undefined : operator.elementsOf(head.payload);
-    if (head !== undefined && base !== undefined) {
-        const winner = { id: head.id, authorityTime: head.authorityTime };
-        for (const element of uniqueByKeyLaterWins(operator, base)) {
-            const key = operator.keyOf(element);
-            if (key === undefined) {
-                continue;
-            }
-            const existing = entries.get(key);
-            if (existing === undefined || authorityCompare(winner, existing.winner) > 0) {
-                entries.set(key, { winner, element });
-            }
-        }
+function currentMergeState(fold, merge, head, nodeKeyString) {
+    const state = mergeStateOf(fold, merge, nodeKeyString);
+    if (head === undefined) {
+        return state;
     }
-    if (fold !== undefined) {
-        for (const [key, entry] of fold.entries) {
-            entries.set(key, entry);
-        }
+    const base = restatementOf(merge, head.payload, nodeKeyString);
+    if (base === undefined) {
+        return state;
     }
-    return entries;
-}
-
-/**
- * The selected `ValueEvent` of a merge node, as far as its value reads it.
- * @typedef {object} MergeHead
- * @property {JournalRecordId} id
- * @property {AuthorityTime} authorityTime
- * @property {ComputedValue} payload
- */
-
-/**
- * The value holding the elements of every entry whose winning change is a put.
- * @param {Map<string, MergeEntry>} entries
- * @param {MergeOperator} operator
- * @returns {ComputedValue}
- */
-function valueOfEntries(entries, operator) {
-    /** @type {MergeElement[]} */
-    const elements = [];
-    for (const entry of entries.values()) {
-        if (entry.element !== undefined) {
-            elements.push(entry.element);
-        }
-    }
-    return operator.valueOf(elements);
-}
-
-/**
- * The current value of a merge node.
- * @param {MergeFold | undefined} fold
- * @param {MergeOperator} operator
- * @param {MergeHead | undefined} [head] - The selected `ValueEvent`, whose payload is the base.
- * @returns {ComputedValue}
- */
-function foldedValue(fold, operator, head) {
-    return valueOfEntries(currentMergeEntries(fold, operator, head), operator);
+    return admitChanges(merge, state, [{ stamp: mergeStampOf(head, "bootstrap"), change: base }], nodeKeyString);
 }
 
 /**
@@ -326,78 +378,61 @@ function foldedModifiedAt(fold, head) {
 }
 
 /**
- * The payload and modification time a selected `ValueEvent` projects with: the
- * fold's over the `ValueEvent`'s payload for a merge node, undefined for every
- * other node, whose occurrence fields are the `ValueEvent`'s own.
+ * The payload and modification time a selected `ValueEvent` of a merge node
+ * projects with.
  * @param {import('./records').ValueEvent} valueEvent
  * @param {MergeFold | undefined} fold
- * @returns {{payload: ComputedValue, modifiedAt: string} | undefined}
+ * @param {NodeMerge} merge
+ * @param {string} nodeKeyString
+ * @returns {{payload: ComputedValue, modifiedAt: string}}
  */
-function mergedOccurrenceOf(valueEvent, fold) {
-    const operator = mergeOperatorOf(valueEvent.node);
-    if (operator === undefined) {
-        return undefined;
-    }
-    return { payload: foldedValue(fold, operator, valueEvent), modifiedAt: foldedModifiedAt(fold, valueEvent) };
+function mergedOccurrenceOf(valueEvent, fold, merge, nodeKeyString) {
+    const state = currentMergeState(fold, merge, valueEvent, nodeKeyString);
+    return { payload: merge.valueOf(state), modifiedAt: foldedModifiedAt(fold, valueEvent) };
 }
 
 /**
- * The canonical change which turns `entries` into `target`: it puts every element
- * of `target` the entries do not hold as it is, and removes every key the entries
- * hold which `target` does not. Authored with an authority greater than every
- * record behind the entries, and of a rank no lower than any of them, it wins
- * every key it names, so they then hold exactly `target`. Undefined when they
- * already hold it.
- * @param {ReadonlyMap<string, MergeEntry>} entries - Per-key winners, as
- *   `currentMergeEntries` gives them.
- * @param {MergeOperator} operator
- * @param {ComputedValue} target
- * @returns {import('./merge_operator').MergeChange | undefined}
+ * The payload and modification time a selected `ValueEvent` projects with: the
+ * fold's for a node with a merge rule; for a node without one which has merge
+ * records, the `ValueEvent`'s payload with the fold's modification time; undefined
+ * for every other node, whose occurrence fields are the `ValueEvent`'s own; or the
+ * projection error of a change the rule refuses.
+ * @param {import('./records').ValueEvent} valueEvent
+ * @param {MergeFold | undefined} fold
+ * @param {import('./merge_contract').MergeOf} mergeOf
+ * @param {string} nodeKeyString
+ * @returns {{payload: ComputedValue, modifiedAt: string} | undefined | import('./errors').AnyJournalError}
  */
-function mergeChangeToward(entries, operator, target) {
-    const wanted = operator.elementsOf(target);
-    if (wanted === undefined) {
-        throw new Error("the target value of " + operator.head + " is not a value of it");
+function projectedMergeOccurrence(valueEvent, fold, mergeOf, nodeKeyString) {
+    const merge = mergeOf(valueEvent.node);
+    if (merge === undefined) {
+        // A node without a merge rule whose history has merge records holds its
+        // selected `ValueEvent`'s payload; its merge records still count for its
+        // modification time.
+        return fold === undefined
+            ? undefined
+            : { payload: valueEvent.payload, modifiedAt: foldedModifiedAt(fold, valueEvent) };
     }
-    /** @type {Set<string>} */
-    const wantedKeys = new Set();
-    /** @type {MergeElement[]} */
-    const put = [];
-    for (const element of wanted) {
-        const key = operator.keyOf(element);
-        if (key === undefined) {
-            throw new Error("the target value of " + operator.head + " holds an element it cannot key");
+    try {
+        return mergedOccurrenceOf(valueEvent, fold, merge, nodeKeyString);
+    } catch (error) {
+        if (isJournalProjectionError(error)) {
+            return error;
         }
-        wantedKeys.add(key);
-        const held = entries.get(key);
-        if (held === undefined || held.element === undefined || !operator.sameElement(held.element, element)) {
-            put.push(element);
-        }
+        throw error;
     }
-    /** @type {string[]} */
-    const remove = [];
-    for (const [key, held] of entries) {
-        if (held.element !== undefined && !wantedKeys.has(key)) {
-            remove.push(key);
-        }
-    }
-    if (put.length === 0 && remove.length === 0) {
-        return undefined;
-    }
-    return canonicalMergeChange(operator, put, remove);
 }
 
 module.exports = {
-    isLegacyMergeReason,
+    projectedMergeOccurrence,
+    admitMerge,
     admitMergeDelete,
-    currentMergeEntries,
-    mergeChangeToward,
     admitMergeRecord,
-    mergedOccurrenceOf,
+    admitUnruledMergeRecord,
+    currentMergeState,
     foldedModifiedAt,
-    foldedValue,
+    forkMergeFold,
     makeMergeFold,
-    offerEntry,
-    raiseMergeCoverage,
-    raiseMergeLatest,
+    mergeStateOf,
+    mergedOccurrenceOf,
 };

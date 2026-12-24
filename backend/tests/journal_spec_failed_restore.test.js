@@ -20,17 +20,19 @@
  */
 const path = require('path');
 const {
-    gitInstallationRecoverySource, isRecoveryExists, queryInstallationRecovery,
+    isRecoveryExists,
+    queryInstallationRecovery,
     LIVE_DATABASE_WORKING_PATH,
 } = require('../src/generators/incremental_graph');
 const {
-    makeContinuationSafeSnapshot, restoreAbsentFrom,
+    makeContinuationSafeSnapshot,
 } = require('../src/generators/incremental_graph/journal_recovery_source');
 const { readRetainedJournal } = require('../src/generators/incremental_graph/journal_store');
 const { journalAuthorToString } = require('../src/generators/incremental_graph/journal');
 const { getMockedRootCapabilities } = require('./spies');
 const { stubEnvironment, stubLogger } = require('./stubs');
 const { stubIncrementalDatabaseRemoteBranches } = require('./stub_incremental_database_remote');
+const { gitInstallationRecoverySource, restoreAbsentFrom } = require("./merge_rules_helpers");
 
 jest.setTimeout(60000);
 

@@ -65,7 +65,7 @@ async function encodedHead(journalDatabase, recordIdText, node, expectedHash) {
 /**
  * @param {JournalDatabase} journalDatabase
  * @param {unknown} meta
- * @param {{localWriter: JournalAuthor, currentInputKeysOfNode: CurrentInputKeysOfNode}} request
+ * @param {{localWriter: JournalAuthor, currentInputKeysOfNode: CurrentInputKeysOfNode, mergeOf: import('../journal').MergeOf}} request
  * @returns {Promise<import('../journal_retained').RetainedReplayState | Error>}
  */
 async function readShardState(journalDatabase, meta, request) {

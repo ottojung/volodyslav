@@ -39,8 +39,6 @@ const {
 const {
     createIncrementalGraph,
     isSourceSnapshotIncorporated,
-    syncJournalReceiverFromHeld,
-    syncJournalReceiverToSource,
 } = require("../src/generators/incremental_graph");
 const {
     JOURNAL_STATE_KEY,
@@ -54,10 +52,9 @@ const {
     journalAuthorToString,
     makeJournalAuthor,
     makeReplicaSource,
-    projectRetainedJournal,
     requireSuccessorJournalSequence,
 } = require("../src/generators/incremental_graph/journal");
-const { snapshotFromRenderedReplica } = require("../src/generators/incremental_graph/journal_git_recovery");
+const { projectRetainedJournal, snapshotFromRenderedReplica, syncJournalReceiverFromHeld, syncJournalReceiverToSource } = require("./merge_rules_helpers");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
 

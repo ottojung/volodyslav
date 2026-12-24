@@ -7,7 +7,6 @@ const {
     publishedArtifactIsStagedCandidate,
     queryCanonicalBootstrap,
     readLegacyBootstrapState,
-    stageCanonicalBootstrap,
 } = require('../src/generators/incremental_graph/journal/bootstrap');
 const {
     makeJournalAuthor,
@@ -16,6 +15,7 @@ const {
 const { getMockedRootCapabilities } = require('./spies');
 const { stubEnvironment, stubLogger } = require('./stubs');
 const { stubIncrementalDatabaseRemoteBranches } = require('./stub_incremental_database_remote');
+const { stageCanonicalBootstrap } = require("./merge_rules_helpers");
 
 jest.setTimeout(30000);
 

@@ -204,9 +204,10 @@ function identifierOf(occurrences, inputKeyString) {
  *
  * @param {RootDatabase} rootDatabase
  * @param {StartupCanonicalBootstrap} resolution
+ * @param {import('./journal').MergeOf} mergeOf - The running release's merge rule per node.
  * @returns {Promise<ReplicaName>}
  */
-async function installCanonicalBootstrap(rootDatabase, resolution) {
+async function installCanonicalBootstrap(rootDatabase, resolution, mergeOf) {
     if (!isStartupCanonicalBootstrap(resolution)) {
         throw new Error("installCanonicalBootstrap requires a resolved canonical bootstrap");
     }
@@ -222,6 +223,7 @@ async function installCanonicalBootstrap(rootDatabase, resolution) {
         records: resolution.records,
         localWriter: resolution.localWriter,
         currentInputKeysOfNode,
+        mergeOf,
     });
     if ("error" in built) {
         throw built.error;

@@ -35,7 +35,6 @@ const {
     makeCohortBootstrapSource,
     publishedArtifactIsStagedCandidate,
     readLegacyBootstrapState,
-    stageCanonicalBootstrap,
 } = require("../src/generators/incremental_graph/journal/bootstrap");
 
 const {
@@ -56,8 +55,8 @@ const {
 
 const {
     makeReplicaSource,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal/oracle");
+const { projectRetainedJournal, stageCanonicalBootstrap } = require("./merge_rules_helpers");
 
 
 const CREATOR = "aaaaaaaaa";

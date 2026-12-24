@@ -1,12 +1,13 @@
 /**
  * The merge operation of IncrementalGraph: applying a change to a node with a
- * merge operator (`journal/merge_operator.js`).
+ * merge rule (`NodeDef.merge`, `journal/merge_contract.js`).
  *
- * A merge node's value is the fold of its merge records, so a write to it is a
- * change, not a new value: `merge(nodeName, put, remove)` puts elements and
- * removes keys. One merge is one user operation (after the pull which
+ * A merge node's value is what its rule makes of its merge records, so a write to
+ * it is a change, not a new value: `merge(nodeName, change)` hands the change to
+ * the rule's `apply`, which gives the new value and the part of the change that
+ * changes it. One merge is one user operation (after the pull which
  * materializes the node when it has no value yet): one transaction, one atomic
- * write carrying the node's folded value and modification time, the withdrawn
+ * write carrying the value the rule gives and the modification time, the withdrawn
  * proofs and propagated staleness of its dependents, and the `MergeEvent` which
  * states the change.
  *
@@ -17,9 +18,7 @@
  * `handleChanged`), so a dependent recomputes on its next pull rather than being
  * revalidated as unchanged.
  *
- * A change which changes nothing (a put of an element the value already holds, a
- * remove of a key it does not hold) is dropped key by key, and a merge which is
- * left with no key writes nothing.
+ * A change which changes nothing (as the rule's `apply` reports it) writes nothing.
  *
  * The change is a read-modify-write of the node's whole value, so it runs while
  * holding the dome in daytime (no pull in flight) and the node's telescope (no
@@ -27,9 +26,7 @@
  */
 
 /** @typedef {import('./types').ComputedValue} ComputedValue */
-/** @typedef {import('./journal/merge_operator').MergeElement} MergeElement */
-/** @typedef {import('./journal/merge_operator').MergeOperator} MergeOperator */
-/** @typedef {import('./journal/merge_operator').MergeChange} MergeChange */
+/** @typedef {import('./journal/merge_contract').NodeMerge} NodeMerge */
 
 const {
     nodeIdentifierToString,
@@ -37,7 +34,7 @@ const {
     serializeNodeKey,
     stringToNodeName,
 } = require("./database");
-const { applyMergeChange, canonicalJournalTimestamp, mergeOperatorOf } = require("./journal");
+const { canonicalJournalTimestamp } = require("./journal");
 const { fromISOString } = require("../../datetime");
 const { makeInvalidNodeError } = require("./errors");
 const { daytimeActivity, telescopeActivity } = require("./lock");
@@ -65,7 +62,7 @@ class NotAMergeNodeError extends Error {
      * @param {string} nodeName
      */
     constructor(nodeName) {
-        super(`Node ${nodeName} has no merge operator, so it cannot be merged into`);
+        super(`Node ${nodeName} has no merge rule, so it cannot be merged into`);
         this.name = "NotAMergeNodeError";
         this.nodeName = nodeName;
     }
@@ -84,11 +81,10 @@ function isNotAMergeNodeError(object) {
  * value yet.
  * @param {IncrementalGraphMergeAccess} graph
  * @param {string} nodeName
- * @param {ReadonlyArray<MergeElement>} put
- * @param {ReadonlyArray<string>} remove
+ * @param {unknown} change - A change the node's merge rule accepts in a local write.
  * @returns {Promise<ComputedValue>} the node's value after the change
  */
-async function internalMerge(graph, nodeName, put, remove) {
+async function internalMerge(graph, nodeName, change) {
     ensureNodeNameIsHead(nodeName);
     const head = stringToNodeName(nodeName);
     const compiledNode = graph.headIndex.get(head);
@@ -97,8 +93,8 @@ async function internalMerge(graph, nodeName, put, remove) {
     }
     checkArity(compiledNode, []);
     const nodeKey = { head, args: [] };
-    const operator = mergeOperatorOf(nodeKey);
-    if (operator === undefined) {
+    const merge = compiledNode.source.merge;
+    if (merge === undefined) {
         throw new NotAMergeNodeError(nodeName);
     }
     const nodeKeyStr = serializeNodeKey(nodeKey);
@@ -120,7 +116,7 @@ async function internalMerge(graph, nodeName, put, remove) {
             graph.sleeper,
             nodeKeyStr,
             () => graph.storage.withTransaction(
-                (tx) => mergeInTransaction(graph, tx, nodeKeyStr, operator, put, remove)
+                (tx) => mergeInTransaction(graph, tx, nodeKeyStr, merge, change)
             )
         ));
         if (merged !== undefined) {
@@ -137,12 +133,11 @@ async function internalMerge(graph, nodeName, put, remove) {
  * @param {IncrementalGraphMergeAccess} graph
  * @param {import('./graph_state').Transaction} tx
  * @param {import('./types').NodeKeyString} nodeKeyStr
- * @param {MergeOperator} operator
- * @param {ReadonlyArray<MergeElement>} put
- * @param {ReadonlyArray<string>} remove
+ * @param {NodeMerge} merge
+ * @param {unknown} change
  * @returns {Promise<{value: ComputedValue | undefined}>}
  */
-async function mergeInTransaction(graph, tx, nodeKeyStr, operator, put, remove) {
+async function mergeInTransaction(graph, tx, nodeKeyStr, merge, change) {
     const batch = tx.batch;
     const nodeIdentifier = lookupNodeIdentifier(tx, nodeKeyStr);
     if (nodeIdentifier === undefined) {
@@ -153,7 +148,7 @@ async function mergeInTransaction(graph, tx, nodeKeyStr, operator, put, remove) 
     if (current === undefined || timestamps === undefined) {
         throw new ReplicaStateInvariantError("merge", "has no cached value or timestamps", nodeIdentifierToString(nodeIdentifier));
     }
-    const effective = applyMergeChange(operator, current, put, remove);
+    const effective = merge.apply(current, change);
     if (effective === undefined) {
         return { value: current };
     }

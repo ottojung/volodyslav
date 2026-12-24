@@ -177,20 +177,20 @@ All canonical ValueEvents precede canonical validation events.
 
 #### Pass C1m — merge nodes
 
-For every materialized legacy node K with a merge operator (`incremental-graph-journal-types.md` §MergeEvent) whose payload holds at least one element, author after every C1 ValueEvent, in canonical value order:
+For every materialized legacy node K with a merge rule (`incremental-graph-journal-types.md` §MergeEvent) for which `merge(K).toward(undefined, legacyPayload(K))` is a change (it is not for a value the rule gives with no change, such as an empty list), author after every C1 ValueEvent, in canonical value order:
 
 ```text
 MergeEvent {
     node: K,
-    change: { put: every element of legacyPayload(K), remove: [] },
+    change: merge(K).toward(undefined, legacyPayload(K)),
     modifiedAt: legacyModifiedAt(K),
     reason: "bootstrap"
 }
 ```
 
-with deterministic authority after every C1 occurrence. A joining device authors the same record for each joining merge occurrence it authors itself (Pass J1), so the fold then holds the canonical elements and its own together. Like the restatement a migration authors (§15a), a bootstrap MergeEvent restates legacy data and is of the legacy rank, below every ordinary merge record.
+with deterministic authority after every C1 occurrence. A joining device authors the same record for each joining merge occurrence it authors itself (Pass J1), so the node then holds what the rule makes of the canonical records and its own together. Like the restatement a migration authors (§15a), a bootstrap MergeEvent restates legacy data and is stamped as a restatement, below every ordinary merge record.
 
-Replay gives a merge node's elements in its operator's order (entries by date then id, ids ascending), while a pre-Journal replica stores them in the order they were added. The pre-Journal read therefore reads every node with a valid edge from a merge node whose stored payload is not in its operator's order as legacy-stale. C3 invalidates it, so its next pull recomputes it; a reader whose value does not depend on the order recomputes to `Unchanged` and its dependents are revalidated rather than recomputed.
+Replay gives a merge node the value its rule makes of the restatement of its payload, which need not be the payload as stored: the default graph's keyed sets order their elements (entries by date then id, ids ascending, `docs/entries.md` §Merging), while a pre-Journal replica stores them in the order they were added. The pre-Journal read therefore reads every node with a valid edge from a merge node whose stored payload differs from its restated value as legacy-stale. C3 invalidates it, so its next pull recomputes it; a reader whose value does not depend on the difference recomputes to `Unchanged` and its dependents are revalidated rather than recomputed.
 
 ### 5.3 Pass C2 — validation baseline
 
@@ -559,6 +559,8 @@ The codec is total over all retained source-version history. If any retained rec
 
 Two replicas applying the same canonical source->target transition to the same historical record must produce the same target-format record body.
 
+A MergeEvent's change is copied unchanged: the change is its node's merge rule's to read, and the Journal does not read it. When `rewriteComputedValue` rewrites a merge node's values, M1's merge records (§15a) restate the node toward its rewritten value, `Gtarget.payload(K)`, and by the merge rule laws replay then gives that value whatever the converted changes say. This needs no further mechanism, but two conditions follow. The target rule must accept every change the node's converted history carries, as it must whenever a release changes a rule without rewriting history; if it does not, replay of the target refuses the change and the migration fails before cutover. And the rewrite is then a rewriting migration in the sense of §15a, with its limit: its ordinary-rank change carries the authority of the moment each device migrates. A codec which must rewrite merge changes themselves, so that history reads in the new format and no ordinary-rank restatement is needed, needs a change-rewrite hook supplied by the rule, to be added together with the first such codec.
+
 Representation-only selected state uses semantic `keep`; there is no second value-producing migration decision for representation rewriting. A stale kept occurrence does not lose source-replay proof merely because it is stale: Journal provenance distinguishes explicit node invalidation, value-scoped stale state, proof-edge barriers, and recursive staleness. Target-shape changes are handled explicitly by semantic repair.
 
 ## 9b. Canonical Journal migration chain
@@ -862,41 +864,39 @@ Call replay after M1 `P1`.
 
 ### 15a. Merge nodes
 
-A node with a merge operator has the fold of its merge records over its head's payload as its value (`incremental-graph-journal-replay.md` §Merge nodes). A database written before merge operators existed holds such a node's value only in whole-list ValueEvent payloads. Two devices which each wrote a whole list while offline from each other would, once they meet, keep only the list with the greater authority.
+A node with a merge rule has as its value what its rule makes of its merge records and of its head's payload, restated (`incremental-graph-journal-replay.md` §Merge nodes). A database written before the node had merge records holds its value only in whole ValueEvent payloads. Two devices which each wrote a whole value while offline from each other would, once they meet, keep only the one with the greater authority.
 
-So for each target-present K with a merge operator, M1 also brings the fold of the node's merge records to its target value. Let `current(K)` be the per-key winners of the live merges of converted history (`incremental-graph-journal-replay.md` §Merge nodes), without the head's payload, and let the change be:
-
-```text
-change(K) = { put: every element of Gtarget.payload(K) which current(K) does not hold as it is,
-              remove: every key current(K) holds which Gtarget.payload(K) does not }
-```
-
-M1 authors it as up to two MergeEvents, splitting its keys by the rank of what each replaces:
+So for each target-present K with a merge rule, M1 also brings the node's merge records to its target value. Let `S(K)` be the rule's state of the live merges of converted history, without the head's payload, let `H(K)` be the head K has once M1 is published (the M1 ValueEvent of a create or replace, else converted history's selected ValueEvent) and `R(K)` its payload restated with its stamp, and author, each only when it is a change:
 
 ```text
+L = merge(K).toward(S(K), Gtarget.payload(K))                   (stamped as a restatement above every record of S(K) and H(K))
+O = merge(K).toward(S(K) + R(K) + L, Gtarget.payload(K))        (what replay holds before O: S(K), R(K) and L)
+
 MergeEvent {                                 MergeEvent {
     node: K,                                     node: K,
-    change: the part of change(K) whose          change: the part of change(K) whose
-            keys have no ordinary winner                 keys have an ordinary winner
-            in current(K),                               in current(K),
+    change: L,                                   change: O,
     modifiedAt: Gtarget.modifiedAt(K),           modifiedAt: Gtarget.modifiedAt(K),
     reason: "bootstrap"                          reason: "migration"
 }                                            }
 ```
 
-each authored only when its part names a key, after the node's own M1 ValueEvent, if it has one, with authority seeded from the migration publication instant like every other M1 record. The change is taken against the merge records alone, not the head's payload, so every device that upgrades puts every element it holds, and their first synchronization after all have upgraded keeps every device's elements. When the live merges already hold the target value, M1 authors no MergeEvent; a database which already has merge records only restates what its base alone holds.
+after the node's own M1 ValueEvent, if it has one, with authority seeded from the migration publication instant like every other M1 record. Both are authored above every converted record. `O` is taken against exactly the state replay holds before it, so by `incremental-graph-journal-theorems.md` §Merge rule laws law 2 the node then holds its target value. L and an M1 head do not have their authorities yet when M1 asks the rule, so they are stamped with `mergeStampAbove`, a stamp of their rank above every stamp of the state, which orders against those stamps as the authored records will; by law 4 that gives the rule's answers for the records as authored. Taking `O` against `S(K) + L` alone would let a rule which counts every change, unlike a keyed set's per-key winner, count the head's payload twice, once restated and once in L. The changes are taken against the merge records alone, not the head's payload, so every device that upgrades restates the whole value it holds, and their first synchronization after all have upgraded keeps what every device held. When the live merges already make the target value, M1 authors no MergeEvent.
 
-**The restatement** (`"bootstrap"`) is of the legacy rank (`incremental-graph-journal-types.md` §MergeEvent): per key it loses to every ordinary merge record (`reason` `"operation"`, `"reset"` or `"migration"`) whatever their authorities. On a database written before merge records no key has an ordinary winner, so the whole change is this record. The upgrade authors it at upgrade time, so its authority is greater than that of every change other devices made before this device upgraded. Ranked by authority alone, a device which upgrades after another device has upgraded and then edited, deleted or restored an entry would restate its old data over those changes and undo them. Ranked below them, it restates only what no ordinary change has decided: its own pre-upgrade entries and deleted ids still reach every device, and every later user change still wins. It names the same reason as a bootstrap's restatement because it is the same thing: data the device held before it had merge records, put into them once.
+**The restatement** (`"bootstrap"`) is stamped below every ordinary merge record (`reason` `"operation"`, `"reset"` or `"migration"`) whatever their authorities. On a database written before merge records there is no ordinary record, so the restatement alone reaches the target and `O` is no change. The upgrade authors it at upgrade time, so its authority is greater than that of every change other devices made before this device upgraded. Ranked by authority alone, a device which upgrades after another device has upgraded and then changed the node would restate its old data over those changes and undo them. Ranked below them, it restates only what no ordinary change has decided: its own pre-upgrade data still reaches every device, and every later user change still wins. It names the same reason as a bootstrap's restatement because it is the same thing: data the device held before it had merge records, put into them once.
 
-**The migration's own change** (`"migration"`) is of the ordinary rank. It names only keys an ordinary merge record already decides and which the migration changes, so the migration to merge records never authors it: its target value is the node's current value, which agrees with every key an ordinary record decides. A later migration which rewrites what the node holds, such as an entry-format migration rewriting every entry, does author it, and with the greatest authority it wins those keys, so the migrated graph equals its Journal; a legacy restatement of those keys would lose to the very records it rewrites, and the migration would refuse its own target. Once synchronized, it wins over the old spellings of those keys on every device, as an edit would. A device which has not run that migration yet and changes one of those keys before it syncs is outside the supported order: upgrade every device before it syncs with an upgraded one.
+**The migration's own change** (`"migration"`) is an ordinary change. It is what the restatement could not change because an ordinary record decides it, so the migration to merge records never authors it: its target value is the node's current value, which agrees with every ordinary record. A later migration which rewrites what the node holds, such as an entry-format migration rewriting every entry, does author it, and with the greatest authority it wins there, so the migrated graph equals its Journal; a restatement alone would lose to the very records it rewrites, and the migration would refuse its own target. Once synchronized, it wins over the old data on every device, as an edit would. A device which has not run that migration yet and changes that data before it syncs is outside the supported order: upgrade every device before it syncs with an upgraded one.
 
-What the legacy rank cannot recover is a conflict between two devices' pre-upgrade edits: when both changed one entry before either upgraded, the restatement with the greater authority (the later upgrade) decides that key, as the whole-list rule of the previous release would have. A pre-upgrade delete is not such a conflict: the restatement is taken against an empty fold, so it only puts, and a deleted id one device holds reaches every device whatever the upgrade order; an entry the other device still lists is kept too, so the delete wins over a device that did not delete.
+For the default graph's keyed sets (`docs/entries.md` §Merging) the restatement names every key the target changes, and the migration's own change only the keys an ordinary record decides, which the restatement names too but cannot win.
+
+What the restatement rank cannot recover is a conflict between two devices' pre-upgrade edits: when both changed one entry before either upgraded, the restatement with the greater authority (the later upgrade) decides that key, as the whole-list rule of the previous release would have. A pre-upgrade delete is not such a conflict: the restatement is taken against no merge record, so for the keyed sets it only puts, and a deleted id one device holds reaches every device whatever the upgrade order; an entry the other device still lists is kept too, so the delete wins over a device that did not delete.
 
 A rewriting migration has its own limit. Its ordinary-rank change carries the authority of the moment each device runs it, not of the changes it replaces. So when device A runs it, then the user edits an entry it rewrote, and device B runs the same migration later without having synchronized, B's rewrite has the greater authority and undoes A's edit once they sync. The whole-list rule of the previous release loses the same edit. A rewriting migration must therefore be run on every device before any device makes further changes to the keys it rewrites, or it must be designed so that its rewrite of a key ranks by the change it replaces; no such migration exists yet.
 
-`Gtarget.payload(K)` is the source value with its elements in the operator's order, because that is the value the fold gives; the target graph state persists it in that order, with the source's timestamps for a kept node. M1 publishes before M2, so every M2 certificate of a kept reader observes the merge record and the reader stays valid. When the merge node's stored order differs from the operator's, a reader may hold a value computed from the old order, so the release's migration callback invalidates the direct readers instead of keeping them (`migration.md` §Merge nodes); a reader which then recomputes to the value it had returns `Unchanged`, and its dependents, including AI-computed ones, are revalidated rather than recomputed.
+`Gtarget.payload(K)` is the source value as the rule restates it (`restatedValue`; for the keyed sets, its elements in the rule's order), because that is the value replay gives; the target graph state persists it, with the source's timestamps for a kept node. M1 publishes before M2, so every M2 certificate of a kept reader observes the merge record and the reader stays valid. When the merge node's stored value differs from its restated value, a reader may hold a value computed from the stored one, so the release's migration callback invalidates the direct readers instead of keeping them (`migration.md` §Merge nodes); a reader which then recomputes to the value it had returns `Unchanged`, and its dependents, including AI-computed ones, are revalidated rather than recomputed.
 
-A replica restored from a pre-merge snapshot replays its merge nodes from the head's payload, so their values survive the restore, in the operator's order, and the migration that follows authors the same MergeEvent.
+**A target node without a merge rule.** A release may drop a merge node's rule, or its whole family. A removed family is not target-present; its merge records are carried like the rest of its history and replay reads only their coverage and time (`incremental-graph-journal-replay.md` §Merge nodes). A target-present node without a merge rule replays as its head's payload. So when the migration keeps the occurrence (`keep` or `invalidate`) of a node which has merge records in converted history and no merge rule in the target schema, it is refused before cutover (`JournalPublicationError`) unless the node's selected head is a ValueEvent whose payload is, as JSON text, the value `Gtarget.payload(K)` the cutover keeps. Authority does not decide this: under the source rule every merge record above the node's last delete counts, whatever the head's authority, and a reset that only fixes a node's occurrence identity authors a head above every merge record which holds the rule's value of no change while the merges still make the value. Such a migration replaces the node's value, whose M1 ValueEvent then is the head and holds the target payload, or deletes it.
+
+A replica restored from a pre-merge snapshot replays its merge nodes from the head's payload, so their values survive the restore, as the rule restates them, and the migration that follows authors the same MergeEvent.
 
 ## 16. Pass M2 — exact target proof
 
@@ -1030,9 +1030,9 @@ Ordinary synchronization only occurs between exactly compatible current version/
 
 Replicas at different versions independently migrate first.
 
-Shared pre-migration records rewritten through the same total codec compare identically after migration, including records for target-removed node families.
+Shared pre-migration records rewritten through the same total codec compare identically after migration, including records for target-removed node families. A removed merge node's merge records are among them: they are carried and synchronized as they are, and replay of a release without the node's rule reads only their coverage and time. A merge node is renamed through the codec (`rewriteNodeKey`, keeping it under the rewritten key), so its merge records, rewritten alike on every device, keep their order; renaming it by `delete` and `create` gives the new node only each device's M1 restatements of its whole value, which lose the order of its changes per entry, so the device that migrates later decides every conflicting entry.
 
-Migration-authored semantic records then synchronize normally. No peer must participate in the migration or later return for migration correctness. In particular the restatements two devices author when they upgrade to merge records (§15a) are two merges of one node, both of the legacy rank, and their fold holds both devices' elements; an ordinary merge either device made after upgrading outranks both.
+Migration-authored semantic records then synchronize normally. No peer must participate in the migration or later return for migration correctness. In particular the restatements two devices author when they upgrade to merge records (§15a) are two merges of one node, both stamped as restatements, and the rule makes the value of both; an ordinary merge either device made after upgrading outranks both.
 
 ## 21. Historical certificates after schema change
 

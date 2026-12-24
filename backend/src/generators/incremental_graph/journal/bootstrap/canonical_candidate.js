@@ -56,7 +56,6 @@ const {
     makeWriterStateRecord,
 } = require("../records");
 const { isLegacyBootstrapState } = require("./legacy_state");
-const { canonicalMergeChange, mergeOperatorOf } = require("../merge_operator");
 const { makeMergeEvent } = require("../merge_record");
 
 /** @typedef {import('../errors').AnyJournalError} JournalError */
@@ -98,6 +97,8 @@ const { makeMergeEvent } = require("../merge_record");
  * @property {JournalAuthor} creatorWriter - The source replica's durable `DatabaseFingerprint`,
  *   used as `JournalAuthor`.
  * @property {Version} targetVersion - The bootstrap target database version.
+ * @property {import('../merge_contract').MergeOf} mergeOf - The current graph schema's
+ *   merge rule per node.
  */
 
 /**
@@ -232,7 +233,7 @@ function canonicalValueOrder(legacyState) {
  * @returns {CanonicalBootstrapCandidate | JournalError}
  */
 function stageCanonicalBootstrap(request) {
-    const { legacyState, creatorWriter, targetVersion } = request;
+    const { legacyState, creatorWriter, targetVersion, mergeOf } = request;
     if (!isLegacyBootstrapState(legacyState)) {
         return makeJournalPublicationError(
             "canonical bootstrap staging requires a validated pre-Journal source state"
@@ -307,14 +308,14 @@ function stageCanonicalBootstrap(request) {
         return makeJournalPublicationError("canonical bootstrap staging authored no value record");
     }
 
-    // Pass C1m: the value of a node with a merge operator is the fold of its merge
-    // records, not its ValueEvent's payload, so every legacy merge node is followed
-    // by one bootstrap merge record putting every element it holds, in canonical
-    // value order, with deterministic authority after every C1 occurrence.
+    // Pass C1m: the value of a node with a merge rule is what the rule makes of its
+    // merge records, so every legacy merge node is followed by one bootstrap merge
+    // record restating the value it holds (the rule's change toward it from nothing),
+    // with deterministic authority after every C1 occurrence.
     for (const legacyNode of canonicalValueOrder(legacyState)) {
-        const operator = mergeOperatorOf(legacyNode.node);
-        const elements = operator === undefined ? undefined : operator.elementsOf(legacyNode.payload);
-        if (operator === undefined || elements === undefined || elements.length === 0) {
+        const merge = mergeOf(legacyNode.node);
+        const change = merge === undefined ? undefined : merge.toward(undefined, legacyNode.payload);
+        if (change === undefined) {
             continue;
         }
         const id = makeJournalRecordId(creatorWriter, nextSequence);
@@ -332,7 +333,7 @@ function stageCanonicalBootstrap(request) {
         greatestC1 = allocated.highWater;
         const record = makeMergeEvent(
             { id, context, authorityTime: allocated.authorityTime, node: legacyNode.node },
-            canonicalMergeChange(operator, elements, []),
+            change,
             legacyNode.modifiedAt,
             "bootstrap"
         );

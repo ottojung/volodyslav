@@ -164,21 +164,21 @@ const {
  */
 
 /**
- * One part of the change which makes a target-present node with a merge operator
- * hold its target value: M1 authors one `MergeEvent` per intent
- * (`incremental-graph-journal-migrations.md` §15a). A database written before merge
- * operators existed holds such a node's value only in `ValueEvent` payloads, which
- * an ordinary merge record outranks, so this is the record that keeps an upgraded
- * database's entries and deletions.
+ * One change which makes a target-present node with a merge rule hold its target
+ * value: M1 authors one `MergeEvent` per intent
+ * (`incremental-graph-journal-migrations.md` §15a). A database written before the
+ * node had merge records holds its value only in `ValueEvent` payloads, which a
+ * merge record outranks, so this is the record that keeps an upgraded database's
+ * value.
  *
  * The properties that this typedef carries are:
- * - `node` names a target-present node with a merge operator;
- * - `change` is a canonical part of the change which turns the fold of the
- *   converted history into the target value; authored above every converted
- *   record, and of the rank of what it replaces, it wins every key it names;
- * - `reason` is `"bootstrap"` (the legacy rank) when no key of `change` has an
- *   ordinary winner in that fold, and `"migration"` (the ordinary rank) when every
- *   key of `change` has one; one node has at most one intent of each reason;
+ * - `node` names a target-present node with a merge rule;
+ * - with `reason` `"bootstrap"` (a restatement), `change` is the rule's
+ *   `toward(S, target)` for the state `S` of the converted history's merge
+ *   records; with `reason` `"migration"` (an ordinary change), it is
+ *   `toward(S', target)` for the state `S'` holding `S` and that restatement, so
+ *   it names only what an ordinary record decides and the restatement could not
+ *   change; one node has at most one intent of each reason;
  * - `modifiedAt` is the target occurrence's modification time.
  *
  * The proof of those properties is guaranteed by:
@@ -188,14 +188,14 @@ const {
  *   - `mergeIntentsOf(...)` in `migration_merge.js`: satisfies the property
  *     because it folds the converted history the target carries, takes each target
  *     value and modification time from the target graph state the cutover wrote,
- *     computes the change with `mergeChangeToward`, emitting no intent when the
- *     fold already holds the target value, and splits it by whether the fold has an
- *     ordinary winner for each key.
+ *     and asks the rule for each change in turn, emitting no intent for a change
+ *     the rule reports as `undefined`.
  *
  * @typedef {object} MigrationMergeIntent
  * @property {"migrate-merge"} kind
  * @property {NodeKey} node
- * @property {import('./merge_operator').MergeChange} change
+ * @property {unknown} change - Plain JSON the node's merge rule wrote, or `null` for a
+ *   change which carries only `modifiedAt`.
  * @property {string} modifiedAt
  * @property {"bootstrap" | "migration"} reason
  */

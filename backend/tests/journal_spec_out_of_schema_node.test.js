@@ -7,10 +7,11 @@
  * eligible certificate with an empty basis and stays fresh.
  */
 const { readCommittedWriterState, readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
-const { makeJournalAuthor, makeReplicaSource, projectRetainedJournal } = require("../src/generators/incremental_graph/journal");
+const { makeJournalAuthor, makeReplicaSource } = require("../src/generators/incremental_graph/journal");
 const { parseGraphScheme } = require("../src/generators/incremental_graph/database");
 const { makeCurrentInputKeysOfNode } = require("../src/generators/incremental_graph/migration_verification");
 const { makeSpecGraph, value } = require("./journal_spec_graph_helpers");
+const { projectRetainedJournal } = require("./merge_rules_helpers");
 
 const NODES = [
     { output: "A", inputs: [], computor: async () => value(1), isDeterministic: true, hasSideEffects: false },

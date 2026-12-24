@@ -1,5 +1,5 @@
 /**
- * Merge operators through the graph and through synchronization (#1739).
+ * Merge nodes through the graph and through synchronization.
  *
  * - The graph's merge operation keeps the persisted graph equal to the projection
  *   of its Journal (the emission law), writes nothing for a change with no effect,
@@ -124,13 +124,13 @@ describe("the graph's merge operation", () => {
         }
     });
 
-    test("refuses a node without a merge operator", async () => {
+    test("refuses a node without a merge rule", async () => {
         const { db, graph } = await makeGraph();
         try {
-            const refused = await graph.merge("events_count", [], ["x"]).then(() => undefined, (error) => error);
+            const refused = await graph.merge("events_count", { put: [], remove: ["x"] }).then(() => undefined, (error) => error);
             expect(isNotAMergeNodeError(refused)).toBe(true);
-            expect(refused.message).toContain("has no merge operator");
-            expect(isNotAMergeNodeError(new Error("has no merge operator"))).toBe(false);
+            expect(refused.message).toContain("has no merge rule");
+            expect(isNotAMergeNodeError(new Error("has no merge rule"))).toBe(false);
         } finally {
             await db.close();
         }

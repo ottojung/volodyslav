@@ -153,9 +153,12 @@ const {
 } = require("./reference_rules");
 
 const { MERGE_REASONS, isMergeEvent, makeMergeEvent } = require("./merge_record");
-const { canonicalMergeChange, inMergeOrder, isInMergeOrder, mergeChangeViolation, mergeOperatorOf } = require("./merge_operator");
-const { applyMergeChange } = require("./merge_apply");
-const { admitMergeDelete, admitMergeRecord, foldedModifiedAt, foldedValue, makeMergeFold, mergeChangeToward, mergedOccurrenceOf, currentMergeEntries } = require("./merge_fold");
+const { compareMergeStamps, mergeStampAbove, mergeStampOf, readMergeStamp } = require("./merge_stamp");
+const { isPlainJson, restatedValue } = require("./merge_contract");
+const {
+    admitMerge, admitMergeDelete, admitMergeRecord, currentMergeState, foldedModifiedAt, forkMergeFold, makeMergeFold,
+    mergeStateOf, projectedMergeOccurrence,
+} = require("./merge_fold");
 
 // Ordinary emission finalization
 const { allocateAuthority, contextOf, finalizeEmission } = require("./emission");
@@ -199,9 +202,10 @@ const {
 /** @typedef {import('./ordering').CausalEventRef} CausalEventRef */
 /** @typedef {import('./records').DeleteEvent} DeleteEvent */
 /** @typedef {import('./merge_record').MergeEvent} MergeEvent */
-/** @typedef {import('./merge_operator').MergeChange} MergeChange */
-/** @typedef {import('./merge_operator').MergeElement} MergeElement */
-/** @typedef {import('./merge_operator').MergeOperator} MergeOperator */
+/** @typedef {import('./merge_contract').NodeMerge} NodeMerge */
+/** @typedef {import('./merge_contract').MergeOf} MergeOf */
+/** @typedef {import('./merge_contract').StampedChange} StampedChange */
+/** @typedef {import('./merge_stamp').MergeStamp} MergeStamp */
 /** @typedef {import('./merge_fold').MergeFold} MergeFold */
 /** @typedef {import('./records').InvalidateEvent} InvalidateEvent */
 /** @typedef {import('./records').JournalRecord} JournalRecord */
@@ -277,7 +281,7 @@ module.exports = {
     isJournalCausalClosureError, isJournalGapError, isJournalProjectionError,
     isJournalPublicationError, isJournalRecordValidationError, isJournalReferenceCausalityError,
     isJournalSourceReadError, isJournalVersionCompatibilityError, isJournalWriterBehindError,
-    MERGE_REASONS, isMergeEvent, makeMergeEvent, mergeOperatorOf, applyMergeChange, canonicalMergeChange, inMergeOrder, isInMergeOrder,
-    mergeChangeViolation, admitIntoFolds, foldMergeRecords, admitMergeDelete, admitMergeRecord, foldedModifiedAt, foldedValue,
-    makeMergeFold, mergeChangeToward, mergedOccurrenceOf, currentMergeEntries,
+    MERGE_REASONS, isMergeEvent, makeMergeEvent, compareMergeStamps, mergeStampAbove, mergeStampOf, readMergeStamp,
+    isPlainJson, restatedValue, admitIntoFolds, foldMergeRecords, admitMerge, admitMergeDelete, admitMergeRecord, currentMergeState,
+    foldedModifiedAt, forkMergeFold, makeMergeFold, mergeStateOf, projectedMergeOccurrence,
 };

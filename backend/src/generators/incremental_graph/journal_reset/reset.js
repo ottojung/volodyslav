@@ -315,7 +315,11 @@ async function resetToSource(request) {
     /** @type {Map<string, ResetValueId>} */
     const valueIds = new Map();
     const passOne = authorPassOne({
-        domain, valueIds, foldOf: (nodeKeyString) => staged.proofs.folds.get(nodeKeyString), allocateInto,
+        domain,
+        valueIds,
+        foldOf: (nodeKeyString) => staged.proofs.folds.get(nodeKeyString),
+        mergeOf: staged.proofs.mergeOf,
+        allocateInto,
     });
     if ("error" in passOne) {
         return passOne;

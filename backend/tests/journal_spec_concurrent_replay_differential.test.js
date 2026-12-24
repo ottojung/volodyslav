@@ -48,18 +48,17 @@ const {
 } = require("../src/generators/incremental_graph/journal");
 const {
     makeReplicaSource,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal/oracle");
 const {
     deriveFreshness,
 } = require("../src/generators/incremental_graph/journal/oracle/projection");
 const {
-    makeEmptyRetainedReplayState,
     projectLocalRetainedReplay,
     projectRetainedReplay,
     stageRetainedRecords,
 } = require("../src/generators/incremental_graph/journal_retained");
 const { declarativeProject } = require("./oracle_declarative_reference");
+const { makeEmptyRetainedReplayState, projectRetainedJournal } = require("./merge_rules_helpers");
 
 const WRITERS = ["aaaaaaaaa", "bbbbbbbbb", "ccccccccc"];
 const NODES = [1, 2, 3, 4, 5].map((id) => ({ head: "event", args: [{ id }] }));

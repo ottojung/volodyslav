@@ -19,7 +19,7 @@ const {
     readFixtureReplica,
 } = require("./journal_startup_fixture");
 const { makeJournalAuthor } = require("../src/generators/incremental_graph/journal");
-const { resolveCanonicalBootstrapForStartup } = require("../src/generators/incremental_graph/journal_bootstrap_startup");
+const { resolveCanonicalBootstrapForStartup } = require("./merge_rules_helpers");
 
 const POPULATED_FIXTURE = path.join(
     __dirname,

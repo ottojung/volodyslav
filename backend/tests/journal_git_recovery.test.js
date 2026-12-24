@@ -1,6 +1,8 @@
 const {
-    gitInstallationRecoverySource, isRecoveryDefinitelyAbsent, isRecoveryExists,
-    isRecoveryIndeterminate, queryInstallationRecovery,
+    isRecoveryDefinitelyAbsent,
+    isRecoveryExists,
+    isRecoveryIndeterminate,
+    queryInstallationRecovery,
 } = require('../src/generators/incremental_graph');
 const { getMockedRootCapabilities } = require('./spies');
 const { stubEnvironment, stubLogger } = require('./stubs');
@@ -17,6 +19,7 @@ const {
     makeValueEvent,
 } = require('../src/generators/incremental_graph/journal');
 const { ProjectionClass } = require('../src/generators/incremental_graph/journal/oracle');
+const { gitInstallationRecoverySource } = require("./merge_rules_helpers");
 
 jest.setTimeout(30000);
 

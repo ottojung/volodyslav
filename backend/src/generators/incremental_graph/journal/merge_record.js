@@ -1,38 +1,40 @@
 /**
- * The `MergeEvent` record class: one change to a node with a merge operator.
+ * The `MergeEvent` record class: one change to a node with a merge rule.
  *
  * The properties this class carries and the function which establishes them:
  *
  * - `kind` is `"merge"`, `id` is a `JournalRecordId`, `context` is a
  *   `JournalFrontier`, `authorityTime` is an `AuthorityTime` and `node` is a
- *   `NodeKey` with a merge operator (`./merge_operator.js`);
- * - `change` is a canonical change of that operator: at least one key, `put`
- *   ordered by key, `remove` ascending, every key at most once, every put element
- *   one the node holds. It is a deeply frozen copy the record owns;
+ *   `NodeKey`;
+ * - `change` is plain JSON (`./merge_contract.js` `isPlainJson`), a deeply frozen
+ *   copy the record owns, or `null` for a record which changes no value and
+ *   carries only its `modifiedAt` (a reset authors one when the receiver holds
+ *   the target's value at another modification time);
  * - `modifiedAt` is a canonical whole-millisecond instant and `reason` is one of
  *   `MERGE_REASONS`.
  *
  * The proof of those properties is guaranteed by:
  * - This class can only be introduced through `makeMergeEvent(fields, change,
  *   modifiedAt, reason)`, which validates the shared semantic body with
- *   `readSemanticEventBase`, rejects a node without a merge operator, rejects a
- *   change `mergeChangeViolation` rejects, rejects a timestamp
- *   `isCanonicalTimestamp` rejects and a reason outside `MERGE_REASONS`, and
- *   stores a deeply frozen copy of the change.
+ *   `readSemanticEventBase`, rejects a change which is not plain JSON, rejects a
+ *   timestamp `isCanonicalTimestamp` rejects and a reason outside
+ *   `MERGE_REASONS`, and stores a deeply frozen copy of the change.
  *
- * A merge record carries the change, never the whole value: the value of a merge
- * node is the fold of all its merge records (`./merge_fold.js`).
+ * A merge record carries a change, never the whole value. What the change means
+ * is the node's merge rule's to decide: the Journal does not read it, and
+ * replay rejects a merge record whose change the rule does not accept. A merge
+ * record of a node without a rule in the running schema counts only for its
+ * coverage and time (`./merge_fold.js`).
  */
 
 const { makeJournalRecordValidationError } = require("./errors");
 const { deepFrozenCopy } = require("./immutable");
-const { mergeChangeViolation, mergeOperatorOf } = require("./merge_operator");
+const { isPlainJson } = require("./merge_contract");
 const { isCanonicalTimestamp, readEnumMember } = require("./record_fields");
 const { readSemanticEventBase } = require("./semantic_base");
 const { journalRecordIdToString } = require("./types");
 
 /** @typedef {import('./errors').AnyJournalError} JournalError */
-/** @typedef {import('./merge_operator').MergeChange} MergeChange */
 /** @typedef {import('./semantic_base').SemanticEventFields} SemanticEventFields */
 /** @typedef {import('./semantic_base').ResolvedEventFields} ResolvedEventFields */
 
@@ -44,7 +46,7 @@ class MergeEventClass {
 
     /**
      * @param {ResolvedEventFields} base
-     * @param {MergeChange} change
+     * @param {unknown} change
      * @param {string} modifiedAt
      * @param {string} reason
      */
@@ -82,13 +84,8 @@ function makeMergeEvent(fields, change, modifiedAt, reason) {
         return read.error;
     }
     const label = journalRecordIdToString(read.base.id);
-    const operator = mergeOperatorOf(read.base.node);
-    if (operator === undefined) {
-        return makeJournalRecordValidationError("a merge record names a node without a merge operator", label);
-    }
-    const violation = mergeChangeViolation(operator, change);
-    if (violation !== undefined) {
-        return makeJournalRecordValidationError(violation, label);
+    if (!isPlainJson(change)) {
+        return makeJournalRecordValidationError("a merge change must be plain JSON or null", label);
     }
     if (!isCanonicalTimestamp(modifiedAt)) {
         return makeJournalRecordValidationError("modifiedAt must be a canonical whole-millisecond instant", label);
@@ -97,16 +94,7 @@ function makeMergeEvent(fields, change, modifiedAt, reason) {
     if (!readReason.ok) {
         return readReason.error;
     }
-    const owned = deepFrozenCopy(change);
-    if (typeof owned !== "object" || owned === null || !("put" in owned) || !("remove" in owned)) {
-        return makeJournalRecordValidationError("merge change did not survive being copied", label);
-    }
-    /** @type {MergeChange} */
-    const ownedChange = {
-        put: Array.isArray(owned.put) ? owned.put : [],
-        remove: Array.isArray(owned.remove) ? owned.remove : [],
-    };
-    Object.freeze(ownedChange);
+    const ownedChange = deepFrozenCopy(change);
     return Object.freeze(new MergeEventClass(read.base, ownedChange, modifiedAt, readReason.value));
 }
 

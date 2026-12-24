@@ -20,6 +20,7 @@ const {
     eventAudiosList,
     diarySummary,
 } = require("../individual");
+const { mergeOfNodeDefs } = require("../incremental_graph");
 
 /**
  * @typedef {object} Capabilities
@@ -46,12 +47,12 @@ const {
  * Creates the default graph definition for the incremental graph.
  *
  * The `all_events` node is persisted directly in the incremental graph. It has
- * a merge operator: `InterfaceClass.mergeEntries(entries)` merges entries into
- * it, and its value is the fold of those merges, ordered by entry date then id,
- * so two devices which add entries while offline both keep theirs.
+ * a merge rule: `InterfaceClass.mergeEntries(entries)` merges entries into it,
+ * and its value is what the rule makes of those merges, ordered by entry date
+ * then id, so two devices which add entries while offline both keep theirs.
  *
  * The `deleted_entries` node is persisted directly in the incremental graph.
- * It holds the ids of the entries the user has deleted, and has a merge operator
+ * It holds the ids of the entries the user has deleted, and has a merge rule
  * too: deleting an entry merges its id in, restoring it merges the id out.
  * Deleting an entry keeps it in `all_events` and adds its id here; every node
  * that shows entries takes `deleted_entries` as an input and leaves those
@@ -105,6 +106,7 @@ function createDefaultGraphDefinition(capabilities, configBox, diarySummaryBox, 
             output: "all_events",
             inputs: [],
             computor: allEvents.computor,
+            merge: allEvents.merge,
             isDeterministic: false,
             hasSideEffects: false,
         },
@@ -112,6 +114,7 @@ function createDefaultGraphDefinition(capabilities, configBox, diarySummaryBox, 
             output: "deleted_entries",
             inputs: [],
             computor: deletedEntries.computor,
+            merge: deletedEntries.merge,
             isDeterministic: false,
             hasSideEffects: false,
         },
@@ -252,6 +255,24 @@ function createDefaultGraphDefinition(capabilities, configBox, diarySummaryBox, 
     ];
 }
 
+/**
+ * The merge rule of each node of the default graph, for an operation on the
+ * database which runs no computor (a synchronization, a reset, a restore or a
+ * projection rebuild) and so builds the graph's node definitions only for their
+ * merge rules.
+ * @param {Capabilities} capabilities
+ * @returns {import('../incremental_graph').MergeOf}
+ */
+function defaultGraphMergeOf(capabilities) {
+    return mergeOfNodeDefs(createDefaultGraphDefinition(
+        capabilities,
+        config.makeBox(),
+        diarySummary.makeBox(),
+        ontology.makeBox()
+    ));
+}
+
 module.exports = {
     createDefaultGraphDefinition,
+    defaultGraphMergeOf,
 };

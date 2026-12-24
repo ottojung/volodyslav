@@ -13,6 +13,7 @@ const {
     validateAcyclic,
     validateSingleArityPerHead,
     validateInputArities,
+    validateMergeArity,
     validateNodeDef,
 } = require("./compiled_node_validation");
 
@@ -172,6 +173,7 @@ function compileNodeDef(nodeDef, index = 0) {
     // Extract head and arity from output
     const head = outputExpr.name;
     const arity = outputExpr.args.length;
+    validateMergeArity(nodeDef, arity, index);
 
     // Determine if output is a pattern (contains variables)
     const outputVars = extractVariables(outputExpr);

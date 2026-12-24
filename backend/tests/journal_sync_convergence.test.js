@@ -38,9 +38,9 @@ const {
 } = require("../src/generators/incremental_graph/journal_sync");
 
 const {
-    buildRetainedReplayState,
     isRetainedReplayState,
 } = require("../src/generators/incremental_graph/journal_retained");
+const { buildRetainedReplayState } = require("./merge_rules_helpers");
 
 const NODE_A = { head: "event", args: [{ id: 1 }] };
 const NODE_B = { head: "event", args: [{ id: 2 }] };

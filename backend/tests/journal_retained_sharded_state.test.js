@@ -4,8 +4,7 @@
  * affected closure rather than on unrelated stored nodes.
  */
 const { makeInterface } = require("../src/generators/interface");
-const { readRetainedReplayState } =
-    require("../src/generators/incremental_graph/journal_store");
+const { readRetainedReplayState } = require("./merge_rules_helpers");
 const { makeJournalAuthor } =
     require("../src/generators/incremental_graph/journal");
 const eventId = require("../src/event/id");

@@ -5,17 +5,12 @@
  */
 
 const {
-    canonicalMergeChange,
     makeJournalVersionCompatibilityError,
     makeMergeEvent,
-    mergeOperatorOf,
-    nodeKeyToCanonicalString,
 } = require("./journal");
 
 /** @typedef {import('./journal/errors').AnyJournalError} AnyJournalError */
 /** @typedef {import('./journal/records').JournalRecord} JournalRecord */
-/** @typedef {import('./database/node_key').NodeKey} NodeKey */
-/** @typedef {import('./database/types').ComputedValue} ComputedValue */
 /** @typedef {import('./migration_codec').CodecRejection} CodecRejection */
 
 /**
@@ -35,36 +30,14 @@ function noTargetRepresentation(record, error) {
 }
 
 /**
- * A merge record's put elements are rewritten as the value of its node holding
- * exactly them, so one payload rewrite serves both record kinds.
+ * A merge record keeps its change: the change is its node's merge rule's to read,
+ * and a node key rewrite does not change what the rule makes of it.
  * @param {import('./journal/merge_record').MergeEvent} source
  * @param {import('./journal/semantic_base').SemanticEventFields} fields
- * @param {(node: NodeKey, value: ComputedValue) => ComputedValue | CodecRejection} payload
  * @returns {JournalRecord | CodecRejection}
  */
-function rewriteMergeEvent(source, fields, payload) {
-    const sourceOperator = mergeOperatorOf(source.node);
-    const targetOperator = mergeOperatorOf(fields.node);
-    if (sourceOperator === undefined || targetOperator === undefined) {
-        return noTargetRepresentation(source, makeJournalVersionCompatibilityError(
-            "the target node of a merge record has no merge operator",
-            "a merge node", nodeKeyToCanonicalString(fields.node)
-        ));
-    }
-    const rewritten = payload(source.node, sourceOperator.valueOf(source.change.put));
-    if (rewritten instanceof Error) {
-        return rewritten;
-    }
-    const put = targetOperator.elementsOf(rewritten);
-    if (put === undefined) {
-        return noTargetRepresentation(source, makeJournalVersionCompatibilityError(
-            "a merge record's rewritten elements are not a value of its target node",
-            "a merge node value", String(rewritten.type)
-        ));
-    }
-    const event = makeMergeEvent(
-        fields, canonicalMergeChange(targetOperator, put, source.change.remove), source.modifiedAt, source.reason
-    );
+function rewriteMergeEvent(source, fields) {
+    const event = makeMergeEvent(fields, source.change, source.modifiedAt, source.reason);
     return event instanceof Error ? noTargetRepresentation(source, event) : event;
 }
 

@@ -9,9 +9,10 @@ const fs = require("fs");
 const path = require("path");
 const { getRootDatabase, LIVE_DATABASE_WORKING_PATH } = require("../src/generators/incremental_graph/database");
 const { createIncrementalGraph } = require("../src/generators/incremental_graph");
-const { rebuildProjection, isProjectionRebuildError } = require("../src/generators/incremental_graph/journal_rebuild");
+const { isProjectionRebuildError } = require("../src/generators/incremental_graph/journal_rebuild");
 const { rebuildDatabase } = require("../src/rebuild_database");
 const { makeSpecGraph, checkGraphEqualsReplay, replayDisagreement, specCapabilities, value } = require("./journal_spec_graph_helpers");
+const { rebuildProjection } = require("./merge_rules_helpers");
 
 jest.setTimeout(60000);
 

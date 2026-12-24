@@ -26,13 +26,14 @@ const {
     isDeleteEvent,
     isInvalidateEvent,
     isMergeEvent,
-    mergeOperatorOf,
+    mergeStampOf,
     isValidateEvent,
     isValueEvent,
     isWriterStateRecord,
     journalRecordIdToString,
     nodeKeyToCanonicalString,
 } = require("../src/generators/incremental_graph/journal");
+const { defaultMergeOf } = require("./merge_rules_helpers");
 
 /** @typedef {import("../src/generators/incremental_graph/journal").JournalRecord} JournalRecord */
 
@@ -277,72 +278,38 @@ function liveMergesOf(records, nodeKeyString) {
 }
 
 /**
- * The rank of a change to a merge node: a legacy restatement (the head's payload,
- * or a merge record with reason `bootstrap`) ranks 0, an ordinary merge record
- * (`operation`, `reset` or `migration`) ranks 1.
- * @param {JournalRecord} record
- * @param {JournalRecord} head
- * @returns {number}
- */
-function mergeRankOf(record, head) {
-    if (record === head) return 0;
-    return record.reason === "bootstrap" ? 0 : 1;
-}
-
-/**
- * The value of a merge node, literally: for every key the head's payload holds
- * or some live merge record changes, the change of the greatest record, by rank
- * first and authority second, among the head (whose payload puts each of its
- * elements at the legacy rank) and the live merge records which change that key;
- * the keys whose winning change is a put make the value. Its modification time
- * is that of the greatest-authority record among the head and the live merge
- * records.
+ * The value of a merge node, literally: the node's merge rule given, in one
+ * batch, the change of every live merge record (except those carrying only a
+ * time) with its stamp, and the head's payload restated with the head's own stamp
+ * of the restatement rank. Its modification time is that of the greatest-authority
+ * record among the head and the live merge records. A node without a merge rule
+ * holds its head's payload, with the same modification time.
  * @param {JournalRecord[]} records
  * @param {string} nodeKeyString
  * @param {JournalRecord} head
- * @returns {{payload: object, modifiedAt: string} | undefined}
+ * @param {(nodeKey: object) => object | undefined} mergeOf
+ * @returns {{payload: object, modifiedAt: string}}
  */
-function mergedValueOf(records, nodeKeyString, head) {
-    const operator = mergeOperatorOf(head.node);
-    if (operator === undefined) {
-        return undefined;
-    }
+function mergedValueOf(records, nodeKeyString, head, mergeOf) {
+    const merge = mergeOf(head.node);
     const merges = liveMergesOf(records, nodeKeyString);
-    const base = operator.elementsOf(head.payload) ?? [];
-    const keys = new Set(base.map((element) => operator.keyOf(element)));
-    for (const merge of merges) {
-        for (const element of merge.change.put) keys.add(operator.keyOf(element));
-        for (const key of merge.change.remove) keys.add(key);
-    }
-    const elements = [];
-    for (const key of keys) {
-        // The head's payload is the base: each of its elements is a put at the
-        // head's authority.
-        let winner = undefined;
-        let element = undefined;
-        // Of two base elements with one key, the later in the payload counts.
-        const fromBase = base.findLast((candidate) => operator.keyOf(candidate) === key);
-        if (fromBase !== undefined) {
-            winner = head;
-            element = fromBase;
-        }
-        for (const merge of merges) {
-            const put = merge.change.put.find((candidate) => operator.keyOf(candidate) === key);
-            const removes = merge.change.remove.includes(key);
-            if (put === undefined && !removes) continue;
-            const byRank = winner === undefined ? 1 : mergeRankOf(merge, head) - mergeRankOf(winner, head);
-            if (winner === undefined || byRank > 0 || (byRank === 0 && authorityCompare(merge, winner) > 0)) {
-                winner = merge;
-                element = put;
-            }
-        }
-        if (element !== undefined) elements.push(element);
-    }
     let latest = head;
-    for (const merge of merges) {
-        if (authorityCompare(merge, latest) > 0) latest = merge;
+    for (const record of merges) {
+        if (authorityCompare(record, latest) > 0) latest = record;
     }
-    return { payload: operator.valueOf(elements), modifiedAt: latest.modifiedAt };
+    if (merge === undefined) {
+        // A node without a merge rule (a family a later release removed, say) holds
+        // its head's payload; its merge records still count for its modification time.
+        return { payload: head.payload, modifiedAt: latest.modifiedAt };
+    }
+    const changes = merges
+        .filter((record) => record.change !== null)
+        .map((record) => ({ stamp: mergeStampOf(record, record.reason), change: record.change }));
+    const base = merge.toward(undefined, head.payload);
+    if (base !== undefined) {
+        changes.push({ stamp: mergeStampOf(head, "bootstrap"), change: base });
+    }
+    return { payload: merge.valueOf(merge.admit(undefined, changes)), modifiedAt: latest.modifiedAt };
 }
 
 /**
@@ -594,9 +561,10 @@ function nodesMissingInputs(records, currentInputKeysOfNode) {
  * @param {import("../src/generators/incremental_graph/journal").JournalReplica} replica
  * @param {string} localWriterName
  * @param {(nodeKeyString: string) => ReadonlyArray<string>} currentInputKeysOfNode
+ * @param {(nodeKey: object) => object | undefined} [mergeOf] - The merge rule per node; the default graph's by default.
  * @returns {{publishable: boolean, rejections: string[], occurrences: Array<object>, lastNodeIndex: number}}
  */
-function declarativeProject(replica, localWriterName, currentInputKeysOfNode) {
+function declarativeProject(replica, localWriterName, currentInputKeysOfNode, mergeOf = defaultMergeOf) {
     const records = allRecordsOf(replica);
     const rejections = nodesMissingInputs(records, currentInputKeysOfNode);
     const nodeKeyStrings = [
@@ -616,14 +584,14 @@ function declarativeProject(replica, localWriterName, currentInputKeysOfNode) {
             continue;
         }
         const currentInputs = currentInputKeysOfNode(nodeKeyString);
-        const merged = mergedValueOf(records, nodeKeyString, head);
+        const merged = mergedValueOf(records, nodeKeyString, head, mergeOf);
         projected.push({
             nodeKeyString,
             valueId: journalRecordIdToString(head.id),
             nodeIdentifier: head.nodeIdentifier,
-            payload: merged === undefined ? head.payload : merged.payload,
+            payload: merged.payload,
             createdAt: head.createdAt,
-            modifiedAt: merged === undefined ? head.modifiedAt : merged.modifiedAt,
+            modifiedAt: merged.modifiedAt,
             fresh: freshIn(records, nodeKeyString, currentInputKeysOfNode),
             validInputs: currentInputs
                 .filter((inputKeyString) =>

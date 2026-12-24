@@ -9,7 +9,7 @@
 const { getRootDatabase } = require("../src/generators/incremental_graph/database");
 const { createIncrementalGraph, makeUnchanged } = require("../src/generators/incremental_graph");
 const { makeJournalAuthor } = require("../src/generators/incremental_graph/journal");
-const { verifyTargetReplica } = require("../src/generators/incremental_graph/migration_verification");
+const { verifyTargetReplica } = require("./merge_rules_helpers");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubLogger, stubEnvironment } = require("./stubs");
 

@@ -389,12 +389,14 @@ function groupByDependency(withdrawn) {
  * @param {CurrentInputKeysOfNode} currentInputKeysOfNode - The current schema's direct
  *   inputs per node, which the retained replay state resolves its certificates and
  *   freshness against as it is maintained by each publication.
+ * @param {import('./journal').MergeOf} mergeOf - The current schema's merge rule per node.
  * @returns {GraphStorage}
  */
-function makeGraphStorage(rootDatabase, sleeper, datetime, currentInputKeysOfNode) {
+function makeGraphStorage(rootDatabase, sleeper, datetime, currentInputKeysOfNode, mergeOf) {
     const retainedCache = makeRetainedPublicationCache(
         rootDatabase.getFingerprint(),
         currentInputKeysOfNode,
+        mergeOf,
         async () => {
             // The cache is staged for the active replica only.
             const global = rootDatabase.getSchemaStorage().global;

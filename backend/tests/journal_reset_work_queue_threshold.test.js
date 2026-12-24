@@ -70,7 +70,6 @@ const {
     makeValidationBasisEntry,
     makeValueEvent,
     nodeKeyToCanonicalString,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal");
 
 const { withCollectedRecords } = require("./journal_record_growth_helper");
@@ -78,7 +77,6 @@ const { withCollectedRecords } = require("./journal_record_growth_helper");
 const { SnapshotIdentityClass } = require("../src/generators/incremental_graph/journal_sync");
 
 const {
-    buildRetainedReplayState,
     makeResetSource,
     resetToSource,
 } = require("../src/generators/incremental_graph/journal_reset");
@@ -96,6 +94,7 @@ const {
 
 const { planFreshnessMarkers } = require("../src/generators/incremental_graph/journal_reset/pass3");
 const { iterateResetDomain } = require("../src/generators/incremental_graph/journal_reset/pass1");
+const { buildRetainedReplayState, projectRetainedJournal } = require("./merge_rules_helpers");
 
 const WRITER_LOCAL = "aaaaaaaaa";
 const WRITER_PEER = "bbbbbbbbb";

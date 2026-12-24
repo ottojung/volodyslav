@@ -1,11 +1,16 @@
 /**
- * A merge applies its change to the node's stored list by binary search
- * (`applyMergeChange`) instead of validating, parsing and sorting every element.
- * The result must be exactly the list a full sort (`operator.valueOf`) gives for
- * the same elements, for any sequence of puts, replacements and removes.
+ * A keyed set's merge rule applies a local write to the node's stored list by
+ * binary search (`apply`) instead of validating, parsing and sorting every
+ * element. The result must be exactly the list the rule gives for the same
+ * elements restated (a full sort), for any sequence of puts, replacements and
+ * removes.
  */
 
-const { applyMergeChange, mergeOperatorOf } = require("../src/generators/incremental_graph/journal");
+const { restatedValue } = require("../src/generators/incremental_graph/journal");
+const { defaultMergeOf } = require("./merge_rules_helpers");
+
+const ALL_EVENTS_RULE = defaultMergeOf({ head: "all_events" });
+const DELETED_RULE = defaultMergeOf({ head: "deleted_entries" });
 
 /** @param {number} seed */
 function makeRandom(seed) {
@@ -47,8 +52,7 @@ function entry(id, date, text) {
 describe("applying a merge change by binary search", () => {
     test.each([1, 2, 3, 4, 5, 6])("gives the order of a full sort for all_events (seed %i)", (seed) => {
         const random = makeRandom(seed);
-        const operator = mergeOperatorOf({ head: "all_events", args: [] });
-        let value = operator.valueOf([]);
+        let value = ALL_EVENTS_RULE.valueOf(undefined);
         /** @type {Map<string, object>} */
         const reference = new Map();
         const ids = Array.from({ length: 40 }, (_, index) => "id" + String(index).padStart(2, "0"));
@@ -64,35 +68,33 @@ describe("applying a merge change by binary search", () => {
                     put.push(entry(id, dateOf(random), "text " + Math.floor(random() * 3)));
                 }
             }
-            const applied = applyMergeChange(operator, value, put, remove);
+            const applied = ALL_EVENTS_RULE.apply(value, { put, remove });
             const removed = new Set(remove);
             for (const element of put) if (!removed.has(element.id)) reference.set(element.id, element);
             for (const id of remove) reference.delete(id);
             value = applied === undefined ? value : applied.value;
-            expect(value).toEqual(operator.valueOf([...reference.values()]));
+            expect(value).toEqual(restatedValue(ALL_EVENTS_RULE, { type: "all_events", events: [...reference.values()] }));
         }
     });
 
     test.each([7, 8])("gives the order of a full sort for deleted_entries (seed %i)", (seed) => {
         const random = makeRandom(seed);
-        const operator = mergeOperatorOf({ head: "deleted_entries", args: [] });
-        let value = operator.valueOf([]);
+        let value = DELETED_RULE.valueOf(undefined);
         const reference = new Set();
         for (let step = 0; step < 300; step++) {
             const id = "x" + Math.floor(random() * 50);
             const applied = random() < 0.4
-                ? applyMergeChange(operator, value, [], [id])
-                : applyMergeChange(operator, value, [id], []);
+                ? DELETED_RULE.apply(value, { put: [], remove: [id] })
+                : DELETED_RULE.apply(value, { put: [id], remove: [] });
             if (applied === undefined) continue;
             for (const key of applied.change.put) reference.add(key);
             for (const key of applied.change.remove) reference.delete(key);
-            expect(applied.value).toEqual(operator.valueOf([...reference]));
+            expect(applied.value).toEqual(restatedValue(DELETED_RULE, { type: "deleted_entries", ids: [...reference] }));
             value = applied.value;
         }
     });
 
     test("does not validate or re-sort the stored list", () => {
-        const operator = mergeOperatorOf({ head: "all_events", args: [] });
         const stored = [];
         const pad = (/** @type {number} */ number) => String(number).padStart(2, "0");
         for (let index = 0; index < 20000; index++) {
@@ -100,10 +102,10 @@ describe("applying a merge change by binary search", () => {
             const date = `${2000 + Math.floor(index / 1000)}-01-01T${pad(Math.floor(minute / 60))}:${pad(minute % 60)}:00.000Z`;
             stored.push(entry("id" + String(index).padStart(5, "0"), date, "x"));
         }
-        const value = operator.valueOf(stored);
+        const value = restatedValue(ALL_EVENTS_RULE, { type: "all_events", events: stored });
         const started = process.hrtime.bigint();
         for (let round = 0; round < 20; round++) {
-            const applied = applyMergeChange(operator, value, [entry("new" + round, "2024-01-01T00:00:00.000Z", "y")], []);
+            const applied = ALL_EVENTS_RULE.apply(value, { put: [entry("new" + round, "2024-01-01T00:00:00.000Z", "y")], remove: [] });
             expect(applied.value.events).toHaveLength(20001);
         }
         // Twenty merges into 20,000 entries; a full validation and sort per merge

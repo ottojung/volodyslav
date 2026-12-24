@@ -79,26 +79,34 @@ A losing ValueEvent remains historical but supplies no current payload merely be
 
 ### Merge nodes
 
-For a node with a merge operator (`incremental-graph-journal-types.md` §MergeEvent) the head still decides presence, `valueId`, `nodeIdentifier` and `createdAt`, but not the payload or the modification time:
+For a node with a merge rule (`incremental-graph-journal-types.md` §MergeEvent) the head still decides presence, `valueId`, `nodeIdentifier` and `createdAt`, but not the payload or the modification time:
 
 ```text
 MergeEvents(K)     = retained MergeEvents whose node == K
 floor(K)           = greatest DeleteEvent(K) by authorityCompare, if any
 LiveMerges(K)      = { M in MergeEvents(K) | floor(K) absent or authorityCompare(M, floor(K)) > 0 }
 
-rank(head(K))      = legacy
-rank(M)            = legacy   when M.reason is "bootstrap"
-                   = ordinary when M.reason is "operation", "reset" or "migration"
+stamp(M)           = [rank(M.reason), M.authorityTime, M.id]   (types §Merge stamps)
+restated(K)        = merge(K).toward(undefined, head(K).payload), stamped [restatement, head(K)]
 
-winner(K, k)       = greatest by (rank, then authorityCompare), ordinary above legacy, among
-                       head(K), when head(K).payload holds an element with key k,
-                       and every M in LiveMerges(K) whose change puts or removes k
-
-payload(K)         = operator(K).valueOf({ element of winner(K,k) for k | winner(K,k) puts k })
+payload(K)         = merge(K).valueOf(merge(K).admit(undefined,
+                       { (stamp(M), M.change) | M in LiveMerges(K), M.change != null }
+                       ∪ { restated(K) when it is defined }))
 modifiedAt(K)      = modifiedAt of the greatest of head(K) and LiveMerges(K)
 ```
 
-`valueOf` orders the elements in the operator's fixed order, so `payload(K)` is a function of the record set alone. The fold is a per-key maximum under a total order, so replay may admit `MergeEvents(K)` in any order, admit one twice, or keep only the per-key greatest-authority live record of each rank, the floor, the greatest live record and the coverage below, and reach the same value. (Keeping one winner per key across both ranks would not do: a delete which ends an ordinary winner would leave no record of a legacy one above the floor.) The rank makes a legacy restatement, the base or a bootstrap merge record, lose to every ordinary change of its key whatever their authorities, so an upgrade, which authors its restatement at upgrade time, does not undo an edit, delete or restore that another device made after upgrading earlier.
+`merge(K)` is the node's merge rule in the running release's schema. Its admission is order-, grouping- and duplicate-independent (`incremental-graph-journal-theorems.md` §Merge rule laws), so `payload(K)` is a function of the record set alone, and replay may admit `MergeEvents(K)` in any order, in batches, or one twice. An implementation keeps per merge node the floor, the coverage below, the greatest live record and the live records themselves, with the rule's state of them: when a later `DeleteEvent` raises the floor over records the state already holds, the state is rebuilt by admitting the records that remain. The rank makes a restatement, the head's payload or a bootstrap merge record, lose to every ordinary change whatever their authorities, so an upgrade, which authors its restatement at upgrade time, does not undo what another device changed after upgrading earlier.
+
+Replay refuses a merge record whose change the rule refuses (law 5 makes that a property of the record alone), and a selected `ValueEvent` whose payload the rule cannot restate.
+
+A node whose history has merge records but which has no merge rule in the running release's schema, such as one whose family a later release removed, renamed or stripped of its rule, is not refused: the history is carried for removed families (`incremental-graph-journal-migrations.md` §20), so a release must be able to replay it. Its merge records count for `mergesCovered` (below) and for the modification time, and no change is read:
+
+```text
+payload(K)         = head(K).payload                                  (K has no merge rule)
+modifiedAt(K)      = modifiedAt of the greatest of head(K) and LiveMerges(K)
+```
+
+An implementation keeps for such a node only the coverage and its greatest merge record: every merge record a delete outranks is outranked by the selected head too, so it never decides the modification time. Whether such a node may stay in the schema is the migration's to decide: a migration which keeps the occurrence of a target-present node without a merge rule but with merge records is refused unless its head's payload is the value the migration keeps (`incremental-graph-journal-migrations.md` §15a).
 
 ## Raw selected-head view
 
@@ -291,11 +299,10 @@ A merge changes a merge node's value without changing its `valueId`, so naming t
 
 ```text
 mergesCovered(C,D) iff
-    D has no merge operator
-    or every M in MergeEvents(D) happened before C
+    every M in MergeEvents(D) happened before C
 ```
 
-`MergeEvents(D)` here counts every merge record of D, below the floor too. That only makes the clause stricter, and keeps it a per-writer maximum coordinate which does not depend on admission order. A dependent validated before another device's merge is therefore stale once synchronization brings that merge, and becomes fresh again only through a validation which observed it.
+`MergeEvents(D)` here counts every merge record of D, below the floor too, whether or not D has a merge rule in the running schema (a node without merge records is covered trivially). That only makes the clause stricter, and keeps it a per-writer maximum coordinate which does not depend on admission order. A dependent validated before another device's merge is therefore stale once synchronization brings that merge, and becomes fresh again only through a validation which observed it.
 
 Then:
 

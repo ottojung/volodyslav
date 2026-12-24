@@ -130,6 +130,8 @@ function currentInputKeysOfGraphScheme(graphScheme) {
  * @property {ReplicaName} receiver - The activated replica, which retains `JR`.
  * @property {ReplicaName} source - The replica the held snapshot was scanned into, and
  *   which the synchronization is published into.
+ * @property {import('../journal').MergeOf} mergeOf - The running release's merge rule
+ *   per node.
  */
 
 /**
@@ -151,7 +153,10 @@ function currentInputKeysOfGraphScheme(graphScheme) {
  *     the replica pointer after the batch, and it reports the receiver as changed only
  *     when the synchronization completed.
  *
- * @typedef {(request: JournalSyncRequest) => Promise<boolean>} SyncReceiverToSource
+ * The synchronization which calls it supplies every member of the request but the
+ * merge rules, which the running release binds.
+ *
+ * @typedef {(request: Omit<JournalSyncRequest, "mergeOf">) => Promise<boolean>} SyncReceiverToSource
  */
 
 /**
@@ -169,7 +174,7 @@ function currentInputKeysOfGraphScheme(graphScheme) {
  *   when the synchronization was not state-advancing and nothing was published.
  */
 async function syncJournalReceiverToSource(request) {
-    const { database, capabilities, receiver: receiverReplica, source: sourceReplica } = request;
+    const { database, capabilities, receiver: receiverReplica, source: sourceReplica, mergeOf } = request;
     const receiverStorage = database.schemaStorageForReplica(receiverReplica);
     const sourceStorage = database.schemaStorageForReplica(sourceReplica);
 
@@ -232,6 +237,7 @@ async function syncJournalReceiverToSource(request) {
     const retained = await readRetainedReplayState(receiverStorage.journal, {
         localWriter,
         currentInputKeysOfNode,
+        mergeOf,
     });
     if (retained === undefined) {
         throw makeJournalProjectionError(
@@ -303,6 +309,8 @@ async function syncJournalReceiverToSource(request) {
  *   snapshot, read key by key.
  * @property {number} [importBound] - The most foreign records this synchronization reads
  *   from the commit; `HELD_IMPORT_BOUND` when omitted.
+ * @property {import('../journal').MergeOf} mergeOf - The running release's merge rule
+ *   per node.
  */
 
 /**
@@ -335,7 +343,7 @@ async function syncJournalReceiverToSource(request) {
  * @returns {Promise<HeldJournalSyncResult | undefined>}
  */
 async function syncJournalReceiverFromHeld(request) {
-    const { database, capabilities, held } = request;
+    const { database, capabilities, held, mergeOf } = request;
     const receiverReplica = database.currentReplicaName();
     const receiverStorage = database.schemaStorageForReplica(receiverReplica);
 
@@ -417,10 +425,12 @@ async function syncJournalReceiverFromHeld(request) {
     );
     if (inMemory !== undefined) {
         inMemory.currentInputKeysOfNode = currentInputKeysOfNode;
+        inMemory.proofs.mergeOf = mergeOf;
     }
     const retained = inMemory ?? await readRetainedReplayState(receiverStorage.journal, {
         localWriter,
         currentInputKeysOfNode,
+        mergeOf,
     });
     if (retained === undefined) {
         throw makeJournalProjectionError(

@@ -181,9 +181,10 @@ function decodeProofScoped(value, what) {
 /**
  * @param {unknown} value
  * @param {CurrentInputKeysOfNode} currentInputKeysOfNode
+ * @param {import('../journal').MergeOf} mergeOf
  * @returns {ProofSummary | JournalError}
  */
-function decodeProofs(value, currentInputKeysOfNode) {
+function decodeProofs(value, currentInputKeysOfNode, mergeOf) {
     if (typeof value !== "object" || value === null) {
         return malformed("proofs");
     }
@@ -238,6 +239,7 @@ function decodeProofs(value, currentInputKeysOfNode) {
     const summary = new ProofSummaryClass(
         selected,
         currentInputKeysOfNode,
+        mergeOf,
         certificates,
         nodeScoped,
         valueScoped,

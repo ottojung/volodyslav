@@ -35,7 +35,7 @@ const {
     nodeKeyToCanonicalString,
     validateJournalReplica,
 } = require("../src/generators/incremental_graph/journal");
-const { projectRetainedJournal, makeReplicaSource } = require("../src/generators/incremental_graph/journal/oracle");
+const { makeReplicaSource } = require("../src/generators/incremental_graph/journal/oracle");
 const {
     appendJournalPublicationOps,
     readRetainedJournal,
@@ -61,6 +61,7 @@ const { fromISOString } = require("../src/datetime");
 
 const { getMockedRootCapabilities } = require("./spies");
 const { stubLogger, stubEnvironment } = require("./stubs");
+const { projectRetainedJournal } = require("./merge_rules_helpers");
 
 const CREATOR = {
     name: "tester",
@@ -203,7 +204,7 @@ function materializationOrder() {
  */
 async function runRealComputors() {
     const { graphScheme, computors } = realGraph();
-    // `all_events` has a merge operator: its computor gives the initial empty value,
+    // `all_events` has a merge rule: its computor gives the initial empty value,
     // and the entries reach it as one merge, whose fold is what its dependents read.
     const initialAllEvents = await computors.all_events(undefined, undefined, []);
     const allEvents = {

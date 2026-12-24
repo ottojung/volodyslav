@@ -55,9 +55,9 @@ function testCapabilities() {
 /**
  * A graph with one source head whose value the test changes between pulls.
  *
- * `all_events` used to be that head, but it has a merge operator now: its value
- * changes by merge records, not by recompute. The recompute path this suite pins
- * is the one every other node takes, so a plain source node stands in for it.
+ * `all_events` has a merge rule, so its value changes by merge records, not by
+ * recompute. The recompute path this suite pins is the one every other node
+ * takes, so a plain source node stands in for it.
  * @param {object} capabilities
  * @param {object} db
  * @returns {Promise<{graph: import("../src/generators/incremental_graph").IncrementalGraph, box: object}>}

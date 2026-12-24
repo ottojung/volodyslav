@@ -2,14 +2,13 @@
  * The persisted form of the merge folds of the retained proof summary
  * (`../journal/merge_fold.js`).
  *
- * One fold is persisted as its per-key winners of each rank (`entries` for the
- * ordinary rank, `legacy` for the legacy rank), its floor (the authority of the
- * greatest delete, or `null`), its coverage and its latest record. A winner is
- * written as the coordinate and authority time which rank it and its element, or
- * `null` for a key its winner removed. Reading a fold back
- * gives the fold that admitting the same merge records would build.
+ * One fold is persisted as its floor (the authority of the greatest delete, or
+ * `null`), its coverage and its admitted merge records above the floor, each as
+ * the coordinate and authority time which rank it, its reason, its change and its
+ * `modifiedAt`. The rule's state is not persisted: reading a fold back gives every
+ * record as pending, so the state is rebuilt in one batch when it is next read,
+ * and the fold is the one admitting the same merge records would build.
  */
-
 const {
     journalAuthorToString,
     journalSequenceToString,
@@ -18,11 +17,12 @@ const {
     makeJournalRecordId,
     makeJournalSequence,
 } = require("../journal");
+const { admitMerge, isPlainJson, makeMergeFold } = require("../journal");
 const { compareText, malformed } = require("./state_codec_records");
 
 /** @typedef {import('../journal/merge_fold').MergeFold} MergeFold */
 /** @typedef {import('../journal/merge_fold').MergeAuthority} MergeAuthority */
-/** @typedef {import('../journal/merge_fold').MergeEntry} MergeEntry */
+/** @typedef {import('../journal/merge_fold').AdmittedMerge} AdmittedMerge */
 /** @typedef {import('../journal/errors').AnyJournalError} JournalError */
 
 /**
@@ -67,35 +67,32 @@ function decodeAuthority(value) {
 }
 
 /**
- * @param {Map<string, MergeEntry>} entries
- * @returns {Array<[string, [string, string, number, string], MergeEntry["element"] | null]>}
+ * @param {Map<string, AdmittedMerge>} merges
+ * @returns {Array<[[string, string, number, string], string, unknown, string]>}
  */
-function encodeEntries(entries) {
-    return [...entries.entries()]
+function encodeMerges(merges) {
+    return [...merges.entries()]
         .sort(([left], [right]) => compareText(left, right))
-        .map(([key, entry]) => [key, encodeAuthority(entry.winner), entry.element ?? null]);
+        .map(([, merge]) => [encodeAuthority(merge.winner), merge.reason, merge.change, merge.modifiedAt]);
 }
 
 /**
- * Read one rank's per-key winners into `into`.
- * @param {unknown[]} entries
- * @param {Map<string, MergeEntry>} into
+ * Read the admitted merge records of one fold into it.
+ * @param {unknown[]} merges
+ * @param {MergeFold} fold
  * @returns {JournalError | undefined}
  */
-function decodeEntries(entries, into) {
-    for (const entry of entries) {
-        if (!Array.isArray(entry) || entry.length !== 3 || typeof entry[0] !== "string") {
-            return malformed("a merge fold entry");
+function decodeMerges(merges, fold) {
+    for (const entry of merges) {
+        if (!Array.isArray(entry) || entry.length !== 4 || typeof entry[1] !== "string" ||
+            typeof entry[3] !== "string" || !isPlainJson(entry[2])) {
+            return malformed("a merge fold record");
         }
-        const winner = decodeAuthority(entry[1]);
+        const winner = decodeAuthority(entry[0]);
         if (winner instanceof Error) {
             return winner;
         }
-        const element = entry[2];
-        if (element !== null && typeof element !== "string" && (typeof element !== "object" || Array.isArray(element))) {
-            return malformed("a merge fold element");
-        }
-        into.set(entry[0], { winner, element: element === null ? undefined : element });
+        admitMerge(fold, { winner, reason: entry[1], change: entry[2], modifiedAt: entry[3] });
     }
     return undefined;
 }
@@ -109,13 +106,11 @@ function encodeFolds(folds) {
     const encoded = [];
     for (const [nodeKeyString, fold] of [...folds.entries()].sort(([left], [right]) => compareText(left, right))) {
         encoded.push([nodeKeyString, {
-            entries: encodeEntries(fold.entries),
-            legacy: encodeEntries(fold.legacy),
             floor: fold.floor === undefined ? null : encodeAuthority(fold.floor),
             coverage: [...fold.coverage.entries()]
                 .sort(([left], [right]) => compareText(left, right))
                 .map(([name, sequence]) => [name, journalSequenceToString(sequence)]),
-            latest: fold.latest === undefined ? null : [encodeAuthority(fold.latest.winner), fold.latest.modifiedAt],
+            merges: encodeMerges(fold.merges),
         }]);
     }
     return encoded;
@@ -129,16 +124,13 @@ function decodeFold(body) {
     if (typeof body !== "object" || body === null) {
         return malformed("a merge fold");
     }
-    const entries = Reflect.get(body, "entries");
-    const legacy = Reflect.get(body, "legacy");
+    const merges = Reflect.get(body, "merges");
     const coverage = Reflect.get(body, "coverage");
-    const latest = Reflect.get(body, "latest");
     const floor = Reflect.get(body, "floor");
-    if (!Array.isArray(entries) || !Array.isArray(legacy) || !Array.isArray(coverage) || floor === undefined) {
-        return malformed("a merge fold's entries, legacy entries, floor or coverage");
+    if (!Array.isArray(merges) || !Array.isArray(coverage) || floor === undefined) {
+        return malformed("a merge fold's merge records, floor or coverage");
     }
-    /** @type {MergeFold} */
-    const fold = { entries: new Map(), legacy: new Map(), floor: undefined, coverage: new Map(), latest: undefined };
+    const fold = makeMergeFold();
     if (floor !== null) {
         const decodedFloor = decodeAuthority(floor);
         if (decodedFloor instanceof Error) {
@@ -146,13 +138,9 @@ function decodeFold(body) {
         }
         fold.floor = decodedFloor;
     }
-    const ordinaryFailure = decodeEntries(entries, fold.entries);
-    if (ordinaryFailure !== undefined) {
-        return ordinaryFailure;
-    }
-    const legacyFailure = decodeEntries(legacy, fold.legacy);
-    if (legacyFailure !== undefined) {
-        return legacyFailure;
+    const mergesFailure = decodeMerges(merges, fold);
+    if (mergesFailure !== undefined) {
+        return mergesFailure;
     }
     for (const entry of coverage) {
         if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" || typeof entry[1] !== "string") {
@@ -163,16 +151,6 @@ function decodeFold(body) {
             return sequence;
         }
         fold.coverage.set(entry[0], sequence);
-    }
-    if (latest !== null) {
-        if (!Array.isArray(latest) || latest.length !== 2 || typeof latest[1] !== "string") {
-            return malformed("a merge fold's latest record");
-        }
-        const winner = decodeAuthority(latest[0]);
-        if (winner instanceof Error) {
-            return winner;
-        }
-        fold.latest = { winner, modifiedAt: latest[1] };
     }
     return fold;
 }

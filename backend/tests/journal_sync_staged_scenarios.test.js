@@ -31,15 +31,12 @@ const {
 const {
     createIncrementalGraph,
     isSourceSnapshotIncorporated,
-    syncJournalReceiverFromHeld,
-    syncJournalReceiverToSource,
 } = require("../src/generators/incremental_graph");
 const {
     keepRetainedState,
     persistedShardIntegrity,
     readCommittedWriterState,
     readRetainedJournal,
-    readRetainedReplayState,
     retainedStateScope,
     serializeWriterState,
     takeRetainedState,
@@ -51,13 +48,13 @@ const { makeCurrentInputKeysOfNode } = require("../src/generators/incremental_gr
 const {
     makeJournalAuthor,
     makeReplicaSource,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal");
 const { fromMinutes } = require("../src/datetime/duration");
 const { runMigration } = require("../src/generators/incremental_graph/migration_runner");
 const { LIVE_DATABASE_WORKING_PATH } = require("../src/generators/incremental_graph/database");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
+const { projectRetainedJournal, readRetainedReplayState, syncJournalReceiverFromHeld, syncJournalReceiverToSource } = require("./merge_rules_helpers");
 
 jest.setTimeout(240000);
 

@@ -1,7 +1,7 @@
 const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
-const {snapshotFromRenderedReplica} = require('../src/generators/incremental_graph/journal_git_recovery');
+const { snapshotFromRenderedReplica } = require("./merge_rules_helpers");
 const {getMockedRootCapabilities} = require('./spies');
 const {stubEnvironment,stubLogger}=require('./stubs');
 

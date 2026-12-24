@@ -148,7 +148,7 @@ Imported foreign records preserve original writer/sequence, context, authority, 
 
 ### Merge records
 
-A foreign `MergeEvent` is imported like any other semantic record and is never restated. Synchronization authors no merge record of its own: a merge node's value is the fold of the merge records in the union (`incremental-graph-journal-replay.md` §Merge nodes), so two devices' concurrent merges both count once their histories meet, whatever order they arrive in. Entries two devices added while offline from each other are therefore both in `all_events` after they synchronize, and a delete on one device and a restore of the same id on another resolve to the one with the greater authority, while changes to different ids are all kept.
+A foreign `MergeEvent` is imported like any other semantic record and is never restated. Synchronization authors no merge record of its own: a merge node's value is what its rule makes of the merge records in the union (`incremental-graph-journal-replay.md` §Merge nodes), so two devices' concurrent merges both count once their histories meet, whatever order they arrive in. With the default graph's rules (`docs/entries.md` §Merging), entries two devices added while offline from each other are therefore both in `all_events` after they synchronize, and a delete on one device and a restore of the same id on another resolve to the newer one, while changes to different ids are all kept.
 
 The value of a merge node can change without its `ValueId` changing, so a dependent whose certificate did not observe an imported merge is stale by §Merge coverage of the replay specification. Phase 2 below persists that staleness like any other staleness caused by an input.
 

@@ -42,8 +42,9 @@ const {
     isRecoveryExists,
     isRecoveryIndeterminate,
     makeJournalPublicationError,
+    mergeOfNodeDefs,
 } = require("../incremental_graph");
-const { createDefaultGraphDefinition } = require("./default_graph");
+const { createDefaultGraphDefinition, defaultGraphMergeOf } = require("./default_graph");
 const { makeSynchronizeDatabaseError, makeUnresolvedCanonicalBootstrapError } = require("./errors");
 const { config, diarySummary, ontology } = require("../individual");
 
@@ -55,19 +56,20 @@ const { config, diarySummary, ontology } = require("../individual");
  * receiver is performed by the Journal reset rather than by adopting the snapshot's
  * rows. The operation is given the front its mode names, so a reset which reaches a
  * Journal receiver resets it through the Journal instead of stopping at the missing
- * front.
+ * front. Each front runs with the running release's merge rules.
  *
  * @param {{ resetToHostname?: string } | undefined} options
+ * @param {import('../incremental_graph').MergeOf} mergeOf
  * @returns {{ resetToHostname?: string, journalReset?: import('../incremental_graph/journal_publish').ResetReceiverToSnapshot, journalSync?: import('../incremental_graph/journal_publish').SyncReceiverToSource, journalSyncFromHeld?: import('../incremental_graph/journal_publish').SyncReceiverFromHeld, journalSourceIncorporated?: import('../incremental_graph/journal_publish').SourceIncorporatedCheck } | undefined}
  */
-function withJournalSync(options) {
+function withJournalSync(options, mergeOf) {
     if (options?.resetToHostname !== undefined) {
-        return { ...options, journalReset: resetJournalReceiverToSnapshot };
+        return { ...options, journalReset: (request) => resetJournalReceiverToSnapshot({ ...request, mergeOf }) };
     }
     return {
         ...options,
-        journalSync: syncJournalReceiverToSource,
-        journalSyncFromHeld: syncJournalReceiverFromHeld,
+        journalSync: (request) => syncJournalReceiverToSource({ ...request, mergeOf }),
+        journalSyncFromHeld: (request) => syncJournalReceiverFromHeld({ ...request, mergeOf }),
         journalSourceIncorporated: isSourceSnapshotIncorporated,
     };
 }
@@ -159,7 +161,8 @@ async function internalEnsureInitializedNoLock(interfaceInstance) {
  * @returns {Promise<void>}
  */
 async function internalBootstrap(capabilities) {
-    const source = gitInstallationRecoverySource(capabilities);
+    const mergeOf = defaultGraphMergeOf(capabilities);
+    const source = gitInstallationRecoverySource(capabilities, mergeOf);
     if (source instanceof Error) {
         throw source;
     }
@@ -171,7 +174,7 @@ async function internalBootstrap(capabilities) {
             {},
             'Bootstrap: installation recovery source holds a continuation-safe snapshot; restoring'
         );
-        await restoreAbsentFrom(capabilities, answer.snapshot);
+        await restoreAbsentFrom(capabilities, answer.snapshot, mergeOf);
         capabilities.logger.logInfo(
             {},
             'Bootstrap: absent-state restore completed'
@@ -261,7 +264,7 @@ async function internalEnsureInitializedWithMigration(
                     sourceVersion: storedVersion,
                     targetVersion: currentVersion,
                     codec: makeIdentityJournalFormatCodec(),
-                    callback: migrationCallback(capabilities),
+                    callback: migrationCallback(capabilities, mergeOfNodeDefs(nodeDefs)),
                 }]
         );
         if (isJournalVersionCompatibilityError(canonicalChain)) {
@@ -271,7 +274,7 @@ async function internalEnsureInitializedWithMigration(
             capabilities,
             database,
             nodeDefs,
-            migrationCallback(capabilities),
+            migrationCallback(capabilities, mergeOfNodeDefs(nodeDefs)),
             undefined,
             canonicalChain,
         );
@@ -375,7 +378,7 @@ async function internalSynchronizeDatabaseNoLock(interfaceInstance, options) {
             return;
         }
         capabilities.logger.logDebug({ options }, 'Synchronize: interface database is not open; synchronizing directly');
-        await synchronizeNoLock(capabilities, withJournalSync(options));
+        await synchronizeNoLock(capabilities, withJournalSync(options, defaultGraphMergeOf(capabilities)));
         return;
     }
 
@@ -401,7 +404,7 @@ async function internalSynchronizeDatabaseNoLock(interfaceInstance, options) {
 
     try {
         capabilities.logger.logDebug({ options }, 'Synchronize: running synchronizeNoLock');
-        await synchronizeNoLock(capabilities, withJournalSync(options));
+        await synchronizeNoLock(capabilities, withJournalSync(options, defaultGraphMergeOf(capabilities)));
     } catch (error) {
         synchronizeFailure = error;
     }

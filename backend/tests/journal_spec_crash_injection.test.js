@@ -32,12 +32,9 @@ const {
 const {
     createIncrementalGraph,
     isSourceSnapshotIncorporated,
-    resetJournalReceiverToSnapshot,
-    syncJournalReceiverFromHeld,
-    syncJournalReceiverToSource,
 } = require("../src/generators/incremental_graph");
 const { makeJournalAuthor } = require("../src/generators/incremental_graph/journal");
-const { verifyTargetReplica } = require("../src/generators/incremental_graph/migration_verification");
+const { resetJournalReceiverToSnapshot, syncJournalReceiverFromHeld, syncJournalReceiverToSource, verifyTargetReplica } = require("./merge_rules_helpers");
 const { fromMinutes } = require("../src/datetime/duration");
 const { runMigration } = require("../src/generators/incremental_graph/migration_runner");
 const { getMockedRootCapabilities } = require("./spies");
