@@ -671,9 +671,17 @@ class RootDatabaseClass {
     async writeEmptyIdentifierLookup() {
         await this._computed.globalSublevel.put(IDENTIFIERS_KEY, []);
         await this._computed.globalSublevel.put(LAST_NODE_INDEX_KEY, 0);
-        const fingerprint = random.basicString({ seed: this._seed });
+        const fingerprint = this.generateFingerprint();
         await this._computed.globalSublevel.put('fingerprint', fingerprint);
         this._computed.fingerprint = fingerprint;
+    }
+
+    /**
+     * Generate a new random database fingerprint, without storing it.
+     * @returns {string}
+     */
+    generateFingerprint() {
+        return random.basicString({ seed: this._seed });
     }
 
     /**
@@ -823,7 +831,7 @@ class RootDatabaseClass {
                 await globalSublevel.put(IDENTIFIERS_KEY, []);
                 await globalSublevel.put(LAST_NODE_INDEX_KEY, 0);
                 if (!fingerprint) {
-                    fingerprint = random.basicString({ seed: this._seed });
+                    fingerprint = this.generateFingerprint();
                 }
                 await globalSublevel.put('fingerprint', fingerprint);
             } else {

@@ -467,7 +467,7 @@ describe("Journal 3 startup canonical-bootstrap gate", () => {
         await db.close();
     });
 
-    test("an artifact this replica authored is resumed from the cohort's held copy", async () => {
+    test("an artifact this replica authored at an earlier attempt is joined under a new writer", async () => {
         const { db } = await preJournalReplica();
         const artifact = await ownArtifactOf(db);
         const materializationBefore = await persistedMaterialization(db);
@@ -477,9 +477,10 @@ describe("Journal 3 startup canonical-bootstrap gate", () => {
             source: holdingCohortSource(artifact),
         });
         expect(outcome.status).toBe("canonical-bootstrapped");
-        expect(outcome.operation).toBe("resume-canonical-creator");
-        // A resume transports the persisted identities: it mints no identifier, so the
-        // node key each persisted identifier names is the same one afterwards.
+        expect(outcome.operation).toBe("join-canonical-bootstrap");
+        // Every bootstrap writes under a new identity, so nothing it authors can collide
+        // with records the earlier attempt already published. The occurrences are the same
+        // ones, so the node key each persisted identifier names is the same one afterwards.
         expect(await persistedMaterialization(db)).toEqual(materializationBefore);
         await db.close();
     });

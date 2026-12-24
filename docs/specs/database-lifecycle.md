@@ -463,6 +463,14 @@ lifecycle. Actual graph/schema/representation migration runs only after Journal
 bootstrap as an ordinary Journal-aware migration using the canonical
 whole-history codec and semantic decisions such as `keep`.
 
+That target is the version and graph scheme the pre-Journal database itself
+persists. The migration from that stored version to the running version runs
+next, as an ordinary Journal-aware migration, so an upgrade from pre-Journal
+state may skip releases whose graph schema differs.
+
+Bootstrap installs a new `DatabaseFingerprint` with the records it authors
+(`incremental-graph-journal-migrations.md` §5).
+
 The running release is not required to retain legacy bootstrap support
 forever. An artifact whose target version/schema is not exactly the release's
 expected bootstrap target fails compatibility before history is authored.

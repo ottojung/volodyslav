@@ -1,0 +1,15 @@
+{
+  "type": "event",
+  "value": {
+    "id": "db0zj7103zqugwj6",
+    "date": "2026-12-24T11:15:10-0700",
+    "original": "text shared 2",
+    "input": "text shared 2",
+    "creator": {
+      "name": "Volodyslav",
+      "uuid": "81c3188c-d2cc-4879-a237-cdd0f1121346",
+      "version": "v0.1.0-6412-gc072a0cc",
+      "hostname": "phone"
+    }
+  }
+}
