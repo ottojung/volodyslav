@@ -209,6 +209,10 @@ Establishing continuation safety must not require contacting/discovering every p
 
 This does not substitute for pre-Journal creator-resume.
 
+## Opaque payloads
+
+`backend/tests/journal_opaque_payload.test.js` shows the Journal holds a payload as opaque JSON (`incremental-graph-journal-types.md` §ValueEvent, §Value shapes): a value record whose payload has a shape `computed_value.js` does not know, or is not an object at all, is valid, round-trips through the canonical codec, and replays with that payload from one device's history and from its union with another device's; the record holds what `JSON.stringify` writes for a live value, and a payload with no JSON form is refused. The graph still refuses a value which is not a `ComputedValue` where it enters the graph: a computor result of a wrong member type or of an unknown shape fails `InvalidComputorReturnValueError`, and a synchronization whose source holds a malformed value record for a real node fails `InvalidComputedValueError` with the receiver's replica pointer and graph as they were.
+
 ## Merge tests
 
 `backend/tests/merge_rule_laws.test.js` checks the merge rule laws (`incremental-graph-journal-theorems.md` §Merge rule laws) by one generic procedure for every merge rule of the default graph and for the test-only rules of `backend/tests/merge_rule_toy_rules.js`: admission with shuffled, duplicated and batched stamped changes gives JSON-equal states, `toward` reaches random targets, and `apply` is admission of the newest change; and that merge stamps rank every restatement below every ordinary change.

@@ -493,9 +493,17 @@ describe("finding 4: the current-format boundary rejects what it does not define
         }
     });
 
-    test("an arbitrary object is not a current-version ComputedValue", () => {
+    test("an arbitrary object is a valid payload: the Journal holds a payload as opaque JSON", () => {
+        // Whether it is a value of the graph is the graph's to decide, where the value
+        // enters the graph (`journal_opaque_payload.test.js`).
         const body = valueBody(WRITER_A + ":1");
         body.payload = { garbage: true };
+        expect(currentFormatValidateRecord(body)).toBeUndefined();
+    });
+
+    test("a value record with no payload is rejected", () => {
+        const body = valueBody(WRITER_A + ":1");
+        delete body.payload;
         expect(isJournalRecordValidationError(currentFormatValidateRecord(body))).toBe(true);
     });
 

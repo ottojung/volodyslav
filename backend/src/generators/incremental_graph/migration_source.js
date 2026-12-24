@@ -32,10 +32,11 @@ const {
     GRAPH_SCHEME_KEY,
     IDENTIFIERS_KEY,
     LAST_NODE_INDEX_KEY,
+    requireComputedValue,
     serializeIdentifierLookup,
 } = require("./database");
 const { makeInvalidMigrationDecisionError } = require("./migration_errors");
-const { restatedValue } = require("./journal");
+const { isJournalVersionCompatibilityError, restatedValue } = require("./journal");
 
 /** @typedef {import('./database').ReadableSchemaStorage} ReadableSchemaStorage */
 /** @typedef {import('./database/types').NodeIdentifier} NodeIdentifier */
@@ -98,7 +99,7 @@ function makeLazyMigrationSource(prevStorage, sourceLookup, decisions, desiredVa
         // the migration's merge records restate this value, so the graph holds the
         // value replay gives the restatement.
         const merge = mergeOf(deserializeNodeKey(targetKeyString));
-        return merge === undefined ? value : restatedValue(merge, value);
+        return merge === undefined ? value : requireComputedValue(restatedValue(merge, value));
     }
 
     /**
@@ -128,12 +129,12 @@ function makeLazyMigrationSource(prevStorage, sourceLookup, decisions, desiredVa
             deserializeNodeKey(sourceKeyString),
             sourceValue
         );
-        if (rewritten instanceof Error) {
+        if (isJournalVersionCompatibilityError(rewritten)) {
             throw makeInvalidMigrationDecisionError(
                 `Migration transports ${String(key)}, whose value the source->target codec could not rewrite`
             );
         }
-        return rewritten;
+        return requireComputedValue(rewritten);
     }
 
     const sortedDecisionOutputKeys = [...decisions.keys()]

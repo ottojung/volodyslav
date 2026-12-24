@@ -37,6 +37,7 @@ const {
     serializeIdentifierLookup,
     stringToJournalText,
     stringToNodeKeyString,
+    requireComputedValue,
 } = require('../database');
 const {
     encodeJournalRecord,
@@ -183,7 +184,7 @@ async function planChangedRows(request, changed) {
             operations.push(storage.journal.delOp(makeJournalOccurrenceKeyOfCanonical(node)));
             continue;
         }
-        operations.push(storage.values.putOp(now.nodeIdentifier, now.payload));
+        operations.push(storage.values.putOp(now.nodeIdentifier, requireComputedValue(now.payload)));
         operations.push(storage.freshness.putOp(
             now.nodeIdentifier, now.fresh ? 'up-to-date' : 'potentially-outdated'
         ));

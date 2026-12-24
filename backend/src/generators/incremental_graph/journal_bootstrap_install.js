@@ -51,6 +51,7 @@ const {
     stringToNodeKeyString,
     setIdentifierMapping,
     makeEmptyIdentifierLookup,
+    requireComputedValue,
 } = require("./database");
 const {
     compareAuthorityTime,
@@ -154,7 +155,7 @@ function graphOperationsOf(storage, resolution) {
     for (const occurrence of resolution.projection.occurrences) {
         const identifier = occurrence.nodeIdentifier;
         operations.push(
-            storage.values.putOp(identifier, occurrence.payload),
+            storage.values.putOp(identifier, requireComputedValue(occurrence.payload)),
             storage.timestamps.putOp(identifier, {
                 createdAt: occurrence.createdAt,
                 modifiedAt: occurrence.modifiedAt,

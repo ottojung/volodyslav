@@ -17,7 +17,7 @@ const { admit, heldElements, makeStates } = require("./state");
 const { sameElement, uniqueByKeyLaterWins, valueOfElements } = require("./shape");
 
 /** @typedef {import('../../incremental_graph/types').ComputedValue} ComputedValue */
-/** @typedef {import('../../incremental_graph').NodeMerge} NodeMerge */
+/** @typedef {import('../../incremental_graph').NodeMerge<ComputedValue>} NodeMerge */
 
 /**
  * The change which turns the set a state holds into `target`: it puts every

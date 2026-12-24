@@ -144,7 +144,7 @@ async function readPreJournalSourceState(storage, mergeOf) {
  * certifies it and then invalidates its value, and its next pull recomputes it; a
  * reader whose value does not depend on the order recomputes to an Unchanged result.
  *
- * @template {{nodeKeyString: string | undefined, payload: import('./database/types').ComputedValue, upToDate: boolean, validInputs: Array<string>}} T
+ * @template {{nodeKeyString: string | undefined, payload: import('./journal').JsonValue, upToDate: boolean, validInputs: Array<string>}} T
  * @param {Array<T>} observedNodes
  * @param {import('./journal').MergeOf} mergeOf
  * @returns {Array<T>}

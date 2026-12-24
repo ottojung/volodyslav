@@ -1,14 +1,16 @@
 "use strict";
 
 /**
- * Regression tests for the record layer's acceptance of the values this
- * repository's own computors produce.
+ * Regression tests for the acceptance of the values this repository's own
+ * computors produce.
  *
- * A `ComputedValue` member shape is the executable form of the member typedef it
- * claims, and the record layer applies that shape to two kinds of payload: the
- * live value a computor returned, on the write path, and the value parsed back
- * out of a persisted record, on the replay path (`codec_read.js` hands a parsed
- * payload to `makeValueEvent` again). A shape which admits only one of those two
+ * The record layer holds a payload as opaque JSON: it keeps what `JSON.stringify`
+ * writes for the value it is given, so it accepts the live value a computor
+ * returned and the value parsed back out of a persisted record alike. The graph's
+ * value check (`computedValueViolation`) is the executable form of the
+ * `ComputedValue` member typedefs, and the graph applies it to both
+ * representations too: to a computor's live result, and to a payload a Journal
+ * projection lowers into the graph. A shape which admits only one of those two
  * representations rejects values the repository produces itself.
  *
  * Every fixture below is the output of the real computor named in the test, taken
@@ -186,14 +188,10 @@ describe("the record layer accepts the live output of the entry_description comp
         expect(record).not.toBeInstanceOf(Error);
     });
 
-    test("a description of a member's declared type is still required", () => {
-        const record = valueRecordOf(
-            NODE_ENTRY_DESCRIPTION,
-            { type: "entry_description", description: 7 },
-            "3"
-        );
-        expect(record).toBeInstanceOf(Error);
-        expect(String(record.message)).toContain("payload.description must be a string");
+    test("a description of a member's declared type is still required by the graph, not by the record layer", () => {
+        const payload = { type: "entry_description", description: 7 };
+        expect(computedValueViolation(payload)).toContain("payload.description must be a string");
+        expect(valueRecordOf(NODE_ENTRY_DESCRIPTION, payload, "3")).not.toBeInstanceOf(Error);
     });
 });
 
@@ -219,23 +217,21 @@ describe("the record layer accepts the live output of the meta_events computor",
         expect(record).not.toBeInstanceOf(Error);
     });
 
-    test("a meta event whose event carries an undeclared member is still rejected", () => {
+    test("a meta event whose event carries an undeclared member is still rejected by the graph", () => {
         const tampered = JSON.parse(JSON.stringify(metaEvents));
         tampered.meta_events[0].event.surprise = "value";
         expect(computedValueViolation(tampered)).toBeDefined();
-        const record = valueRecordOf(NODE_META_EVENTS, tampered, "15");
-        expect(record).toBeInstanceOf(Error);
+        expect(valueRecordOf(NODE_META_EVENTS, tampered, "15")).not.toBeInstanceOf(Error);
     });
 
-    test("an object which imitates the live EventId is still rejected", () => {
+    test("an object which imitates the live EventId is still rejected by the graph", () => {
         const tampered = JSON.parse(JSON.stringify(metaEvents));
         tampered.meta_events[0].event.id = {
             identifier: tampered.meta_events[0].event.id.identifier,
             __brand: undefined,
         };
         expect(computedValueViolation(tampered)).toBeDefined();
-        const record = valueRecordOf(NODE_META_EVENTS, tampered, "17");
-        expect(record).toBeInstanceOf(Error);
+        expect(valueRecordOf(NODE_META_EVENTS, tampered, "17")).not.toBeInstanceOf(Error);
     });
 });
 
@@ -261,15 +257,14 @@ describe("the record layer accepts the live output of the event_context computor
         expect(record).not.toBeInstanceOf(Error);
     });
 
-    test("a context event whose date is not a date is still rejected", () => {
+    test("a context event whose date is not a date is still rejected by the graph", () => {
         const tampered = JSON.parse(JSON.stringify(eventContexts));
         tampered.contexts[0].context[0].date = { _luxonDateTime: { year: 2020 } };
         expect(computedValueViolation(tampered)).toBeDefined();
-        const record = valueRecordOf(NODE_EVENT_CONTEXT, tampered, "16");
-        expect(record).toBeInstanceOf(Error);
+        expect(valueRecordOf(NODE_EVENT_CONTEXT, tampered, "16")).not.toBeInstanceOf(Error);
     });
 
-    test("an object which imitates the live DateTime is still rejected", () => {
+    test("an object which imitates the live DateTime is still rejected by the graph", () => {
         const contexts = contextsWithDate({
             __brand: undefined,
             _luxonDateTime: DateTime.fromISO("2020-01-01T09:00:00.000Z"),
@@ -277,8 +272,6 @@ describe("the record layer accepts the live output of the event_context computor
         expect(DateTime.isDateTime(contexts.contexts[0].context[0].date._luxonDateTime)).toBe(true);
         expect(isDateTime(contexts.contexts[0].context[0].date)).toBe(false);
         expect(computedValueViolation(contexts)).toBeDefined();
-        const record = valueRecordOf(NODE_EVENT_CONTEXT, contexts, "18");
-        expect(record).toBeInstanceOf(Error);
     });
 });
 
@@ -349,17 +342,17 @@ describe("a record built from a live nominal value keeps its meaning when the ca
         const outcome = mutate(liveDate, "_luxonDateTime", DateTime.fromISO("1999-12-31T23:59:59.000Z", { setZone: true }));
 
         expect(liveDate.toISOString()).toBe("1999-12-31T23:59:59.000Z");
-        expect(record.payload.contexts[0].context[0].date.toISOString()).toBe("2020-01-01T09:00:00.000Z");
-        expect(record.payload.contexts[0].context[0].date).not.toBe(liveDate);
+        expect(record.payload.contexts[0].context[0].date).toEqual({ _luxonDateTime: "2020-01-01T09:00:00.000Z" });
         expect(Object.isFrozen(record.payload.contexts[0].context[0].date)).toBe(true);
         expect(encodeJournalRecord(record)).toBe(encoding);
         expect(outcome).toBe("assigned");
     });
 
-    test("the stored EventId is frozen and shared with the caller", () => {
+    test("the record holds the EventId as the JSON it persists, frozen, not the caller's object", () => {
         const record = valueRecordOf(NODE_META_EVENTS, metaEvents, "22");
         expect(record).not.toBeInstanceOf(Error);
-        expect(record.payload.meta_events[0].event.id).toBe(metaEvents.meta_events[0].event.id);
+        expect(record.payload.meta_events[0].event.id).toEqual({ identifier: "aaaaaaaaa:1" });
+        expect(record.payload.meta_events[0].event.id).not.toBe(metaEvents.meta_events[0].event.id);
         expect(Object.isFrozen(record.payload.meta_events[0].event.id)).toBe(true);
     });
 });

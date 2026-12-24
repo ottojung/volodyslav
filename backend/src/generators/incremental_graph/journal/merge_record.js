@@ -6,7 +6,7 @@
  * - `kind` is `"merge"`, `id` is a `JournalRecordId`, `context` is a
  *   `JournalFrontier`, `authorityTime` is an `AuthorityTime` and `node` is a
  *   `NodeKey`;
- * - `change` is plain JSON (`./merge_contract.js` `isPlainJson`), a deeply frozen
+ * - `change` is plain JSON (`./immutable.js` `isPlainJson`), a deeply frozen
  *   copy the record owns, or `null` for a record which changes no value and
  *   carries only its `modifiedAt` (a reset authors one when the receiver holds
  *   the target's value at another modification time);
@@ -27,8 +27,7 @@
  */
 
 const { makeJournalRecordValidationError } = require("./errors");
-const { deepFrozenCopy } = require("./immutable");
-const { isPlainJson } = require("./merge_contract");
+const { deepFrozenCopy, isPlainJson } = require("./immutable");
 const { isCanonicalTimestamp, readEnumMember } = require("./record_fields");
 const { readSemanticEventBase } = require("./semantic_base");
 const { journalRecordIdToString } = require("./types");

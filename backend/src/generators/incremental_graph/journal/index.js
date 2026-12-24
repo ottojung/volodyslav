@@ -99,7 +99,7 @@ const {
     makeWriterStateRecord,
 } = require("./records");
 
-const { isComputedValue, isNodeIdentifier } = require("./record_fields");
+const { isNodeIdentifier } = require("./record_fields");
 
 // Canonical current-format codec
 const {
@@ -154,7 +154,8 @@ const {
 
 const { MERGE_REASONS, isMergeEvent, makeMergeEvent } = require("./merge_record");
 const { compareMergeStamps, mergeStampAbove, mergeStampOf, readMergeStamp } = require("./merge_stamp");
-const { isPlainJson, restatedValue } = require("./merge_contract");
+const { restatedValue } = require("./merge_contract");
+const { isPlainJson } = require("./immutable");
 const {
     admitMerge, admitMergeDelete, admitMergeRecord, currentMergeState, foldedModifiedAt, forkMergeFold, makeMergeFold,
     mergeStateOf, projectedMergeOccurrence,
@@ -196,13 +197,17 @@ const {
 } = require("./bootstrap");
 
 /** @typedef {import('./errors').AnyJournalError} AnyJournalError */
+/** @typedef {import('./immutable').JsonValue} JsonValue */
 /** @typedef {import('./basis').InvalidateScope} InvalidateScope */
 /** @typedef {import('./basis').ValidationBasis} ValidationBasis */
 /** @typedef {import('./basis').ValidationBasisEntry} ValidationBasisEntry */
 /** @typedef {import('./ordering').CausalEventRef} CausalEventRef */
 /** @typedef {import('./records').DeleteEvent} DeleteEvent */
 /** @typedef {import('./merge_record').MergeEvent} MergeEvent */
-/** @typedef {import('./merge_contract').NodeMerge} NodeMerge */
+/**
+ * @template [V=JsonValue]
+ * @typedef {import('./merge_contract').NodeMerge<V>} NodeMerge
+ */
 /** @typedef {import('./merge_contract').MergeOf} MergeOf */
 /** @typedef {import('./merge_contract').StampedChange} StampedChange */
 /** @typedef {import('./merge_stamp').MergeStamp} MergeStamp */
@@ -256,7 +261,7 @@ module.exports = {
     readerOverRecordSupply, selectSemanticHeads, streamWithReport, suffixReaderOf,
     summarizeInvalidations, isJournalForkError, isJournalFrontier, isJournalRecord,
     isJournalRecordId, isJournalReplica, isJournalSequence, isPlainRecord, isNodeKey,
-    isComputedValue, isNodeIdentifier, isSameJournalAuthor, isSemanticEvent, isValidateEvent,
+    isNodeIdentifier, isSameJournalAuthor, isSemanticEvent, isValidateEvent,
     isValidationBasisEntry, isValueEvent, isWriterStateRecord, joinReplicaRecords,
     makeAuthorityTime, makeDeleteEvent, makeInvalidateEvent, makeJournalAuthor, makeJournalFrontier,
     makeJournalFrontierFromText, makeJournalRecordId, makeJournalReplica, makeJournalSequence,

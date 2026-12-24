@@ -524,7 +524,7 @@ JournalFormatCodec {
     rewriteNodeKey(sourceKey: NodeKey) -> NodeKey
     rewriteComputedValue(
         sourceKey: NodeKey,
-        payload: ComputedValue
+        payload: Json
     ) -> ComputedValue
 }
 ```
@@ -545,6 +545,8 @@ K1 != K2
 This is a contract of the codec definition, not a property established solely by scanning one replica's retained history. A concrete migration rejects any collision it observes as defensive validation, but absence of a local collision does not prove the distributed injectivity requirement. A many-to-one node merge is semantic migration, not representation rewrite.
 
 `rewriteComputedValue` likewise changes representation only and preserves the historical semantic value represented by the source ValueEvent. Semantic creation, replacement, or merging belongs to semantic migration decisions rather than the format codec.
+
+The Journal holds a payload as opaque JSON (`incremental-graph-journal-types.md` §ValueEvent), so `rewriteComputedValue` receives the source payload as JSON, and the graph checks that what it returns is a current-version `ComputedValue` (`migration_codec.js`; `incremental-graph-journal-types.md` §Value shapes). A result which is not one is a thrown transform, which fails `JournalVersionCompatibilityError` before cutover. The identity default is checked the same way, so every retained payload a rewrite writes is a current-version value.
 
 The whole-history rewrite pipeline:
 

@@ -39,7 +39,7 @@
 
 const { mergeStampAbove } = require("./merge_stamp");
 
-/** @typedef {import('../database/types').ComputedValue} ComputedValue */
+/** @typedef {import('./immutable').JsonValue} JsonValue */
 /** @typedef {import('./merge_stamp').MergeStamp} MergeStamp */
 /** @typedef {import('./types').NodeKey} NodeKey */
 
@@ -51,11 +51,17 @@ const { mergeStampAbove } = require("./merge_stamp");
  */
 
 /**
- * @typedef {object} NodeMerge
- * @property {(state: unknown, changes: ReadonlyArray<StampedChange>) => unknown} admit
- * @property {(state: unknown) => ComputedValue} valueOf
- * @property {(state: unknown, target: ComputedValue) => unknown} toward
- * @property {(value: ComputedValue, change: unknown) => {value: ComputedValue, change: unknown} | undefined} apply
+ * A merge rule over node values of type `V`. The Journal holds values as opaque
+ * JSON and uses a rule as `NodeMerge<JsonValue>`; the graph, which knows what its
+ * values are, declares its rules over its own value type. The functions are
+ * methods, so a rule over the graph's values is a rule over JSON too.
+ * @template [V=JsonValue]
+ * @typedef {{
+ *     admit(state: unknown, changes: ReadonlyArray<StampedChange>): unknown,
+ *     valueOf(state: unknown): V,
+ *     toward(state: unknown, target: V): unknown,
+ *     apply(value: V, change: unknown): {value: V, change: unknown} | undefined,
+ * }} NodeMerge
  */
 
 /**
@@ -66,39 +72,13 @@ const { mergeStampAbove } = require("./merge_stamp");
  */
 
 /**
- * Is `value` plain JSON: null, a boolean, a finite number, a string, or an array or
- * plain object of plain JSON?
- * @param {unknown} value
- * @returns {boolean}
- */
-function isPlainJson(value) {
-    if (value === null || typeof value === "boolean" || typeof value === "string") {
-        return true;
-    }
-    if (typeof value === "number") {
-        return Number.isFinite(value);
-    }
-    if (Array.isArray(value)) {
-        return value.every(isPlainJson);
-    }
-    if (typeof value !== "object") {
-        return false;
-    }
-    const prototype = Object.getPrototypeOf(value);
-    if (prototype !== Object.prototype && prototype !== null) {
-        return false;
-    }
-    return Object.values(value).every(isPlainJson);
-}
-
-/**
  * The value a node holds when its whole value `value` is restated: the value of
  * the state holding only `toward(undefined, value)` as a restatement. A whole
  * value written before the node had merge records, or one a bootstrap transports,
  * replays as this value.
  * @param {NodeMerge} merge
- * @param {ComputedValue} value
- * @returns {ComputedValue}
+ * @param {JsonValue} value
+ * @returns {JsonValue}
  */
 function restatedValue(merge, value) {
     const change = merge.toward(undefined, value);
@@ -109,6 +89,5 @@ function restatedValue(merge, value) {
 }
 
 module.exports = {
-    isPlainJson,
     restatedValue,
 };

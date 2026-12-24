@@ -70,7 +70,7 @@ const {
 /** @typedef {import('./types').JournalRecordId} JournalRecordId */
 /** @typedef {import('./types').JournalSequence} JournalSequence */
 /** @typedef {import('../database/node_key').NodeKey} NodeKey */
-/** @typedef {import('../database/types').ComputedValue} ComputedValue */
+/** @typedef {import('./immutable').JsonValue} JsonValue */
 /** @typedef {import('../database/types').NodeIdentifier} NodeIdentifier */
 
 /**
@@ -108,7 +108,7 @@ const {
  * @property {"materialize"} kind
  * @property {NodeKey} node
  * @property {NodeIdentifier} nodeIdentifier
- * @property {ComputedValue} payload
+ * @property {JsonValue} payload
  * @property {string} createdAt
  * @property {string} modifiedAt
  * @property {ReadonlyArray<MaterializeInput>} inputs

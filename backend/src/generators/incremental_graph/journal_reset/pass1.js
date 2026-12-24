@@ -62,11 +62,10 @@ const { nodeIdentifierToString } = require("../database");
  */
 
 /**
- * Do two payload values describe the same computed value?
+ * Do two payload values describe the same value?
  *
- * A payload is a computed value with the shape the journal schema defines, so the
- * comparison is structural over objects, arrays and scalars rather than an
- * identity or a reference comparison. Two occurrences which recompute the same
+ * A payload is opaque plain JSON, so the comparison is structural over objects,
+ * arrays and scalars rather than an identity or a reference comparison. Two occurrences which recompute the same
  * value are the same immutable occurrence state, which is what Pass 1 targets.
  *
  * @param {unknown} left

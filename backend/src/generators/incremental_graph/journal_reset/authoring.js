@@ -60,7 +60,7 @@ const {
  * @property {'value'} kind
  * @property {NodeKey} node
  * @property {import('../database/types').NodeIdentifier} nodeIdentifier
- * @property {import('../database/types').ComputedValue} payload
+ * @property {import('../journal').JsonValue} payload
  * @property {string} createdAt
  * @property {string} modifiedAt
  */

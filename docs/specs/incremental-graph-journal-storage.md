@@ -162,6 +162,8 @@ Ordinary bootstrap-join semantics, including exact-shared identity/proof/freshne
 
 Journal provenance, causal metadata, proof barriers, and synchronization state are not embedded into existing `values`, `freshness`, `valid`, `timestamps`, or identifier formats. Replay lowers semantic state into those existing representations.
 
+The Journal holds a payload as opaque JSON; the `values` sublevel holds the graph's `ComputedValue`s. Lowering a payload into `values` is where it becomes a graph value, so the lowering has the graph check it (`requireComputedValue`, `incremental-graph-journal-types.md` §Value shapes) and abandons the write if it is not one.
+
 ## Committed-pair metadata
 
 The following state is part of the atomically published active Journal/projection pair and is **not** an optional rebuildable cache:

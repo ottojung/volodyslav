@@ -34,6 +34,7 @@ const { isUnchanged } = require("./unchanged");
 const { canonicalJournalTimestamp } = require("./journal");
 const { fromISOString } = require("../../datetime");
 const {
+    computedValueViolation,
     nodeIdentifierToString,
     ReplicaStateInvariantError,
 } = require("./database");
@@ -250,6 +251,13 @@ async function internalMaybeRecalculate(
             nodeDefinition.outputKey,
             computedValue
         );
+    } else {
+        // The Journal holds a value as opaque JSON, so the graph checks the shape of
+        // what a computor returns before it enters the graph.
+        const violation = computedValueViolation(computedValue);
+        if (violation !== undefined) {
+            throw makeInvalidComputorReturnValueError(nodeDefinition.outputKey, computedValue, violation);
+        }
     }
 
     // Dependencies were pulled before the computor runs; their own pull transactions

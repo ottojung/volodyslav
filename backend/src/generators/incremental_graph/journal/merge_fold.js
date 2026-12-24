@@ -48,7 +48,7 @@ const { compareJournalSequence, journalAuthorToString, journalRecordIdToString }
 /** @typedef {import('./types').JournalRecordId} JournalRecordId */
 /** @typedef {import('./types').JournalSequence} JournalSequence */
 /** @typedef {import('./types').NodeKey} NodeKey */
-/** @typedef {import('../database/types').ComputedValue} ComputedValue */
+/** @typedef {import('./immutable').JsonValue} JsonValue */
 
 /**
  * The part of a record which ranks it.
@@ -92,7 +92,7 @@ const { compareJournalSequence, journalAuthorToString, journalRecordIdToString }
  * @typedef {object} MergeHead
  * @property {JournalRecordId} id
  * @property {AuthorityTime} authorityTime
- * @property {ComputedValue} payload
+ * @property {JsonValue} payload
  */
 
 /**
@@ -332,7 +332,7 @@ function foldedModifiedAt(fold, head) {
  * @param {MergeFold | undefined} fold
  * @param {NodeMerge} merge
  * @param {string} nodeKeyString
- * @returns {{payload: ComputedValue, modifiedAt: string}}
+ * @returns {{payload: JsonValue, modifiedAt: string}}
  */
 function mergedOccurrenceOf(valueEvent, fold, merge, nodeKeyString) {
     const state = currentMergeState(fold, merge, valueEvent, nodeKeyString);
@@ -348,7 +348,7 @@ function mergedOccurrenceOf(valueEvent, fold, merge, nodeKeyString) {
  * @param {MergeFold | undefined} fold
  * @param {import('./merge_contract').MergeOf} mergeOf
  * @param {string} nodeKeyString
- * @returns {{payload: ComputedValue, modifiedAt: string} | undefined | import('./errors').AnyJournalError}
+ * @returns {{payload: JsonValue, modifiedAt: string} | undefined | import('./errors').AnyJournalError}
  */
 function projectedMergeOccurrence(valueEvent, fold, mergeOf, nodeKeyString) {
     const merge = mergeOf(valueEvent.node);

@@ -34,7 +34,8 @@
  */
 
 const { makeInvalidMigrationDecisionError } = require("./migration_errors");
-const { deserializeNodeKey, stringToNodeKeyString, nodeIdentifierToString } = require("./database");
+const { deserializeNodeKey, stringToNodeKeyString, nodeIdentifierToString, computedValueViolation, requireComputedValue } = require("./database");
+const { isJournalVersionCompatibilityError } = require("./journal");
 
 /** @typedef {import('./migration_storage').Decision} Decision */
 /** @typedef {import('./migration_storage').ReadableMigrationStorage} ReadableMigrationStorage */
@@ -86,9 +87,10 @@ async function buildProducedOccurrences(decisions, prevStorage, oldLookup, targe
             continue;
         }
         const value = await decision.value(identifier);
-        if (value === null || value === undefined) {
+        const violation = computedValueViolation(value);
+        if (violation !== undefined) {
             throw makeInvalidMigrationDecisionError(
-                `Migration value producer for ${String(identifier)} did not return a computed value`
+                `Migration value producer for ${String(identifier)} did not return a computed value: ${violation}`
             );
         }
         if (decision.kind === "create") {
@@ -193,7 +195,7 @@ async function readTransportedOccurrence(identifier, prevStorage, oldLookup, tar
         deserializeNodeKey(stringToNodeKeyString(String(sourceKeyString))),
         value
     );
-    if (rewrittenValue instanceof Error) {
+    if (isJournalVersionCompatibilityError(rewrittenValue)) {
         throw makeInvalidMigrationDecisionError(
             `Migration transports ${String(identifier)}, whose value the source->target codec could not rewrite`
         );
@@ -207,7 +209,7 @@ async function readTransportedOccurrence(identifier, prevStorage, oldLookup, tar
     return {
         identifier,
         nodeKeyString: targetKeyString,
-        value: rewrittenValue,
+        value: requireComputedValue(rewrittenValue),
         createdAt: timestamps.createdAt,
         modifiedAt: timestamps.modifiedAt,
         reason: "bootstrap",

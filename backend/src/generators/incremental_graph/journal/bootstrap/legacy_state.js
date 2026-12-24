@@ -32,16 +32,12 @@ const {
 const { makeJournalVersionCompatibilityError } = require("../errors");
 const { isNodeKey, nodeKeyToCanonicalString } = require("../basis");
 const { canonicalLegacyTimestamp } = require("./legacy_timestamp");
-const {
-    isComputedValue,
-    isNodeIdentifier,
-    isPlainRecord,
-    ownedComputedValue,
-} = require("../record_fields");
+const { isNodeIdentifier, isPlainRecord } = require("../record_fields");
+const { ownedJson } = require("../immutable");
 
 /** @typedef {import('../errors').AnyJournalError} JournalError */
 /** @typedef {import('../types').NodeKey} NodeKey */
-/** @typedef {import('../../database/types').ComputedValue} ComputedValue */
+/** @typedef {import('../immutable').JsonValue} JsonValue */
 /** @typedef {import('../../database/types').NodeIdentifier} NodeIdentifier */
 /** @typedef {import('../../database/types').NodeKeyString} NodeKeyString */
 
@@ -77,7 +73,8 @@ function unsupportedSource(detail) {
  *   `node` is the key it parses back to;
  * - `nodeIdentifier` is the identifier text the source replica already persists
  *   for this node, transported unchanged;
- * - `payload` is the persisted occurrence value; `createdAt` and `modifiedAt`
+ * - `payload` is the persisted occurrence value, as plain JSON the node owns;
+ *   `createdAt` and `modifiedAt`
  *   represent the persisted instants in the canonical Journal timestamp form;
  * - `upToDate` is the persisted freshness of that occurrence;
  * - `directInputKeys` are the keys of the direct legacy inputs `D` for which
@@ -88,13 +85,13 @@ function unsupportedSource(detail) {
  *   record with exactly `NODE_MEMBERS`, a `nodeKeyString` which is not the exact
  *   canonical serialization of the key it parses to, an identifier outside the
  *   domain the record layer accepts, a timestamp not exactly convertible from
- *   an explicit-zone whole-millisecond legacy instant, a payload the
- *   record layer would refuse, a non-boolean freshness flag, and a `validInputs`
+ *   an explicit-zone whole-millisecond legacy instant, a payload with
+ *   no JSON form, a non-boolean freshness flag, and a `validInputs`
  *   member which is not a canonical node key text or names one input twice.
  *
  * @param {NodeKeyString} nodeKeyString
  * @param {NodeIdentifier} nodeIdentifier
- * @param {ComputedValue} payload
+ * @param {JsonValue} payload
  * @param {string} createdAt
  * @param {string} modifiedAt
  * @param {boolean} upToDate
@@ -104,7 +101,7 @@ class LegacyNodeClass {
     /**
      * @param {NodeKeyString} nodeKeyString
      * @param {NodeIdentifier} nodeIdentifier
-     * @param {ComputedValue} payload
+     * @param {JsonValue} payload
      * @param {string} createdAt
      * @param {string} modifiedAt
      * @param {boolean} upToDate
@@ -267,8 +264,8 @@ function readLegacyNode(observed, label) {
                 "that would change which physical identity a materialized node has"
         );
     }
-    const payload = observed["payload"];
-    if (!isComputedValue(payload)) {
+    const payload = ownedJson(observed["payload"]);
+    if (payload === undefined) {
         return unsupportedSource(label + " does not persist a readable payload");
     }
     const createdAt = canonicalLegacyTimestamp(observed["createdAt"]);
@@ -315,7 +312,7 @@ function readLegacyNode(observed, label) {
     return new LegacyNodeClass(
         stringToNodeKeyString(nodeKeyString),
         nodeIdentifier,
-        ownedComputedValue(payload),
+        payload,
         createdAt,
         modifiedAt,
         upToDate,

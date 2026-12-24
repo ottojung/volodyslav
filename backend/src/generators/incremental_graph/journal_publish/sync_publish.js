@@ -15,7 +15,8 @@
  * knows how a projection becomes persisted graph bytes:
  *
  * - `values` receives each occurrence's payload under its own physical
- *   identifier, unchanged;
+ *   identifier, unchanged, once the graph has checked that it is one of its
+ *   values (`requireComputedValue`): the Journal holds payloads as opaque JSON;
  * - `freshness` receives `up-to-date` or `potentially-outdated` from the
  *   occurrence's derived freshness;
  * - `valid` receives, per dependency identifier, the dependents whose incoming
@@ -51,6 +52,7 @@ const {
     LAST_NODE_INDEX_KEY,
     compareNodeIdentifier,
     nodeIdentifierToString,
+    requireComputedValue,
 } = require('../database');
 /** @typedef {import('../journal/errors').AnyJournalError} JournalError */
 /** @typedef {import('../journal/records').JournalRecord} JournalRecord */
@@ -367,7 +369,7 @@ async function planSyncPublication(request) {
 
     for (const occurrence of occurrences) {
         operations.push(
-            target.values.putOp(occurrence.nodeIdentifier, occurrence.payload)
+            target.values.putOp(occurrence.nodeIdentifier, requireComputedValue(occurrence.payload))
         );
         operations.push(target.freshness.putOp(occurrence.nodeIdentifier, freshnessOf(occurrence)));
         /** @type {TimestampRecord} */
