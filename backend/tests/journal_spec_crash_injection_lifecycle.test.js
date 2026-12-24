@@ -387,10 +387,13 @@ describe("Journal spec: crash injection at startup lifecycle transitions", () =>
         };
 
         /**
-         * One startup's bootstrap gate over the live database.
+         * One startup's bootstrap gate over the live database. Every bootstrap generates
+         * a new fingerprint; each startup draws the same one here, so that the state a
+         * retry reaches can be compared with the uninterrupted one.
          * @param {*} source
          */
         const startupGate = async (source) => {
+            stubRandomSeed(capabilities);
             const db = await getRootDatabase(capabilities);
             try {
                 return await runCanonicalBootstrapGate({ rootDatabase: db, nodeDefs: nodeDefsOf(), source });
