@@ -1,6 +1,6 @@
 /**
  * Canonical bootstrap of a pre-Journal replica whose merge node stores its elements
- * in another order than its merge operator's.
+ * in another order than its merge rule's.
  *
  * Replay gives `all_events` its entries by date then id, while a pre-Journal replica
  * stores them in the order they were added, and a reader such as a stable sort may
@@ -9,7 +9,7 @@
  * pull recomputes it.
  */
 
-const { withReorderedReadersStale } = require("../src/generators/incremental_graph/journal_bootstrap_source");
+const { withReorderedReadersStale } = require("./merge_rules_helpers");
 
 const ALL_EVENTS = JSON.stringify({ head: "all_events", args: [] });
 const DELETED = JSON.stringify({ head: "deleted_entries", args: [] });
@@ -38,7 +38,7 @@ function nodes(events, ids) {
 }
 
 describe("pre-Journal readers of a reordered merge node", () => {
-    test("stay up to date when every merge node is already in its operator's order", () => {
+    test("stay up to date when every merge node is already in its rule's order", () => {
         const observed = nodes([entry("a", "2024-01-01T00:00:00.000Z"), entry("b", "2024-01-02T00:00:00.000Z")], ["x", "y"]);
         expect(withReorderedReadersStale(observed)).toBe(observed);
     });

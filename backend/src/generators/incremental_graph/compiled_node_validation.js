@@ -227,6 +227,14 @@ function validateNodeDef(nodeDef, index) {
     if (!("hasSideEffects" in nodeDef) || typeof nodeDef.hasSideEffects !== "boolean") {
         throw makeInvalidNodeDefError(index, "hasSideEffects", "must be a boolean");
     }
+
+    if ("merge" in nodeDef && nodeDef.merge !== undefined) {
+        const merge = nodeDef.merge;
+        if (typeof merge !== "object" || merge === null ||
+            !["admit", "valueOf", "toward", "apply"].every((member) => typeof Reflect.get(merge, member) === "function")) {
+            throw makeInvalidNodeDefError(index, "merge", "must be an object with the functions admit, valueOf, toward and apply");
+        }
+    }
 }
 
 module.exports = {

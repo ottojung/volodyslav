@@ -36,7 +36,7 @@ const {
     stringToNodeKeyString,
 } = require("./database");
 const { isJournalError, makeJournalPublicationError } = require("./journal");
-const { readLegacyBootstrapState, isInMergeOrder, mergeOperatorOf } = require("./journal");
+const { readLegacyBootstrapState, restatedValue } = require("./journal");
 
 /**
  * @typedef {object} ReadPreJournalResult
@@ -59,9 +59,10 @@ const { readLegacyBootstrapState, isInMergeOrder, mergeOperatorOf } = require(".
  * boundary check rather than by a second rule here.
  *
  * @param {SchemaStorage} storage - The active replica's storage.
+ * @param {import('./journal').MergeOf} mergeOf - The current graph schema's merge rule per node.
  * @returns {Promise<ReadPreJournalResult | JournalError>}
  */
-async function readPreJournalSourceState(storage) {
+async function readPreJournalSourceState(storage, mergeOf) {
     const retainsJournalRecords = await journalRecordsRetained(storage);
     const graphSchemeString = await storage.global.get(GRAPH_SCHEME_KEY);
     const lastNodeIndex = await storage.global.get(LAST_NODE_INDEX_KEY);
@@ -119,7 +120,7 @@ async function readPreJournalSourceState(storage) {
     const legacyState = readLegacyBootstrapState({
         graphSchemeString,
         lastNodeIndex,
-        nodes: withReorderedReadersStale(observedNodes),
+        nodes: withReorderedReadersStale(observedNodes, mergeOf),
     });
     if (isJournalError(legacyState)) {
         return legacyState;
@@ -134,27 +135,30 @@ async function readPreJournalSourceState(storage) {
 /**
  * The observed nodes, with every reader of a reordered merge node read as stale.
  *
- * A node with a merge operator replays with its elements in the operator's order
- * (`journal/merge_fold.js`). A pre-Journal replica stores them in the order they
- * were added, and a node computed from that order, such as a sort which keeps
- * equal dates in input order, may hold a value the replayed order would not
- * give. Such a reader is read as legacy-stale, so bootstrap certifies it and then
- * invalidates its value, and its next pull recomputes it; a reader whose value
- * does not depend on the order recomputes to an Unchanged result.
+ * A node with a merge rule replays with the value its rule makes of the bootstrap
+ * restatement of its payload (`journal/merge_contract.js` `restatedValue`). For the
+ * keyed sets this is the same elements in the rule's order, while a pre-Journal
+ * replica stores them in the order they were added, and a node computed from that
+ * order, such as a sort which keeps equal dates in input order, may hold a value the
+ * replayed order would not give. Such a reader is read as legacy-stale, so bootstrap
+ * certifies it and then invalidates its value, and its next pull recomputes it; a
+ * reader whose value does not depend on the order recomputes to an Unchanged result.
  *
  * @template {{nodeKeyString: string | undefined, payload: import('./database/types').ComputedValue, upToDate: boolean, validInputs: Array<string>}} T
  * @param {Array<T>} observedNodes
+ * @param {import('./journal').MergeOf} mergeOf
  * @returns {Array<T>}
  */
-function withReorderedReadersStale(observedNodes) {
+function withReorderedReadersStale(observedNodes, mergeOf) {
     /** @type {Set<string>} */
     const reordered = new Set();
     for (const node of observedNodes) {
         if (node.nodeKeyString === undefined) {
             continue;
         }
-        const operator = mergeOperatorOfText(node.nodeKeyString);
-        if (operator !== undefined && !isInMergeOrder(operator, node.payload)) {
+        const merge = mergeOfText(node.nodeKeyString, mergeOf);
+        if (merge !== undefined &&
+            JSON.stringify(restatedValue(merge, node.payload)) !== JSON.stringify(node.payload)) {
             reordered.add(node.nodeKeyString);
         }
     }
@@ -167,14 +171,15 @@ function withReorderedReadersStale(observedNodes) {
 }
 
 /**
- * The merge operator of a persisted node key, or undefined for a key that is not
- * a merge node's (or does not parse, which reading the legacy state reports).
+ * The merge rule of a persisted node key, or undefined for a key that is not a
+ * merge node's (or does not parse, which reading the legacy state reports).
  * @param {string} nodeKeyString
- * @returns {ReturnType<typeof mergeOperatorOf>}
+ * @param {import('./journal').MergeOf} mergeOf
+ * @returns {import('./journal').NodeMerge | undefined}
  */
-function mergeOperatorOfText(nodeKeyString) {
+function mergeOfText(nodeKeyString, mergeOf) {
     try {
-        return mergeOperatorOf(deserializeNodeKey(stringToNodeKeyString(nodeKeyString)));
+        return mergeOf(deserializeNodeKey(stringToNodeKeyString(nodeKeyString)));
     } catch {
         return undefined;
     }

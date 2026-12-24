@@ -64,6 +64,27 @@ function compileValidatedGraphSchema(nodeDefs) {
     };
 }
 
+/**
+ * The merge rule of each node of a compiled schema, by the head of its key: a
+ * schema has one node definition per head.
+ * @param {Map<NodeName, CompiledNode>} headIndex
+ * @returns {import('./journal/merge_contract').MergeOf}
+ */
+function mergeOfHeadIndex(headIndex) {
+    return (nodeKey) => headIndex.get(nodeKey.head)?.source.merge;
+}
+
+/**
+ * The merge rule of each node the node definitions describe.
+ * @param {Array<NodeDef>} nodeDefs
+ * @returns {import('./journal/merge_contract').MergeOf}
+ */
+function mergeOfNodeDefs(nodeDefs) {
+    return mergeOfHeadIndex(compileValidatedGraphSchema(nodeDefs).headIndex);
+}
+
 module.exports = {
     compileValidatedGraphSchema,
+    mergeOfHeadIndex,
+    mergeOfNodeDefs,
 };

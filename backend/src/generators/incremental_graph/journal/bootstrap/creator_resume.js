@@ -26,7 +26,7 @@
  */
 
 const { nodeIdentifierToString, nodeKeyStringToString } = require("../../database");
-const { inMergeOrder } = require("../merge_operator");
+const { restatedValue } = require("../merge_contract");
 const {
     makeJournalBootstrapForkError,
     makeJournalPublicationError,
@@ -65,6 +65,8 @@ const { isLegacyBootstrapState } = require("./legacy_state");
  *   `DatabaseFingerprint`, which §6 requires to equal the artifact's creator.
  * @property {CurrentInputKeysOfNode} currentInputKeysOfNode - The current graph
  *   schema's direct inputs per node, which fixes the replay's freshness rule.
+ * @property {import('../merge_contract').MergeOf} mergeOf - The current graph schema's
+ *   merge rule per node.
  */
 
 /**
@@ -202,14 +204,15 @@ function deriveLegacyFreshness(legacyState, currentInputKeysOfNode) {
 
 /**
  * The value replay gives a legacy node: its persisted payload, except for a node
- * with a merge operator, whose value is the fold of the bootstrap merge record
- * putting every element it holds, in the operator's fixed order, each key once
- * with the later of two elements winning (`inMergeOrder`).
+ * with a merge rule, whose value is what the rule makes of the bootstrap merge
+ * record restating that payload (`restatedValue`).
  * @param {{node: import('../types').NodeKey, payload: import('../../database/types').ComputedValue}} legacyNode
+ * @param {import('../merge_contract').MergeOf} mergeOf
  * @returns {import('../../database/types').ComputedValue}
  */
-function legacyValueAsProjected(legacyNode) {
-    return inMergeOrder(legacyNode.node, legacyNode.payload);
+function legacyValueAsProjected(legacyNode, mergeOf) {
+    const merge = mergeOf(legacyNode.node);
+    return merge === undefined ? legacyNode.payload : restatedValue(merge, legacyNode.payload);
 }
 
 /**
@@ -249,7 +252,7 @@ function sameKeySet(left, right) {
  * @returns {Promise<ResumedCanonicalCreator | JournalError>}
  */
 async function resumeCanonicalBootstrapCreator(request) {
-    const { legacyState, artifact, localWriter, currentInputKeysOfNode } = request;
+    const { legacyState, artifact, localWriter, currentInputKeysOfNode, mergeOf } = request;
     if (!isLegacyBootstrapState(legacyState)) {
         return makeJournalPublicationError(
             "canonical creator resume requires a validated pre-Journal source state"
@@ -282,6 +285,7 @@ async function resumeCanonicalBootstrapCreator(request) {
         source: makeReplicaSource(replica),
         localWriter: artifact.creatorWriter,
         currentInputKeysOfNode,
+        mergeOf,
     });
     if (projection instanceof Error) {
         return projection;
@@ -323,7 +327,7 @@ async function resumeCanonicalBootstrapCreator(request) {
                     nodeIdentifierToString(node.nodeIdentifier)
             );
         }
-        if (!samePayload(occurrence.payload, legacyValueAsProjected(node))) {
+        if (!samePayload(occurrence.payload, legacyValueAsProjected(node, mergeOf))) {
             return forked(
                 "the canonical artifact holds a different persisted payload for " +
                     key +

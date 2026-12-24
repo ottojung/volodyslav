@@ -94,8 +94,19 @@ interface EntryData {
 **event_log_storage** abstraction supports:
 - **Atomic Staging**: entry additions, deletions, config changes, and asset copies are staged inside one transaction callback before the graph is updated
 - **Graph-backed Persistence**: entries and config are persisted in incremental-graph nodes rather than separate on-disk data files
-- **Merged Entry Changes**: `all_events` and `deleted_entries` have merge operators (`docs/specs/incremental-graph-journal-types.md` §MergeEvent). A transaction does not rewrite the entry list: it merges only what it changes — an added or edited entry is put into `all_events` by its id, a deleted entry's id is put into `deleted_entries`, a restored entry's id is removed from it. Each change is one merge record in the Journal, so two devices that add entries while offline from each other both keep theirs when they sync. For one entry changed on both devices, the change with the greater authority (normally the later one) wins; changes to different entries are all kept. `all_events` lists entries by date, then by id. Adding an entry whose id is already listed replaces that entry.
+- **Merged Entry Changes**: `all_events` and `deleted_entries` have merge rules (§Merging below, and `docs/specs/incremental-graph-journal-types.md` §MergeEvent for what the Journal does with them). A transaction does not rewrite the entry list: it merges only what it changes — an added or edited entry is put into `all_events` by its id, a deleted entry's id is put into `deleted_entries`, a restored entry's id is removed from it. Each change is one merge record in the Journal, so two devices that add entries while offline from each other both keep theirs when they sync. For one entry changed on both devices, the change with the greater authority (normally the later one) wins; changes to different entries are all kept. `all_events` lists entries by date, then by id. Adding an entry whose id is already listed replaces that entry.
 - **Consistent Reads**: transactions can inspect the current graph-backed config while preparing updates
+
+### Merging
+
+Both entry nodes are **keyed sets** (`backend/src/generators/individual/keyed_set`): a value holds elements, one per key, in a fixed order, and a change is `{put, remove}`, putting elements and removing keys. Per key, the change with the greatest stamp wins: a put makes its element current, a remove makes the key absent. Because the Journal stamps every restatement below every ordinary change, a device which upgrades after another device has edited, deleted or restored an entry restates its old data below that change instead of undoing it.
+
+| Node | Element | Key | Value order |
+| --- | --- | --- | --- |
+| `all_events` | a serialized entry | the entry id | entry date as an instant, then the id (one instant spelled with different offsets is one date; an unreadable date sorts last) |
+| `deleted_entries` | an entry id | the id itself | ascending id |
+
+A change as a merge record carries it is canonical: it names at least one key, `put` is ordered by key, `remove` ascending, and no key appears twice across both, so one change has one persisted spelling. A whole list written before merges existed may hold one key twice; restating it keeps the later of the two elements.
 
 **Retrieval Interface**  
 - **getEntries** (`backend/src/entry.js`) validates `page` and `limit` parameters, reads full event list inside a transaction, slices results for the requested page, and returns `{ results, total, hasMore, page, limit }`

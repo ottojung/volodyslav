@@ -87,11 +87,11 @@ This does not directly remove D's incoming proof. It keeps that exact occurrence
 
 ## Merge
 
-A node with a merge operator (`all_events`, `deleted_entries`; `incremental-graph-journal-types.md` §MergeEvent) is written as a change, never by its computor. Its computor gives only the initial empty value of its first materialization, and `Unchanged` afterwards, so the materialization emits the usual `ValueEvent` with an empty payload and its `ValidateEvent`.
+A node with a merge rule (`incremental-graph-journal-types.md` §MergeEvent; in the default graph `all_events` and `deleted_entries`) is written as a change, never by its computor. Its computor gives only the initial value of its first materialization, the rule's value of no change, and `Unchanged` afterwards, so the materialization emits the usual `ValueEvent` with that payload and its `ValidateEvent`.
 
-`IncrementalGraph.merge(K, put, remove)` is the one ordinary operation which changes a merge node. It first pulls K so that it is materialized. Then, in one transaction and as a daytime activity, so that no pull is in flight while it lands, and while holding K's telescope, so that no other merge of K reads K's value before this one has written it (daytime admits many holders, and a merge is a read-modify-write of K's whole value; `incremental-graph-locking-design.md` §Deadlock Discipline), it:
+`IncrementalGraph.merge(K, change)` is the one ordinary operation which changes a merge node. It first pulls K so that it is materialized. Then, in one transaction and as a daytime activity, so that no pull is in flight while it lands, and while holding K's telescope, so that no other merge of K reads K's value before this one has written it (daytime admits many holders, and a merge is a read-modify-write of K's whole value; `incremental-graph-locking-design.md` §Deadlock Discipline), it:
 
-1. drops every part of the change that changes nothing (a put of an element K already holds, a remove of a key it does not hold); a change left with no key emits nothing;
+1. asks the rule's `apply` for K's new value and the part of the change that changes it; a change which changes nothing emits nothing;
 2. writes K's new value and modification time, keeping its `ValueId`, `NodeIdentifier` and `createdAt`;
 3. clears K's outgoing validity and persists the staleness it propagates, exactly as a changed recomputation does, so a dependent recomputes on its next pull rather than revalidating as unchanged;
 4. emits:
@@ -99,7 +99,7 @@ A node with a merge operator (`all_events`, `deleted_entries`; `incremental-grap
 ```text
 MergeEvent {
     node: K,
-    change: canonical(remaining change),
+    change: the part apply returned,
     modifiedAt: now,
     reason: "operation"
 }
@@ -107,7 +107,7 @@ MergeEvent {
 
 followed by the propagated-staleness `InvalidateEvent`s of §Propagated persistent staleness.
 
-The entry transaction is the only caller: an added or edited entry is a put on `all_events`, a deleted entry a put of its id on `deleted_entries`, a restored or edited entry a remove of its id there. One user operation is one merge per node it changes, so the history of `all_events` grows by the size of the change, not by the size of the list.
+One user operation is one merge per node it changes, so the history of a merge node grows by the size of the change, not by the size of its value. In the default graph the entry transaction is the only caller (`docs/entries.md` §Merging).
 
 ## Deletion
 

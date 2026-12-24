@@ -119,7 +119,7 @@ function canonicalRecordBody(record) {
     if (record.kind === "merge") {
         return {
             ...base,
-            change: { put: record.change.put, remove: record.change.remove },
+            change: record.change,
             modifiedAt: record.modifiedAt,
             reason: record.reason,
         };

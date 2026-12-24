@@ -48,6 +48,7 @@ const {
     prepareIncrementalGraphStorage,
     currentInputKeysOfGraphScheme,
 } = require("./prepare_graph_storage");
+const { mergeOfHeadIndex } = require("./graph_schema");
 const {
     internalGetDbVersion,
     internalGetFreshness,
@@ -104,7 +105,8 @@ class IncrementalGraphClass {
             rootDatabase,
             capabilities.sleeper,
             capabilities.datetime,
-            currentInputKeysOfGraphScheme(prepared.graphScheme)
+            currentInputKeysOfGraphScheme(prepared.graphScheme),
+            mergeOfHeadIndex(prepared.headIndex)
         );
         this.rootDatabase = rootDatabase;
         this.dbVersion = rootDatabase.getVersion();
@@ -132,15 +134,13 @@ class IncrementalGraphClass {
     }
 
     /**
-     * Apply a change to a node with a merge operator: put `put` and remove the keys
-     * `remove`. See `merge.js`.
+     * Apply a change to a node with a merge rule. See `merge.js`.
      * @param {string} nodeName
-     * @param {ReadonlyArray<import('./journal/merge_operator').MergeElement>} put
-     * @param {ReadonlyArray<string>} remove
+     * @param {unknown} change - A change the node's merge rule accepts in a local write.
      * @returns {Promise<ComputedValue>}
      */
-    async merge(nodeName, put, remove) {
-        return await internalMerge(this, nodeName, put, remove);
+    async merge(nodeName, change) {
+        return await internalMerge(this, nodeName, change);
     }
 
     /**

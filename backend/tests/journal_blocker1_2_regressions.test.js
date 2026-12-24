@@ -43,13 +43,13 @@ const {
 const {
     isEligibleCertificate,
     makeReplicaSource,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal/oracle");
 
 const {
     COMPUTED_VALUE_TYPE_TAGS,
     computedValueViolation,
 } = require("../src/generators/incremental_graph/database");
+const { projectRetainedJournal } = require("./merge_rules_helpers");
 
 const NODE_K = { head: "event", args: [{ id: 1 }] };
 const NODE_D = { head: "event", args: [{ id: 2 }] };

@@ -71,12 +71,13 @@ const { RetainedReplayStateClass } = require("./retained");
  *
  * @param {JournalAuthor} localWriter
  * @param {CurrentInputKeysOfNode} currentInputKeysOfNode
+ * @param {import('../journal').MergeOf} mergeOf
  * @returns {RetainedReplayState}
  */
-function makeEmptyRetainedReplayState(localWriter, currentInputKeysOfNode) {
+function makeEmptyRetainedReplayState(localWriter, currentInputKeysOfNode, mergeOf) {
     return new RetainedReplayStateClass(
         new Map(),
-        new ProofSummaryClass(new Map(), currentInputKeysOfNode, new Map(), new Map(), new Map(), new Map()),
+        new ProofSummaryClass(new Map(), currentInputKeysOfNode, mergeOf, new Map(), new Map(), new Map(), new Map()),
         new Map(),
         new Map(),
         new Set(),
@@ -136,10 +137,11 @@ function serializeRetainedReplayState(state) {
  *   checked against this value, so a summary built for another writer is refused here
  *   as well as by the correspondence check.
  * @param {CurrentInputKeysOfNode} request.currentInputKeysOfNode
+ * @param {import('../journal').MergeOf} request.mergeOf
  * @returns {RetainedReplayState | JournalError}
  */
 function deserializeRetainedReplayState(text, request) {
-    const { localWriter, currentInputKeysOfNode } = request;
+    const { localWriter, currentInputKeysOfNode, mergeOf } = request;
     let parsed;
     try {
         parsed = JSON.parse(text);
@@ -209,7 +211,7 @@ function deserializeRetainedReplayState(text, request) {
     if (certificates instanceof Error) {
         return certificates;
     }
-    const proofs = decodeProofs(parsed.proofs, currentInputKeysOfNode);
+    const proofs = decodeProofs(parsed.proofs, currentInputKeysOfNode, mergeOf);
     if (proofs instanceof Error) {
         return proofs;
     }

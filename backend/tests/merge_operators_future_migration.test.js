@@ -28,9 +28,9 @@ jest.mock("../src/generators/incremental_graph/migration", () => {
     const real = jest.requireActual("../src/generators/incremental_graph/migration");
     return {
         ...real,
-        /** @param {*} capabilities */
-        migrationCallback: (capabilities) => {
-            const inner = real.migrationCallback(capabilities);
+        /** @param {*} capabilities @param {*} mergeOf */
+        migrationCallback: (capabilities, mergeOf) => {
+            const inner = real.migrationCallback(capabilities, mergeOf);
             /** @param {*} storage */
             return async (storage) => {
                 const rewrite = mockRewriteAllEvents;
@@ -67,14 +67,14 @@ const { makeInterface } = require("../src/generators/interface");
 const { getRootDatabase, LIVE_DATABASE_WORKING_PATH } = require("../src/generators/incremental_graph");
 const {
     admitIntoFolds,
-    foldedValue,
-    mergeOperatorOf,
+    mergeStateOf,
     makeAuthorityTime,
     makeJournalFrontierFromText,
     makeMergeEvent,
     makeValueEvent,
 } = require("../src/generators/incremental_graph/journal");
 const { mergeIntentsOf } = require("../src/generators/incremental_graph/migration_merge");
+const { defaultMergeOf } = require("./merge_rules_helpers");
 const { transaction } = require("../src/event_log_storage");
 const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
@@ -275,7 +275,10 @@ describe("the merge records a migration authors", () => {
      */
     function intentsOf(records, events) {
         const carried = new Map([["records", records]]);
-        return mergeIntentsOf(carried, [{ node: ALL_EVENTS, value: { type: "all_events", events }, modifiedAt: NOW }])
+        return mergeIntentsOf(carried, {
+            mergeOf: defaultMergeOf,
+            targets: [{ node: ALL_EVENTS, value: { type: "all_events", events }, modifiedAt: NOW }],
+        })
             .map((intent) => ({
                 reason: intent.reason,
                 put: intent.change.put.map((/** @type {*} */ element) => element.id + "=" + element.original),
@@ -295,30 +298,34 @@ describe("the merge records a migration authors", () => {
         ]);
     });
 
-    test("keys an ordinary record decides change at the ordinary rank, the rest at the legacy rank", () => {
+    test("the restatement goes toward the target, and the ordinary change covers what it cannot change", () => {
         // e1 was restated by an earlier upgrade only, e2 and e3 were written by
         // entry operations. The migration rewrites e1 and e2, drops e3 and adds e4.
+        // The restatement names every change toward the target, but it ranks below
+        // the entry operations, so e2 and e3 are left to the ordinary change.
         const records = [
             merge(1, 100, [entry("e1", "old 1")], "bootstrap"),
             merge(2, 200, [entry("e2", "old 2"), entry("e3", "old 3")], "operation"),
         ];
         expect(intentsOf(records, [entry("e1", "new 1"), entry("e2", "new 2"), entry("e4", "four")])).toEqual([
-            { reason: "bootstrap", put: ["e1=new 1", "e4=four"], remove: [] },
+            { reason: "bootstrap", put: ["e1=new 1", "e2=new 2", "e4=four"], remove: ["e3"] },
             { reason: "migration", put: ["e2=new 2"], remove: ["e3"] },
         ]);
         // Authored above the carried records, they make the fold hold the target.
         const target = [entry("e1", "new 1"), entry("e2", "new 2"), entry("e4", "four")];
-        const authored = mergeIntentsOf(new Map([["records", records]]), [
-            { node: ALL_EVENTS, value: { type: "all_events", events: target }, modifiedAt: NOW },
-        ]).map((intent, index) => {
+        const authored = mergeIntentsOf(new Map([["records", records]]), {
+            mergeOf: defaultMergeOf,
+            targets: [{ node: ALL_EVENTS, value: { type: "all_events", events: target }, modifiedAt: NOW }],
+        }).map((intent, index) => {
             const record = makeMergeEvent(fields(3 + index, 300 + index), intent.change, NOW, intent.reason);
             if (record instanceof Error) throw record;
             return record;
         });
         const folds = new Map();
-        for (const record of [...records, ...authored]) admitIntoFolds(folds, record);
+        for (const record of [...records, ...authored]) admitIntoFolds(folds, record, defaultMergeOf);
         const fold = folds.values().next().value;
-        expect(foldedValue(fold, mergeOperatorOf(ALL_EVENTS))).toEqual({ type: "all_events", events: target });
+        const rule = defaultMergeOf(ALL_EVENTS);
+        expect(rule.valueOf(mergeStateOf(fold, rule, "all_events"))).toEqual({ type: "all_events", events: target });
     });
 
     test("a migration which changes nothing authors nothing", () => {

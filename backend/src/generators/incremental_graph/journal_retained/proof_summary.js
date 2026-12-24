@@ -60,6 +60,7 @@ const {
     effectiveInputsOf,
     isEligibleCertificate,
     isInvalidateEvent,
+    isJournalProjectionError,
     isValidateEvent,
     journalAuthorToString,
     journalRecordIdToString,
@@ -79,6 +80,8 @@ const {
  *
  * @typedef {(nodeKeyString: string) => ReadonlyArray<string>} CurrentInputKeysOfNode
  */
+
+/** @typedef {import('../journal').MergeOf} MergeOf */
 
 /**
  * The properties that this class carries are:
@@ -102,6 +105,7 @@ const {
  *
  * @param {Map<string, JournalRecordId>} selected
  * @param {CurrentInputKeysOfNode} currentInputKeysOfNode
+ * @param {MergeOf} mergeOf
  * @param {Map<string, Map<string, ValidateEvent>>} certificates
  * @param {Map<string, CoordinateMaximum>} nodeScoped
  * @param {Map<string, Map<string, CoordinateMaximum>>} valueScoped
@@ -111,22 +115,25 @@ class ProofSummaryClass {
     /**
      * @param {Map<string, JournalRecordId>} selected
      * @param {CurrentInputKeysOfNode} currentInputKeysOfNode
+     * @param {MergeOf} mergeOf
      * @param {Map<string, Map<string, ValidateEvent>>} certificates
      * @param {Map<string, CoordinateMaximum>} nodeScoped
      * @param {Map<string, Map<string, CoordinateMaximum>>} valueScoped
      * @param {Map<string, Map<string, Map<string, CoordinateMaximum>>>} proofScoped
      */
-    constructor(selected, currentInputKeysOfNode, certificates, nodeScoped, valueScoped, proofScoped) {
+    constructor(selected, currentInputKeysOfNode, mergeOf, certificates, nodeScoped, valueScoped, proofScoped) {
         this.selected = selected;
         this.currentInputKeysOfNode = currentInputKeysOfNode;
+        this.mergeOf = mergeOf;
         this.certificates = certificates;
         this.nodeScoped = nodeScoped;
         this.valueScoped = valueScoped;
         this.proofScoped = proofScoped;
         /**
          * The fold of every admitted merge record, per merge node
-         * (`../journal/merge_fold.js`). A certificate's basis entry on a merge node
-         * is effective only when it observed the fold's whole coverage.
+         * (`../journal/merge_fold.js`), whose rule `mergeOf` gives. A certificate's
+         * basis entry on a merge node is effective only when it observed the fold's
+         * whole coverage.
          * @type {Map<string, import('../journal/merge_fold').MergeFold>}
          */
         this.folds = new Map();
@@ -212,7 +219,7 @@ function valueInvalidationsOf(maxima, nodeKeyString, valueId) {
  * @param {JournalRecord} record
  */
 function admitRecord(summary, record) {
-    if (admitIntoFolds(summary.folds, record)) {
+    if (admitIntoFolds(summary.folds, record, summary.mergeOf)) {
         return;
     }
     if (isValidateEvent(record)) {
@@ -275,10 +282,11 @@ function admitInvalidation(summary, record) {
  * @param {Map<string, {node: NodeKey, valueId: JournalRecordId}>} request.occurrences
  *   - The selected occurrences of the cut the summary describes.
  * @param {CurrentInputKeysOfNode} request.currentInputKeysOfNode
+ * @param {MergeOf} request.mergeOf
  * @returns {Promise<{summary: ProofSummary} | {error: JournalError}>}
  */
 async function buildProofSummary(request) {
-    const { source, occurrences, currentInputKeysOfNode } = request;
+    const { source, occurrences, currentInputKeysOfNode, mergeOf } = request;
     /** @type {Map<string, JournalRecordId>} */
     const selected = new Map();
     for (const [nodeKeyString, occurrence] of occurrences) {
@@ -287,13 +295,21 @@ async function buildProofSummary(request) {
     const summary = new ProofSummaryClass(
         selected,
         currentInputKeysOfNode,
+        mergeOf,
         new Map(),
         new Map(),
         new Map(),
         new Map()
     );
     const failure = await streamWithReport(source, (record) => {
-        admitRecord(summary, record);
+        try {
+            admitRecord(summary, record);
+        } catch (error) {
+            if (isJournalProjectionError(error)) {
+                return error;
+            }
+            throw error;
+        }
         return undefined;
     });
     if (failure !== undefined) {

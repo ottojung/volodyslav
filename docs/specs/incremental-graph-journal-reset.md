@@ -164,28 +164,27 @@ The new occurrence is required because H0 does not already select the requested 
 
 ### Target-present merge node K
 
-For a node with a merge operator (`incremental-graph-journal-types.md` §MergeEvent) the payload and the modification time are not the head's: they are the fold of the union's merge records over the head's payload (`incremental-graph-journal-replay.md` §Merge nodes). A `ValueEvent` therefore settles only the occurrence:
+For a node with a merge rule (`incremental-graph-journal-types.md` §MergeEvent) the payload and the modification time are not the head's: they are what the rule makes of the union's merge records and of the head's payload, restated (`incremental-graph-journal-replay.md` §Merge nodes). A `ValueEvent` therefore settles only the occurrence:
 
-- if H0 selects a ValueEvent with `PS.nodeIdentifier(K)` and `PS.createdAt(K)`, and either the union holds an entry a merge can restate or `H0.modifiedAt(K) == PS.modifiedAt(K)`, reset preserves it and authors no ValueEvent;
-- otherwise reset authors the ValueEvent above with an **empty** payload, so that the receiver's old base does not count.
+- if H0 selects a ValueEvent with `PS.nodeIdentifier(K)` and `PS.createdAt(K)`, reset preserves it and authors no ValueEvent;
+- otherwise reset authors the ValueEvent above with the rule's value of no change (`merge(K).valueOf(undefined)`) as its payload, so that the receiver's old payload does not count.
 
-Then let `current(K)` be the per-key winners of the union's live merges over the selected head's payload (over no payload when reset authored the ValueEvent). Reset authors one causally-later local:
+Then let `S(K)` be the rule's state of the union's live merges with the selected head's payload restated (without it when reset authored the ValueEvent). Reset authors one causally-later local:
 
 ```text
 MergeEvent {
     node: K,
-    change: { put: every element of PS.payload(K) which current(K) does not hold as it is,
-              remove: every key current(K) holds which PS.payload(K) does not },
+    change: merge(K).toward(S(K), PS.payload(K)),
     modifiedAt: PS.modifiedAt(K),
     reason: "reset"
 }
 ```
 
-It is of the ordinary rank, the highest (`incremental-graph-journal-types.md` §MergeEvent), and its authority is above every record the receiver observed, so it wins every key it names, and the receiver's value then equals `PS.payload(K)`: an entry only the receiver held is removed, and an entry only the source held is put. When `current(K)` already equals `PS.payload(K)` but the modification time differs, the change restates one key exactly as it stands, which changes no value and carries the time. When both agree, reset authors no MergeEvent.
+It is an ordinary change, and its authority is above every record the receiver observed, so it is the newest change the rule admits, and by `incremental-graph-journal-theorems.md` §Merge rule laws law 2 the receiver's value then equals `PS.payload(K)`. When `S(K)` already makes `PS.payload(K)` but the modification time differs, the change is `null`: the record changes no value, the rule never sees it, and it carries the time. When both agree, reset authors no MergeEvent.
 
-This holds whatever the source has not seen. When the source is behind the receiver, an entry the receiver held from a third device, which the source has not received yet, is one only the receiver held, so the reset removes it; and the reset's merge record outranks the third device's put the receiver had observed, so once they synchronize the entry is gone on every device, the third device's own included, until some device changes it again. This is the reset's meaning (the receiver equals the source), the same as for every other node, not a loss synchronization causes; resetting to a source that has seen everything to keep avoids it.
+This holds whatever the source has not seen. For the default graph's entries (`docs/entries.md` §Merging), when the source is behind the receiver, an entry the receiver held from a third device, which the source has not received yet, is one only the receiver held, so the reset removes it; and the reset's merge record outranks the third device's put the receiver had observed, so once they synchronize the entry is gone on every device, the third device's own included, until some device changes it again. This is the reset's meaning (the receiver equals the source), the same as for every other node, not a loss synchronization causes; resetting to a source that has seen everything to keep avoids it.
 
-The merge record is ordered after the node's ValueEvent in the publication. The committed-result check (§Resulting projection) compares the merged value, so a merge node whose fold does not reach the target fails the reset.
+The merge record is ordered after the node's ValueEvent in the publication. The committed-result check (§Resulting projection) compares the merged value, so a merge node whose records do not reach the target fails the reset.
 
 ### Target-absent K
 

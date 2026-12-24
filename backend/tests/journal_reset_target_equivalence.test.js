@@ -57,7 +57,6 @@ const {
     makeReplicaSource,
     makeValueEvent,
     nodeKeyToCanonicalString,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal");
 
 const { nodeIdentifierFromString } = require("../src/generators/incremental_graph/database");
@@ -65,11 +64,11 @@ const { nodeIdentifierFromString } = require("../src/generators/incremental_grap
 const { SnapshotIdentityClass } = require("../src/generators/incremental_graph/journal_sync");
 
 const {
-    buildRetainedReplayState,
     isResetOutcome,
     makeResetSource,
     resetToSource,
 } = require("../src/generators/incremental_graph/journal_reset");
+const { buildRetainedReplayState, projectRetainedJournal } = require("./merge_rules_helpers");
 
 const NODE_A = { head: "event", args: [{ id: 1 }] };
 const KEY_A = nodeKeyToCanonicalString(NODE_A);

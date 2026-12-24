@@ -54,7 +54,6 @@ const {
 } = require("../src/generators/incremental_graph/journal_sync");
 
 const {
-    buildRetainedReplayState,
     countEligibleProofEdges,
     eligibleProofEdgeUnion,
     isRetainedReplayState,
@@ -62,11 +61,11 @@ const {
 
 const {
     appendRetainedStateOp,
-    maintainedRetainedState,
     makeJournalRecordKey,
 } = require("../src/generators/incremental_graph/journal_store");
 
 const { stringToJournalText } = require("../src/generators/incremental_graph/database");
+const { buildRetainedReplayState, maintainedRetainedState } = require("./merge_rules_helpers");
 
 const NODE_B = { head: "event", args: [{ id: 2 }] };
 const NODE_D = { head: "event", args: [{ id: 4 }] };

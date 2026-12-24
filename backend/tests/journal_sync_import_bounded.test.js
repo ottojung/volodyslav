@@ -28,9 +28,7 @@ const {
     synchronizeRetainedJournal,
 } = require("../src/generators/incremental_graph/journal_sync");
 
-const {
-    buildRetainedReplayState,
-} = require("../src/generators/incremental_graph/journal_retained");
+const { buildRetainedReplayState } = require("./merge_rules_helpers");
 
 const {
     journalAuthorToString,

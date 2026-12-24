@@ -33,10 +33,10 @@ const {
 const { SnapshotIdentityClass } = require("../src/generators/incremental_graph/journal_sync");
 
 const {
-    buildRetainedReplayState,
     makeResetSource,
     resetToSource,
 } = require("../src/generators/incremental_graph/journal_reset");
+const { buildRetainedReplayState } = require("./merge_rules_helpers");
 
 const NODE_D = { head: "event", args: [{ id: 4 }] };
 const NODE_K = { head: "event", args: [{ id: 2 }] };

@@ -21,8 +21,8 @@ const { makeJournalOccurrenceKey } = require("../src/generators/incremental_grap
 
 const {
     isUnresolvedStartupCanonicalBootstrap,
-    resolveCanonicalBootstrapForStartup,
 } = require("../src/generators/incremental_graph/journal_bootstrap_startup");
+const { resolveCanonicalBootstrapForStartup } = require("./merge_rules_helpers");
 
 jest.setTimeout(30000);
 

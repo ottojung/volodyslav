@@ -32,12 +32,11 @@ const {
 } = require("../src/generators/incremental_graph/database");
 const {
     createIncrementalGraph,
-    gitInstallationRecoverySource,
     isRecoveryExists,
     queryInstallationRecovery,
     LIVE_DATABASE_WORKING_PATH,
 } = require("../src/generators/incremental_graph");
-const { restoreAbsentFrom } = require("../src/generators/incremental_graph/journal_recovery_source");
+const { gitInstallationRecoverySource, restoreAbsentFrom, stageCanonicalBootstrap, verifyTargetReplica } = require("./merge_rules_helpers");
 const { runCanonicalBootstrapGate } = require("../src/generators/incremental_graph/journal_bootstrap_gate");
 const {
     journalAuthorToString,
@@ -45,9 +44,7 @@ const {
     makeCohortBootstrapSource,
     makeJournalAuthor,
     readLegacyBootstrapState,
-    stageCanonicalBootstrap,
 } = require("../src/generators/incremental_graph/journal");
-const { verifyTargetReplica } = require("../src/generators/incremental_graph/migration_verification");
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
 const { mergeEvents } = require("./all_events_test_helpers");
 const { metaEventsComputor } = require("./meta_events_test_computor");
@@ -519,7 +516,7 @@ async function makeRealGraph(capabilities, db) {
         },
     ];
     const graph = await createIncrementalGraph(capabilities, db, [
-        { output: "all_events", inputs: [], computor: allEventsModule.computor, isDeterministic: false, hasSideEffects: false },
+        { output: "all_events", inputs: [], computor: allEventsModule.computor, merge: require("../src/generators/individual").allEvents.merge, isDeterministic: false, hasSideEffects: false },
         { output: "meta_events", inputs: ["all_events"], computor: metaEventsComputor, isDeterministic: true, hasSideEffects: false },
     ]);
     await mergeEvents(graph, events);
@@ -532,7 +529,7 @@ async function makeRealGraph(capabilities, db) {
  */
 function nodeDefsOf() {
     return [
-        { output: "all_events", inputs: [], computor: allEventsModule.computor, isDeterministic: false, hasSideEffects: false },
+        { output: "all_events", inputs: [], computor: allEventsModule.computor, merge: require("../src/generators/individual").allEvents.merge, isDeterministic: false, hasSideEffects: false },
         { output: "meta_events", inputs: ["all_events"], computor: metaEventsComputor, isDeterministic: true, hasSideEffects: false },
     ];
 }

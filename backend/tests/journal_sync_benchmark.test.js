@@ -20,11 +20,10 @@ const { getRootDatabase, synchronizeNoLock } = require("../src/generators/increm
 const {
     createIncrementalGraph,
     isSourceSnapshotIncorporated,
-    syncJournalReceiverFromHeld,
-    syncJournalReceiverToSource,
 } = require("../src/generators/incremental_graph");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
+const { syncJournalReceiverFromHeld, syncJournalReceiverToSource } = require("./merge_rules_helpers");
 
 const ENABLED = process.env["VOLODYSLAV_SYNC_BENCH"] !== undefined;
 const SIZES = (process.env["VOLODYSLAV_SYNC_BENCH_SIZES"] ?? "200,800").split(",").map(Number);

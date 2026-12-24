@@ -152,9 +152,10 @@ async function readTargetOccurrences(targetStorage, targetLookup, graphScheme) {
  * @param {GraphScheme} graphScheme - The target schema, which is the current schema the replay lowers into.
  * @param {JournalAuthor} localWriter - The local writer whose allocator projection the replay reconstructs.
  * @param {string} replicaName - The target replica's name, for the failure message.
+ * @param {import('./journal').MergeOf} mergeOf - The target schema's merge rule per node.
  * @returns {Promise<void>}
  */
-async function verifyTargetReplica(targetStorage, targetLookup, graphScheme, localWriter, replicaName) {
+async function verifyTargetReplica(targetStorage, targetLookup, graphScheme, localWriter, replicaName, mergeOf) {
     const committed = await readCommittedWriterState(
         targetStorage.journal,
         journalAuthorToString(localWriter)
@@ -183,6 +184,7 @@ async function verifyTargetReplica(targetStorage, targetLookup, graphScheme, loc
         source: makeReplicaSource(retained),
         localWriter,
         currentInputKeysOfNode: makeCurrentInputKeysOfNode(graphScheme),
+        mergeOf,
     });
     if (projection instanceof Error) {
         throw makeJournalProjectionError(

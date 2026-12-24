@@ -445,9 +445,10 @@ function committedPairOperations(snapshot, target) {
  *
  * @param {RestoreCapabilities} capabilities
  * @param {ContinuationSafeSnapshot} snapshot
+ * @param {import('./journal').MergeOf} mergeOf - The running release's merge rule per node.
  * @returns {Promise<void>}
  */
-async function restoreAbsentFrom(capabilities, snapshot) {
+async function restoreAbsentFrom(capabilities, snapshot, mergeOf) {
     if (!isContinuationSafeSnapshot(snapshot)) {
         throw makeJournalPublicationError("the recovery snapshot is not a continuation-safe snapshot");
     }
@@ -460,7 +461,7 @@ async function restoreAbsentFrom(capabilities, snapshot) {
         await capabilities.deleter.deleteDirectory(stagingPath);
     }
     await capabilities.creator.createDirectory(stagingPath);
-    await writeRestoredDatabase(capabilities, stagingPath, snapshot);
+    await writeRestoredDatabase(capabilities, stagingPath, snapshot, mergeOf);
     await capabilities.mover.moveDirectory(stagingPath, livePath);
 }
 
@@ -477,9 +478,10 @@ function restoreStagingPath(livePath) {
  * @param {DatabaseCapabilities} capabilities
  * @param {string} databasePath
  * @param {ContinuationSafeSnapshot} snapshot
+ * @param {import('./journal').MergeOf} mergeOf
  * @returns {Promise<void>}
  */
-async function writeRestoredDatabase(capabilities, databasePath, snapshot) {
+async function writeRestoredDatabase(capabilities, databasePath, snapshot, mergeOf) {
     const rootDatabase = await makeRootDatabase(capabilities, databasePath);
     try {
         const target = rootDatabase.getSchemaStorage();
@@ -493,6 +495,7 @@ async function writeRestoredDatabase(capabilities, databasePath, snapshot) {
             records: snapshot.records,
             localWriter: snapshot.localWriter,
             currentInputKeysOfNode: (nodeKeyString) => template(nodeKeyString) ?? [],
+            mergeOf,
         });
         if ("error" in built) {
             throw built.error;

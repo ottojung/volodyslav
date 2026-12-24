@@ -53,7 +53,7 @@ const { isPresent, selectSemanticHeads, selectedValueId } = require("./heads");
 const { summarizeInvalidations } = require("./invalidations");
 const { selectCertificates } = require("./certificates");
 const { foldMergeRecords } = require("./merges");
-const { mergedOccurrenceOf } = require("../merge_fold");
+const { projectedMergeOccurrence } = require("../merge_fold");
 const {
     deriveFreshness,
     occurrenceOf,
@@ -87,6 +87,8 @@ const {
  *   projection is reconstructed. It affects only `lastNodeIndex`.
  * @property {CurrentInputKeysOfNode} currentInputKeysOfNode - The current
  *   schema's direct inputs per node.
+ * @property {import("../merge_contract").MergeOf} mergeOf - The current schema's
+ *   merge rule per node.
  */
 
 /**
@@ -189,7 +191,7 @@ async function projectRetainedJournal(options) {
     if ("error" in invalidations) {
         return invalidations.error;
     }
-    const merges = await foldMergeRecords(source);
+    const merges = await foldMergeRecords(source, options.mergeOf);
     if ("error" in merges) {
         return merges.error;
     }
@@ -232,9 +234,11 @@ async function projectRetainedJournal(options) {
         if (winner === undefined || !isValueEvent(winner)) {
             continue;
         }
-        projected.push(occurrenceOf(
-            winner, nodeKeyString, nodeFreshness, mergedOccurrenceOf(winner, merges.folds.get(nodeKeyString))
-        ));
+        const merged = projectedMergeOccurrence(winner, merges.folds.get(nodeKeyString), options.mergeOf, nodeKeyString);
+        if (merged instanceof Error) {
+            return merged;
+        }
+        projected.push(occurrenceOf(winner, nodeKeyString, nodeFreshness, merged));
     }
     const selfProofReadyNodes = new Set();
     const unmarkedPropagatedStaleness = new Set();

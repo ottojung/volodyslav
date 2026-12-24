@@ -2,7 +2,7 @@
 // This file contains the current migration callback.
 
 const { serializeNodeKey, stringToNodeName } = require("./database");
-const { isInMergeOrder, mergeOperatorOf } = require("./journal");
+const { restatedValue } = require("./journal");
 
 /**
  * @typedef {import('../interface/types').GeneratorsCapabilities} GeneratorsCapabilities
@@ -38,21 +38,23 @@ async function keepNodeType(nodeName, storage) {
 }
 
 /**
- * Keep every node of a type which has a merge operator (`all_events`,
- * `deleted_entries`), and tell whether any of them stores its elements in an order
- * other than its operator's.
+ * Keep every node of a type which has a merge rule (`all_events`,
+ * `deleted_entries`), and tell whether any of them stores a value other than the
+ * one its rule gives when the value is restated.
  *
- * The migration of a kept merge node authors the merge record which makes its
- * value the fold of merge records, and that fold holds the elements in the
- * operator's order: entries by date then id, ids ascending. A database written
- * before merge operators existed stores them in the order they were added, so a
- * reader whose value depends on that order has to be recomputed.
+ * The migration of a kept merge node authors the merge records which restate its
+ * value, and the node then holds what its rule makes of them: for these nodes the
+ * same elements in the rule's order, entries by date then id, ids ascending. A
+ * database written before the nodes had merge records stores the elements in the
+ * order they were added, so a reader whose value depends on that order has to be
+ * recomputed.
  *
  * @param {string} nodeName - The node type to keep.
  * @param {MigrationStorage} storage - The migration storage instance
+ * @param {import('./journal').MergeOf} mergeOf - The current schema's merge rule per node.
  * @returns {Promise<{kept: number, reordered: boolean}>}
  */
-async function keepMergeNodeType(nodeName, storage) {
+async function keepMergeNodeType(nodeName, storage, mergeOf) {
     const nodeNameTyped = stringToNodeName(nodeName);
     let kept = 0;
     let reordered = false;
@@ -63,12 +65,13 @@ async function keepMergeNodeType(nodeName, storage) {
         }
         await storage.keep(nodeKey);
         kept += 1;
-        const operator = mergeOperatorOf(resolved);
-        if (operator === undefined) {
+        const merge = mergeOf(resolved);
+        if (merge === undefined) {
             continue;
         }
         const value = await storage.get(nodeKey);
-        if (!isComputedValueOf(value, nodeName) || !isInMergeOrder(operator, value)) {
+        if (!isComputedValueOf(value, nodeName) ||
+            JSON.stringify(restatedValue(merge, value)) !== JSON.stringify(value)) {
             reordered = true;
         }
     }
@@ -93,11 +96,12 @@ function isComputedValueOf(value, nodeName) {
  * dependent requires it to be present in the target.
  *
  * @param {MigrationStorage} storage - The migration storage instance
+ * @param {import('./journal').MergeOf} mergeOf - The current schema's merge rule per node.
  * @returns {Promise<{created: boolean, reordered: boolean}>} Whether the node
  *   was created by this migration, and whether its kept value changes order.
  */
-async function keepOrCreateDeletedEntries(storage) {
-    const kept = await keepMergeNodeType("deleted_entries", storage);
+async function keepOrCreateDeletedEntries(storage, mergeOf) {
+    const kept = await keepMergeNodeType("deleted_entries", storage, mergeOf);
     if (kept.kept > 0) {
         return { created: false, reordered: kept.reordered };
     }
@@ -148,13 +152,14 @@ async function deleteNodeType(nodeName, storage) {
 
 /**
  * @param {GeneratorsCapabilities} capabilities
+ * @param {import('./journal').MergeOf} mergeOf - The current schema's merge rule per node.
  * @returns {function(MigrationStorage): Promise<void>}
  */
-function migrationCallback(capabilities) {
+function migrationCallback(capabilities, mergeOf) {
     return async (storage) => {
         capabilities.logger.logInfo({}, "Migration tries to keep everything.");
-        const allEvents = await keepMergeNodeType("all_events", storage);
-        const deletedEntries = await keepOrCreateDeletedEntries(storage);
+        const allEvents = await keepMergeNodeType("all_events", storage, mergeOf);
+        const deletedEntries = await keepOrCreateDeletedEntries(storage, mergeOf);
         // These read `deleted_entries`. When it is new, their stored values were
         // computed without it, so they are recomputed on their next pull. A plain
         // keep is not enough here: it validates the node against the inputs it

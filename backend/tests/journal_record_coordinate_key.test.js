@@ -10,8 +10,7 @@ const { decodeRecordCoordinate, encodeRecordCoordinate } =
     require("../src/generators/incremental_graph/journal_store/record_coordinate_key");
 const { readRetainedLengths } =
     require("../src/generators/incremental_graph/journal_store/sublevel_source");
-const { snapshotFromRenderedReplica } =
-    require("../src/generators/incremental_graph/journal_git_recovery");
+const { snapshotFromRenderedReplica } = require("./merge_rules_helpers");
 
 const AUTHOR = "aaaaaaaaa";
 

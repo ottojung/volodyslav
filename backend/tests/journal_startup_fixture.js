@@ -27,7 +27,6 @@ const {
     makeJournalAuthor,
     makeJournalReplica,
     makeReplicaSource,
-    projectRetainedJournal,
     readLegacyBootstrapState,
     tryDecodeJournalRecord,
 } = require("../src/generators/incremental_graph/journal");
@@ -36,6 +35,7 @@ const {
     makeContinuationSafeSnapshot,
     makeInstallationRecoverySource,
 } = require("../src/generators/incremental_graph/journal_recovery_source");
+const { projectRetainedJournal } = require("./merge_rules_helpers");
 
 /**
  * @param {string} directory - The sublevel directory.

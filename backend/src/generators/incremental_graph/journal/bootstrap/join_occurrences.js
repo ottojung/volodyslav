@@ -20,7 +20,6 @@ const { makeJournalPublicationError } = require("../errors");
 const { epochMillisecondsOf } = require("../emission");
 const { makeValueEvent } = require("../records");
 const { makeMergeEvent } = require("../merge_record");
-const { canonicalMergeChange, mergeOperatorOf } = require("../merge_operator");
 const { isExactSharedOccurrence, joiningValueOrder } = require("./joining_support");
 
 /** @typedef {import('../errors').AnyJournalError} JournalError */
@@ -66,6 +65,8 @@ const { isExactSharedOccurrence, joiningValueOrder } = require("./joining_suppor
  * @property {JoiningCursor} cursor - The joining replica's record cursor.
  * @property {() => Promise<Projection | JournalError>} replay - Replays the canonical
  *   cut together with the joining records authored so far.
+ * @property {import('../merge_contract').MergeOf} mergeOf - The current graph schema's
+ *   merge rule per node.
  */
 
 /**
@@ -73,7 +74,7 @@ const { isExactSharedOccurrence, joiningValueOrder } = require("./joining_suppor
  * @returns {Promise<JoiningOccurrences | JournalError>}
  */
 async function establishJoiningOccurrences(options) {
-    const { legacyState, canonicalOccurrences, cursor, replay } = options;
+    const { legacyState, canonicalOccurrences, cursor, replay, mergeOf } = options;
     // Pass J1: one occurrence per materialized joining node.
     /** @type {Map<string, JournalRecordId>} */
     const joiningOccurrenceValueId = new Map();
@@ -120,15 +121,16 @@ async function establishJoiningOccurrences(options) {
         locallyAuthored.add(key);
     }
 
-    // Pass J1m: a joining merge node's value is the fold of its merge records, so
-    // each one this pass authored an occurrence for is followed by one bootstrap
-    // merge record putting every element its legacy value holds. The fold then
-    // holds the canonical elements and the joining ones together.
+    // Pass J1m: a joining merge node's value is what its rule makes of its merge
+    // records, so each one this pass authored an occurrence for is followed by one
+    // bootstrap merge record restating its legacy value (the rule's change toward it
+    // from nothing). The node then holds what the rule makes of the canonical
+    // records and the joining ones together.
     for (const legacyNode of joiningValueOrder(legacyState)) {
-        const operator = mergeOperatorOf(legacyNode.node);
-        const elements = operator === undefined ? undefined : operator.elementsOf(legacyNode.payload);
+        const merge = mergeOf(legacyNode.node);
+        const change = merge === undefined ? undefined : merge.toward(undefined, legacyNode.payload);
         const key = nodeKeyStringToString(legacyNode.nodeKeyString);
-        if (operator === undefined || elements === undefined || elements.length === 0 || !locallyAuthored.has(key)) {
+        if (change === undefined || !locallyAuthored.has(key)) {
             continue;
         }
         const allocated = cursor.allocate(false, undefined);
@@ -137,7 +139,7 @@ async function establishJoiningOccurrences(options) {
         }
         const record = makeMergeEvent(
             { ...allocated.fields, node: legacyNode.node },
-            canonicalMergeChange(operator, elements, []),
+            change,
             legacyNode.modifiedAt,
             "bootstrap"
         );

@@ -1,5 +1,5 @@
 /**
- * Upgrading two devices from the release before merge operators existed.
+ * Upgrading two devices from the release before merge records existed.
  *
  * That release wrote `all_events` as one whole value per change, so two devices which
  * added entries while offline from each other held two different whole lists, and
@@ -21,8 +21,6 @@ const {
 } = require("../src/generators/incremental_graph/database");
 const {
     isSourceSnapshotIncorporated,
-    syncJournalReceiverFromHeld,
-    syncJournalReceiverToSource,
 } = require("../src/generators/incremental_graph");
 const { serialize } = require("../src/event");
 const individual = require("../src/generators/individual");
@@ -31,6 +29,7 @@ const { fromISOString } = require("../src/datetime");
 const { fromMinutes } = require("../src/datetime/duration");
 const { getMockedRootCapabilities } = require("./spies");
 const { ensureLiveDatabaseDirectory, stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
+const { syncJournalReceiverFromHeld, syncJournalReceiverToSource } = require("./merge_rules_helpers");
 
 jest.setTimeout(180000);
 
@@ -237,7 +236,7 @@ async function entriesOf(device) {
     return events.map((/** @type {*} */ event) => eventId.toString(event.id)).sort();
 }
 
-describe("upgrading two devices to merge operators", () => {
+describe("upgrading two devices to merge records", () => {
     test("both devices' pre-upgrade entries survive their first synchronization after both upgrade", async () => {
         const remote = await pushEmptyBranch(null, "main");
         const a = await makeDevice("host-a", remote);

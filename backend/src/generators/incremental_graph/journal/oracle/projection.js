@@ -309,7 +309,7 @@ function isProjection(value) {
  * the two instants are carried exactly as the record holds them and are not
  * ordered against each other here.
  *
- * A node with a merge operator takes its payload and modification time from the
+ * A node with a merge rule takes its payload and modification time from the
  * fold of its merge records instead (`../merge_fold.js`), passed as `merged`.
  * @param {import("../records").ValueEvent} valueEvent
  * @param {string} nodeKeyString

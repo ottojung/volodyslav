@@ -23,10 +23,11 @@ const {
 /**
  * @param {string} fingerprint
  * @param {CurrentInputKeysOfNode} currentInputKeysOfNode
+ * @param {import('./journal').MergeOf} mergeOf
  * @param {(replica: ReplicaName) => Promise<string>} scopeOf - `retainedStateScope` of the
  *   active replica's stored version and graph scheme.
  */
-function makeRetainedPublicationCache(fingerprint, currentInputKeysOfNode, scopeOf) {
+function makeRetainedPublicationCache(fingerprint, currentInputKeysOfNode, mergeOf, scopeOf) {
     return {
         /**
          * @param {JournalDatabase} journal
@@ -45,9 +46,10 @@ function makeRetainedPublicationCache(fingerprint, currentInputKeysOfNode, scope
             );
             if (cached !== undefined) {
                 cached.currentInputKeysOfNode = currentInputKeysOfNode;
+                cached.proofs.mergeOf = mergeOf;
             }
             const next = await maintainedRetainedState(
-                journal, fingerprint, currentInputKeysOfNode, publication.records, cached
+                journal, fingerprint, currentInputKeysOfNode, mergeOf, publication.records, cached
             );
             const failure = await appendJournalPublicationOps(
                 journal, operations, publication, next

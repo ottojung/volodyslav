@@ -27,7 +27,7 @@
 /** @typedef {import('./authoring').ResetDeleteRequest} ResetDeleteRequest */
 /** @typedef {import('./authoring').ResetValueRequest} ResetValueRequest */
 
-const { isValueEvent, mergeOperatorOf } = require("../journal");
+const { isValueEvent } = require("../journal");
 const { mergeOccurrenceMatches } = require("./pass1_merge");
 const { nodeIdentifierToString } = require("../database");
 
@@ -218,20 +218,20 @@ function iterateResetDomain(plan) {
  * The `ValueEvent` reset must author for one domain member, if any.
  *
  * @param {ResetDomainEntry} entry
- * @param {import('../journal/merge_fold').MergeFold | undefined} fold - The node's merge fold.
+ * @param {import('../journal').NodeMerge | undefined} merge - The node's merge rule, if it has one.
  * @returns {ResetValueRequest | undefined}
  */
-function valueRequestOf(entry, fold) {
+function valueRequestOf(entry, merge) {
     const target = entry.target;
     if (target === undefined) {
         return undefined;
     }
     const selection = entry.selection;
     const winner = selection === undefined ? undefined : selection.winner;
-    // A merge node's value is its fold, which `./pass1_merge.js` repairs, so its
-    // `ValueEvent` settles only its occurrence identity and carries no entries.
-    const mergeMatch = mergeOccurrenceMatches(entry, fold);
-    const operator = mergeOperatorOf(target.nodeKey);
+    // A merge node's value is what its rule makes of its merge records, which
+    // `./pass1_merge.js` repairs, so its `ValueEvent` settles only its occurrence
+    // identity and its payload is the rule's value of no change.
+    const mergeMatch = mergeOccurrenceMatches(entry, merge);
     if (mergeMatch === true) {
         return undefined;
     }
@@ -243,7 +243,7 @@ function valueRequestOf(entry, fold) {
         kind: "value",
         node,
         nodeIdentifier: target.nodeIdentifier,
-        payload: operator === undefined ? target.payload : operator.valueOf([]),
+        payload: merge === undefined ? target.payload : merge.valueOf(undefined),
         createdAt: target.createdAt,
         modifiedAt: target.modifiedAt,
     };

@@ -34,7 +34,6 @@ const { runCanonicalBootstrapGate } = require("../src/generators/incremental_gra
 const {
     makeCanonicalBootstrapSnapshot,
     makeCohortBootstrapSource,
-    stageCanonicalBootstrap,
 } = require("../src/generators/incremental_graph/journal");
 const { readLegacyBootstrapState } = require("../src/generators/incremental_graph/journal");
 const { readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
@@ -53,6 +52,7 @@ const { queryCanonicalBootstrap, isCanonicalBootstrapExists } = require("../src/
 const { stubIncrementalDatabaseRemote } = require("./stub_incremental_database_remote");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubLogger, stubEnvironment, stubDatetime, stubRandomSeed, ensureLiveDatabaseDirectory } = require("./stubs");
+const { stageCanonicalBootstrap } = require("./merge_rules_helpers");
 
 const CREATOR = {
     name: "tester",
@@ -92,6 +92,7 @@ async function makeRealGraph(capabilities, db) {
             output: "all_events",
             inputs: [],
             computor: allEventsModule.computor,
+            merge: require("../src/generators/individual").allEvents.merge,
             isDeterministic: false,
             hasSideEffects: false,
         },
@@ -638,6 +639,7 @@ function nodeDefsOf() {
             output: "all_events",
             inputs: [],
             computor: allEventsModule.computor,
+            merge: require("../src/generators/individual").allEvents.merge,
             isDeterministic: false,
             hasSideEffects: false,
         },

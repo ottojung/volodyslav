@@ -98,6 +98,8 @@ const { authorJoiningProof } = require("./join_proof");
  *   join.
  * @property {JournalAuthor} joiningWriter - The joining replica's own durable
  *   `DatabaseFingerprint`, which keeps its identity and allocator state local.
+ * @property {import('../merge_contract').MergeOf} mergeOf - The current graph schema's
+ *   merge rule per node.
  * @property {CurrentInputKeysOfNode} currentInputKeysOfNode - The current graph
  *   schema's direct inputs per node, which fixes the replay's proof and freshness
  *   rules for both replicas.
@@ -164,7 +166,7 @@ function isJoinedCanonicalBootstrap(value) {
  * @returns {Promise<JoinedCanonicalBootstrap | JournalError>}
  */
 async function joinCanonicalBootstrap(request) {
-    const { legacyState, artifact, joiningWriter, currentInputKeysOfNode } = request;
+    const { legacyState, artifact, joiningWriter, currentInputKeysOfNode, mergeOf } = request;
     if (!isLegacyBootstrapState(legacyState)) {
         return makeJournalPublicationError(
             "joining the canonical bootstrap requires a validated pre-Journal source state"
@@ -226,6 +228,7 @@ async function joinCanonicalBootstrap(request) {
             ]),
             localWriter: joiningWriter,
             currentInputKeysOfNode,
+            mergeOf,
         });
     }
 
@@ -233,6 +236,7 @@ async function joinCanonicalBootstrap(request) {
         source: makeReplicaSource(canonicalReplica),
         localWriter: joiningWriter,
         currentInputKeysOfNode,
+        mergeOf,
     });
     if (canonicalProjection instanceof Error) {
         return canonicalProjection;
@@ -246,6 +250,7 @@ async function joinCanonicalBootstrap(request) {
         canonicalOccurrences,
         cursor,
         replay: replayJoined,
+        mergeOf,
     });
     if (occurrences instanceof Error) {
         return occurrences;

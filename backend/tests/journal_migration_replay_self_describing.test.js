@@ -35,7 +35,6 @@ const {
 } = require("../src/generators/incremental_graph/journal_store");
 const {
     makeReplicaSource,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal/oracle");
 const { deriveInputPositions } = require("../src/generators/incremental_graph/database/graph_scheme");
 const { numberComputedValue } = require("./computed_value_fixture");
@@ -47,6 +46,7 @@ jest.mock('../src/generators/incremental_graph/database', () => ({
     checkpointMigration: jest.fn(),
 }));
 const { checkpointMigration: mockCheckpointMigration } = require('../src/generators/incremental_graph/database');
+const { projectRetainedJournal } = require("./merge_rules_helpers");
 
 function getTestCapabilities() {
     const capabilities = getMockedRootCapabilities();

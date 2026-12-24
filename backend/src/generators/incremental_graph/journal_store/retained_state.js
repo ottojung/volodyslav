@@ -92,6 +92,7 @@ async function appendRetainedStateOp(journalDatabase, operations, state) {
  * @param {object} request
  * @param {JournalAuthor} request.localWriter
  * @param {CurrentInputKeysOfNode} request.currentInputKeysOfNode
+ * @param {import('../journal').MergeOf} request.mergeOf
  * @returns {Promise<RetainedReplayState | undefined | JournalError>}
  */
 async function readRetainedReplayState(journalDatabase, request) {
@@ -149,11 +150,12 @@ async function journalRetainsRecords(journalDatabase) {
  * @param {JournalDatabase} journalDatabase
  * @param {string} fingerprint
  * @param {CurrentInputKeysOfNode} currentInputKeysOfNode
+ * @param {import('../journal').MergeOf} mergeOf
  * @param {ReadonlyArray<JournalRecord>} records
  * @param {RetainedReplayState | undefined} [cached]
  * @returns {Promise<RetainedReplayState>}
  */
-async function maintainedRetainedState(journalDatabase, fingerprint, currentInputKeysOfNode, records, cached) {
+async function maintainedRetainedState(journalDatabase, fingerprint, currentInputKeysOfNode, mergeOf, records, cached) {
     const localWriter = makeJournalAuthor(fingerprint);
     if (localWriter instanceof Error) {
         throw localWriter;
@@ -161,6 +163,7 @@ async function maintainedRetainedState(journalDatabase, fingerprint, currentInpu
     const persisted = cached ?? await readRetainedReplayState(journalDatabase, {
         localWriter,
         currentInputKeysOfNode,
+        mergeOf,
     });
     if (persisted instanceof Error) {
         throw persisted;
@@ -174,7 +177,7 @@ async function maintainedRetainedState(journalDatabase, fingerprint, currentInpu
                     "publication"
             );
         }
-        state = makeEmptyRetainedReplayState(localWriter, currentInputKeysOfNode);
+        state = makeEmptyRetainedReplayState(localWriter, currentInputKeysOfNode, mergeOf);
     } else {
         state = persisted;
     }

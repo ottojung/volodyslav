@@ -50,8 +50,9 @@ async function readJson(capabilities, filepath) {
  *
  * @param {{reader: import('../../filesystem/reader').FileReader, scanner: import('../../filesystem/dirscanner').DirScanner}} capabilities
  * @param {string} replicaPath
+ * @param {import('./journal').MergeOf} mergeOf - The running release's merge rule per node.
  */
-async function snapshotFromRenderedReplica(capabilities, replicaPath) {
+async function snapshotFromRenderedReplica(capabilities, replicaPath, mergeOf) {
     const journalDirectory = path.join(replicaPath, 'journal');
     /** @type {Map<string, Array<import('./journal').JournalRecord>>} */
     const byAuthor = new Map();
@@ -169,6 +170,7 @@ async function snapshotFromRenderedReplica(capabilities, replicaPath) {
                 return undefined;
             }
         },
+        mergeOf,
     });
     if (projection instanceof Error) {
         throw projection;
@@ -190,8 +192,9 @@ async function snapshotFromRenderedReplica(capabilities, replicaPath) {
 /**
  * Construct a source from existing infrastructure, not by adding a capability.
  * @param {{ environment: import('../../environment').Environment, git: import('../../subprocess/command').Command, creator: import('../../filesystem/creator').FileCreator, deleter: import('../../filesystem/deleter').FileDeleter, reader: import('../../filesystem/reader').FileReader, scanner: import('../../filesystem/dirscanner').DirScanner }} capabilities
+ * @param {import('./journal').MergeOf} mergeOf - The running release's merge rule per node.
  */
-function gitInstallationRecoverySource(capabilities) {
+function gitInstallationRecoverySource(capabilities, mergeOf) {
     return makeInstallationRecoverySource({
         async queryInstallationRecovery() {
             const remote = capabilities.environment.generatorsRepository();
@@ -211,7 +214,7 @@ function gitInstallationRecoverySource(capabilities) {
                     '-c', 'safe.directory=*', 'clone', '--depth', '1', '--single-branch', '--branch', branch,
                     '--', remote, temp
                 );
-                return await snapshotFromRenderedReplica(capabilities, path.join(temp, 'rendered', 'r'));
+                return await snapshotFromRenderedReplica(capabilities, path.join(temp, 'rendered', 'r'), mergeOf);
             } finally {
                 await capabilities.deleter.deleteDirectory(temp);
             }

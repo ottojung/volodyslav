@@ -232,7 +232,7 @@ function makeHistoryRewriter(codec) {
             return event;
         }
         if (source.kind === "merge") {
-            return rewriteMergeEvent(source, fields, payload);
+            return rewriteMergeEvent(source, fields);
         }
         if (source.kind === "delete") {
             const event = makeDeleteEvent(fields, source.reason);

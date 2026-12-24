@@ -9,7 +9,7 @@
  * 4. Atomically switches the replica pointer from x to y.
  */
 
-const { compileValidatedGraphSchema } = require("./graph_schema");
+const { compileValidatedGraphSchema, mergeOfHeadIndex } = require("./graph_schema");
 const {
     IDENTIFIERS_KEY,
     LAST_NODE_INDEX_KEY,
@@ -490,7 +490,8 @@ async function runMigrationEdgeUnsafe(capabilities, rootDatabase, nodeDefs, edge
         graphSchemeString,
         producedOccurrences,
         finalLookup,
-        rewriter
+        rewriter,
+        mergeOfHeadIndex(newHeadIndex)
     );
 
     // Gently unify the desired state into the target replica.
@@ -526,7 +527,7 @@ async function runMigrationEdgeUnsafe(capabilities, rootDatabase, nodeDefs, edge
         targetFreshness,
         newGraphScheme,
         finalLookup,
-        await readMergeTargets(toStorage, decisions, finalLookup)
+        await readMergeTargets(toStorage, decisions, finalLookup, mergeOfHeadIndex(newHeadIndex))
     );
     // The definitive allocator counter is the final Journal writer state, not
     // an earlier lazy-source estimate. The migration may carry writer-state
@@ -569,7 +570,8 @@ async function runMigrationEdgeUnsafe(capabilities, rootDatabase, nodeDefs, edge
         targetLookup,
         newGraphScheme,
         localWriter,
-        toReplica
+        toReplica,
+        mergeOfHeadIndex(newHeadIndex)
     );
 
     await rootDatabase.setCurrentReplicaPointer(toReplica);

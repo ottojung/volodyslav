@@ -36,15 +36,14 @@ const {
 } = require("../src/generators/incremental_graph/database");
 const {
     createIncrementalGraph,
-    resetJournalReceiverToSnapshot,
 } = require("../src/generators/incremental_graph");
 const {
     journalAuthorToString,
     isValueEvent,
     nodeKeyToCanonicalString,
     isMergeEvent,
-    mergeOperatorOf,
 } = require("../src/generators/incremental_graph/journal");
+const { defaultMergeOf } = require("./merge_rules_helpers");
 const { readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
 
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
@@ -56,6 +55,7 @@ const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
+const { resetJournalReceiverToSnapshot } = require("./merge_rules_helpers");
 
 jest.setTimeout(120000);
 
@@ -112,6 +112,7 @@ async function makeRealGraph(capabilities, db, original) {
             output: "all_events",
             inputs: [],
             computor: allEventsModule.computor,
+            merge: require("../src/generators/individual").allEvents.merge,
             isDeterministic: false,
             hasSideEffects: false,
         },
@@ -371,9 +372,9 @@ describe('reset adopts the held occurrence timestamps rather than either clock',
             for (const replacement of replacements) {
                 const row = sourceRows.get(nodeKeyToCanonicalString(replacement.node));
                 expect(replacement.nodeIdentifier).toEqual(row.nodeIdentifier);
-                // A merge node's value is the fold of its merge records, so its
-                // replacement settles only the occurrence and carries no entries.
-                const isMerge = mergeOperatorOf(replacement.node) !== undefined;
+                // A merge node's value is what its rule makes of its merge records,
+                // so its replacement settles only the occurrence and carries no entries.
+                const isMerge = defaultMergeOf(replacement.node) !== undefined;
                 expect(replacement.payload).toEqual(
                     isMerge ? { type: "all_events", events: [] } : row.payload
                 );

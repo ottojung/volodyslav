@@ -20,7 +20,7 @@ const {
 } = require("../src/generators/incremental_graph/database");
 const { createIncrementalGraph } = require("../src/generators/incremental_graph");
 const { makeJournalAuthor } = require("../src/generators/incremental_graph/journal");
-const { verifyTargetReplica } = require("../src/generators/incremental_graph/migration_verification");
+const { verifyTargetReplica } = require("./merge_rules_helpers");
 const { runMigration } = require("../src/generators/incremental_graph/migration_runner");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");

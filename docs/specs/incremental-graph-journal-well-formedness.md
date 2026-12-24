@@ -41,8 +41,8 @@ For ValueEvent at least:
 
 For MergeEvent at least:
 
-- NodeKey is canonical/valid and names a node with a merge operator (`incremental-graph-journal-types.md` §MergeEvent);
-- the change is canonical for that operator: at least one key, `put` ordered by key, `remove` ascending, no key twice across both, and every put element one the node holds (a serialized entry for `all_events`, an id for `deleted_entries`);
+- NodeKey is canonical/valid;
+- the change is plain JSON, or `null` (`incremental-graph-journal-types.md` §MergeEvent). Whether the node has a merge rule and whether the rule accepts the change is replay's to decide, since only the running release's schema knows the rule (`incremental-graph-journal-replay.md` §Merge nodes);
 - `modifiedAt` is a valid canonical instant;
 - reason is valid.
 

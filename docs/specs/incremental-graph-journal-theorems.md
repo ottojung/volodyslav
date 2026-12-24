@@ -442,11 +442,21 @@ This is the proof obligation corresponding to `$id-4173361406347342`. Allocation
 
 ## Law 46: merge fold convergence
 
-For a node K with a merge operator, `payload(K)` (`incremental-graph-journal-replay.md` §Merge nodes) is a function of the set of retained records alone: of the selected head, the node's DeleteEvents and its MergeEvents. It does not depend on the order in which the records were admitted or on how often one was admitted, because per key it is the greatest change, by rank (ordinary above legacy) and then authority, among the head's base and the merges above the floor, and a greatest element under a total order is commutative, associative and idempotent. The floor is a greatest element too, and it filters records by authority alone, so whether a record counts does not depend on admission order either. Two replicas which hold the same records hold the same value of every merge node.
+For a node K with a merge rule, `payload(K)` (`incremental-graph-journal-replay.md` §Merge nodes) is a function of the set of retained records alone: of the selected head, the node's DeleteEvents and its MergeEvents. The floor is a greatest element, and it filters records by authority alone, so whether a record counts does not depend on admission order. The stamps are a function of each record alone. And the rule's admission does not depend on the order, grouping or multiplicity of the stamped changes it is given (§Merge rule laws, law 1). Two replicas which hold the same records hold the same value of every merge node.
 
-Consequently synchronization of merge records converges without synchronization-authored merges (Law 42 applies unchanged), and a change a device merged is lost only to a change of the same key with greater rank, then authority (an ordinary change outranks every legacy restatement whatever its authority, and within one rank the greater authority wins), or to a later delete of the whole node. Elements under different keys never displace each other: two devices which put different entries both keep them.
+Consequently synchronization of merge records converges without synchronization-authored merges (Law 42 applies unchanged). What one change does to another is the rule's to decide; the Journal only fixes the order a rule may read, in which every ordinary change outranks every restatement and within one rank the greater authority wins.
 
 The coverage clause is order-independent too: `mergesCovered(C,D)` asks whether every merge of D happened before C, which depends only on the record set.
+
+## Merge rule laws
+
+Every merge rule (`incremental-graph-journal-types.md` §The merge rule contract) is a set of pure functions over plain JSON which satisfies:
+
+1. **Admission is order-, grouping- and duplicate-independent.** For a multiset of stamped changes with distinct stamps per change, admitting it into `undefined` in any order, in any split into batches (`admit(admit(S, A), B)`), with any change admitted any number of times, gives JSON-equal states.
+2. **`toward` reaches its target.** For a value `T` of the node and a stamp `s` greater than every stamp behind `S`: when `toward(S, T)` is `undefined`, `valueOf(S)` equals `T`; otherwise `valueOf(admit(S, [{s, toward(S, T)}]))` equals `T`.
+3. **`apply` is admission of the newest change.** For a stamp `s` greater than every stamp behind `S`: `apply(valueOf(S), c)` is `undefined` only when `valueOf(admit(S, [{s, c}]))` equals `valueOf(S)`, and otherwise its value equals `valueOf(admit(S, [{s, c}]))`, and so does `valueOf(admit(S, [{s, c'}]))` for the change `c'` it returns.
+
+Law 1 is what Law 46 needs. Law 2 is what makes reset (`incremental-graph-journal-reset.md` §Merge nodes) and migration (`incremental-graph-journal-migrations.md` §15a) reach their target values, since the record each authors has the greatest authority its receiver has seen. Law 3 is what keeps the graph equal to the replay of its Journal after a local write. `merge_rule_laws.test.js` checks all three generically for every rule of the default graph and for test-only rules.
 
 ## Verification ownership
 

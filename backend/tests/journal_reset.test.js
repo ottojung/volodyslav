@@ -37,7 +37,6 @@ const {
     makeValueEvent,
     makeDeleteEvent,
     nodeKeyToCanonicalString,
-    projectRetainedJournal,
     effectiveInputsOf,
     isEligibleCertificate,
     summarizeInvalidations,
@@ -48,13 +47,13 @@ const { withCollectedRecords } = require("./journal_record_growth_helper");
 const { SnapshotIdentityClass } = require("../src/generators/incremental_graph/journal_sync");
 
 const {
-    buildRetainedReplayState,
     countEligibleProofEdges,
     eligibleProofEdgeUnion,
     isResetOutcome,
     makeResetSource,
     resetToSource,
 } = require("../src/generators/incremental_graph/journal_reset");
+const { buildRetainedReplayState, projectRetainedJournal } = require("./merge_rules_helpers");
 
 const NODE_A = { head: "event", args: [{ id: 1 }] };
 const NODE_B = { head: "event", args: [{ id: 2 }] };

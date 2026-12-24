@@ -35,9 +35,7 @@ const {
     ProjectionClass,
 } = require("../src/generators/incremental_graph/journal");
 
-const {
-    makeEmptyRetainedReplayState,
-} = require("../src/generators/incremental_graph/journal_retained");
+const { makeEmptyRetainedReplayState } = require("./merge_rules_helpers");
 
 const {
     makeRecordGrowth,

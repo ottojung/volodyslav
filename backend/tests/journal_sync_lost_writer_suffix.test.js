@@ -50,9 +50,7 @@ const {
     synchronizeRetainedJournal,
 } = require("../src/generators/incremental_graph/journal_sync");
 
-const {
-    buildRetainedReplayState,
-} = require("../src/generators/incremental_graph/journal_retained");
+const { buildRetainedReplayState } = require("./merge_rules_helpers");
 
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
 const { mergeEvents } = require("./all_events_test_helpers");
@@ -311,6 +309,7 @@ async function makeRealGraph(capabilities, db) {
             output: "all_events",
             inputs: [],
             computor: allEventsModule.computor,
+            merge: require("../src/generators/individual").allEvents.merge,
             isDeterministic: false,
             hasSideEffects: false,
         },

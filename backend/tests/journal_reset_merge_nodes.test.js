@@ -23,15 +23,14 @@ const {
     makeValueEvent,
     nodeKeyToCanonicalString,
     journalRecordIdToString,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal");
 const { SnapshotIdentityClass } = require("../src/generators/incremental_graph/journal_sync");
 const {
-    buildRetainedReplayState,
     makeResetSource,
     resetToSource,
 } = require("../src/generators/incremental_graph/journal_reset");
 const { declarativeProject } = require("./oracle_declarative_reference");
+const { buildRetainedReplayState, projectRetainedJournal } = require("./merge_rules_helpers");
 
 const ALL_EVENTS = { head: "all_events", args: [] };
 const DELETED = { head: "deleted_entries", args: [] };
@@ -231,7 +230,7 @@ describe("reset of merge nodes", () => {
         expect(payloadOf(oracle, KEY_ALL).events.map((e) => e.id)).toEqual(["e1", "e2"]);
     });
 
-    test("keeps a source value held only in its occurrence's payload, as a database from before merge operators holds it", async () => {
+    test("keeps a source value held only in its occurrence's payload, as a database from before merge records holds it", async () => {
         const sourceRecords = [
             value(PEER + ":1", [], 100, ALL_EVENTS, "1-bbbbbbbbb", { type: "all_events", events: [entry("legacy")] }),
         ];

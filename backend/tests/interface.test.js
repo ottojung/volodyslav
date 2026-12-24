@@ -20,10 +20,9 @@ const {
     stubIncrementalDatabaseRemoteBranches,
 } = require("./stub_incremental_database_remote");
 const { readRetainedJournal, readCommittedWriterState } = require("../src/generators/incremental_graph/journal_store");
-const { makeReplicaSource, projectRetainedJournal } = require("../src/generators/incremental_graph/journal/oracle");
+const { makeReplicaSource } = require("../src/generators/incremental_graph/journal/oracle");
 const {
     makeContinuationSafeSnapshot,
-    restoreAbsentFrom,
 } = require("../src/generators/incremental_graph/journal_recovery_source");
 const { deriveInputPositions, GRAPH_SCHEME_KEY } = require("../src/generators/incremental_graph/database/graph_scheme");
 const { makeNodeIdentifier, nodeIdentifierToString } = require("../src/generators/incremental_graph/database/node_identifier");
@@ -37,6 +36,7 @@ const {
     stubDatetime,
     ensureLiveDatabaseDirectory,
 } = require("./stubs");
+const { projectRetainedJournal, restoreAbsentFrom } = require("./merge_rules_helpers");
 
 /**
  * @typedef {import('../src/generators/incremental_graph/database/types').DatabaseCapabilities} DatabaseCapabilities

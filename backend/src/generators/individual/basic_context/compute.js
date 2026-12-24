@@ -15,7 +15,7 @@ const { getSerializedEventForIdOrThrow } = require("../event");
  * Do two lists hold the same entries, each as many times, whatever their order?
  *
  * The context is a set of entries; its order follows `all_events`, which a
- * database written before merge operators stored in the order entries were added
+ * database written before it had merge records stored in the order entries were added
  * and which is now ordered by date. A context whose entries only changed order is
  * the same context, so it keeps its value and the nodes computed from it, such as
  * the AI calorie estimate, are revalidated rather than computed again.

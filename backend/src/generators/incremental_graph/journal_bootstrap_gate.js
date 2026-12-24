@@ -50,7 +50,7 @@
  */
 
 const { makeJournalAuthor, isJournalError, makeJournalVersionCompatibilityError } = require("./journal");
-const { compileValidatedGraphSchema } = require("./graph_schema");
+const { compileValidatedGraphSchema, mergeOfNodeDefs } = require("./graph_schema");
 const { journalRecordsRetained, readPreJournalSourceState } = require("./journal_bootstrap_source");
 const {
     isStartupCanonicalBootstrap,
@@ -90,7 +90,8 @@ async function runCanonicalBootstrapGate(request) {
     if (await journalRecordsRetained(storage)) {
         return { status: "no-pre-journal-state" };
     }
-    const read = await readPreJournalSourceState(storage);
+    const mergeOf = mergeOfNodeDefs(nodeDefs);
+    const read = await readPreJournalSourceState(storage, mergeOf);
     if (isJournalError(read)) {
         throw read;
     }
@@ -133,6 +134,7 @@ async function runCanonicalBootstrapGate(request) {
         currentInputKeysOfNode: makeCurrentInputKeysOfNode(
             parseGraphScheme(JSON.parse(target.graphSchemeString))
         ),
+        mergeOf,
     });
     if (isUnresolvedStartupCanonicalBootstrap(resolution)) {
         if (logger !== undefined) {
@@ -146,7 +148,7 @@ async function runCanonicalBootstrapGate(request) {
     if (!isStartupCanonicalBootstrap(resolution)) {
         throw new Error("the canonical bootstrap gate received neither a resolution nor an outcome");
     }
-    const replica = await installCanonicalBootstrap(rootDatabase, resolution);
+    const replica = await installCanonicalBootstrap(rootDatabase, resolution, mergeOf);
     if (logger !== undefined) {
         logger.logInfo(
             { operation: resolution.operation, replica },

@@ -61,7 +61,7 @@ function encodeNodeShard(state, node) {
     const proofs = state.proofs;
     const selected = state.heads.get(node);
     const summary = new ProofSummaryClass(
-        onlyNode(proofs.selected, node), proofs.currentInputKeysOfNode,
+        onlyNode(proofs.selected, node), proofs.currentInputKeysOfNode, proofs.mergeOf,
         onlyNode(proofs.certificates, node), onlyNode(proofs.nodeScoped, node),
         onlyNode(proofs.valueScoped, node), onlyNode(proofs.proofScoped, node)
     );

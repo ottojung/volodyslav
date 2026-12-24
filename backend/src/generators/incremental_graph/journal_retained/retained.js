@@ -72,9 +72,9 @@ const {
     isWriterStateRecord,
     journalAuthorToString,
     journalRecordIdToString,
-    mergedOccurrenceOf,
     nodeKeyToCanonicalString,
     occurrenceOf,
+    projectedMergeOccurrence,
     ProjectionClass,
     selfProofReady,
     SelectedCertificateClass,
@@ -456,9 +456,13 @@ function projectRetainedReplay(state) {
         if (winner === undefined || !isValueEvent(winner)) {
             continue;
         }
-        projected.push(occurrenceOf(
-            winner, nodeKeyString, nodeFreshness, mergedOccurrenceOf(winner, state.proofs.folds.get(nodeKeyString))
-        ));
+        const merged = projectedMergeOccurrence(
+            winner, state.proofs.folds.get(nodeKeyString), state.proofs.mergeOf, nodeKeyString
+        );
+        if (merged instanceof Error) {
+            return { error: merged };
+        }
+        projected.push(occurrenceOf(winner, nodeKeyString, nodeFreshness, merged));
     }
     const selfProofReadyNodes = new Set();
     const unmarkedPropagatedStaleness = new Set();

@@ -35,7 +35,7 @@ const {
     serializeIdentifierLookup,
 } = require("./database");
 const { makeInvalidMigrationDecisionError } = require("./migration_errors");
-const { inMergeOrder } = require("./journal");
+const { restatedValue } = require("./journal");
 
 /** @typedef {import('./database').ReadableSchemaStorage} ReadableSchemaStorage */
 /** @typedef {import('./database/types').NodeIdentifier} NodeIdentifier */
@@ -79,9 +79,10 @@ const { inMergeOrder } = require("./journal");
  * @param {IdentifierLookup} targetLookup - The target replica's identifier lookup, in target NodeKey
  *   representation.
  * @param {HistoryRewriter} rewriter - The migration's one source->target rewrite.
+ * @param {import('./journal').MergeOf} mergeOf - The target schema's merge rule per node.
  * @returns {ReadableSchemaStorage}
  */
-function makeLazyMigrationSource(prevStorage, sourceLookup, decisions, desiredValid, targetFreshness, newVersion, maxAllocatedIndex, sourceLastNodeIndex, fingerprint, graphSchemeString, producedOccurrences, targetLookup, rewriter) {
+function makeLazyMigrationSource(prevStorage, sourceLookup, decisions, desiredValid, targetFreshness, newVersion, maxAllocatedIndex, sourceLastNodeIndex, fingerprint, graphSchemeString, producedOccurrences, targetLookup, rewriter, mergeOf) {
     /**
      * @param {NodeIdentifier} key
      * @param {Decision} decision
@@ -93,10 +94,11 @@ function makeLazyMigrationSource(prevStorage, sourceLookup, decisions, desiredVa
         if (value === undefined || targetKeyString === undefined) {
             return value;
         }
-        // A node with a merge operator holds the fold of its merge records, whose
-        // elements are in the operator's order, and the migration's merge record
-        // makes the fold hold exactly these elements.
-        return inMergeOrder(deserializeNodeKey(targetKeyString), value);
+        // A node with a merge rule holds what its rule makes of its merge records, and
+        // the migration's merge records restate this value, so the graph holds the
+        // value replay gives the restatement.
+        const merge = mergeOf(deserializeNodeKey(targetKeyString));
+        return merge === undefined ? value : restatedValue(merge, value);
     }
 
     /**

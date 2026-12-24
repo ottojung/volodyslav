@@ -55,7 +55,7 @@ async function internalMergeEntries(interfaceInstance, entries) {
     }
     const graph = await interfaceInstance.ensureInitialized();
     const capabilities = interfaceInstance._getCapabilities();
-    await graph.merge("all_events", entries.map((entry) => serialize(capabilities, entry)), []);
+    await graph.merge("all_events", { put: entries.map((entry) => serialize(capabilities, entry)), remove: [] });
 }
 
 /**
@@ -127,7 +127,7 @@ async function internalChangeDeletedEntryIds(interfaceInstance, deletedIds, rest
         return;
     }
     const graph = await interfaceInstance.ensureInitialized();
-    await graph.merge("deleted_entries", deletedIds, restoredIds);
+    await graph.merge("deleted_entries", { put: deletedIds, remove: restoredIds });
 }
 
 /**
