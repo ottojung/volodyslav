@@ -140,7 +140,15 @@ Shared-prefix identity is a **supported-lifecycle theorem**, not an O(history) s
 
 Ordinary synchronization therefore does not rescan or compare the complete retained overlap merely to re-prove `$id-2567281946348705`. This is required by the change-bounded validation contract `$id-6845129073418625`.
 
-If same-ID disagreement is actually encountered while validating newly admitted/affected records or during explicit rebuild/maintenance, at least one input is outside the supported lifecycle domain. The operation rejects that evidence as `JournalForkError`; it is not repaired using payload equality, event authority, source preference, Git ancestry, or record-ID remapping.
+It does compare the **end** of every overlap. States outside the supported domain are easy to reach by hand: an older copy of a database is put back and used, or a database directory is copied to a second device, and two installations then write different records under one writer identity. Lengths alone do not show this, and an import which goes by lengths would skip the source's records as already retained and lose them without an error. So for every writer `A` which both sides retain, before importing anything, synchronization reads the record at
+
+```text
+A : min(frontierR[A], frontierS[A])
+```
+
+on both sides, the receiver's own writer included, and fails with `JournalForkError` when they differ. Once two streams have parted, their records name different operations and times, so the last shared record shows it. This reads one record per writer. A shortcut which skips an already incorporated source compares the same records before it skips.
+
+If same-ID disagreement is encountered there, while validating newly admitted/affected records or during explicit rebuild/maintenance, at least one input is outside the supported lifecycle domain. The operation rejects that evidence as `JournalForkError`; it is not repaired using payload equality, event authority, source preference, Git ancestry, or record-ID remapping.
 
 ## Foreign records remain foreign
 

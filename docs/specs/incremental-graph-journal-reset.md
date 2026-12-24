@@ -40,7 +40,7 @@ Reset requires:
 - exclusive maintenance ownership of the receiver; and
 - receiver/source snapshots are compatible supported lifecycle states, so their shared writer prefixes satisfy `incremental-graph-journal-theorems.md` Laws 8 and 8a.
 
-Compatibility metadata must come from the same held `JournalSnapshot` used to derive the target and import source records. Reset does not rescan historical overlap merely to re-prove the fork-free lifecycle theorem.
+Compatibility metadata must come from the same held `JournalSnapshot` used to derive the target and import source records. Reset compares the last shared record of each writer, as synchronization does (`incremental-graph-journal-sync.md` §Immutable overlap law), and does not rescan historical overlap merely to re-prove the fork-free lifecycle theorem.
 
 The shared own-writer rollback condition is defined by `database-lifecycle.md` §5. If the held source snapshot is ahead for the receiver's own writer, `resetTo()` fails `JournalWriterBehindError` before import/authorship and leaves the active receiver unchanged. If conflicting same-ID evidence is actually encountered during bounded validation or explicit maintenance, that evidence is unsupported corruption and is rejected as `JournalForkError`.
 

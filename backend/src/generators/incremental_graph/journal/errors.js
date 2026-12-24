@@ -39,9 +39,10 @@ class JournalForkError extends JournalError {
     constructor(recordId, firstMeaning, secondMeaning) {
         super(
             "JournalForkError",
-            `Writer coordinate ${recordId} has two different canonical meanings: ` +
-                `${firstMeaning} and ${secondMeaning}. Immutable writer-history disagreement ` +
-                `is not an ordinary graph conflict.`
+            `Writer coordinate ${recordId} holds two different records, so the writer's ` +
+                `history forked: two copies of one database kept writing. Nothing was ` +
+                `imported. Immutable writer-history disagreement is not an ordinary graph ` +
+                `conflict.`
         );
         this.recordId = recordId;
         this.firstMeaning = firstMeaning;
