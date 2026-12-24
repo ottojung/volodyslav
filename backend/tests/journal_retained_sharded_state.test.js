@@ -40,9 +40,13 @@ function event(index) {
 }
 
 async function withGraph(count, fn) {
-    const iface = makeInterface(() => capabilities());
-    // The interface captures its capabilities at construction, so it is
-    // enough to initialize once before producing a test graph.
+    // One capabilities object for the whole graph, as production wires it
+    // (`makeInterface(() => ret)`). The interface reads its getter lazily, on
+    // initialization and on every `mergeEntries` (to serialize entries), so a
+    // getter that built fresh capabilities would set up a new temporary
+    // directory and Git remote on each call.
+    const caps = capabilities();
+    const iface = makeInterface(() => caps);
     await iface.ensureInitialized();
     try {
         const graph = iface._requireInitializedGraph();
