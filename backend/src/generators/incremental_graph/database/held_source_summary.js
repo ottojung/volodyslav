@@ -2,8 +2,8 @@
  * Read the committed metadata of a remote host's rendered snapshot straight from its
  * Git branch, without checking the branch out or scanning its tree.
  *
- * These four files, together with a check that the branch holds the last record of each
- * writer its committed frontier names and no record of its own writer beyond its head,
+ * These four files, together with the last record of each writer the branch's committed
+ * frontier names and a check that the branch holds no record of its own writer beyond its head,
  * are all the Journal layer needs to recognize an
  * already-incorporated host (`journal_publish/incorporated_source.js`) without a
  * worktree or a scan of the branch's tree. Every read answers from one commit, which
@@ -82,23 +82,19 @@ async function readHeldSourceSummary(capabilities, workDir, remoteBranch, render
         return parseRawValue(rawKeyOf(replica, sublevel, key), stdout);
     };
     /**
-     * Whether the commit holds a rendered file for every one of these journal keys.
+     * The text the commit holds under one journal key, or `undefined` when it holds none
+     * or cannot be read.
      *
-     * @param {ReadonlyArray<string>} keys
-     * @returns {Promise<boolean>}
+     * @param {string} key
+     * @returns {Promise<string | undefined>}
      */
-    const holdsJournalKeys = async (keys) => {
-        for (const key of keys) {
-            try {
-                await capabilities.git.call(
-                    '-C', workDir, '-c', 'safe.directory=*',
-                    'cat-file', '-e', commit + ':' + pathOf('journal', key)
-                );
-            } catch {
-                return false;
-            }
+    const readJournalText = async (key) => {
+        try {
+            const value = await readValue('journal', key);
+            return isJournalText(value) ? journalTextToString(value) : undefined;
+        } catch {
+            return undefined;
         }
-        return true;
     };
     /**
      * Whether the commit definitely holds no rendered file for this journal key. A Git
@@ -127,7 +123,7 @@ async function readHeldSourceSummary(capabilities, workDir, remoteBranch, render
             return undefined;
         }
         const committedState = JSON.parse(journalTextToString(stateText));
-        return { fingerprint, version, graphScheme, committedState, holdsJournalKeys, lacksJournalKey };
+        return { fingerprint, version, graphScheme, committedState, readJournalText, lacksJournalKey };
     } catch {
         return undefined;
     }

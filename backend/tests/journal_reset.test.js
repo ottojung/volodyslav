@@ -65,6 +65,7 @@ const NOW = "2020-01-01T00:00:00.000Z";
 const LATER = "2020-01-02T00:00:00.000Z";
 const WRITER_LOCAL = "aaaaaaaaa";
 const WRITER_PEER = "bbbbbbbbb";
+const WRITER_OTHER_PEER = "ccccccccc";
 const LOCAL_AUTHOR = makeJournalAuthor(WRITER_LOCAL);
 const PEER_AUTHOR = makeJournalAuthor(WRITER_PEER);
 const PAYLOAD = { type: "entry_description", description: "x" };
@@ -457,15 +458,17 @@ function receiverProvenPair(base, payload) {
  * @param {ReadonlyArray<{node: import("../src/generators/incremental_graph/journal").NodeKey, value: string}>} bBasis
  * @param {object} [options]
  * @param {string} [options.payload]
+ * @param {string} [options.writer] - The source's writer, `WRITER_PEER` unless named.
  * @param {string} [options.reason] - The reason of `B`'s certificate, which is a
  *   baseline reason when the target proves nothing and therefore names `"unknown"`.
  */
 function sourcePair(bBasis, options) {
     const settings = options === undefined ? {} : options;
     const payload = settings.payload;
+    const writer = settings.writer ?? WRITER_PEER;
     const records = [
         materialize({
-            writer: WRITER_PEER,
+            writer,
             sequence: "1",
             node: NODE_A,
             context: [],
@@ -473,7 +476,7 @@ function sourcePair(bBasis, options) {
             payload: payload,
         }),
         materialize({
-            writer: WRITER_PEER,
+            writer,
             sequence: "3",
             node: NODE_D,
             context: [],
@@ -481,7 +484,7 @@ function sourcePair(bBasis, options) {
             payload: payload,
         }),
         materialize({
-            writer: WRITER_PEER,
+            writer,
             sequence: "5",
             node: NODE_B,
             context: [],
@@ -489,7 +492,7 @@ function sourcePair(bBasis, options) {
             payload: payload,
         }),
         validateOwnMaterialization({
-            writer: WRITER_PEER,
+            writer,
             valueSequence: "1",
             node: NODE_A,
             context: [],
@@ -499,7 +502,7 @@ function sourcePair(bBasis, options) {
     ];
     if (settings.omitProofOfD !== true) {
         records.push(validateOwnMaterialization({
-            writer: WRITER_PEER,
+            writer,
             valueSequence: "3",
             node: NODE_D,
             context: [],
@@ -509,12 +512,12 @@ function sourcePair(bBasis, options) {
     }
     records.push(makeValidateEvent(
         {
-            id: WRITER_PEER + ":6",
-            context: contextOf([[WRITER_PEER, "5"]]),
+            id: writer + ":6",
+            context: contextOf([[writer, "5"]]),
             authorityTime: authorityOf(14),
             node: NODE_B,
         },
-        WRITER_PEER + ":5",
+        writer + ":5",
         bBasis.map((entry) => makeValidationBasisEntry(entry.node, entry.value)),
         settings.reason === undefined ? "compute" : settings.reason
     ));
@@ -830,9 +833,10 @@ describe("resetToSource, weakening proof with occurrence-scoped barriers", () =>
         const second = outcomeOf(await resetToSource({
             receiver: secondReceiver,
             retainedState: await retainedReplayState(secondReceiver, twoInputSchema),
+            // Another device: the first source's writer never writes `B`'s record twice.
             source: await sourceSnapshotOf(sourcePair(
                 [{ node: NODE_A, value: "unknown" }, { node: NODE_D, value: "unknown" }],
-                { reason: "migration" }
+                { reason: "migration", writer: WRITER_OTHER_PEER }
             )),
             localWriter: LOCAL_AUTHOR,
             committed: first.publication.writerState,

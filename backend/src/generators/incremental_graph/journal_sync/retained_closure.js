@@ -41,6 +41,7 @@ const {
     journalSequenceAtFrontier,
     journalSequenceToString,
     makeJournalCausalClosureError,
+    makeJournalRecordId,
     makeJournalRecordValidationError,
     nodeKeyToCanonicalString,
     predecessorJournalSequence,
@@ -102,15 +103,32 @@ async function readRetainedRecordAt(receiver, author, sequence) {
  * @param {JournalSource} receiver
  * @param {JournalAuthor} author
  * @param {JournalSequence} sequence
+ * A coordinate this operation admits, which no admitted maximum covers, is below the first
+ * semantic event of its writer's suffix: only writer-state records open the suffix there.
+ * The receiver does not retain it, and it observed nothing, so the walk steps over it.
+ *
  * @param {Map<string, JournalRecord>} cache
+ * @param {AdmittedIndex} index
  * @returns {Promise<SemanticEvent | undefined | JournalError>}
  */
-async function nearestRetainedSemantic(receiver, author, sequence, cache) {
+async function nearestRetainedSemantic(receiver, author, sequence, cache, index) {
     const name = journalAuthorToString(author);
     let current = sequence;
     for (;;) {
         if (compareJournalSequence(current, ZERO_JOURNAL_SEQUENCE) === 0) {
             return undefined;
+        }
+        const id = makeJournalRecordId(author, current);
+        if (id instanceof Error) {
+            return id;
+        }
+        if (index.recordOf(id) !== undefined) {
+            const before = predecessorJournalSequence(current);
+            if (before instanceof Error) {
+                return before;
+            }
+            current = before;
+            continue;
         }
         const key = name + ":" + journalSequenceToString(current);
         let entry = cache.get(key);
@@ -208,7 +226,7 @@ async function verifyClaimedObservation(event, author, sequence, index, receiver
         }
         return undefined;
     }
-    const nearest = await nearestRetainedSemantic(receiver, author, sequence, cache);
+    const nearest = await nearestRetainedSemantic(receiver, author, sequence, cache, index);
     if (nearest === undefined) {
         return undefined;
     }

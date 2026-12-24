@@ -8,8 +8,8 @@
  * version and graph scheme, is exactly such a source:
  *
  * - every coordinate the source retains is already retained by the receiver, because
- *   compatible supported states agree on every shared writer prefix (`theorems.md`
- *   Laws 8 and 8a), so there is no foreign suffix to import; and
+ *   both hold the same last record of every writer the source names, so there is no
+ *   foreign suffix to import; and
  * - the receiver's committed projection is already normalized for everything it
  *   retains, so nothing new can require receiver-authored normalization.
  *
@@ -31,7 +31,7 @@
  * - its summary metadata parses, names the receiver's own writer, and admits exactly
  *   the length the receiver retains of every writer;
  * - the source's committed frontier names at least one record, the source snapshot holds
- *   the last record of every writer that frontier names, and it holds no record of its
+ *   the same last record as the receiver of every writer that frontier names, and it holds no record of its
  *   own writer at the sequence after its committed head.
  *
  * It does not read the rest of either side. A covered host whose tree is damaged
@@ -75,8 +75,9 @@ const {
  * @property {unknown} graphScheme - The snapshot's persisted `global/graph_scheme`.
  * @property {unknown} committedState - The snapshot's committed writer state, decoded
  *   from its persisted journal `state` text.
- * @property {(keys: ReadonlyArray<string>) => Promise<boolean>} holdsJournalKeys - Whether
- *   the snapshot holds a record under every one of these journal keys.
+ * @property {(key: string) => Promise<string | undefined>} readJournalText - The text the
+ *   snapshot holds under this journal key, or `undefined` when it holds none or it cannot
+ *   be read.
  * @property {(key: string) => Promise<boolean>} lacksJournalKey - Whether the snapshot
  *   definitely holds nothing under this journal key; `false` when that cannot be told.
  */
@@ -183,8 +184,17 @@ async function isSourceSnapshotIncorporated(request) {
         return false;
     }
     const heads = frontierHeadKeys(sourceCommitted.committedFrontier);
-    if (heads === undefined || heads.length === 0 || !await source.holdsJournalKeys(heads)) {
+    if (heads === undefined || heads.length === 0) {
         return false;
+    }
+    for (const head of heads) {
+        // Compared by content: two copies of one database which both kept writing hold
+        // different records under one key, and the ordinary path reports that fork.
+        const own = await receiverStorage.journal.get(head);
+        const theirs = await source.readJournalText(journalKeyToString(head));
+        if (own === undefined || theirs === undefined || journalTextToString(own) !== theirs) {
+            return false;
+        }
     }
     const next = successorJournalSequence(sourceCommitted.writerHead);
     if (next instanceof Error) {
@@ -244,16 +254,16 @@ function summaryDescribes(raw, receiver, receiverFingerprint) {
  * The journal key of the last record of every writer a committed frontier names.
  *
  * @param {JournalFrontier} frontier
- * @returns {Array<string> | undefined} `undefined` when a coordinate has no record key.
+ * @returns {Array<import('../database/types').JournalKey> | undefined} `undefined` when a coordinate has no record key.
  */
 function frontierHeadKeys(frontier) {
-    /** @type {Array<string>} */
+    /** @type {Array<import('../database/types').JournalKey>} */
     const keys = [];
     for (const [author, sequence] of frontier) {
         if (compareJournalSequence(sequence, ZERO_JOURNAL_SEQUENCE) <= 0) continue;
         const key = makeJournalRecordKey(author, sequence);
         if (key instanceof Error) return undefined;
-        keys.push(journalKeyToString(key));
+        keys.push(key);
     }
     return keys;
 }

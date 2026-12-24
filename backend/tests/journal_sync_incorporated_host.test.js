@@ -39,7 +39,7 @@ const {
 const { journalKeyToString } = require("../src/generators/incremental_graph/database");
 const { readHeldSourceSummary } = require("../src/generators/incremental_graph/database/held_source_summary");
 const { makeInterface } = require("../src/generators/interface");
-const { journalTextToString } = require("../src/generators/incremental_graph/database/types");
+const { journalTextToString, stringToJournalKey } = require("../src/generators/incremental_graph/database/types");
 const { keyToRelativePath } = require("../src/generators/incremental_graph/database/encoding");
 const { stringToJournalText } = require("../src/generators/incremental_graph/database/types");
 
@@ -288,19 +288,18 @@ async function retainedIdsOf(db) {
 async function summaryOf(db) {
     const storage = db.getSchemaStorage();
     const stateText = await storage.journal.get('state');
-    /** @type {Set<string>} */
-    const journalKeys = new Set();
+    /** @type {Map<string, string>} */
+    const journalTexts = new Map();
     for await (const key of storage.journal.keys()) {
-        journalKeys.add(String(key));
+        journalTexts.set(String(key), journalTextToString(await storage.journal.get(key)));
     }
     return {
         fingerprint: await storage.global.get('fingerprint'),
         version: await storage.global.get('version'),
         graphScheme: await storage.global.get('graph_scheme'),
         committedState: JSON.parse(journalTextToString(stateText)),
-        holdsJournalKeys: async (/** @type {ReadonlyArray<string>} */ keys) =>
-            keys.every((key) => journalKeys.has(key)),
-        lacksJournalKey: async (/** @type {string} */ key) => !journalKeys.has(key),
+        readJournalText: async (/** @type {string} */ key) => journalTexts.get(key),
+        lacksJournalKey: async (/** @type {string} */ key) => !journalTexts.has(key),
     };
 }
 
@@ -578,7 +577,7 @@ describe('a host branch the receiver already incorporated is not transferred aga
 
         // Four small metadata files, the last record of the one writer the host's
         // frontier names, and one path lookup for a record past its head.
-        expect(first).toEqual({ show: 4, 'cat-file': 1, 'ls-tree': 1 });
+        expect(first).toEqual({ show: 5, 'ls-tree': 1 });
         expect(later).toEqual(first);
     });
 
@@ -936,26 +935,27 @@ describe('isSourceSnapshotIncorporated', () => {
     test('asks the source for the last record of every writer its frontier names', async () => {
         const pair = await incorporatedPair('heads');
         try {
-            /** @type {Array<ReadonlyArray<string>>} */
+            /** @type {Array<string>} */
             const asked = [];
-            const answering = (/** @type {boolean} */ answer) => ({
+            const answering = (/** @type {(text: string | undefined) => string | undefined} */ change) => ({
                 ...pair.summary,
-                holdsJournalKeys: async (/** @type {ReadonlyArray<string>} */ keys) => {
-                    asked.push(keys);
-                    return answer;
+                readJournalText: async (/** @type {string} */ key) => {
+                    asked.push(key);
+                    return change(await pair.summary.readJournalText(key));
                 },
             });
-            expect(await check(pair.receiver, answering(false))).toBe(false);
-            expect(await check(pair.receiver, answering(true))).toBe(true);
+            expect(await check(pair.receiver, answering(() => undefined))).toBe(false);
+            // Another record under the same key: the two databases forked.
+            expect(await check(pair.receiver, answering((text) => text + ' '))).toBe(false);
+            asked.length = 0;
+            expect(await check(pair.receiver, answering((text) => text))).toBe(true);
             const writers = pair.summary.committedState.committedFrontier
                 .filter((/** @type {[string, string]} */ entry) => entry[1] !== '0')
                 .map((/** @type {[string, string]} */ entry) => entry[0]);
             expect(writers.length).toBeGreaterThan(0);
-            for (const keys of asked) {
-                expect(keys).toHaveLength(writers.length);
-                for (const writer of writers) {
-                    expect(keys.some((key) => key.startsWith('record|' + writer + '|'))).toBe(true);
-                }
+            expect(asked).toHaveLength(writers.length);
+            for (const writer of writers) {
+                expect(asked.some((key) => key.startsWith('record|' + writer + '|'))).toBe(true);
             }
         } finally {
             await pair.receiver.close();
@@ -973,7 +973,7 @@ describe('isSourceSnapshotIncorporated', () => {
                     writerHead: '0',
                 },
                 // A fresh host which has authored nothing holds no record at all.
-                holdsJournalKeys: async () => true,
+                readJournalText: async () => 'any',
                 lacksJournalKey: async () => true,
             };
             // The ordinary path refuses a source that retains no record, so an empty
@@ -1003,7 +1003,7 @@ describe('isSourceSnapshotIncorporated', () => {
             const state = structuredClone(pair.summary.committedState);
             // A writer sorting after every real fingerprint, which the receiver does not retain.
             state.committedFrontier.push(['zzzzzzzzzzzzzzzz', '1']);
-            const ahead = { ...pair.summary, committedState: state, holdsJournalKeys: async () => true };
+            const ahead = { ...pair.summary, committedState: state, readJournalText: async () => 'any' };
             expect(await check(pair.receiver, ahead)).toBe(false);
         } finally {
             await pair.receiver.close();
@@ -1027,8 +1027,10 @@ describe('isSourceSnapshotIncorporated', () => {
             const own = summary.committedState.committedFrontier.find((/** @type {[string, string]} */ entry) => entry[1] !== '0');
             const present = journalKeyToString(makeJournalRecordKey(makeJournalAuthor(own[0]), makeJournalSequence(own[1])));
             const absent = journalKeyToString(makeJournalRecordKey(makeJournalAuthor('zzzzzzzzzzzzzzzz'), makeJournalSequence('1')));
-            expect(await summary.holdsJournalKeys([present])).toBe(true);
-            expect(await summary.holdsJournalKeys([present, absent])).toBe(false);
+            expect(await summary.readJournalText(present)).toBe(
+                journalTextToString(await db.getSchemaStorage().journal.get(stringToJournalKey(present)))
+            );
+            expect(await summary.readJournalText(absent)).toBeUndefined();
         } finally {
             await db.close();
         }
