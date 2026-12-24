@@ -237,7 +237,22 @@ function validateNodeDef(nodeDef, index) {
     }
 }
 
+/**
+ * A node definition with a merge rule must name one node: its output takes no
+ * arguments. The Journal looks a merge rule up by a node key's head alone, and a
+ * merge (`IncrementalGraph.merge`) writes the one node of that head.
+ * @param {{merge?: unknown, output: string}} nodeDef
+ * @param {number} arity - The arity of the definition's output.
+ * @param {number} index - Zero-based index of this entry in the nodeDefs array
+ */
+function validateMergeArity(nodeDef, arity, index) {
+    if (nodeDef.merge !== undefined && arity !== 0) {
+        throw makeInvalidNodeDefError(index, "merge", "is allowed only on a node whose output takes no arguments");
+    }
+}
+
 module.exports = {
+    validateMergeArity,
     patternsCanOverlap,
     validateNoOverlap,
     validateAcyclic,

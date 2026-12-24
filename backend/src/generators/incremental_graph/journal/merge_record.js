@@ -22,8 +22,9 @@
  *
  * A merge record carries a change, never the whole value. What the change means
  * is the node's merge rule's to decide: the Journal does not read it, and
- * replay rejects a merge record whose node has no rule or whose change the rule
- * does not accept (`./merge_fold.js`).
+ * replay rejects a merge record whose change the rule does not accept. A merge
+ * record of a node without a rule in the running schema counts only for its
+ * coverage and time (`./merge_fold.js`).
  */
 
 const { makeJournalRecordValidationError } = require("./errors");

@@ -5,7 +5,7 @@
  *
  * - The tally: a change is a whole number other than zero, counted once however
  *   often it is admitted; the value's count is the sum. Its state is a frozen
- *   array of `[stamp text, addition]` pairs ordered by stamp text.
+ *   array of `[stamp text, addition]` pairs in the stamps' merge order.
  * - The register: a change is a text; the text with the greatest stamp wins, and
  *   the value's count is its length. Its state is `[stamp, text]`, or `undefined`
  *   before any change.
@@ -40,7 +40,10 @@ const tallyRule = {
         for (const { stamp, change } of changes) {
             byStamp.set(JSON.stringify(stamp), additionOf(change));
         }
-        return Object.freeze([...byStamp.entries()].sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)));
+        // Ordered by the stamps' merge order, so that the state is one JSON text
+        // whatever order the changes came in, and reads no stamp but through it.
+        return Object.freeze([...byStamp.entries()]
+            .sort(([left], [right]) => compareMergeStamps(JSON.parse(left), JSON.parse(right))));
     },
     valueOf(state) {
         return { type: "events_count", count: sumOf(state) };

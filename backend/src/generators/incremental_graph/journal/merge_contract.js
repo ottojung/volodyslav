@@ -35,6 +35,23 @@
  *    every stamp in `S`, `apply(valueOf(S), c)` gives the value
  *    `valueOf(admit(S, [{s, c}]))`, and a change which `apply` returns admits to
  *    the same value as `c`.
+ * 4. Stamps are read only through their order (`compareMergeStamps`): renaming
+ *    the stamps of every change admitted, now and later, to other stamps in the
+ *    same merge order leaves every `valueOf` and `toward` JSON-equal. A rule may
+ *    keep stamps in its state, but never reads a rank, a time or an author out of
+ *    one. This is what lets the Journal ask a rule about a change before the
+ *    change has its authority: migration stamps its restatement, and the head of
+ *    a node it creates or replaces, with `mergeStampAbove`, which orders against
+ *    every stamp the rule holds as the authored record will.
+ * 5. Whether `admit` refuses a change depends on that change alone, not on the
+ *    state, its stamp or the other changes of the batch: a batch is refused
+ *    exactly when one of its changes is. So replay refuses the same records
+ *    however it batches them (the oracle in one batch per node, the retained
+ *    state as records arrive).
+ * 6. `valueOf` and `toward` are deterministic as JSON: a state and a JSON-equal
+ *    one (its JSON round trip, say) give values of one JSON text and changes of
+ *    one JSON text, and the value is plain JSON. The Journal compares values as
+ *    JSON text, and law 1 gives only JSON-equal states.
  */
 
 const { mergeStampAbove } = require("./merge_stamp");

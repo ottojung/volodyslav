@@ -44,7 +44,7 @@ function authorPassOne({ domain, valueIds, foldOf, mergeOf, allocateInto }) {
 
     for (const entry of domain()) {
         const merge = entry.target === undefined ? undefined : mergeOf(entry.target.nodeKey);
-        const valueRequest = valueRequestOf(entry, merge);
+        const valueRequest = valueRequestOf(entry, merge, merge === undefined ? foldOf(entry.nodeKeyString) : undefined);
         /** @type {import('./pass1_merge').ResetMergeRequest | undefined} */
         let mergeRequest;
         try {
