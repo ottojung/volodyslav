@@ -250,6 +250,7 @@ A compliant implementation must emit enough structured log information to recons
 | V10 | Repeated restarts at each crash cut-point | Deterministic re-entry into protocol (no silent success from wrong state) |
 | V11 | Pre-Journal database, canonical bootstrap artifact exists | Creator-resume or join completes before graph exposure |
 | V12 | Pre-Journal database, canonical bootstrap publication indeterminate | Fatal crash; pre-Journal database remains selected |
+| V13 | Older copy of the database than this installation's latest checkpoint, version differs from the running one | Fatal crash before anything is committed; moving the copy away restores the checkpoint |
 
 ---
 

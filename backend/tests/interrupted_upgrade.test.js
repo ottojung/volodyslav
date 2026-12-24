@@ -153,6 +153,29 @@ describe("a database which finished its upgrade", () => {
         expect(again.records).toBeGreaterThanOrEqual(used.records);
     });
 
+    test("is refused by the next release's migration when it is an older copy put back", async () => {
+        const remote = await makeRemote();
+        const phone = await preJournalDevice("phone", remote);
+        await start(phone);
+        await addEntry(phone, "before the copy");
+        await stop(phone);
+        fs.renameSync(liveDatabase(phone), liveDatabase(phone) + ".copy");
+        fs.cpSync(liveDatabase(phone) + ".copy", liveDatabase(phone), { recursive: true });
+        await start(phone);
+        await addEntry(phone, "after the copy");
+        await sync(phone);
+        await stop(phone);
+
+        fs.rmSync(liveDatabase(phone), { recursive: true });
+        fs.renameSync(liveDatabase(phone) + ".copy", liveDatabase(phone));
+        runRelease(phone, "v0.1.0-9001-gnext");
+        await expect(start(phone)).rejects.toThrow(/older copy than the one this host already saved/);
+        fs.rmSync(liveDatabase(phone), { recursive: true });
+        await start(phone);
+        expect(await shownOn(phone)).toEqual(["after the copy", "before the copy", ...PHONE]);
+        await stop(phone);
+    });
+
     test("and whose graph and Journal disagree is reported by the next release's migration", async () => {
         const remote = await makeRemote();
         const phone = await preJournalDevice("phone", remote);

@@ -477,6 +477,13 @@ When the records qualify and the artifact cannot be read, startup fails, as for
 every unresolved bootstrap. A database of a Journal release is never bootstrapped
 again; when its graph and Journal disagree, its migration fails and says so.
 
+A migration also refuses an **older copy** of the database, before it commits
+anything: a copy whose checkpoint repository holds records of its own writer it
+lacks, or a freshly bootstrapped pre-Journal copy when this installation's latest
+checkpoint (§4.1) holds a Journal under another version. A pre-Journal copy which
+the pre-Journal release used and synchronized again is not refused, because the
+latest checkpoint is then that release's.
+
 Absence of stored version is treated as fresh only under genuine
 fresh-creation rules; it does not erase structured existing state whose
 metadata is malformed/missing.

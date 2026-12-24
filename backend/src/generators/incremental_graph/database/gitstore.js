@@ -175,6 +175,46 @@ async function refuseDatabaseBehindCheckpoint(capabilities, database, workDir) {
 }
 
 /**
+ * Refuse to migrate a database which this device's own latest checkpoint has left behind.
+ *
+ * An older copy of the database, put back after an upgrade and started directly on a
+ * Journal release, is bootstrapped under a new fingerprint. The records of the checkpoint
+ * then say nothing about it, but the versions do: a checkpoint which holds a Journal
+ * under another version than this database still has was made after this copy.
+ * A copy which the previous release used and synchronized again is not refused, because
+ * the latest checkpoint is then that release's.
+ *
+ * Only a database fresh from its bootstrap is compared this way. A database in use keeps
+ * its fingerprint, so `refuseDatabaseBehindCheckpoint` answers for it from the records.
+ *
+ * @param {CheckpointCapabilities} capabilities
+ * @param {RootDatabase} database
+ * @returns {Promise<void>}
+ * @throws {DatabaseBehindCheckpointError}
+ */
+async function refuseBootstrapBehindCheckpoint(capabilities, database) {
+    // Lazy requires: these modules require the database barrel or this module.
+    const { retainedRecords } = require('../journal_store');
+    const { unusedUpgradeStage } = require('../journal_unfinished_upgrade');
+    const { RENDERED_REPLICA, withOwnLatestCheckpoint } = require('./own_checkpoint');
+    const replica = database.currentReplicaName();
+    const records = retainedRecords(database.schemaStorageForReplica(replica).journal);
+    if (await unusedUpgradeStage(records) === undefined) {
+        return;
+    }
+    const version = await database.getGlobalVersion();
+    const repository = path.join(capabilities.environment.workingDirectory(), CHECKPOINT_WORKING_PATH);
+    await withOwnLatestCheckpoint(capabilities, repository, async (checkpoint) => {
+        const saved = checkpoint === null
+            ? undefined
+            : await readHeldSourceSummary(capabilities, checkpoint, 'HEAD', RENDERED_REPLICA, replica);
+        if (saved !== undefined && saved.version !== version && saved.fingerprint !== database.getFingerprint()) {
+            throw new DatabaseBehindCheckpointError();
+        }
+    });
+}
+
+/**
  * Record the current rendered state of the database as a git commit.
  *
  * The rendered snapshot is written into `generators-database/rendered/` inside
@@ -278,6 +318,9 @@ async function checkpointDatabase(
  * The post-migration snapshot renders the newly active replica (after the switch).
  * Both are rendered to `r/` so the snapshot path is stable across migrations.
  *
+ * An older copy of the database than the one this device saved is refused before
+ * anything is committed.
+ *
  * @template T
  * @param {CheckpointCapabilities} capabilities
  * @param {RootDatabase} rootDatabase
@@ -294,11 +337,13 @@ async function checkpointMigration(
     callback
 ) {
     capabilities.logger.logDebug({ preMessage, postMessage }, "Starting migration checkpoint");
+    await refuseBootstrapBehindCheckpoint(capabilities, rootDatabase);
     const ret = await checkpointSession(
         capabilities,
         CHECKPOINT_WORKING_PATH,
         "empty",
         async ({ workDir, commit }) => {
+            await refuseDatabaseBehindCheckpoint(capabilities, rootDatabase, workDir);
             capabilities.logger.logDebug({ preMessage, postMessage }, "Rendering pre-migration database snapshot");
             await renderToFilesystem(
                 capabilities,
