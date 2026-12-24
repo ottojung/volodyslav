@@ -5,7 +5,7 @@ const { transaction, checkpoint } = require("../src/gitstore");
 const gitstoreModule = require("../src/gitstore");
 const defaultBranch = require("../src/gitstore/default_branch");
 const workingRepository = require("../src/gitstore/working_repository");
-const { commit, fetchAndReconcile } = require("../src/gitstore/wrappers");
+const { commit, pull } = require("../src/gitstore/wrappers");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubEnvironment, stubEventLogRepository, stubDatetime, stubLogger } = require("./stubs");
 jest.setTimeout(30000);
@@ -233,81 +233,70 @@ describe("gitstore", () => {
         }
     });
 
-    test("fetchAndReconcile creates merge-like commit when remote diverges", async () => {
-        const capabilities = getTestCapabilities();
-        const branch = defaultBranch(capabilities);
-        const workDir = path.join(capabilities.environment.workingDirectory(), "test-fetch-reconcile");
-        await fs.mkdir(workDir, { recursive: true });
+    describe("pull of this host's branch", () => {
+        /**
+         * A bare remote whose branch holds two commits, and a working copy at the second.
+         * @param {*} capabilities
+         * @param {(remoteDir: string, workDir: string) => Array<string>} setUpArgs - The git
+         *   command which creates the working copy from the remote.
+         */
+        async function makeWorkingCopy(capabilities, setUpArgs) {
+            const branch = defaultBranch(capabilities);
+            const root = capabilities.environment.workingDirectory();
+            const seedDir = path.join(root, "pull-seed");
+            const remoteDir = path.join(root, "pull-remote.git");
+            const workDir = path.join(root, "pull-work");
+            await fs.mkdir(root, { recursive: true });
+            const git = async (/** @type {string[]} */ ...args) =>
+                (await capabilities.git.call("-c", "user.name=test", "-c", "user.email=test", ...args)).stdout.trim();
+            const commitFile = async (/** @type {string} */ directory, /** @type {string} */ name) => {
+                await fs.writeFile(path.join(directory, name), name);
+                await git("-C", directory, "add", "--all");
+                await git("-C", directory, "commit", "--quiet", "--message", name);
+            };
+            await git("init", "--bare", "--quiet", remoteDir);
+            await git("init", "--quiet", "--initial-branch", branch, seedDir);
+            await commitFile(seedDir, "first");
+            await commitFile(seedDir, "second");
+            await git("-C", seedDir, "push", "--quiet", remoteDir, branch);
+            await git(...setUpArgs(remoteDir, workDir));
+            const commitOf = async (/** @type {string} */ directory) => await git("-C", directory, "rev-parse", branch);
+            return { branch, seedDir, remoteDir, workDir, git, commitFile, commitOf };
+        }
+        const fullClone = (/** @type {string} */ remoteDir, /** @type {string} */ workDir) =>
+            ["clone", "--quiet", remoteDir, workDir, "--branch", "test-host-main"];
+        const shallowClone = (/** @type {string} */ remoteDir, /** @type {string} */ workDir) =>
+            ["clone", "--quiet", "--depth=1", "--branch=test-host-main", "file://" + remoteDir, workDir];
 
-        // Create a bare remote
-        const remoteDir = path.join(capabilities.environment.workingDirectory(), "test-fetch-remote.git");
-        await capabilities.git.call("init", "--bare", "--quiet", remoteDir);
+        test("takes over newer remote commits without a commit of its own", async () => {
+            const capabilities = getTestCapabilities();
+            const { branch, seedDir, remoteDir, workDir, git, commitFile, commitOf } = await makeWorkingCopy(capabilities, fullClone);
+            await commitFile(seedDir, "third");
+            await git("-C", seedDir, "push", "--quiet", remoteDir, branch);
 
-        // Init local repo, make initial commit, push to remote
-        await capabilities.git.call("init", "--quiet", "--initial-branch", branch, workDir);
-        await fs.writeFile(path.join(workDir, "initial.txt"), "initial");
-        await capabilities.git.call("-C", workDir, "add", "--all");
-        await capabilities.git.call("-C", workDir, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--message", "initial");
-        await capabilities.git.call("-C", workDir, "remote", "add", "origin", remoteDir);
-        await capabilities.git.call("-C", workDir, "push", "--quiet", "-u", "origin", branch);
+            for (let round = 0; round < 2; round += 1) {
+                await pull(capabilities, workDir);
+                expect(await commitOf(workDir)).toBe(await commitOf(remoteDir));
+            }
+        });
 
-        // Push a new commit to the remote that the local doesn't have yet
-        await fs.writeFile(path.join(workDir, "remote-change.txt"), "remote");
-        await capabilities.git.call("-C", workDir, "add", "--all");
-        await capabilities.git.call("-C", workDir, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--message", "remote-change");
-        await capabilities.git.call("-C", workDir, "push", "--quiet", "origin", branch);
+        test.each([
+            ["a full clone", fullClone],
+            ["a shallow clone", shallowClone],
+        ])("refuses a remote branch which diverged from %s, and changes neither", async (_label, setUpArgs) => {
+            const capabilities = getTestCapabilities();
+            const { branch, seedDir, remoteDir, workDir, git, commitFile, commitOf } = await makeWorkingCopy(capabilities, setUpArgs);
+            await commitFile(workDir, "local");
+            // The remote branch is rewound past the cloned commit and continued.
+            await git("-C", seedDir, "reset", "--quiet", "--hard", "HEAD~1");
+            await commitFile(seedDir, "other");
+            await git("-C", seedDir, "push", "--quiet", "--force", remoteDir, branch);
+            const local = await commitOf(workDir);
+            const remote = await commitOf(remoteDir);
 
-        // Reset local back to the first commit so local is behind remote
-        await capabilities.git.call("-C", workDir, "reset", "--quiet", "--hard", "HEAD~1");
-
-        const before = await capabilities.git
-            .call("-C", workDir, "rev-list", "--count", branch)
-            .then(r => Number(r.stdout.trim()));
-        await fetchAndReconcile(capabilities, workDir, undefined);
-        const after = await capabilities.git
-            .call("-C", workDir, "rev-list", "--count", branch)
-            .then(r => Number(r.stdout.trim()));
-
-        // The fetchAndReconcile should have created a merge-like commit
-        expect(after).toBeGreaterThan(before);
-    });
-
-    test("fetchAndReconcile does not create commit when tree is unchanged", async () => {
-        const capabilities = getTestCapabilities();
-        const branch = defaultBranch(capabilities);
-        const workDir = path.join(capabilities.environment.workingDirectory(), "test-fetch-reconcile-noop");
-        await fs.mkdir(workDir, { recursive: true });
-
-        const remoteDir = path.join(capabilities.environment.workingDirectory(), "test-fetch-remote-noop.git");
-        await capabilities.git.call("init", "--bare", "--quiet", remoteDir);
-
-        await capabilities.git.call("init", "--quiet", "--initial-branch", branch, workDir);
-        await fs.writeFile(path.join(workDir, "initial.txt"), "initial");
-        await capabilities.git.call("-C", workDir, "add", "--all");
-        await capabilities.git.call("-C", workDir, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--message", "initial");
-        await capabilities.git.call("-C", workDir, "remote", "add", "origin", remoteDir);
-        await capabilities.git.call("-C", workDir, "push", "--quiet", "-u", "origin", branch);
-
-        // Commit more to remote
-        await fs.writeFile(path.join(workDir, "extra.txt"), "extra");
-        await capabilities.git.call("-C", workDir, "add", "--all");
-        await capabilities.git.call("-C", workDir, "-c", "user.name=test", "-c", "user.email=test", "commit", "--quiet", "--message", "extra");
-        await capabilities.git.call("-C", workDir, "push", "--quiet", "origin", branch);
-
-        // Reset local back
-        await capabilities.git.call("-C", workDir, "reset", "--quiet", "--hard", "HEAD~1");
-        // First call creates the merge-like reset commit
-        await fetchAndReconcile(capabilities, workDir, undefined);
-
-        const before = await capabilities.git
-            .call("-C", workDir, "rev-list", "--count", branch)
-            .then(r => Number(r.stdout.trim()));
-        // Second call with no divergence should be a no-op
-        await fetchAndReconcile(capabilities, workDir, undefined);
-        const after = await capabilities.git
-            .call("-C", workDir, "rev-list", "--count", branch)
-            .then(r => Number(r.stdout.trim()));
-
-        expect(after).toBe(before);
+            await expect(pull(capabilities, workDir)).rejects.toThrow();
+            expect(await commitOf(workDir)).toBe(local);
+            expect(await commitOf(remoteDir)).toBe(remote);
+        });
     });
 });

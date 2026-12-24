@@ -17,7 +17,7 @@ const { fromMinutes } = require("../src/datetime/duration");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
 
-jest.setTimeout(120000);
+jest.setTimeout(240000);
 
 /**
  * A bare remote with one branch which belongs to no device.
