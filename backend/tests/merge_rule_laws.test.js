@@ -6,7 +6,8 @@
  * 1. admission does not depend on order, grouping or duplicates: admitting one
  *    multiset of stamped changes in any of those ways gives JSON-equal states;
  * 2. `toward` reaches its target: stamped greater than every change behind a
- *    state, its change makes the state's value the target;
+ *    state, its change makes the state's value the target, and toward the
+ *    state's own value it gives no change;
  * 3. `apply` is admission of the newest change: the value it gives a node holding
  *    a state's value is the value of the state with the change admitted newest,
  *    and the change it returns admits to that value too;
@@ -219,6 +220,18 @@ describe.each(CASES)("the merge rule of $name", ({ rule, change, target }) => {
                 ? state
                 : rule.admit(state, [{ stamp: mergeStampAbove(stamped.map((s) => s.stamp), "operation"), change: toward }]);
             expect(JSON.stringify(rule.valueOf(reached))).toBe(JSON.stringify(wanted));
+        }
+    });
+
+    test.each([15, 16, 17, 18])("gives no change toward the value a state already has (seed %i)", (seed) => {
+        const random = makeRandom(seed);
+        expect(rule.toward(undefined, rule.valueOf(undefined))).toBeUndefined();
+        const stamped = Array.from({ length: 10 }, (_, index) => ({ stamp: stampOf(random, index + 1), change: change(random) }));
+        for (let length = 1; length <= stamped.length; length++) {
+            const state = rule.admit(undefined, stamped.slice(0, length));
+            expect(rule.toward(state, rule.valueOf(state))).toBeUndefined();
+            // A JSON-equal value, not the very object `valueOf` returned, too.
+            expect(rule.toward(state, JSON.parse(JSON.stringify(rule.valueOf(state))))).toBeUndefined();
         }
     });
 

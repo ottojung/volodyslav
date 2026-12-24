@@ -31,6 +31,7 @@ const {
 } = require("../src/generators/incremental_graph/journal_reset");
 const { declarativeProject } = require("./oracle_declarative_reference");
 const { buildRetainedReplayState, defaultMergeOf, projectRetainedJournal } = require("./merge_rules_helpers");
+const { mergeIntentsOf } = require("../src/generators/incremental_graph/migration_merge");
 
 const ALL_EVENTS = { head: "all_events", args: [] };
 const DELETED = { head: "deleted_entries", args: [] };
@@ -291,6 +292,39 @@ describe("reset of merge nodes", () => {
         expect(payloadOf(oracle, KEY_ALL).events.map((e) => e.id)).toEqual(["legacy"]);
         expect(declarative.occurrences.find((o) => o.nodeKeyString === KEY_ALL).payload.events.map((e) => e.id))
             .toEqual(["legacy"]);
+    });
+
+    test("can leave a head above every merge record while the merges decide the value, which a migration dropping the rule refuses to keep", async () => {
+        // The receiver's own ValueEvent outranks the shared merge of e1, and its
+        // identity differs from the source's. The reset gives the node the source's
+        // identity with a ValueEvent holding the rule's value of no change, and authors
+        // no merge, since the merges already make the source's value.
+        const sourceRecords = shared();
+        const receiverRecords = [
+            ...shared(),
+            value(LOCAL + ":1", [[PEER, "3"]], 130, ALL_EVENTS, "1-aaaaaaaaa", { type: "all_events", events: [] }),
+        ];
+        const source = await sourceOf(sourceRecords);
+        const outcome = await resetReceiver(receiverRecords, source);
+        const authored = outcome.publication.records.filter((record) => nodeKeyToCanonicalString(record.node) === KEY_ALL);
+        expect(authored.map((record) => [record.kind, record.payload])).toEqual([
+            ["value", { type: "all_events", events: [] }],
+        ]);
+        const seen = new Set(receiverRecords.map((record) => journalRecordIdToString(record.id)));
+        const all = [...receiverRecords, ...outcome.publication.records.filter((record) => !seen.has(journalRecordIdToString(record.id)))];
+        /** @param {*} mergeOf */
+        const replay = async (mergeOf) => made(await projectRetainedJournal({
+            source: makeReplicaSource(replicaOf(all)), localWriter: made(makeJournalAuthor(LOCAL)), currentInputKeysOfNode: () => [], mergeOf,
+        }));
+        const ruled = payloadOf(await replay(defaultMergeOf), KEY_ALL);
+        expect(ruled.events.map((e) => e.id)).toEqual(["e1"]);
+        // Without the rule the node replays as its head's payload.
+        expect(payloadOf(await replay(() => undefined), KEY_ALL)).toEqual({ type: "all_events", events: [] });
+        // A migration whose target schema drops the rule and keeps the node, with the
+        // value the rule made, is refused before cutover.
+        await expect(mergeIntentsOf(new Map([["records", all]]), {
+            mergeOf: () => undefined, targets: [], preserved: async (key) => (key === KEY_ALL ? ruled : undefined),
+        })).rejects.toThrow(/no merge rule/);
     });
 
     test("a merge node the source deleted is absent, and created again it does not revive the receiver's entries", async () => {

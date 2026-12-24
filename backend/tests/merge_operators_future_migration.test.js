@@ -273,13 +273,13 @@ describe("the merge records a migration authors", () => {
      * @param {Array<object>} records
      * @param {Array<object>} events
      */
-    function intentsOf(records, events) {
+    async function intentsOf(records, events) {
         const carried = new Map([["records", records]]);
-        return mergeIntentsOf(carried, {
+        return (await mergeIntentsOf(carried, {
             mergeOf: defaultMergeOf,
             targets: [{ node: ALL_EVENTS, value: { type: "all_events", events }, modifiedAt: NOW }],
-            preserves: () => true,
-        })
+            preserved: async () => undefined,
+        }))
             .map((intent) => ({
                 reason: intent.reason,
                 put: intent.change.put.map((/** @type {*} */ element) => element.id + "=" + element.original),
@@ -287,19 +287,19 @@ describe("the merge records a migration authors", () => {
             }));
     }
 
-    test("a database written before merge records restates every entry at the legacy rank", () => {
+    test("a database written before merge records restates every entry at the legacy rank", async () => {
         const head = makeValueEvent(
             fields(1, 100), "1-abcdefghi",
             { type: "all_events", events: [entry("e1", "one"), entry("e2", "two")] },
             NOW, NOW, "compute"
         );
         if (head instanceof Error) throw head;
-        expect(intentsOf([head], [entry("e1", "one"), entry("e2", "two")])).toEqual([
+        expect(await intentsOf([head], [entry("e1", "one"), entry("e2", "two")])).toEqual([
             { reason: "bootstrap", put: ["e1=one", "e2=two"], remove: [] },
         ]);
     });
 
-    test("the restatement goes toward the target, and the ordinary change covers what it cannot change", () => {
+    test("the restatement goes toward the target, and the ordinary change covers what it cannot change", async () => {
         // e1 was restated by an earlier upgrade only, e2 and e3 were written by
         // entry operations. The migration rewrites e1 and e2, drops e3 and adds e4.
         // The restatement names every change toward the target, but it ranks below
@@ -308,17 +308,17 @@ describe("the merge records a migration authors", () => {
             merge(1, 100, [entry("e1", "old 1")], "bootstrap"),
             merge(2, 200, [entry("e2", "old 2"), entry("e3", "old 3")], "operation"),
         ];
-        expect(intentsOf(records, [entry("e1", "new 1"), entry("e2", "new 2"), entry("e4", "four")])).toEqual([
+        expect(await intentsOf(records, [entry("e1", "new 1"), entry("e2", "new 2"), entry("e4", "four")])).toEqual([
             { reason: "bootstrap", put: ["e1=new 1", "e2=new 2", "e4=four"], remove: ["e3"] },
             { reason: "migration", put: ["e2=new 2"], remove: ["e3"] },
         ]);
         // Authored above the carried records, they make the fold hold the target.
         const target = [entry("e1", "new 1"), entry("e2", "new 2"), entry("e4", "four")];
-        const authored = mergeIntentsOf(new Map([["records", records]]), {
+        const authored = (await mergeIntentsOf(new Map([["records", records]]), {
             mergeOf: defaultMergeOf,
             targets: [{ node: ALL_EVENTS, value: { type: "all_events", events: target }, modifiedAt: NOW }],
-            preserves: () => true,
-        }).map((intent, index) => {
+            preserved: async () => undefined,
+        })).map((intent, index) => {
             const record = makeMergeEvent(fields(3 + index, 300 + index), intent.change, NOW, intent.reason);
             if (record instanceof Error) throw record;
             return record;
@@ -333,39 +333,59 @@ describe("the merge records a migration authors", () => {
     describe("a target schema which gives a node with merge records no merge rule", () => {
         const noRules = () => undefined;
         const KEY = JSON.stringify(ALL_EVENTS);
-        const created = () => {
-            const head = makeValueEvent(fields(1, 100), "1-abcdefghi", { type: "all_events", events: [] }, NOW, NOW, "compute");
+        const EMPTY = { type: "all_events", events: [] };
+        const MERGED = { type: "all_events", events: [entry("e1", "one")] };
+        /**
+         * @param {number} sequence
+         * @param {number} physical
+         * @param {string} reason
+         */
+        const valueEvent = (sequence, physical, reason) => {
+            const head = makeValueEvent(fields(sequence, physical), "1-abcdefghi", EMPTY, NOW, NOW, reason);
             if (head instanceof Error) throw head;
             return head;
         };
         /**
+         * Migrate with the target schema giving no rule, the migration keeping the
+         * node with the value `kept`, or not keeping it when `kept` is undefined.
          * @param {Array<object>} records
-         * @param {(nodeKeyString: string) => boolean} preserves
+         * @param {object | undefined} kept
          */
-        const migrate = (records, preserves) =>
-            mergeIntentsOf(new Map([["records", records]]), { mergeOf: noRules, targets: [], preserves });
+        const migrate = (records, kept) =>
+            mergeIntentsOf(new Map([["records", records]]), {
+                mergeOf: noRules, targets: [], preserved: async (key) => (key === KEY ? kept : undefined),
+            });
 
-        test("refuses to keep the node while a merge record decides its value", () => {
-            const records = [created(), merge(2, 200, [entry("e1", "one")], "operation")];
-            expect(() => migrate(records, (key) => key === KEY)).toThrow(/no merge rule/);
+        test("refuses to keep the node while a merge record decides its value", async () => {
+            const records = [valueEvent(1, 100, "compute"), merge(2, 200, [entry("e1", "one")], "operation")];
+            await expect(migrate(records, MERGED)).rejects.toThrow(/no merge rule/);
         });
 
-        test("lets the migration replace the node, or carry a removed family's history", () => {
-            const records = [created(), merge(2, 200, [entry("e1", "one")], "operation")];
+        test("refuses it too when the head outranks every merge record but does not hold the value", async () => {
+            // A reset which only fixes the node's identity writes such a head, holding the
+            // rule's value of no change, while the merges below it still make the value.
+            const records = [
+                valueEvent(1, 100, "compute"), merge(2, 200, [entry("e1", "one")], "operation"), valueEvent(3, 300, "reset"),
+            ];
+            await expect(migrate(records, MERGED)).rejects.toThrow(/no merge rule/);
+        });
+
+        test("lets the migration replace the node, or carry a removed family's history", async () => {
+            const records = [valueEvent(1, 100, "compute"), merge(2, 200, [entry("e1", "one")], "operation")];
             // `replace` authors an M1 ValueEvent; a removed family is not target-present.
-            expect(migrate(records, () => false)).toEqual([]);
+            await expect(migrate(records, undefined)).resolves.toEqual([]);
         });
 
-        test("keeps the node when its selected ValueEvent outranks every merge record", () => {
-            const replaced = makeValueEvent(fields(3, 300), "1-abcdefghi", { type: "all_events", events: [] }, NOW, NOW, "migration");
-            if (replaced instanceof Error) throw replaced;
-            const records = [created(), merge(2, 200, [entry("e1", "one")], "operation"), replaced];
-            expect(migrate(records, (key) => key === KEY)).toEqual([]);
+        test("keeps the node when its selected ValueEvent holds the value kept", async () => {
+            const records = [
+                valueEvent(1, 100, "compute"), merge(2, 200, [entry("e1", "one")], "operation"), valueEvent(3, 300, "migration"),
+            ];
+            await expect(migrate(records, EMPTY)).resolves.toEqual([]);
         });
     });
 
-    test("a migration which changes nothing authors nothing", () => {
+    test("a migration which changes nothing authors nothing", async () => {
         const records = [merge(1, 100, [entry("e1", "one")], "operation")];
-        expect(intentsOf(records, [entry("e1", "one")])).toEqual([]);
+        expect(await intentsOf(records, [entry("e1", "one")])).toEqual([]);
     });
 });
