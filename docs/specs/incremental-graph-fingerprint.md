@@ -77,6 +77,8 @@ fail hard instead of being silently accepted or replaced.
 - Loaded into `RootDatabase._computed.fingerprint` on every database open
   (from the currently active replica).
 - Available to all identifier allocation code paths through `_computed`.
+- Replaced once by a newly generated one when a pre-Journal database is bootstrapped into
+  the Journal (`incremental-graph-journal-migrations.md` §5).
 - Never overwritten by sync, reset, or import once a live DB exists.
 - On first boot from a downloaded/restored snapshot, the snapshot's
   `r/global/fingerprint` becomes the local allocation fingerprint.

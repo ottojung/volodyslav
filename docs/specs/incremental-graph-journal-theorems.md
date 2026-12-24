@@ -248,7 +248,7 @@ If reaching the proposed bootstrap target requires semantic/time/allocator-depen
 
 ## Law 26: bootstrap creator resume is exact and non-authoring
 
-When local pre-Journal fingerprint equals `artifact.creatorWriter`, creator-resume directly compares persisted legacy semantics with `project(artifact)`. Equality installs exactly artifact history and reconstructs writer state without new semantic records. Mismatch is `JournalBootstrapForkError`.
+When the fingerprint of the running bootstrap equals `artifact.creatorWriter`, creator-resume directly compares persisted legacy semantics with `project(artifact)`. Equality installs exactly artifact history and reconstructs writer state without new semantic records. Mismatch is `JournalBootstrapForkError`.
 
 ## Law 27: bootstrap join does not invent legacy causality
 
