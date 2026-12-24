@@ -165,10 +165,14 @@ Two higher-level operations are available:
   snapshot before the migration body runs, executes the migration, then commits
   the rendered post-migration snapshot (no temp clone or push step).
 - **`synchronizeNoLock(capabilities, options)`** – renders the current database,
-  synchronises the rendered repository with the remote generators repository,
-  and then scans the updated rendered snapshot back into the live database.
+  pushes it to this host's branch of the remote generators repository, merges the
+  other hosts' branches into the live database, and publishes the result the same way
+  when a merge changed it.
   Synchronization imports missing foreign-writer Journal suffixes, normalizes
   required semantic transitions, and atomically publishes the resulting
   Journal + projection pair.
+
+With `options.resetToHostname` it resets the live database to another host's snapshot
+instead, publishing this host's own database before and after.
 
 See [`docs/gitstore.md`](./gitstore.md) for the gitstore primitives that back these operations.

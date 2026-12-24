@@ -530,14 +530,29 @@ No computor executes during sync.
 A completely absent installation uses §4, not ordinary sync. A pre-Journal
 installation completes §8.2 before ordinary sync.
 
+### Publication of this installation's database
+
+An installation's published snapshot is always a snapshot of its own database,
+under its own writer identity. A synchronization publishes the database before it
+reads the other hosts, and publishes it again when a host merge changed it. After a
+synchronization that reports success, another installation which reads this one's
+published snapshot therefore finds everything this one shows. When nothing changed,
+nothing is published.
+
+An installation whose snapshot was never published publishes its first one the same
+way. Only a definite answer that none exists permits that; an unreachable or
+unreadable transport fails the synchronization. Publication only ever adds to the
+history already published.
+
 ### Failure handling
 
 Synchronization is not globally atomic across all remote hosts. Each host is
 processed independently: a failure for one host is recorded, its staging
 cleanup is attempted, and synchronization continues with the remaining hosts.
-Successful earlier or later host merges remain committed. After all hosts have
-been attempted, Volodyslav reports an aggregate synchronization failure if any
-host failed; the aggregate error carries the per-host failure records. This
+Successful earlier or later host merges remain committed, and are published. After
+all hosts have been attempted, Volodyslav reports an aggregate synchronization failure if any
+host failed; the aggregate error carries the per-host failure records, and one for
+this installation when publishing the merged database failed too. This
 documented partial-success behavior is not corruption. The pairwise procedure
 and the multi-source execution rule are normative in
 `incremental-graph-journal-sync.md` §Multi-source execution.
@@ -563,6 +578,13 @@ If the held reset source is ahead for the receiver's own local writer, reset
 fails `JournalWriterBehindError` before importing/authorship. This is the same
 corrupted/unsupported lifecycle condition as §5; reset does not repair it and
 there is no existing-writer rollback-recovery transition.
+
+The receiver publishes its own database before the reset changes anything and
+again after it succeeded (§9 `Publication of this installation's database`), so the
+state the reset replaces stays in its published history. The source snapshot is held
+at one immutable cut taken before the first of these publications, and is never
+published as the receiver's. A refused or failed reset leaves the receiver's database
+selected as it was, and its own published snapshot holding that database.
 
 An explicit reset or synchronization requested on a completely absent installation first runs the absent-state decision of §4: it restores this installation's own history when that exists, and creates a new writer identity (§4.3) only on definite absence. The reset then runs on that receiver; it never adopts the source's writer (§14). Continuing an existing writer is only absent-state restoration (§4). The Journal synchronization and reset operations never stand in for that decision: asked of an installation that has not been started (no live database, or one that holds no Journal state and no graph row, such as one an interrupted attempt left behind), they refuse before writing or pushing anything, so neither mints an identity of its own. A leftover directory of that kind comes from an interrupted creation of the database; startup opens it and initializes it under the identity it holds, which is the fresh-creation identity §4 had already chosen. Pre-Journal bootstrap
 join is also not reset: divergent bootstrap values represent pre-existing
