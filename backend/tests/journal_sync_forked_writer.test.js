@@ -96,7 +96,6 @@ async function makeDevice(hostname, remote) {
     await emptyDb.close();
     capabilities.interface = makeInterface(() => capabilities);
     await capabilities.interface.ensureInitialized();
-    await pushEmptyBranch(remote, hostname + "-main");
     return capabilities;
 }
 
@@ -130,56 +129,101 @@ async function entriesOf(device) {
 
 /**
  * @param {*} device
- * @param {(liveDatabase: string) => void} act - Runs while the device's database is closed.
+ * @param {(workingDirectory: string) => Promise<void> | void} act - Runs while the device
+ *   is stopped.
  */
 async function whileStopped(device, act) {
     await device.interface._database.close();
-    act(path.join(device.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH));
+    await act(device.environment.workingDirectory());
     device.interface = makeInterface(() => device);
     await device.interface.ensureInitialized();
 }
 
-const FORKED = /history forked|ahead of the source/;
+/**
+ * Two devices in step at the entry "base", and then three more entries of the first,
+ * which the second has received.
+ * @param {(a: *, remote: string) => Promise<void>} remember - Runs while both hold only "base".
+ */
+async function devicesAfterLaterEntries(remember) {
+    const remote = await makeRemote();
+    const a = await makeDevice("host-a", remote);
+    await addEntry(a, "base");
+    await sync(a);
+    const b = await makeDevice("host-b", remote);
+    await sync(b);
+    await sync(a);
+    await remember(a, remote);
+    for (const id of ["later-1", "later-2", "later-3"]) {
+        await addEntry(a, id);
+    }
+    await sync(a);
+    await sync(b);
+    expect(await entriesOf(b)).toEqual(ALL_LATER);
+    return { a, b, remote };
+}
 
-describe("a device whose database was put back to an older copy", () => {
-    // It writes again under its own writer identity, at record ids the other device
-    // already holds with other content. How many records it has written since decides
-    // whether its stream is shorter than, as long as, or longer than the lost one.
-    test.each([1, 3, 6])("never synchronizes silently after %i new entries", async (added) => {
-        const remote = await makeRemote();
-        const a = await makeDevice("host-a", remote);
-        await addEntry(a, "base");
-        await sync(a);
-        const b = await makeDevice("host-b", remote);
-        await sync(b);
-        await sync(a);
+/**
+ * @param {*} device
+ * @param {number} count
+ */
+async function addNewEntries(device, count) {
+    for (let index = 1; index <= count; index += 1) {
+        await addEntry(device, "new-" + index);
+    }
+}
+
+const FORKED = /history forked|ahead of the source/;
+const ALL_LATER = ["base", "later-1", "later-2", "later-3"];
+
+// The device writes again under its own writer identity, at record ids the other device
+// already holds with other content. How many records it has written since decides whether
+// its stream is shorter than, as long as, or longer than the one the other device holds.
+describe("a device put back to an older state", () => {
+    test("does not save an older database over its own Git branch, and recovers from it", async () => {
         const copy = fs.mkdtempSync(path.join(os.tmpdir(), "old-database-"));
         try {
-            await whileStopped(a, (live) => fs.cpSync(live, copy, { recursive: true }));
-            for (const id of ["lost-1", "lost-2", "lost-3"]) {
-                await addEntry(a, id);
-            }
+            const { a, b } = await devicesAfterLaterEntries(async (device) => {
+                await whileStopped(device, (directory) =>
+                    fs.cpSync(path.join(directory, LIVE_DATABASE_WORKING_PATH), copy, { recursive: true }));
+            });
+            await whileStopped(a, (directory) => {
+                fs.rmSync(path.join(directory, LIVE_DATABASE_WORKING_PATH), { recursive: true });
+                fs.cpSync(copy, path.join(directory, LIVE_DATABASE_WORKING_PATH), { recursive: true });
+            });
+            await addNewEntries(a, 3);
+            await expect(sync(a)).rejects.toThrow(/older copy than the one this host already saved/);
+            await expect(sync(a)).rejects.toThrow(/older copy than the one this host already saved/);
+            await sync(b);
+            expect(await entriesOf(b)).toEqual(ALL_LATER);
+
+            await whileStopped(a, (directory) =>
+                fs.rmSync(path.join(directory, LIVE_DATABASE_WORKING_PATH), { recursive: true }));
+            expect(await entriesOf(a)).toEqual(ALL_LATER);
+            await addEntry(a, "after");
             await sync(a);
             await sync(b);
-            expect(await entriesOf(b)).toEqual(["base", "lost-1", "lost-2", "lost-3"]);
-
-            await whileStopped(a, (live) => {
-                fs.rmSync(live, { recursive: true });
-                fs.cpSync(copy, live, { recursive: true });
-            });
-            for (let index = 1; index <= added; index += 1) {
-                await addEntry(a, "new-" + index);
-            }
-            // The other device's branch may not show the lost records yet, so the first
-            // synchronization is not judged; it publishes what this device now holds.
-            await sync(a).catch(() => undefined);
-            for (let round = 0; round < 2; round += 1) {
-                await expect(sync(b)).rejects.toThrow(FORKED);
-                await expect(sync(a)).rejects.toThrow(FORKED);
-            }
-            expect(await entriesOf(b)).toEqual(["base", "lost-1", "lost-2", "lost-3"]);
+            expect(await entriesOf(b)).toEqual(["after", ...ALL_LATER]);
         } finally {
             fs.rmSync(copy, { recursive: true, force: true });
         }
+    });
+
+    test.each([1, 6])("reports the fork on both devices when its Git branch was put back too, after %i new entries", async (added) => {
+        let older = "";
+        const { a, b, remote } = await devicesAfterLaterEntries(async (device, origin) => {
+            older = (await device.git.call("-C", origin, "rev-parse", "refs/heads/host-a-main")).stdout.trim();
+        });
+        await whileStopped(a, async (directory) => {
+            await a.git.call("-C", remote, "update-ref", "refs/heads/host-a-main", older);
+            fs.rmSync(path.join(directory, LIVE_DATABASE_WORKING_PATH), { recursive: true });
+            fs.rmSync(path.join(directory, "generators-database"), { recursive: true });
+        });
+        expect(await entriesOf(a)).toEqual(["base"]);
+        await addNewEntries(a, added);
+        for (let round = 0; round < 2; round += 1) {
+            await expect(sync(a)).rejects.toThrow(FORKED);
+            await expect(sync(b)).rejects.toThrow(FORKED);
+        }
+        expect(await entriesOf(b)).toEqual(ALL_LATER);
     });
 });
