@@ -305,7 +305,7 @@ function admitChanges(merge, state, changes, nodeKeyString) {
  * The change restating a selected `ValueEvent`'s whole payload, turning a payload
  * the rule cannot restate into a projection error.
  * @param {NodeMerge} merge
- * @param {ComputedValue} payload
+ * @param {JsonValue} payload
  * @param {string} nodeKeyString
  * @returns {unknown}
  */

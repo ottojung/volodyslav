@@ -27,6 +27,7 @@
 const {
     admitIntoFolds,
     authorityCompare,
+    changeToward,
     isDeleteEvent,
     isMergeEvent,
     isValueEvent,
@@ -43,7 +44,7 @@ const { deserializeNodeKey, ReplicaStateInvariantError } = require("./database")
 /** @typedef {import('./journal/records').ValueEvent | import('./journal/records').DeleteEvent} HeadRecord */
 /** @typedef {import('./journal').MergeFold} MergeFold */
 /** @typedef {import('./journal').MergeStamp} MergeStamp */
-/** @typedef {import('./database/types').ComputedValue} ComputedValue */
+/** @typedef {import('./journal').JsonValue} JsonValue */
 /** @typedef {import('./journal').MergeOf} MergeOf */
 /** @typedef {import('./database/types').NodeIdentifier} NodeIdentifier */
 /** @typedef {import('./migration_storage').Decision} Decision */
@@ -127,10 +128,10 @@ function refuseUnruledPreservedMerges(asked, folds, heads) {
  * the M1 `ValueEvent` a `create` or `replace` authors, stamped as M1 stamps it,
  * above every converted record; otherwise the converted history's selected
  * `ValueEvent`.
- * @param {ComputedValue | undefined} produced - The M1 `ValueEvent`'s payload, if any.
+ * @param {JsonValue | undefined} produced - The M1 `ValueEvent`'s payload, if any.
  * @param {HeadRecord | undefined} carriedHead
  * @param {ReadonlyArray<MergeStamp>} stamps - The stamps of the node's live merges.
- * @returns {{payload: ComputedValue, stamp: MergeStamp} | undefined}
+ * @returns {{payload: JsonValue, stamp: MergeStamp} | undefined}
  */
 function targetHeadOf(produced, carriedHead, stamps) {
     if (produced !== undefined) {
@@ -179,7 +180,7 @@ function mergeIntentsOf(carried, merges, produced = []) {
         ...asked, ...merges.targets.map((target) => nodeKeyToCanonicalString(target.node)),
     ]));
     refuseUnruledPreservedMerges(asked, folds, heads);
-    /** @type {Map<string, ComputedValue>} */
+    /** @type {Map<string, JsonValue>} */
     const producedPayloads = new Map();
     for (const intent of produced) {
         if (intent.kind === "migrate-value") {
@@ -204,14 +205,14 @@ function mergeIntentsOf(carried, merges, produced = []) {
         const stamps = fold === undefined
             ? []
             : [...fold.merges.values()].map((admitted) => mergeStampOf(admitted.winner, admitted.reason));
-        const restatement = merge.toward(state, target.value);
+        const restatement = changeToward(merge, state, target.value, nodeKeyString);
         // The ordinary change is taken against what replay will hold: the merge records,
         // the head's payload restated under them, and the restatement above both.
         let replayed = state;
         const below = [...stamps];
         const head = targetHeadOf(producedPayloads.get(nodeKeyString), heads.get(nodeKeyString), stamps);
         if (head !== undefined) {
-            const base = merge.toward(undefined, head.payload);
+            const base = changeToward(merge, undefined, head.payload, nodeKeyString);
             if (base !== undefined) {
                 replayed = merge.admit(replayed, [{ stamp: head.stamp, change: base }]);
             }
@@ -220,7 +221,7 @@ function mergeIntentsOf(carried, merges, produced = []) {
         if (restatement !== undefined) {
             replayed = merge.admit(replayed, [{ stamp: mergeStampAbove(below, "bootstrap"), change: restatement }]);
         }
-        const ordinary = merge.toward(replayed, target.value);
+        const ordinary = changeToward(merge, replayed, target.value, nodeKeyString);
         if (restatement !== undefined) {
             intents.push({
                 kind: "migrate-merge", node: target.node, change: restatement, modifiedAt: target.modifiedAt, reason: "bootstrap",

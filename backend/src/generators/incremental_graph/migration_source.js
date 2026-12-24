@@ -28,7 +28,9 @@
 
 const {
     compareNodeIdentifier,
+    computedValueViolation,
     deserializeNodeKey,
+    isComputedValue,
     GRAPH_SCHEME_KEY,
     IDENTIFIERS_KEY,
     LAST_NODE_INDEX_KEY,
@@ -49,6 +51,22 @@ const { isJournalVersionCompatibilityError, restatedValue } = require("./journal
 /** @typedef {import('./database/identifier_lookup').IdentifierLookup} IdentifierLookup */
 /** @typedef {import('./journal_rewrite').HistoryRewriter} HistoryRewriter */
 
+
+/**
+ * The target value a migration transports, checked where it enters the target
+ * graph: the codec carries values as opaque JSON, as the Journal does.
+ * @param {NodeIdentifier} key
+ * @param {unknown} value - The rewritten value.
+ * @returns {ComputedValue}
+ */
+function transportedComputedValue(key, value) {
+    if (!isComputedValue(value)) {
+        throw makeInvalidMigrationDecisionError(
+            `Migration transports ${String(key)}, whose rewritten value is not a computed value: ${computedValueViolation(value)}`
+        );
+    }
+    return value;
+}
 
 /**
  * Create a lazy read-only source that yields the desired migration state.
@@ -99,7 +117,7 @@ function makeLazyMigrationSource(prevStorage, sourceLookup, decisions, desiredVa
         // the migration's merge records restate this value, so the graph holds the
         // value replay gives the restatement.
         const merge = mergeOf(deserializeNodeKey(targetKeyString));
-        return merge === undefined ? value : requireComputedValue(restatedValue(merge, value));
+        return merge === undefined ? value : requireComputedValue(restatedValue(merge, value, String(targetKeyString)));
     }
 
     /**
@@ -131,10 +149,10 @@ function makeLazyMigrationSource(prevStorage, sourceLookup, decisions, desiredVa
         );
         if (isJournalVersionCompatibilityError(rewritten)) {
             throw makeInvalidMigrationDecisionError(
-                `Migration transports ${String(key)}, whose value the source->target codec could not rewrite`
+                `Migration transports ${String(key)}, whose value the source->target codec could not rewrite: ${rewritten.message}`
             );
         }
-        return requireComputedValue(rewritten);
+        return transportedComputedValue(key, rewritten);
     }
 
     const sortedDecisionOutputKeys = [...decisions.keys()]

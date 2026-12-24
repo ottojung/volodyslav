@@ -13,10 +13,8 @@
  */
 
 const { makeJournalVersionCompatibilityError } = require("./journal");
-const { requireComputedValue } = require("./database");
 
 /** @typedef {import('./database/node_key').NodeKey} NodeKey */
-/** @typedef {import('./database/types').ComputedValue} ComputedValue */
 
 /**
  * The rejection §9a requires when retained history has no deterministic target
@@ -47,10 +45,16 @@ const { requireComputedValue } = require("./database");
  *   reached the filesystem, the clock, the network or a database handle could
  *   not present itself as one;
  * - the codec is frozen, so a migration definition cannot change its own
- *   transition halfway through rewriting retained history;
- * - `rewriteComputedValue` returns a current-version `ComputedValue` or throws:
- *   the Journal holds the payloads it rewrites as opaque JSON, so the graph checks
- *   a rewritten value here, where it is made.
+ *   transition halfway through rewriting retained history.
+ *
+ * A codec carries values as opaque JSON, as the Journal holds them: it does not
+ * check that a rewritten value is a current-version `ComputedValue`. Retained
+ * history may hold a value no replay selects, such as a superseded one another
+ * device wrote, and a check here would let such a value block every later
+ * migration. The graph checks the values that enter it: the values a migration
+ * transports into the target graph (`migration_source.js`,
+ * `migration_occurrences.js`), and every selected value a later projection
+ * lowers.
  *
  * The proof of those properties is guaranteed by:
  * - This class can only be introduced through `makeJournalFormatCodec(...)` and
@@ -65,14 +69,11 @@ const { requireComputedValue } = require("./database");
  * - `makeJournalFormatCodec(...)` and `makeIdentityJournalFormatCodec()`
  *   satisfy the third property because each freezes the instance before
  *   returning it.
- * - Both satisfy the fourth property because each installs its value transform
- *   through `checkedValueTransform`, which passes the transform's result through
- *   `requireComputedValue`.
  */
 class JournalFormatCodecClass {
     /**
      * @param {(sourceKey: NodeKey) => NodeKey} rewriteNodeKey
-     * @param {(sourceKey: NodeKey, payload: unknown) => ComputedValue} rewriteComputedValue
+     * @param {(sourceKey: NodeKey, payload: unknown) => unknown} rewriteComputedValue
      */
     constructor(rewriteNodeKey, rewriteComputedValue) {
         this.rewriteNodeKey = rewriteNodeKey;
@@ -91,18 +92,8 @@ class JournalFormatCodecClass {
 function makeIdentityJournalFormatCodec() {
     return new JournalFormatCodecClass(
         (sourceKey) => sourceKey,
-        checkedValueTransform((_sourceKey, payload) => payload)
+        (_sourceKey, payload) => payload
     );
-}
-
-/**
- * A value transform whose result is checked to be a current-version
- * `ComputedValue`.
- * @param {(sourceKey: NodeKey, payload: unknown) => unknown} transform
- * @returns {(sourceKey: NodeKey, payload: unknown) => ComputedValue}
- */
-function checkedValueTransform(transform) {
-    return (sourceKey, payload) => requireComputedValue(transform(sourceKey, payload));
 }
 
 /**
@@ -152,7 +143,7 @@ function makeJournalFormatCodec(transforms) {
             String(typeof declaredValueTransform)
         );
     }
-    return new JournalFormatCodecClass(rewriteNodeKey, checkedValueTransform(rewriteComputedValue));
+    return new JournalFormatCodecClass(rewriteNodeKey, rewriteComputedValue);
 }
 
 /**

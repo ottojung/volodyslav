@@ -193,10 +193,11 @@ Reset/bootstrap/migration may create a new ValueEvent carrying an already-existi
 The shape of a node value is not part of the Journal contract. The graph keeps its values as `ComputedValue` (`backend/src/generators/incremental_graph/database/computed_value.js`) and checks a value against that union where it enters the graph:
 
 - a computor's result, before the graph writes it (`recompute.js`); a result which is not a `ComputedValue` fails `InvalidComputorReturnValueError`;
-- a migration's values: each value a migration decision produces, and each value its `rewriteComputedValue` returns (`migration_codec.js`, so every retained payload a whole-history rewrite writes);
-- every payload a Journal projection lowers into a replica's `values` sublevel: on synchronization, reset, bootstrap, rebuild and recovery (`requireComputedValue`); a payload which is not a `ComputedValue` abandons that write before the replica pointer moves.
+- a migration's values: each value a migration decision produces, and each value a migration transports into the target graph after its codec rewrote it (`migration_occurrences.js`, `migration_source.js`); the codec itself carries values as opaque JSON (`incremental-graph-journal-migrations.md` §9a);
+- every payload a Journal projection lowers into a replica's `values` sublevel: on synchronization, reset, bootstrap, rebuild and recovery (`requireComputedValue`); a payload which is not a `ComputedValue` abandons that write before the replica pointer moves, and a staged synchronization checks them before it writes anything into the inactive replica;
+- every value of a pre-Journal replica bootstrap reads (`journal_bootstrap_source.js`); a value which is not a `ComputedValue` makes the replica an unsupported source (`JournalVersionCompatibilityError`).
 
-A merge node's value is what its rule makes of changes the rule itself checks (`admit` throws on a change it does not accept). A foreign record whose payload is plain JSON but not a value of the running graph passes the Journal's checks; the synchronization, reset or bootstrap whose projection would make it a graph value fails before its replica pointer moves. A record whose payload no projection selects is never checked, because it never becomes a graph value.
+A merge node's value is what its rule makes of changes the rule itself checks (`admit` throws on a change it does not accept, and `toward` on a target that is not a value of its node). A foreign record whose payload is plain JSON but not a value of the running graph passes the Journal's checks; the synchronization, reset or bootstrap whose projection would make it a graph value fails before its replica pointer moves. A record whose payload no projection selects is never checked, because it never becomes a graph value.
 
 ## NodeIdentifier uniqueness basis
 
@@ -263,14 +264,14 @@ NodeMerge = {
 
 - `admit` returns the state holding `state`'s changes and `changes` (`undefined` is the state holding none), and throws on a change it does not accept;
 - `valueOf` is the node value of a state;
-- `toward` is a change which, stamped greater than every change behind `state`, makes the value `target`; `undefined` when the value already is `target`;
+- `toward` is a change which, stamped greater than every change behind `state`, makes the value `target`; `undefined` when the value already is `target`. A target is JSON the Journal read, possibly from another device, so `toward` throws on one that is not a value of its node; the Journal turns that into a `JournalProjectionError` (`changeToward`, `restatedValue`);
 - `apply` is the graph's local write: the value a node holding `value` holds after `change`, with the part of the change that changes it, or `undefined` when it changes nothing, so a no-op writes nothing.
 
 The rule satisfies the laws of `incremental-graph-journal-theorems.md` §Merge rule laws: admission is order-, grouping- and duplicate-independent, `toward` reaches its target, `apply` is admission of the newest change, stamps are read only through their order, whether a change is refused depends on that change alone, and `valueOf` and `toward` are deterministic as JSON.
 
 A merge rule is allowed only on a node definition whose output takes no arguments: the rule is found by a node key's head, and `merge` writes the one node of that head. Schema compilation refuses a merge rule on any other definition.
 
-A node value here is opaque JSON as well; the graph declares its own rules over its own value type (`NodeMerge<ComputedValue>` in code).
+A node value here is opaque JSON as well. In code a rule is `NodeMerge<V>`: `admit` and `toward` take any JSON, and only `valueOf` and `apply` speak of the graph's value type `V` (`apply` is handed only a value the node holds, by the graph's local write).
 
 ### Merge stamps
 

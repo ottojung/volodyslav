@@ -4,7 +4,7 @@
  */
 
 const { canonicalChange } = require("./change");
-const { sameElement } = require("./shape");
+const { sameElement, wholeElementsOf } = require("./shape");
 
 /** @typedef {import('../../incremental_graph/types').ComputedValue} ComputedValue */
 
@@ -64,7 +64,7 @@ function removeOrdered(shape, ordered, element) {
  * @returns {{value: ComputedValue, change: import('./change').KeyedSetChange<E>} | undefined}
  */
 function applyChange(shape, current, requested) {
-    const elements = shape.elementsOf(current);
+    const elements = wholeElementsOf(shape, current);
     if (elements === undefined) {
         throw new Error("the value of " + shape.name + " is not a " + shape.name + " value");
     }

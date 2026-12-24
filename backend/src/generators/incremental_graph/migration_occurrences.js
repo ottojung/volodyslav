@@ -34,7 +34,7 @@
  */
 
 const { makeInvalidMigrationDecisionError } = require("./migration_errors");
-const { deserializeNodeKey, stringToNodeKeyString, nodeIdentifierToString, computedValueViolation, requireComputedValue } = require("./database");
+const { deserializeNodeKey, stringToNodeKeyString, nodeIdentifierToString, computedValueViolation, isComputedValue } = require("./database");
 const { isJournalVersionCompatibilityError } = require("./journal");
 
 /** @typedef {import('./migration_storage').Decision} Decision */
@@ -197,7 +197,12 @@ async function readTransportedOccurrence(identifier, prevStorage, oldLookup, tar
     );
     if (isJournalVersionCompatibilityError(rewrittenValue)) {
         throw makeInvalidMigrationDecisionError(
-            `Migration transports ${String(identifier)}, whose value the source->target codec could not rewrite`
+            `Migration transports ${String(identifier)}, whose value the source->target codec could not rewrite: ${rewrittenValue.message}`
+        );
+    }
+    if (!isComputedValue(rewrittenValue)) {
+        throw makeInvalidMigrationDecisionError(
+            `Migration transports ${String(identifier)}, whose rewritten value is not a computed value: ${computedValueViolation(rewrittenValue)}`
         );
     }
     const targetKeyString = targetKeyView.keyForIdentifier(identifier);
@@ -209,7 +214,7 @@ async function readTransportedOccurrence(identifier, prevStorage, oldLookup, tar
     return {
         identifier,
         nodeKeyString: targetKeyString,
-        value: requireComputedValue(rewrittenValue),
+        value: rewrittenValue,
         createdAt: timestamps.createdAt,
         modifiedAt: timestamps.modifiedAt,
         reason: "bootstrap",

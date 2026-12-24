@@ -20,6 +20,7 @@ const { makeJournalPublicationError } = require("../errors");
 const { epochMillisecondsOf } = require("../emission");
 const { makeValueEvent } = require("../records");
 const { makeMergeEvent } = require("../merge_record");
+const { changeToward } = require("../merge_contract");
 const { isExactSharedOccurrence, joiningValueOrder } = require("./joining_support");
 
 /** @typedef {import('../errors').AnyJournalError} JournalError */
@@ -128,7 +129,7 @@ async function establishJoiningOccurrences(options) {
     // records and the joining ones together.
     for (const legacyNode of joiningValueOrder(legacyState)) {
         const merge = mergeOf(legacyNode.node);
-        const change = merge === undefined ? undefined : merge.toward(undefined, legacyNode.payload);
+        const change = merge === undefined ? undefined : changeToward(merge, undefined, legacyNode.payload, String(legacyNode.nodeKeyString));
         const key = nodeKeyStringToString(legacyNode.nodeKeyString);
         if (change === undefined || !locallyAuthored.has(key)) {
             continue;

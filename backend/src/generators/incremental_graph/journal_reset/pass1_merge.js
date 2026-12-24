@@ -15,7 +15,7 @@
  * the merge record's change is `null`: it changes no value and carries the time.
  */
 
-const { currentMergeState, foldedModifiedAt, isValueEvent } = require("../journal");
+const { changeToward, currentMergeState, foldedModifiedAt, isValueEvent } = require("../journal");
 
 /** @typedef {import('../journal').MergeFold} MergeFold */
 /** @typedef {import('../journal').NodeMerge} NodeMerge */
@@ -65,7 +65,8 @@ function mergeOccurrenceMatches(entry, merge) {
  * The receiver's current value is the rule's state of its merge records with the
  * selected `ValueEvent`'s payload restated under it, or of its merge records
  * alone when this pass authors a new `ValueEvent`, whose payload holds nothing.
- * Throws a `JournalProjectionError` when the rule refuses a retained change.
+ * Throws a `JournalProjectionError` when the rule refuses a retained change or
+ * the source's value.
  * @param {ResetDomainEntry} entry
  * @param {MergeFold | undefined} fold - The receiver's fold with the import staged.
  * @param {NodeMerge | undefined} merge - The node's merge rule, if it has one.
@@ -79,7 +80,7 @@ function mergeRequestOf(entry, fold, merge, valueAuthored) {
     }
     const head = valueAuthored ? undefined : selectedValueEventOf(entry);
     const state = currentMergeState(fold, merge, head, entry.nodeKeyString);
-    const change = merge.toward(state, target.payload);
+    const change = changeToward(merge, state, target.payload, entry.nodeKeyString);
     if (change === undefined) {
         const current = head === undefined ? target.modifiedAt : foldedModifiedAt(fold, head);
         if (current === target.modifiedAt) {

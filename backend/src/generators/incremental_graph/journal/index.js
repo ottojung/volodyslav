@@ -154,7 +154,7 @@ const {
 
 const { MERGE_REASONS, isMergeEvent, makeMergeEvent } = require("./merge_record");
 const { compareMergeStamps, mergeStampAbove, mergeStampOf, readMergeStamp } = require("./merge_stamp");
-const { restatedValue } = require("./merge_contract");
+const { changeToward, restatedValue } = require("./merge_contract");
 const { isPlainJson } = require("./immutable");
 const {
     admitMerge, admitMergeDelete, admitMergeRecord, currentMergeState, foldedModifiedAt, forkMergeFold, makeMergeFold,
@@ -287,6 +287,6 @@ module.exports = {
     isJournalPublicationError, isJournalRecordValidationError, isJournalReferenceCausalityError,
     isJournalSourceReadError, isJournalVersionCompatibilityError, isJournalWriterBehindError,
     MERGE_REASONS, isMergeEvent, makeMergeEvent, compareMergeStamps, mergeStampAbove, mergeStampOf, readMergeStamp,
-    isPlainJson, restatedValue, admitIntoFolds, foldMergeRecords, admitMerge, admitMergeDelete, admitMergeRecord, currentMergeState,
+    isPlainJson, changeToward, restatedValue, admitIntoFolds, foldMergeRecords, admitMerge, admitMergeDelete, admitMergeRecord, currentMergeState,
     foldedModifiedAt, forkMergeFold, makeMergeFold, mergeStateOf, projectedMergeOccurrence,
 };

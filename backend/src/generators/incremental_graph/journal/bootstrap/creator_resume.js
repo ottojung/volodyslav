@@ -205,14 +205,15 @@ function deriveLegacyFreshness(legacyState, currentInputKeysOfNode) {
 /**
  * The value replay gives a legacy node: its persisted payload, except for a node
  * with a merge rule, whose value is what the rule makes of the bootstrap merge
- * record restating that payload (`restatedValue`).
- * @param {{node: import('../types').NodeKey, payload: import('../immutable').JsonValue}} legacyNode
+ * record restating that payload (`restatedValue`, which throws a
+ * `JournalProjectionError` for a payload the rule refuses).
+ * @param {{node: import('../types').NodeKey, nodeKeyString: import('../../database/types').NodeKeyString, payload: import('../immutable').JsonValue}} legacyNode
  * @param {import('../merge_contract').MergeOf} mergeOf
  * @returns {import('../immutable').JsonValue}
  */
 function legacyValueAsProjected(legacyNode, mergeOf) {
     const merge = mergeOf(legacyNode.node);
-    return merge === undefined ? legacyNode.payload : restatedValue(merge, legacyNode.payload);
+    return merge === undefined ? legacyNode.payload : restatedValue(merge, legacyNode.payload, String(legacyNode.nodeKeyString));
 }
 
 /**

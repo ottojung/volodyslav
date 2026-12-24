@@ -14,7 +14,7 @@ const merge = makeKeyedSetMerge({
     name: "deleted_entries",
     readElement: (element) => (typeof element === "string" ? element : undefined),
     keyOf: (id) => id,
-    elementsOf: (value) => (value.type === "deleted_entries" ? value.ids : undefined),
+    elementsOf: (value) => ("type" in value && value.type === "deleted_entries" && "ids" in value ? value.ids : undefined),
     compare: (left, right) => (left < right ? -1 : left > right ? 1 : 0),
     valueOfOrdered: (ordered) => ({ type: "deleted_entries", ids: ordered }),
 });
