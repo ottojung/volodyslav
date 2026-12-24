@@ -3,14 +3,15 @@
  *
  * No new root capability or persisted transport locator: the existing git,
  * environment, creator and deleter facilities identify and read the same
- * hostname branch which ordinary checkpoint/synchronization already uses.
+ * hostname branch which ordinary checkpoint/synchronization already uses: this
+ * device's latest checkpoint, whether it was pushed or is still only in the local
+ * repository (`database/own_checkpoint.js`).
  *
  * A branch absence is a definite absence only when ls-remote succeeds.
  * The held snapshot is checked out at one commit; a read/clone/parse error
  * is indeterminate and must never be reinterpreted as definite absence.
  */
 const path = require('path');
-const defaultBranch = require('../../gitstore').defaultBranch;
 const {
     makeJournalAuthor,
     makeJournalReplica,
@@ -30,6 +31,9 @@ const { deserializeWriterState, decodeRecordCoordinate } = require('./journal_st
 const { makeContinuationSafeSnapshot, makeInstallationRecoverySource } =
     require('./journal_recovery_source');
 const {
+    CHECKPOINT_WORKING_PATH,
+    DATABASE_SUBPATH,
+    withOwnLatestCheckpoint,
     deriveCurrentInputKeys,
     nodeKeyStringToString,
     parseGraphScheme,
@@ -197,27 +201,18 @@ async function snapshotFromRenderedReplica(capabilities, replicaPath, mergeOf) {
 function gitInstallationRecoverySource(capabilities, mergeOf) {
     return makeInstallationRecoverySource({
         async queryInstallationRecovery() {
-            const remote = capabilities.environment.generatorsRepository();
-            const branch = defaultBranch(capabilities);
-            // Do not collapse a failed ls-remote into definite absence.
-            const response = await capabilities.git.call(
-                '-c', 'safe.directory=*', 'ls-remote', '--heads', '--', remote, 'refs/heads/' + branch
+            const localRepository = path.join(
+                capabilities.environment.workingDirectory(), CHECKPOINT_WORKING_PATH
             );
-            if (response.stdout.trim() === '') {
-                return null;
-            }
-            // The checkout fixes one immutable cut even if another writer advances
-            // the remote branch while we are restoring.
-            const temp = await capabilities.creator.createTemporaryDirectory();
-            try {
-                await capabilities.git.call(
-                    '-c', 'safe.directory=*', 'clone', '--depth', '1', '--single-branch', '--branch', branch,
-                    '--', remote, temp
+            return await withOwnLatestCheckpoint(capabilities, localRepository, async (checkpoint) => {
+                if (checkpoint === null) {
+                    return null;
+                }
+                await capabilities.git.call('-c', 'safe.directory=*', '-C', checkpoint, 'reset', '--quiet', '--hard');
+                return await snapshotFromRenderedReplica(
+                    capabilities, path.join(checkpoint, DATABASE_SUBPATH, 'r'), mergeOf
                 );
-                return await snapshotFromRenderedReplica(capabilities, path.join(temp, 'rendered', 'r'), mergeOf);
-            } finally {
-                await capabilities.deleter.deleteDirectory(temp);
-            }
+            });
         },
     });
 }

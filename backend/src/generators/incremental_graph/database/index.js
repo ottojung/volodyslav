@@ -34,6 +34,7 @@ const {
     DATABASE_SUBPATH,
     LIVE_DATABASE_WORKING_PATH,
 } = require('./gitstore');
+const { withOwnLatestCheckpoint } = require('./own_checkpoint');
 const {
     synchronizeNoLock,
     isJournalDatabaseNotStartedError,
@@ -159,6 +160,7 @@ module.exports = {
     isTypedDatabase,
     checkpointDatabase,
     checkpointMigration,
+    withOwnLatestCheckpoint,
     CHECKPOINT_WORKING_PATH,
     DATABASE_SUBPATH,
     LIVE_DATABASE_WORKING_PATH,

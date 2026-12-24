@@ -196,6 +196,15 @@ IncrementalGraph state. Under the normal supported Git persistence model,
 successfully published branch history is not silently rewound while still
 being treated as ordinary recoverable state.
 
+The recovery source answers with this installation's own **latest checkpoint**.
+A checkpoint is committed to the installation's branch in the local checkpoint
+repository first and pushed after that, so one which could not be pushed is only
+there. The local branch is the latest checkpoint when it holds a rendered
+database and either contains the commit of the remote branch, or the remote
+answers that it holds no such branch. When the local repository is missing,
+unreadable, behind or diverged, the remote branch is. A remote which cannot be
+asked makes the query indeterminate, whatever the local repository holds.
+
 Therefore a writer record which survives complete loss of the local database
 on some other participating installation must already have passed through the
 remote publication path. Local records written after the last successful
