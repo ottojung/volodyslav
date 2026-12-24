@@ -165,7 +165,7 @@ async function buildAndPublish(capabilities, extraUpdates, newEvent) {
     await first._requireInitializedGraph().pull("all_events");
 
     for (let i = 0; i < extraUpdates; i += 1) {
-        await first.update([eventOf("aaaaaaaaa:" + (100 + i), "extra event " + i)]);
+        await first.mergeEntries([eventOf("aaaaaaaaa:" + (100 + i), "extra event " + i)]);
     }
 
     const before = await retainedRecordCount(first._database);
@@ -174,7 +174,7 @@ async function buildAndPublish(capabilities, extraUpdates, newEvent) {
     const { instrumented, calls } = instrumentJournalDatabase(original);
     storage.journal = instrumented;
 
-    await first.update([newEvent]);
+    await first.mergeEntries([newEvent]);
 
     storage.journal = original;
     const after = await retainedRecordCount(first._database);

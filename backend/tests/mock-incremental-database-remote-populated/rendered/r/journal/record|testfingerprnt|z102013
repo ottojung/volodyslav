@@ -1,1 +1,1 @@
-{"id":"testfingerprnt:13","kind":"writer-state","lastNodeIndex":5}
+{"id":"testfingerprnt:13","kind":"invalidate","node":"{\"head\":\"events_count\",\"args\":[]}","context":[["testfingerprnt","12"]],"authorityTime":{"physical":1775714460000,"logical":"11"},"scope":{"kind":"node"},"reason":"migration"}

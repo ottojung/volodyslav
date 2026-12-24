@@ -55,6 +55,7 @@
 /** @typedef {import('../journal/oracle/record_source').JournalSource} JournalSource */
 
 const {
+    admitIntoFolds,
     compareJournalSequence,
     effectiveInputsOf,
     isEligibleCertificate,
@@ -122,6 +123,13 @@ class ProofSummaryClass {
         this.nodeScoped = nodeScoped;
         this.valueScoped = valueScoped;
         this.proofScoped = proofScoped;
+        /**
+         * The fold of every admitted merge record, per merge node
+         * (`../journal/merge_fold.js`). A certificate's basis entry on a merge node
+         * is effective only when it observed the fold's whole coverage.
+         * @type {Map<string, import('../journal/merge_fold').MergeFold>}
+         */
+        this.folds = new Map();
     }
 }
 
@@ -204,6 +212,9 @@ function valueInvalidationsOf(maxima, nodeKeyString, valueId) {
  * @param {JournalRecord} record
  */
 function admitRecord(summary, record) {
+    if (admitIntoFolds(summary.folds, record)) {
+        return;
+    }
     if (isValidateEvent(record)) {
         const nodeKeyString = nodeKeyToCanonicalString(record.node);
         const existing = summary.certificates.get(nodeKeyString);
@@ -386,6 +397,7 @@ function countEligibleProofEdges(request) {
     const occurrences = {
         valueIdOf: (/** @type {string} */ nodeKeyString) => summary.selected.get(nodeKeyString),
         authorOf,
+        mergeCoverageOf: (/** @type {string} */ nodeKeyString) => summary.folds.get(nodeKeyString)?.coverage,
     };
     let count = 0;
     for (const certificate of certificates.values()) {

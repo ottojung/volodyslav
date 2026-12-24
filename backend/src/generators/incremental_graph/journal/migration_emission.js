@@ -50,6 +50,7 @@ const {
     makeValueEvent,
     makeWriterStateRecord,
 } = require("./records");
+const { makeMergeEvent } = require("./merge_record");
 const { allocateAuthority, contextOf, epochMillisecondsOf } = require("./emission");
 const {
     frontierJoin,
@@ -163,7 +164,39 @@ const {
  */
 
 /**
- * @typedef {MigrationValueIntent | MigrationDeleteIntent | MigrationInvalidateIntent} MigrationIntent
+ * One target-present node with a merge operator whose fold, over the converted
+ * history, does not hold its target value, and which therefore authors one
+ * `MergeEvent(reason="migration")` (`incremental-graph-journal-migrations.md`
+ * §15a). A database written before merge operators existed holds such a node's
+ * value only in `ValueEvent` payloads, which a merge node's value does not read, so
+ * this is the record that keeps an upgraded database's entries and deletions.
+ *
+ * The properties that this typedef carries are:
+ * - `node` names a target-present node with a merge operator;
+ * - `change` is the canonical change which turns the fold of the converted history
+ *   into the target value; authored above every converted record, it wins every
+ *   key it names;
+ * - `modifiedAt` is the target occurrence's modification time.
+ *
+ * The proof of those properties is guaranteed by:
+ * - this typedef cannot enforce the properties by construction;
+ * - therefore every function that constructs a `MigrationMergeIntent` is part of the
+ *   proof. The current construction site is:
+ *   - `mergeIntentsOf(...)` in `migration_journal.js`: satisfies the property
+ *     because it folds the converted history the target carries, takes each target
+ *     value and modification time from the target graph state the cutover wrote,
+ *     and computes the change with `mergeChangeToward`, emitting no intent when the
+ *     fold already holds the target value.
+ *
+ * @typedef {object} MigrationMergeIntent
+ * @property {"migrate-merge"} kind
+ * @property {NodeKey} node
+ * @property {import('./merge_operator').MergeChange} change
+ * @property {string} modifiedAt
+ */
+
+/**
+ * @typedef {MigrationValueIntent | MigrationDeleteIntent | MigrationInvalidateIntent | MigrationMergeIntent} MigrationIntent
  */
 
 /**
@@ -373,6 +406,8 @@ function finalizeMigrationEmission(request) {
             );
         } else if (intent.kind === "migrate-invalidate") {
             record = makeInvalidateEvent(base, makeNodeScope(), "migration");
+        } else if (intent.kind === "migrate-merge") {
+            record = makeMergeEvent(base, intent.change, intent.modifiedAt, "migration");
         } else {
             record = makeDeleteEvent(base, "migration");
         }

@@ -39,6 +39,7 @@ const {
 const { readLegacyBootstrapState } = require("../src/generators/incremental_graph/journal");
 const { readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
+const { mergeEvents } = require("./all_events_test_helpers");
 const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
@@ -70,8 +71,7 @@ const OTHER_CREATOR = "zzzzzzzzz";
  * @returns {Promise<object>}
  */
 async function makeRealGraph(capabilities, db) {
-    const box = allEventsModule.makeBox();
-    box.value = [
+    const events = [
         {
             id: eventId.fromString("aaaaaaaaa:1"),
             date: fromISOString("2020-01-01T09:00:00.000Z"),
@@ -91,7 +91,7 @@ async function makeRealGraph(capabilities, db) {
         {
             output: "all_events",
             inputs: [],
-            computor: allEventsModule.makeComputor(box, {}),
+            computor: allEventsModule.computor,
             isDeterministic: false,
             hasSideEffects: false,
         },
@@ -103,7 +103,7 @@ async function makeRealGraph(capabilities, db) {
             hasSideEffects: false,
         },
     ]);
-    await graph.pull("all_events");
+    await mergeEvents(graph, events);
     await graph.pull("meta_events");
     return graph;
 }
@@ -337,7 +337,7 @@ async function startupOverPreJournalInterface(unavailable = false) {
 
     const first = makeInterface(() => capabilities);
     await first.ensureInitialized();
-    await first.update([
+    await first.mergeEntries([
         {
             id: eventId.fromString("aaaaaaaaa:1"),
             date: fromISOString("2020-01-01T09:00:00.000Z"),
@@ -633,13 +633,11 @@ async function directInputsOf(storage, serializedLookup) {
  * @returns {Array<object>}
  */
 function nodeDefsOf() {
-    const box = allEventsModule.makeBox();
-    box.value = [];
     return [
         {
             output: "all_events",
             inputs: [],
-            computor: allEventsModule.makeComputor(box, {}),
+            computor: allEventsModule.computor,
             isDeterministic: false,
             hasSideEffects: false,
         },
@@ -716,7 +714,7 @@ test("pre-Journal older version resolves canonical bootstrap before Journal-awar
 
     const first = makeInterface(() => capabilities);
     await first.ensureInitialized();
-    await first.update([{
+    await first.mergeEntries([{
         id: eventId.fromString("aaaaaaaaa:1"),
         date: fromISOString("2020-01-01T09:00:00.000Z"),
         original: "an event",
@@ -749,7 +747,7 @@ test("unavailable canonical transport over an older pre-Journal replica cannot m
     await stubIncrementalDatabaseRemote(capabilities);
     const first = makeInterface(() => capabilities);
     await first.ensureInitialized();
-    await first.update([{
+    await first.mergeEntries([{
         id: eventId.fromString("aaaaaaaaa:1"),
         date: fromISOString("2020-01-01T09:00:00.000Z"),
         original: "an event",

@@ -4,8 +4,6 @@ const path = require("path");
 const { migrateSnapshot } = require("../../scripts/migrate-snapshot-to-flag-validity");
 const { createIncrementalGraph } = require("../src/generators/incremental_graph");
 const { createDefaultGraphDefinition } = require("../src/generators/interface/default_graph");
-const allEvents = require("../src/generators/individual/all_events/wrapper");
-const deletedEntries = require("../src/generators/individual/deleted_entries/wrapper");
 const { getMockedRootCapabilities } = require("./spies");
 const { fixtureAbsentCohortSource } = require("./journal_startup_fixture");
 const { ensureLiveDatabaseDirectory, stubDatetime, stubEnvironment, stubLogger, stubRandomSeed } = require("./stubs");
@@ -84,7 +82,7 @@ async function openBootstrappedSnapshotDatabase(snapshotRoot, capabilities, node
 
 function graphDefinitionsWithCountedEventsCount(capabilities) {
     let calls = 0;
-    const nodeDefs = createDefaultGraphDefinition(capabilities, undefined, allEvents.makeBox(), undefined, undefined, deletedEntries.makeBox()).map((nodeDef) => {
+    const nodeDefs = createDefaultGraphDefinition(capabilities).map((nodeDef) => {
         if (nodeDef.output !== "events_count") return nodeDef;
         return {
             ...nodeDef,

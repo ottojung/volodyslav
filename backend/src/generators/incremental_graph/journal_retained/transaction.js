@@ -109,7 +109,7 @@ function copyThreeLevelsDown(original) {
  * @returns {ProofSummary}
  */
 function forkProofSummary(summary) {
-    return new ProofSummaryClass(
+    const forked = new ProofSummaryClass(
         new Map(summary.selected),
         summary.currentInputKeysOfNode,
         copyOneLevelDown(summary.certificates),
@@ -117,6 +117,15 @@ function forkProofSummary(summary) {
         copyTwoLevelsDown(summary.valueScoped),
         copyThreeLevelsDown(summary.proofScoped)
     );
+    for (const [nodeKeyString, fold] of summary.folds) {
+        forked.folds.set(nodeKeyString, {
+            entries: new Map(fold.entries),
+            floor: fold.floor,
+            coverage: new Map(fold.coverage),
+            latest: fold.latest,
+        });
+    }
+    return forked;
 }
 
 /**

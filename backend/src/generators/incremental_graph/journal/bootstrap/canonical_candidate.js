@@ -56,6 +56,8 @@ const {
     makeWriterStateRecord,
 } = require("../records");
 const { isLegacyBootstrapState } = require("./legacy_state");
+const { canonicalMergeChange, mergeOperatorOf } = require("../merge_operator");
+const { makeMergeEvent } = require("../merge_record");
 
 /** @typedef {import('../errors').AnyJournalError} JournalError */
 /** @typedef {import('../records').JournalRecord} JournalRecord */
@@ -303,6 +305,46 @@ function stageCanonicalBootstrap(request) {
 
     if (greatestC1 === undefined) {
         return makeJournalPublicationError("canonical bootstrap staging authored no value record");
+    }
+
+    // Pass C1m: the value of a node with a merge operator is the fold of its merge
+    // records, not its ValueEvent's payload, so every legacy merge node is followed
+    // by one bootstrap merge record putting every element it holds, in canonical
+    // value order, with deterministic authority after every C1 occurrence.
+    for (const legacyNode of canonicalValueOrder(legacyState)) {
+        const operator = mergeOperatorOf(legacyNode.node);
+        const elements = operator === undefined ? undefined : operator.elementsOf(legacyNode.payload);
+        if (operator === undefined || elements === undefined || elements.length === 0) {
+            continue;
+        }
+        const id = makeJournalRecordId(creatorWriter, nextSequence);
+        if (id instanceof Error) {
+            return id;
+        }
+        const context = exactOwnWriterContext(creatorWriter, id.sequence);
+        if (context instanceof Error) {
+            return context;
+        }
+        const allocated = allocateDeterministicAuthority(greatestC1);
+        if ("error" in allocated) {
+            return allocated.error;
+        }
+        greatestC1 = allocated.highWater;
+        const record = makeMergeEvent(
+            { id, context, authorityTime: allocated.authorityTime, node: legacyNode.node },
+            canonicalMergeChange(operator, elements, []),
+            legacyNode.modifiedAt,
+            "bootstrap"
+        );
+        if (record instanceof Error) {
+            return record;
+        }
+        records.push(record);
+        const successor = requireSuccessorJournalSequence(nextSequence);
+        if (successor instanceof Error) {
+            return successor;
+        }
+        nextSequence = successor;
     }
 
     // Pass C2: one self-describing certificate per materialized node, in canonical

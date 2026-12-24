@@ -42,7 +42,7 @@ const RETAINED_STATE_FORMAT = "volodyslav.journal.retained-replay-state";
  * The codec version. A reader accepts exactly the versions it knows; an unknown
  * version is the missing/stale case rather than a value to guess at.
  */
-const RETAINED_STATE_VERSION = 1;
+const RETAINED_STATE_VERSION = 2;
 
 /**
  * @param {string} where

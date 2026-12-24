@@ -94,6 +94,7 @@ interface EntryData {
 **event_log_storage** abstraction supports:
 - **Atomic Staging**: entry additions, deletions, config changes, and asset copies are staged inside one transaction callback before the graph is updated
 - **Graph-backed Persistence**: entries and config are persisted in incremental-graph nodes rather than separate on-disk data files
+- **Merged Entry Changes**: `all_events` and `deleted_entries` have merge operators (`docs/specs/incremental-graph-journal-types.md` §MergeEvent). A transaction does not rewrite the entry list: it merges only what it changes — an added or edited entry is put into `all_events` by its id, a deleted entry's id is put into `deleted_entries`, a restored entry's id is removed from it. Each change is one merge record in the Journal, so two devices that add entries while offline from each other both keep theirs when they sync. For one entry changed on both devices, the change with the greater authority (normally the later one) wins; changes to different entries are all kept. `all_events` lists entries by date, then by id.
 - **Consistent Reads**: transactions can inspect the current graph-backed config while preparing updates
 
 **Retrieval Interface**  
@@ -155,7 +156,7 @@ interface EntryData {
 ## 12. Lifecycle & Cleanup
 
 - **Entry Deletion**  
-  Deleting an entry is not permanent. The entry stays in the `all_events` node, and its id is added to the `deleted_entries` node, which holds only ids. The nodes that list or count entries (`sorted_events_descending`, `events_count`, `meta_events`) leave out the ids in `deleted_entries`, and `basic_context(e)` leaves out the other deleted entries from an entry's context. `getEntryById` returns nothing for a deleted id, and the entry's page, assets and additional properties answer 404. Restoring an entry takes its id out of `deleted_entries`. The Search page has a "Deleted entries" view with a Restore button on each entry. `deleted_entries` is one value, so when two devices change it before they sync, the newer change wins; merging such changes is planned in issue #1739.  
+  Deleting an entry is not permanent. The entry stays in the `all_events` node, and its id is added to the `deleted_entries` node, which holds only ids. The nodes that list or count entries (`sorted_events_descending`, `events_count`, `meta_events`) leave out the ids in `deleted_entries`, and `basic_context(e)` leaves out the other deleted entries from an entry's context. `getEntryById` returns nothing for a deleted id, and the entry's page, assets and additional properties answer 404. Restoring an entry takes its id out of `deleted_entries`. The Search page has a "Deleted entries" view with a Restore button on each entry. Deleting and restoring are merges into `deleted_entries`, so when two devices delete or restore before they sync, each id takes the newer change, and changes to different ids are all kept. A database written before merges existed is upgraded by its migration, which records every entry and every deleted id it holds as one merge, so an upgraded device keeps all its entries and deletions, and so does every other device it later syncs with.  
 - **Audit Trails**  
   Maintain immutable logs of create/update/delete actions for governance.  
 - **Data Retention**  

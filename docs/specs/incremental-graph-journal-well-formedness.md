@@ -39,6 +39,13 @@ For ValueEvent at least:
 - timestamps are valid canonical instants; their relative order is unconstrained;
 - reason is valid.
 
+For MergeEvent at least:
+
+- NodeKey is canonical/valid and names a node with a merge operator (`incremental-graph-journal-types.md` §MergeEvent);
+- the change is canonical for that operator: at least one key, `put` ordered by key, `remove` ascending, no key twice across both, and every put element one the node holds (a serialized entry for `all_events`, an id for `deleted_entries`);
+- `modifiedAt` is a valid canonical instant;
+- reason is valid.
+
 Other event/record variants likewise validate all enum/body fields for the current version.
 
 ## ValidateEvent target rule
@@ -130,15 +137,17 @@ A node-scoped invalidation contains no ValueId reference and therefore has no va
 
 Its effect is deliberately independent of which value occurrence is currently selected. A later validation covers it only through ordinary event causality.
 
-## DeleteEvent and ValueEvent
+## DeleteEvent, ValueEvent and MergeEvent
 
-Core DeleteEvent and ValueEvent contain no semantic-event-ID references, so their cross-record well-formedness is determined by:
+Core DeleteEvent, ValueEvent and MergeEvent contain no semantic-event-ID references, so their cross-record well-formedness is determined by:
 
 - valid current-format record identity/body;
 - valid causally closed context;
 - valid authority allocation/order;
-- valid NodeKey/payload/timestamp/identifier fields; and
+- valid NodeKey/payload/change/timestamp/identifier fields; and
 - the global journal invariants.
+
+A MergeEvent names no ValueId, so it is well-formed whether or not its node is present at its authority: replay counts it only for the node's value while the node is present and the merge is above the node's last delete.
 
 ## Causal context closure
 

@@ -72,6 +72,7 @@ const {
     isWriterStateRecord,
     journalAuthorToString,
     journalRecordIdToString,
+    mergedOccurrenceOf,
     nodeKeyToCanonicalString,
     occurrenceOf,
     ProjectionClass,
@@ -80,6 +81,7 @@ const {
     validateDependencyClosure,
     validateNodeIdentifierDistinctness,
 } = require("../journal");
+const { affectedClosure } = require("./affected_closure");
 const {
     invalidationViewOf,
     selectOccurrences,
@@ -347,69 +349,6 @@ function stageRetainedRecords(state, records) {
 }
 
 /**
- * The nodes whose resolved certificate can have changed since the last cut.
- *
- * A node is affected when it is named by an admitted record, when its own selected
- * occurrence changed, or when one of its current direct inputs did, because a
- * certificate is decided by its own occurrence, its own invalidations and the
- * current occurrences of its inputs. The closure is taken over the current schema
- * DAG, so a change to a leaf reaches every node whose freshness or proof it feeds.
- *
- * @param {RetainedReplayState} state
- * @param {Map<string, JournalRecordId>} selected
- * @param {ReadonlyArray<string>} nodeKeyStrings
- * @returns {Set<string>}
- */
-function affectedClosure(state, selected, nodeKeyStrings) {
-    /** @type {Map<string, string[]>} */
-    const dependents = new Map();
-    for (const nodeKeyString of nodeKeyStrings) {
-        const inputs = state.currentInputKeysOfNode(nodeKeyString);
-        for (const inputKeyString of inputs) {
-            const existing = dependents.get(inputKeyString);
-            if (existing === undefined) {
-                dependents.set(inputKeyString, [nodeKeyString]);
-            } else {
-                existing.push(nodeKeyString);
-            }
-        }
-    }
-    /** @type {Set<string>} */
-    const affected = new Set(state.touched);
-    /** @type {string[]} */
-    const frontier = [];
-    for (const nodeKeyString of nodeKeyStrings) {
-        const was = state.selected.get(nodeKeyString);
-        const now = selected.get(nodeKeyString);
-        if (was === undefined && now === undefined) {
-            continue;
-        }
-        if (
-            was === undefined ||
-            now === undefined ||
-            journalRecordIdToString(was) !== journalRecordIdToString(now)
-        ) {
-            affected.add(nodeKeyString);
-            frontier.push(nodeKeyString);
-        }
-    }
-    while (frontier.length > 0) {
-        const current = frontier.pop();
-        if (current === undefined) {
-            break;
-        }
-        for (const dependent of dependents.get(current) ?? []) {
-            if (affected.has(dependent)) {
-                continue;
-            }
-            affected.add(dependent);
-            frontier.push(dependent);
-        }
-    }
-    return affected;
-}
-
-/**
  * The certificate the admitted candidates and maxima resolve to for one node.
  *
  * The predicates are replay's own, so eligibility, effectiveness and the ordering
@@ -435,6 +374,7 @@ function resolveCertificate(state, nodeKeyString, selected) {
     const occurrences = {
         valueIdOf: (/** @type {string} */ key) => selected.get(key),
         authorOf: authorOf(state),
+        mergeCoverageOf: (/** @type {string} */ key) => state.proofs.folds.get(key)?.coverage,
     };
     /** @type {SelectedCertificate | undefined} */
     let winner;
@@ -516,7 +456,9 @@ function projectRetainedReplay(state) {
         if (winner === undefined || !isValueEvent(winner)) {
             continue;
         }
-        projected.push(occurrenceOf(winner, nodeKeyString, nodeFreshness));
+        projected.push(occurrenceOf(
+            winner, nodeKeyString, nodeFreshness, mergedOccurrenceOf(winner, state.proofs.folds.get(nodeKeyString))
+        ));
     }
     const selfProofReadyNodes = new Set();
     const unmarkedPropagatedStaleness = new Set();

@@ -169,6 +169,14 @@ DELETE propagation runs at finalization (after the callback returns), via a BFS 
 
 This preserves the materialization invariant that every materialized node has all of its concrete inputs materialized. If a dependent already has an explicit `KEEP`, `REPLACE`, or `INVALIDATE` decision, `DecisionConflictError` is thrown.
 
+### Merge nodes
+
+`all_events` and `deleted_entries` have merge operators: their value is the fold of their merge records (`docs/specs/incremental-graph-journal-types.md` §MergeEvent). Every decision which leaves such a node present — `keep`, `invalidate`, `replace`, `create` — makes the cutover author one `MergeEvent(reason="migration")` that brings the fold of the node's merge records to its target value (`docs/specs/incremental-graph-journal-migrations.md` §15a), unless the merge records already hold it. For a database written before merge operators existed, that record puts every entry and every deleted id, so an upgraded database shows all its entries and deletions, and two devices which upgrade separately both keep their entries once they meet.
+
+The target value is the decided value with its elements in the operator's order: entries by date then id, ids ascending. A kept merge node keeps its timestamps.
+
+A value whose stored order differs from that order may have readers computed from the old order. `migrationCallback` keeps `all_events` and `deleted_entries` with `keepMergeNodeType`, which reports whether any kept value is out of the operator's order, and then invalidates, instead of keeping, their direct readers whose value can follow the order: `sorted_events_descending`, `events_count`, `meta_events` and `basic_context` (`event` finds its entry by id, so it is kept). Their dependents are kept, so a reader which recomputes to the value it had (`Unchanged`) leaves them valid: an AI-computed node such as `calories` or `entry_description` is revalidated, not recomputed, unless its own input actually changed. When the stored values are already in order, the readers are kept, and their target certificates observe the migration's merge record. When `deleted_entries` is new, the same readers and `event_context` are invalidated as before.
+
 ---
 
 ## Canonical Journal migration chain

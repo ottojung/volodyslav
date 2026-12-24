@@ -82,7 +82,7 @@ describe("interface.getEventsCount()", () => {
         expect(await iface.getEventsCount()).toBe(3);
 
         // Add more events with dates after the first batch
-        await writeEventsAndUpdate(capabilities, makeSequentialEvents(2, "2025-01-01T00:00:00.000Z"));
+        await writeEventsAndUpdate(capabilities, makeSequentialEvents(2, "2025-01-01T00:00:00.000Z", "new"));
         expect(await iface.getEventsCount()).toBe(5);
     });
 });

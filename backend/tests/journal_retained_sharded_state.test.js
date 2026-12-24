@@ -48,7 +48,7 @@ async function withGraph(count, fn) {
     try {
         const graph = iface._requireInitializedGraph();
         await graph.pull("config");
-        for (let i = 0; i < count; i++) await iface.update([event(i)]);
+        for (let i = 0; i < count; i++) await iface.mergeEntries([event(i)]);
         return await fn(iface, graph);
     } finally {
         await iface._database.close();
@@ -225,7 +225,9 @@ test("a retained head with unchanged identity but altered payload must be reject
         if (recordKey instanceof Error) throw recordKey;
         const original = await journal.get(recordKey);
         expect(original).toBeDefined();
-        const modified = String(original).replace("independent event", "altered event");
+        // The head's content changes while its identity stays. (A merge node's head
+        // carries no entries, so the reason is what changes.)
+        const modified = String(original).replace('"reason":"compute"', '"reason":"migration"');
         expect(modified).not.toBe(String(original));
         await journal.put(recordKey, modified);
         const checked = await readRetainedReplayState(journal, {

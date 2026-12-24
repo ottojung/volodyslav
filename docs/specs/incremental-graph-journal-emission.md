@@ -85,6 +85,30 @@ InvalidateEvent {
 
 This does not directly remove D's incoming proof. It keeps that exact occurrence stale until D itself validates/recomputes.
 
+## Merge
+
+A node with a merge operator (`all_events`, `deleted_entries`; `incremental-graph-journal-types.md` §MergeEvent) is written as a change, never by its computor. Its computor gives only the initial empty value of its first materialization, and `Unchanged` afterwards, so the materialization emits the usual `ValueEvent` with an empty payload and its `ValidateEvent`.
+
+`IncrementalGraph.merge(K, put, remove)` is the one ordinary operation which changes a merge node. It first pulls K so that it is materialized. Then, in one transaction and as a daytime activity, so that no pull is in flight while it lands, it:
+
+1. drops every part of the change that changes nothing (a put of an element K already holds, a remove of a key it does not hold); a change left with no key emits nothing;
+2. writes K's new value and modification time, keeping its `ValueId`, `NodeIdentifier` and `createdAt`;
+3. clears K's outgoing validity and persists the staleness it propagates, exactly as a changed recomputation does, so a dependent recomputes on its next pull rather than revalidating as unchanged;
+4. emits:
+
+```text
+MergeEvent {
+    node: K,
+    change: canonical(remaining change),
+    modifiedAt: now,
+    reason: "operation"
+}
+```
+
+followed by the propagated-staleness `InvalidateEvent`s of §Propagated persistent staleness.
+
+The entry transaction is the only caller: an added or edited entry is a put on `all_events`, a deleted entry a put of its id on `deleted_entries`, a restored or edited entry a remove of its id there. One user operation is one merge per node it changes, so the history of `all_events` grows by the size of the change, not by the size of the list.
+
 ## Deletion
 
 When ordinary graph semantics remove K's materialization, emit:
@@ -107,6 +131,7 @@ Whenever ordinary publication durably advances local `last_node_index`, include 
 One publication uses a deterministic order extending semantic dependencies:
 
 - referenced ValueEvent before its references;
+- a merge before the propagated staleness it causes;
 - cause before propagated stale effect;
 - input/structural deletion before dependent deletion;
 - deterministic WriterState placement.

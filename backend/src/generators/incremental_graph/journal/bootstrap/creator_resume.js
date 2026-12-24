@@ -26,6 +26,7 @@
  */
 
 const { nodeIdentifierToString, nodeKeyStringToString } = require("../../database");
+const { mergeOperatorOf } = require("../merge_operator");
 const {
     makeJournalBootstrapForkError,
     makeJournalPublicationError,
@@ -200,6 +201,22 @@ function deriveLegacyFreshness(legacyState, currentInputKeysOfNode) {
 }
 
 /**
+ * The value replay gives a legacy node: its persisted payload, except for a node
+ * with a merge operator, whose value is the fold of the bootstrap merge record
+ * putting every element it holds, in the operator's fixed order.
+ * @param {{node: import('../types').NodeKey, payload: import('../../database/types').ComputedValue}} legacyNode
+ * @returns {import('../../database/types').ComputedValue}
+ */
+function legacyValueAsProjected(legacyNode) {
+    const operator = mergeOperatorOf(legacyNode.node);
+    const elements = operator === undefined ? undefined : operator.elementsOf(legacyNode.payload);
+    if (operator === undefined || elements === undefined) {
+        return legacyNode.payload;
+    }
+    return operator.valueOf(elements);
+}
+
+/**
  * @param {unknown} left
  * @param {unknown} right
  * @returns {boolean}
@@ -310,7 +327,7 @@ async function resumeCanonicalBootstrapCreator(request) {
                     nodeIdentifierToString(node.nodeIdentifier)
             );
         }
-        if (!samePayload(occurrence.payload, node.payload)) {
+        if (!samePayload(occurrence.payload, legacyValueAsProjected(node))) {
             return forked(
                 "the canonical artifact holds a different persisted payload for " +
                     key +

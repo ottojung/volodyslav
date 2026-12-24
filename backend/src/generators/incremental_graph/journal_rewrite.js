@@ -30,6 +30,7 @@ const {
     tryDecodeJournalRecord,
 } = require("./journal");
 const { makeJournalOccurrenceKey, decodeJournalOccurrenceText } = require("./journal_store");
+const { noTargetRepresentation, rewriteMergeEvent } = require("./journal_rewrite_merge");
 const {
     deserializeNodeKey,
     journalKeyToString,
@@ -86,22 +87,6 @@ function isThenable(value) {
         return false;
     }
     return "then" in value && typeof value.then === "function";
-}
-
-/**
- * The rejection §9a requires for a record the current-format constructors refused
- * after the codec rewrote it.
- * @param {import('./journal/records').JournalRecord} record
- * @param {AnyJournalError} error
- * @returns {CodecRejection}
- */
-function noTargetRepresentation(record, error) {
-    return makeJournalVersionCompatibilityError(
-        "retained journal record " + String(record.id) + " has no deterministic target " +
-            "representation: " + error.message,
-        "a target representation of " + String(record.id),
-        "none"
-    );
 }
 
 /**
@@ -245,6 +230,9 @@ function makeHistoryRewriter(codec) {
                 return noTargetRepresentation(source, event);
             }
             return event;
+        }
+        if (source.kind === "merge") {
+            return rewriteMergeEvent(source, fields, payload);
         }
         if (source.kind === "delete") {
             const event = makeDeleteEvent(fields, source.reason);

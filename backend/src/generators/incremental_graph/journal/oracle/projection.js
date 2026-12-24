@@ -308,12 +308,29 @@ function isProjection(value) {
  * An occurrence with `createdAt` after `modifiedAt` is a valid occurrence, so
  * the two instants are carried exactly as the record holds them and are not
  * ordered against each other here.
+ *
+ * A node with a merge operator takes its payload and modification time from the
+ * fold of its merge records instead (`../merge_fold.js`), passed as `merged`.
  * @param {import("../records").ValueEvent} valueEvent
  * @param {string} nodeKeyString
  * @param {NodeFreshness} nodeFreshness
+ * @param {{payload: import("../../database/types").ComputedValue, modifiedAt: string} | undefined} merged
  * @returns {ProjectedOccurrence}
  */
-function occurrenceOf(valueEvent, nodeKeyString, nodeFreshness) {
+function occurrenceOf(valueEvent, nodeKeyString, nodeFreshness, merged) {
+    if (merged !== undefined) {
+        return {
+            nodeKeyString,
+            nodeKey: valueEvent.node,
+            valueId: valueEvent.id,
+            nodeIdentifier: valueEvent.nodeIdentifier,
+            payload: merged.payload,
+            createdAt: valueEvent.createdAt,
+            modifiedAt: merged.modifiedAt,
+            fresh: nodeFreshness.fresh,
+            validInputs: nodeFreshness.validInputs,
+        };
+    }
     return {
         nodeKeyString,
         nodeKey: valueEvent.node,

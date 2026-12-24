@@ -10,6 +10,7 @@
 const { makeInterface } = require("../src/generators/interface");
 const { createDefaultGraphDefinition } = require("../src/generators/interface/default_graph");
 const { getRootDatabase, createIncrementalGraph } = require("../src/generators/incremental_graph");
+const { serialize } = require("../src/event");
 const individual = require("../src/generators/individual");
 const { transaction } = require("../src/event_log_storage");
 const { getEntries } = require("../src/entry");
@@ -44,23 +45,31 @@ function makeEvent(id, date) {
 }
 
 /**
- * The previous release's graph: no `deleted_entries`, and every node that now
- * reads it reads only `all_events`.
+ * The previous release's graph: no `deleted_entries`, every node that now reads it
+ * reads only `all_events`, and `all_events` holds the whole entry list as one
+ * value, as that release wrote it, rather than the fold of merge records.
  * @param {*} capabilities
- * @param {*} allEventsBox
+ * @param {Array<object>} entries - The entries the previous release stored.
  * @returns {Array<import("../src/generators/incremental_graph/types").NodeDef>}
  */
-function previousReleaseGraph(capabilities, allEventsBox) {
+function previousReleaseGraph(capabilities, entries) {
     return createDefaultGraphDefinition(
         capabilities,
         individual.config.makeBox(),
-        allEventsBox,
         individual.diarySummary.makeBox(),
-        individual.ontology.makeBox(),
-        individual.deletedEntries.makeBox()
+        individual.ontology.makeBox()
     )
         .filter((nodeDef) => nodeDef.output !== "deleted_entries")
         .map((nodeDef) => {
+            if (nodeDef.output === "all_events") {
+                return {
+                    ...nodeDef,
+                    computor: async () => ({
+                        type: "all_events",
+                        events: entries.map((entry) => serialize(capabilities, entry)),
+                    }),
+                };
+            }
             if (!nodeDef.inputs.includes("deleted_entries")) {
                 return nodeDef;
             }
@@ -84,14 +93,13 @@ describe("migrating to deleted_entries", () => {
         await stubIncrementalDatabaseRemote(capabilities);
 
         // A database written by the previous release's graph.
-        const allEventsBox = individual.allEvents.makeBox();
-        allEventsBox.value = [
+        const entries = [
             makeEvent("older", "2024-01-01T00:00:00.000Z"),
             makeEvent("newer", "2024-02-01T00:00:00.000Z"),
         ];
         const db = await getRootDatabase(capabilities);
         const storage = db.getSchemaStorage();
-        const previous = await createIncrementalGraph(capabilities, db, previousReleaseGraph(capabilities, allEventsBox));
+        const previous = await createIncrementalGraph(capabilities, db, previousReleaseGraph(capabilities, entries));
         await previous.pull("all_events");
         // Every node that reads deleted_entries now, and the nodes built on them.
         await previous.pull("sorted_events_descending");

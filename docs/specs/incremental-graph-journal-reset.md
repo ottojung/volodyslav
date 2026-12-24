@@ -162,6 +162,29 @@ and define its ID as `resetValueId(K)`.
 
 The new occurrence is required because H0 does not already select the requested semantic value state.
 
+### Target-present merge node K
+
+For a node with a merge operator (`incremental-graph-journal-types.md` §MergeEvent) the payload and the modification time are not the head's: they are the fold of the union's merge records over the head's payload (`incremental-graph-journal-replay.md` §Merge nodes). A `ValueEvent` therefore settles only the occurrence:
+
+- if H0 selects a ValueEvent with `PS.nodeIdentifier(K)` and `PS.createdAt(K)`, and either the union holds an entry a merge can restate or `H0.modifiedAt(K) == PS.modifiedAt(K)`, reset preserves it and authors no ValueEvent;
+- otherwise reset authors the ValueEvent above with an **empty** payload, so that the receiver's old base does not count.
+
+Then let `current(K)` be the per-key winners of the union's live merges over the selected head's payload (over no payload when reset authored the ValueEvent). Reset authors one causally-later local:
+
+```text
+MergeEvent {
+    node: K,
+    change: { put: every element of PS.payload(K) which current(K) does not hold as it is,
+              remove: every key current(K) holds which PS.payload(K) does not },
+    modifiedAt: PS.modifiedAt(K),
+    reason: "reset"
+}
+```
+
+Its authority is above every record the receiver observed, so it wins every key it names, and the receiver's value then equals `PS.payload(K)`: an entry only the receiver held is removed, and an entry only the source held is put. When `current(K)` already equals `PS.payload(K)` but the modification time differs, the change restates one key exactly as it stands, which changes no value and carries the time. When both agree, reset authors no MergeEvent.
+
+The merge record is ordered after the node's ValueEvent in the publication. The committed-result check (§Resulting projection) compares the merged value, so a merge node whose fold does not reach the target fails the reset.
+
 ### Target-absent K
 
 For every K absent in PS:

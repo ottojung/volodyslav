@@ -77,6 +77,25 @@ modifiedAt(K)     = head(K).modifiedAt
 
 A losing ValueEvent remains historical but supplies no current payload merely because its payload is deeply equal to winner.
 
+### Merge nodes
+
+For a node with a merge operator (`incremental-graph-journal-types.md` §MergeEvent) the head still decides presence, `valueId`, `nodeIdentifier` and `createdAt`, but not the payload or the modification time:
+
+```text
+MergeEvents(K)     = retained MergeEvents whose node == K
+floor(K)           = greatest DeleteEvent(K) by authorityCompare, if any
+LiveMerges(K)      = { M in MergeEvents(K) | floor(K) absent or authorityCompare(M, floor(K)) > 0 }
+
+winner(K, k)       = greatest by authorityCompare among
+                       head(K), when head(K).payload holds an element with key k,
+                       and every M in LiveMerges(K) whose change puts or removes k
+
+payload(K)         = operator(K).valueOf({ element of winner(K,k) for k | winner(K,k) puts k })
+modifiedAt(K)      = modifiedAt of the greatest of head(K) and LiveMerges(K)
+```
+
+`valueOf` orders the elements in the operator's fixed order, so `payload(K)` is a function of the record set alone. The fold is a per-key maximum, so replay may admit `MergeEvents(K)` in any order, admit one twice, or keep only the per-key winners, the floor, the greatest live record and the coverage below, and reach the same value.
+
 ## Raw selected-head view
 
 For maintenance which must repair a compatible raw Journal union **before** that union is structurally projectable, define:
@@ -259,7 +278,20 @@ For eligible C and direct input D:
 basisEntryEffective(K,C,D) iff
     basisValue(C,D) == valueId(D)
     and not uncoveredProofBarrier(K,D,C)
+    and mergesCovered(C,D)
 ```
+
+### Merge coverage
+
+A merge changes a merge node's value without changing its `valueId`, so naming the current `ValueId` is not enough for a certificate on a merge input:
+
+```text
+mergesCovered(C,D) iff
+    D has no merge operator
+    or every M in MergeEvents(D) happened before C
+```
+
+`MergeEvents(D)` here counts every merge record of D, below the floor too. That only makes the clause stricter, and keeps it a per-writer maximum coordinate which does not depend on admission order. A dependent validated before another device's merge is therefore stale once synchronization brings that merge, and becomes fresh again only through a validation which observed it.
 
 Then:
 
@@ -439,7 +471,7 @@ timestamps[nodeIdentifier(K)] = {
 }
 ```
 
-Semantic timestamp is exact instant carried by selected ValueEvent; replay does not substitute current time.
+Semantic timestamp is exact instant carried by selected ValueEvent, or for a merge node by the record §Merge nodes selects; replay does not substitute current time.
 
 ### freshness
 

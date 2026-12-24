@@ -151,29 +151,21 @@ async function transaction(capabilities, transformation) {
         }
 
         if (eventLogStorage.getNewEntries().length > 0) {
-            await capabilities.interface.update([
-                ...existingEvents.filter((entry) => !replacedIds.has(entry.id.identifier)),
-                ...eventLogStorage.getNewEntries(),
-            ]);
+            // Each new entry is merged in, so it is added or replaces the entry with
+            // its id; concurrent additions on other devices are kept.
+            await capabilities.interface.mergeEntries(eventLogStorage.getNewEntries());
             // The entries are saved, so their copied assets belong to them and
             // must stay even if a later write fails.
             assetsAreSaved = true;
         }
 
         if (deletedSet !== null) {
-            const nextDeleted = new Set(deletedSet);
-            for (const id of deletedIds) {
-                if (existingIds.has(id) && !replacedIds.has(id)) {
-                    nextDeleted.add(id);
-                }
-            }
-            for (const id of replacedIds) {
-                nextDeleted.delete(id);
-            }
-            for (const id of restoredIds) {
-                nextDeleted.delete(id);
-            }
-            await capabilities.interface.setDeletedEntryIds([...nextDeleted]);
+            // Deleting merges the entry's id into `deleted_entries`; replacing or
+            // restoring an entry merges its id out, which shows it again. A change
+            // to an id already in that state changes nothing and writes nothing.
+            const deleted = deletedIds.filter((id) => existingIds.has(id) && !replacedIds.has(id));
+            const restored = [...new Set([...replacedIds, ...restoredIds])];
+            await capabilities.interface.changeDeletedEntryIds(deleted, restored);
         }
 
         return result;

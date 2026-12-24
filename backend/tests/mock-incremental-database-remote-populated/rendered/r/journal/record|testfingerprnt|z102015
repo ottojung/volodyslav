@@ -1,0 +1,1 @@
+{"id":"testfingerprnt:15","kind":"validate","node":"{\"head\":\"deleted_entries\",\"args\":[]}","context":[["testfingerprnt","14"]],"authorityTime":{"physical":1775714460000,"logical":"12"},"value":"testfingerprnt:12","basis":[],"reason":"migration"}

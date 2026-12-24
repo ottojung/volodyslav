@@ -19,6 +19,8 @@ const { nodeKeyStringToString } = require("../../database");
 const { makeJournalPublicationError } = require("../errors");
 const { epochMillisecondsOf } = require("../emission");
 const { makeValueEvent } = require("../records");
+const { makeMergeEvent } = require("../merge_record");
+const { canonicalMergeChange, mergeOperatorOf } = require("../merge_operator");
 const { isExactSharedOccurrence, joiningValueOrder } = require("./joining_support");
 
 /** @typedef {import('../errors').AnyJournalError} JournalError */
@@ -116,6 +118,33 @@ async function establishJoiningOccurrences(options) {
         cursor.append(record);
         joiningOccurrenceValueId.set(key, record.id);
         locallyAuthored.add(key);
+    }
+
+    // Pass J1m: a joining merge node's value is the fold of its merge records, so
+    // each one this pass authored an occurrence for is followed by one bootstrap
+    // merge record putting every element its legacy value holds. The fold then
+    // holds the canonical elements and the joining ones together.
+    for (const legacyNode of joiningValueOrder(legacyState)) {
+        const operator = mergeOperatorOf(legacyNode.node);
+        const elements = operator === undefined ? undefined : operator.elementsOf(legacyNode.payload);
+        const key = nodeKeyStringToString(legacyNode.nodeKeyString);
+        if (operator === undefined || elements === undefined || elements.length === 0 || !locallyAuthored.has(key)) {
+            continue;
+        }
+        const allocated = cursor.allocate(false, undefined);
+        if ("error" in allocated) {
+            return allocated.error;
+        }
+        const record = makeMergeEvent(
+            { ...allocated.fields, node: legacyNode.node },
+            canonicalMergeChange(operator, elements, []),
+            legacyNode.modifiedAt,
+            "bootstrap"
+        );
+        if (record instanceof Error) {
+            return record;
+        }
+        cursor.append(record);
     }
 
     const afterValues = await replay();

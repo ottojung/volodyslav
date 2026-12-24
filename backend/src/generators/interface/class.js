@@ -6,10 +6,8 @@
 /** @typedef {import('../incremental_graph/database/root_database').RootDatabase} RootDatabase */
 /** @typedef {import('../incremental_graph').IncrementalGraph} IncrementalGraph */
 /** @typedef {import('./types').GeneratorsCapabilities} GeneratorsCapabilities */
-/** @typedef {import('../individual/all_events/wrapper').AllEventsBox} AllEventsBox */
 /** @typedef {import('../individual/config/wrapper').ConfigBox} ConfigBox */
 /** @typedef {import('../individual/ontology/wrapper').OntologyBox} OntologyBox */
-/** @typedef {import('../individual/deleted_entries/wrapper').DeletedEntriesBox} DeletedEntriesBox */
 
 const {
     internalEnsureInitialized,
@@ -30,8 +28,8 @@ const {
     internalSetConfig,
     internalSetDiarySummary,
     internalSetOntology,
-    internalSetDeletedEntryIds,
-    internalUpdate,
+    internalChangeDeletedEntryIds,
+    internalMergeEntries,
 } = require("./graph_api");
 const {
     internalGetAllEvents,
@@ -71,12 +69,6 @@ class InterfaceClass {
     _database;
 
     /**
-     * Boxed event list captured by the all_events computor.
-     * @type {AllEventsBox | null}
-     */
-    _allEventsBox;
-
-    /**
      * Boxed config captured by the config computor.
      * @type {ConfigBox | null}
      */
@@ -95,12 +87,6 @@ class InterfaceClass {
     _ontologyBox;
 
     /**
-     * Boxed deleted entry ids captured by the deleted_entries computor.
-     * @type {DeletedEntriesBox | null}
-     */
-    _deletedEntriesBox;
-
-    /**
      * @constructor
      * @param {() => GeneratorsCapabilities} getCapabilities - Lazy getter for capabilities
      */
@@ -108,11 +94,9 @@ class InterfaceClass {
         this._getCapabilities = getCapabilities;
         this._incrementalGraph = null;
         this._database = null;
-        this._allEventsBox = null;
         this._configBox = null;
         this._diarySummaryBox = null;
         this._ontologyBox = null;
-        this._deletedEntriesBox = null;
     }
 
     /**
@@ -138,11 +122,13 @@ class InterfaceClass {
     }
 
     /**
-     * @param {Array<Event>} newEntries
+     * Merge entries into `all_events`: each entry is added, or replaces the entry
+     * with its id. Entries already held unchanged are left alone.
+     * @param {Array<Event>} entries
      * @returns {Promise<void>}
      */
-    async update(newEntries) {
-        await internalUpdate(this, newEntries);
+    async mergeEntries(entries) {
+        await internalMergeEntries(this, entries);
     }
 
     /**
@@ -321,12 +307,13 @@ class InterfaceClass {
     }
 
     /**
-     * Replaces the set of deleted entry ids.
-     * @param {Array<string>} ids
+     * Change the set of deleted entry ids: add `deletedIds`, remove `restoredIds`.
+     * @param {Array<string>} deletedIds
+     * @param {Array<string>} restoredIds
      * @returns {Promise<void>}
      */
-    async setDeletedEntryIds(ids) {
-        await internalSetDeletedEntryIds(this, ids);
+    async changeDeletedEntryIds(deletedIds, restoredIds) {
+        await internalChangeDeletedEntryIds(this, deletedIds, restoredIds);
     }
 
     /**

@@ -31,6 +31,13 @@ const {
  */
 
 /**
+ * The part of a record the authority order reads.
+ * @typedef {object} AuthorityRef
+ * @property {JournalRecordId} id
+ * @property {AuthorityTime} authorityTime
+ */
+
+/**
  * The part of a record a causal observation check reads.
  * @typedef {object} ContextualRecord
  * @property {JournalRecordId} id
@@ -61,8 +68,8 @@ function happenedBefore(event, other) {
  * Total conflict authority: physical, then logical, then author
  * lexicographically, then sequence. The order is conflict authority, not
  * guaranteed real-world chronology.
- * @param {CausalEventRef} event
- * @param {CausalEventRef} other
+ * @param {AuthorityRef} event
+ * @param {AuthorityRef} other
  * @returns {number} negative if event < other, 0 if equal, positive if event > other
  */
 function authorityCompare(event, other) {

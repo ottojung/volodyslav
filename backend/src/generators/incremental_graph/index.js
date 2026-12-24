@@ -5,6 +5,7 @@
 
 const { createIncrementalGraph, isIncrementalGraph } = require('./class');
 const { makeUnchanged, isUnchanged } = require('./unchanged');
+const { isNotAMergeNodeError } = require('./merge');
 const { 
     makeInvalidNodeError, 
     isInvalidNode,
@@ -92,6 +93,7 @@ const {
 /** @typedef {import('./unchanged').Unchanged} Unchanged */
 
 module.exports = {
+    isNotAMergeNodeError,
     isCohortBootstrapSource,
     isJournalVersionCompatibilityError,
     makeJournalPublicationError,

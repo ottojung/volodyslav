@@ -52,6 +52,8 @@ const { streamWithReport, validateContextClaim } = require("./scan");
 const { isPresent, selectSemanticHeads, selectedValueId } = require("./heads");
 const { summarizeInvalidations } = require("./invalidations");
 const { selectCertificates } = require("./certificates");
+const { foldMergeRecords } = require("./merges");
+const { mergedOccurrenceOf } = require("../merge_fold");
 const {
     deriveFreshness,
     occurrenceOf,
@@ -187,11 +189,16 @@ async function projectRetainedJournal(options) {
     if ("error" in invalidations) {
         return invalidations.error;
     }
+    const merges = await foldMergeRecords(source);
+    if ("error" in merges) {
+        return merges.error;
+    }
 
     const certificates = await selectCertificates(source, {
         occurrences: {
             valueIdOf: (nodeKeyString) => selectedValueId(heads.selections, nodeKeyString),
             authorOf: (name) => names.get(name),
+            mergeCoverageOf: (nodeKeyString) => merges.folds.get(nodeKeyString)?.coverage,
         },
         summaries: invalidations.summaries,
         currentInputKeysOfNode,
@@ -225,7 +232,9 @@ async function projectRetainedJournal(options) {
         if (winner === undefined || !isValueEvent(winner)) {
             continue;
         }
-        projected.push(occurrenceOf(winner, nodeKeyString, nodeFreshness));
+        projected.push(occurrenceOf(
+            winner, nodeKeyString, nodeFreshness, mergedOccurrenceOf(winner, merges.folds.get(nodeKeyString))
+        ));
     }
     const selfProofReadyNodes = new Set();
     const unmarkedPropagatedStaleness = new Set();

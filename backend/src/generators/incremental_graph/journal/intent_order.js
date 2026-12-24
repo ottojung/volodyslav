@@ -27,7 +27,7 @@ const { makeValidationBasisEntry, nodeKeyToCanonicalString, sortValidationBasis 
 
 /**
  * The rank which orders intents of one node by the causality semantics require:
- * a materialization before a deletion of it, a deletion or invalidation before a
+ * a materialization before a merge into it and before a deletion of it, a deletion or invalidation before a
  * revalidation of the same occurrence, and a revalidation last so that it can only
  * observe invalidation the same publication already recorded.
  *
@@ -38,16 +38,19 @@ function intentKindRank(kind) {
     if (kind === "materialize") {
         return 0;
     }
-    if (kind === "delete") {
+    if (kind === "merge") {
         return 1;
     }
-    if (kind === "invalidate-node") {
+    if (kind === "delete") {
         return 2;
     }
-    if (kind === "invalidate-value") {
+    if (kind === "invalidate-node") {
         return 3;
     }
-    return 4;
+    if (kind === "invalidate-value") {
+        return 4;
+    }
+    return 5;
 }
 
 /**
@@ -126,9 +129,14 @@ function blockedDependencyOf(remaining) {
  */
 function orderIntents(ordered) {
     const materializedHere = new Set();
+    /** @type {Set<string>} */
+    const mergedHere = new Set();
     for (const intent of ordered) {
         if (intent.kind === "materialize") {
             materializedHere.add(nodeKeyToCanonicalString(intent.node));
+        }
+        if (intent.kind === "merge") {
+            mergedHere.add(nodeKeyToCanonicalString(intent.node));
         }
     }
     const remaining = ordered.slice();
@@ -138,6 +146,8 @@ function orderIntents(ordered) {
     const created = new Set();
     /** @type {Set<string>} */
     const placed = new Set();
+    /** @type {Set<string>} */
+    const mergesPlaced = new Set();
     while (remaining.length > 0) {
         /** @type {number} */
         let picked = -1;
@@ -147,7 +157,8 @@ function orderIntents(ordered) {
                 continue;
             }
             if (candidate.kind === "invalidate-value") {
-                if (placed.has(nodeKeyToCanonicalString(candidate.causedBy))) {
+                const cause = nodeKeyToCanonicalString(candidate.causedBy);
+                if (placed.has(cause) && (!mergedHere.has(cause) || mergesPlaced.has(cause))) {
                     picked = index;
                     break;
                 }
@@ -157,11 +168,16 @@ function orderIntents(ordered) {
                 picked = index;
                 break;
             }
+            // A certificate of a dependent observes the merges this same publication
+            // makes into its inputs only when it is allocated after them.
             const ready = candidate.inputs.every((entry) => {
+                const canonicalInput = nodeKeyToCanonicalString(entry.input);
+                if (mergedHere.has(canonicalInput) && !mergesPlaced.has(canonicalInput)) {
+                    return false;
+                }
                 if (entry.pending !== true) {
                     return true;
                 }
-                const canonicalInput = nodeKeyToCanonicalString(entry.input);
                 return created.has(canonicalInput) || !materializedHere.has(canonicalInput);
             });
             if (ready) {
@@ -180,6 +196,9 @@ function orderIntents(ordered) {
             return makeJournalPublicationError("the publication's intents could not be ordered");
         }
         placed.add(nodeKeyToCanonicalString(chosen.node));
+        if (chosen.kind === "merge") {
+            mergesPlaced.add(nodeKeyToCanonicalString(chosen.node));
+        }
         if (chosen.kind === "materialize") {
             created.add(nodeKeyToCanonicalString(chosen.node));
         }

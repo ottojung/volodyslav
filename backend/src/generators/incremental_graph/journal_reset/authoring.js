@@ -43,6 +43,7 @@ const {
     makeJournalFrontier,
     makeJournalPublicationError,
     makeJournalRecordId,
+    makeMergeEvent,
     makeProofScope,
     makeValidateEvent,
     makeValueEvent,
@@ -103,7 +104,8 @@ const {
  * @property {JournalRecordId} value
  */
 
-/** @typedef {ResetValueRequest | ResetDeleteRequest | ResetProofBarrierRequest | ResetValidationRequest | ResetValueMarkerRequest} ResetRequest */
+/** @typedef {import('./pass1_merge').ResetMergeRequest} ResetMergeRequest */
+/** @typedef {ResetValueRequest | ResetMergeRequest | ResetDeleteRequest | ResetProofBarrierRequest | ResetValidationRequest | ResetValueMarkerRequest} ResetRequest */
 
 /**
  * The properties that this class carries are:
@@ -263,6 +265,8 @@ function finalizeResetRecords(request) {
                 entry.modifiedAt,
                 "reset"
             );
+        } else if (entry.kind === "merge") {
+            record = makeMergeEvent(base, entry.change, entry.modifiedAt, "reset");
         } else if (entry.kind === "delete") {
             record = makeDeleteEvent(base, "reset");
         } else if (entry.kind === "proof-barrier") {

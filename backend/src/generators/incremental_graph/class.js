@@ -62,6 +62,7 @@ const {
     internalInvalidate,
 } = require("./invalidate");
 const { makeConcreteNodeCache } = require("./lru_cache");
+const { internalMerge } = require("./merge");
 const {
     internalPull,
 } = require("./pull");
@@ -128,6 +129,18 @@ class IncrementalGraphClass {
      */
     async pull(nodeName, bindings = []) {
         return await internalPull(this, nodeName, bindings);
+    }
+
+    /**
+     * Apply a change to a node with a merge operator: put `put` and remove the keys
+     * `remove`. See `merge.js`.
+     * @param {string} nodeName
+     * @param {ReadonlyArray<import('./journal/merge_operator').MergeElement>} put
+     * @param {ReadonlyArray<string>} remove
+     * @returns {Promise<ComputedValue>}
+     */
+    async merge(nodeName, put, remove) {
+        return await internalMerge(this, nodeName, put, remove);
     }
 
     /**

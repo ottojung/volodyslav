@@ -37,6 +37,7 @@ const { buildMigrationJournal } = require("./migration_journal");
 const { verifyTargetReplica } = require("./migration_verification");
 const { makeLazyMigrationSource } = require("./migration_source");
 const { canonicalJournalTimestamp, makeJournalAuthor, makeJournalVersionCompatibilityError } = require("./journal");
+const { readMergeTargets } = require("./migration_merge");
 const { readCurrentOccurrence } = require("./journal_store");
 const { checkpointMigration } = require("./database");
 const { unifyStores, makeDbToDbAdapter, deserializeNodeKey } = require("./database");
@@ -524,7 +525,8 @@ async function runMigrationEdgeUnsafe(capabilities, rootDatabase, nodeDefs, edge
         desiredValid,
         targetFreshness,
         newGraphScheme,
-        finalLookup
+        finalLookup,
+        await readMergeTargets(toStorage, decisions, finalLookup)
     );
     // The definitive allocator counter is the final Journal writer state, not
     // an earlier lazy-source estimate. The migration may carry writer-state

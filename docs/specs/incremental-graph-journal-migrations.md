@@ -175,6 +175,23 @@ Call its ID `bootstrapValueId(K)`.
 
 All canonical ValueEvents precede canonical validation events.
 
+#### Pass C1m — merge nodes
+
+For every materialized legacy node K with a merge operator (`incremental-graph-journal-types.md` §MergeEvent) whose payload holds at least one element, author after every C1 ValueEvent, in canonical value order:
+
+```text
+MergeEvent {
+    node: K,
+    change: { put: every element of legacyPayload(K), remove: [] },
+    modifiedAt: legacyModifiedAt(K),
+    reason: "bootstrap"
+}
+```
+
+with deterministic authority after every C1 occurrence. A joining device authors the same record for each joining merge occurrence it authors itself (Pass J1), so the fold then holds the canonical elements and its own together.
+
+Replay gives a merge node's elements in its operator's order (entries by date then id, ids ascending), while a pre-Journal replica stores them in the order they were added. The pre-Journal read therefore reads every node with a valid edge from a merge node whose stored payload is not in its operator's order as legacy-stale. C3 invalidates it, so its next pull recomputes it; a reader whose value does not depend on the order recomputes to `Unchanged` and its dependents are revalidated rather than recomputed.
+
 ### 5.3 Pass C2 — validation baseline
 
 For every materialized K in canonical persisted NodeKey order author one self-describing:
@@ -843,6 +860,28 @@ A non-identity representation rewrite `Ks -> Kt` therefore does not make `Ks` lo
 
 Call replay after M1 `P1`.
 
+### 15a. Merge nodes
+
+A node with a merge operator has the fold of its merge records over its head's payload as its value (`incremental-graph-journal-replay.md` §Merge nodes). A database written before merge operators existed holds such a node's value only in whole-list ValueEvent payloads. Two devices which each wrote a whole list while offline from each other would, once they meet, keep only the list with the greater authority.
+
+So for each target-present K with a merge operator, M1 also authors one:
+
+```text
+MergeEvent {
+    node: K,
+    change: { put: every element of Gtarget.payload(K) which the live merges of converted history do not hold as it is,
+              remove: every key those merges hold which Gtarget.payload(K) does not },
+    modifiedAt: Gtarget.modifiedAt(K),
+    reason: "migration"
+}
+```
+
+after the node's own M1 ValueEvent, if it has one, with authority seeded from the migration publication instant like every other M1 record. The change is taken against the merge records alone, not the head's payload, so every device that upgrades puts every element it holds, and their first synchronization after all have upgraded keeps every device's elements. When the live merges already hold the target value, M1 authors no MergeEvent; a database which already has merge records only restates what its base alone holds.
+
+`Gtarget.payload(K)` is the source value with its elements in the operator's order, because that is the value the fold gives; the target graph state persists it in that order, with the source's timestamps for a kept node. M1 publishes before M2, so every M2 certificate of a kept reader observes the merge record and the reader stays valid. When the merge node's stored order differs from the operator's, a reader may hold a value computed from the old order, so the release's migration callback invalidates the direct readers instead of keeping them (`migration.md` §Merge nodes); a reader which then recomputes to the value it had returns `Unchanged`, and its dependents, including AI-computed ones, are revalidated rather than recomputed.
+
+A replica restored from a pre-merge snapshot replays its merge nodes from the head's payload, so their values survive the restore, in the operator's order, and the migration that follows authors the same MergeEvent.
+
 ## 16. Pass M2 — exact target proof
 
 For each target-present K define:
@@ -977,7 +1016,7 @@ Replicas at different versions independently migrate first.
 
 Shared pre-migration records rewritten through the same total codec compare identically after migration, including records for target-removed node families.
 
-Migration-authored semantic records then synchronize normally. No peer must participate in the migration or later return for migration correctness.
+Migration-authored semantic records then synchronize normally. No peer must participate in the migration or later return for migration correctness. In particular the migration MergeEvents of two devices (§15a) are two ordinary merges of one node, and their fold holds both devices' elements.
 
 ## 21. Historical certificates after schema change
 

@@ -151,7 +151,7 @@ async function appendShard(journalDatabase, reconstructed, shard) {
         return makeJournalSourceReadError("a retained node shard has no proof state");
     }
     for (const field of [
-        "selected", "certificates", "nodeScoped", "valueScoped", "proofScoped",
+        "selected", "certificates", "nodeScoped", "valueScoped", "proofScoped", "folds",
     ]) {
         const values = Reflect.get(proofs, field);
         if (!Array.isArray(values)) {
@@ -161,6 +161,7 @@ async function appendShard(journalDatabase, reconstructed, shard) {
         else if (field === "certificates") reconstructed.proofs.certificates.push(...values);
         else if (field === "nodeScoped") reconstructed.proofs.nodeScoped.push(...values);
         else if (field === "valueScoped") reconstructed.proofs.valueScoped.push(...values);
+        else if (field === "folds") reconstructed.proofs.folds.push(...values);
         else reconstructed.proofs.proofScoped.push(...values);
     }
     return undefined;
