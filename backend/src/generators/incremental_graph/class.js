@@ -67,6 +67,7 @@ const { makeConcreteNodeCache } = require("./lru_cache");
 const { internalMerge } = require("./merge");
 const {
     internalPull,
+    internalPullUserValue,
 } = require("./pull");
 
 class IncrementalGraphClass {
@@ -132,6 +133,17 @@ class IncrementalGraphClass {
      */
     async pull(nodeName, bindings = []) {
         return await internalPull(this, nodeName, bindings);
+    }
+
+    /**
+     * Pull a node whose computor holds a value the user has just given it, and have
+     * it on disk before returning. See `pull.js`.
+     * @param {string} nodeName
+     * @param {Array<ConstValue>} [bindings=[]]
+     * @returns {Promise<ComputedValue>}
+     */
+    async pullUserValue(nodeName, bindings = []) {
+        return await internalPullUserValue(this, nodeName, bindings);
     }
 
     /**

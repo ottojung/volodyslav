@@ -35,7 +35,7 @@ async function writeBoxedNode(interfaceInstance, name, fillBox) {
     await withGraph(interfaceInstance, async (graph) => {
         fillBox();
         await graph.invalidate(name);
-        await graph.pull(name);
+        await graph.pullUserValue(name);
     });
 }
 
