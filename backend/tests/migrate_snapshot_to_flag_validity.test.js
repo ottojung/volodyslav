@@ -4,6 +4,7 @@ const path = require("path");
 const { migrateSnapshot } = require("../../scripts/migrate-snapshot-to-flag-validity");
 const { createIncrementalGraph } = require("../src/generators/incremental_graph");
 const { createDefaultGraphDefinition } = require("../src/generators/interface/default_graph");
+const { getVersion } = require("../src/version");
 const { getMockedRootCapabilities } = require("./spies");
 const { fixtureAbsentCohortSource } = require("./journal_startup_fixture");
 const { ensureLiveDatabaseDirectory, stubDatetime, stubEnvironment, stubLogger, stubRandomSeed } = require("./stubs");
@@ -68,6 +69,9 @@ async function openBootstrappedSnapshotDatabase(snapshotRoot, capabilities, node
     const replica = path.join(snapshotRoot, "rendered", "r");
     const db = await getRootDatabase(capabilities);
     await scanFromFilesystem(capabilities, db, replica, db.currentReplicaName());
+    // The bootstrap keeps the version of its source, and this test runs no migration
+    // after it, so the snapshot is taken for one of the running release.
+    await db.getSchemaStorage().global.put("version", await getVersion(capabilities));
     const outcome = await runCanonicalBootstrapGate({
         rootDatabase: db,
         nodeDefs,

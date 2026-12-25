@@ -584,13 +584,20 @@ describe('a host branch the receiver already incorporated is not transferred aga
     test('the shipped synchronization entry point skips an incorporated host', async () => {
         const { receiverCapabilities, sourceDatabase } = await receiverWithPublishedSource('shipped');
         await sourceDatabase.close();
+        // This test's graph is not the release's default graph, so the interface is given
+        // its open database, and reopening after each finished synchronization stops at
+        // the schema check.
         const iface = makeInterface(() => receiverCapabilities);
-        await iface.synchronizeDatabase();
+        const synchronizeOnce = async () => {
+            iface._database = await getRootDatabase(receiverCapabilities);
+            await expect(iface.synchronizeDatabase()).rejects.toThrow(/graph_scheme string mismatch/);
+        };
+        await synchronizeOnce();
         const skipped = () => receiverCapabilities.logger.logInfo.mock.calls.filter(
             (/** @type {Array<unknown>} */ call) => call[1] === 'Host branch is already incorporated; skipping merge'
         ).length;
         expect(skipped()).toBe(0);
-        await iface.synchronizeDatabase();
+        await synchronizeOnce();
         // `Interface.synchronizeDatabase` wires the check in; without it the second
         // synchronization would check the host out again.
         expect(skipped()).toBe(1);
@@ -616,8 +623,9 @@ describe('the incorporation skip falls back to the ordinary synchronization when
 
         // Both receivers fail the same way; only their fingerprints differ.
         const anonymous = (/** @type {unknown} */ failure) => String(failure).replace(/[a-z]{16}/g, 'W');
+        // The device's own checkpoint notices the loss before any host is looked at.
         expect(ordinaryFailure).toBeDefined();
-        expect(worktreeAdds()).toBe(1);
+        expect(worktreeAdds()).toBe(0);
         expect(anonymous(skippingFailure)).toBe(anonymous(ordinaryFailure));
     });
 
@@ -764,10 +772,10 @@ describe('the incorporation skip falls back to the ordinary synchronization when
         await dropLastOwnRecord(receiverCapabilities);
         const worktreeAdds = instrumentWorktreeAdds(receiverCapabilities);
 
-        // Only the reconciliation of the receiver's committed state with its retained
-        // records notices this: the committed state still names the dropped record.
+        // The committed state and the device's own checkpoint both still name the dropped
+        // record; the checkpoint is asked first, before any host is looked at.
         const failure = await failureOf(() => productionSync(receiverCapabilities));
-        expect(worktreeAdds()).toBe(1);
+        expect(worktreeAdds()).toBe(0);
         expect(failure).toBeDefined();
     });
 
