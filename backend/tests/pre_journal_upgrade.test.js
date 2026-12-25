@@ -162,14 +162,18 @@ describe("upgrading databases of the deployed pre-Journal release", () => {
         await database.close();
     }
 
-    /** The old release changes a node, as it does with the entry list when an entry is added. */
-    const modify = (/** @type {string} */ head) => async (/** @type {*} */ storage, /** @type {*} */ identifierOf) => {
-        const timestamps = await storage.timestamps.get(identifierOf(head));
-        await storage.timestamps.put(identifierOf(head), { ...timestamps, modifiedAt: "2026-12-31T00:00:00.000Z" });
-    };
+    /** The old release adds an entry, as it does on a device whose clock shows `modifiedAt`. */
+    const addOldEntry = (/** @type {string} */ id, /** @type {string} */ modifiedAt) =>
+        async (/** @type {*} */ storage, /** @type {*} */ identifierOf) => {
+            const list = identifierOf("all_events");
+            const { events, ...rest } = await storage.values.get(list);
+            const added = { ...events[0], id, input: "text " + id, original: "text " + id };
+            await storage.values.put(list, { ...rest, events: [...events, added] });
+            await storage.timestamps.put(list, { ...await storage.timestamps.get(list), modifiedAt });
+        };
 
     test.each([
-        ["an entry was added since", modify("all_events")],
+        ["an entry was added since", addOldEntry("added", "2026-12-31T00:00:00.000Z")],
         ["a node was made since", async (/** @type {*} */ storage) => {
             await storage.global.put("last_node_index", await storage.global.get("last_node_index") + 1);
         }],
@@ -200,7 +204,7 @@ describe("upgrading databases of the deployed pre-Journal release", () => {
     });
 
     test.each([
-        ["which used it further", modify("all_events")],
+        ["which used it further", addOldEntry("added", "2026-12-31T00:00:00.000Z")],
         // A synchronization of the old release deletes nodes with several inputs when their
         // inputs disagree, whatever their time is. The checkpoint before it still holds them.
         ["whose last synchronization deleted a node with inputs", async (/** @type {*} */ _storage, /** @type {*} */ identifierOf, /** @type {*} */ database) => {
@@ -221,7 +225,7 @@ describe("upgrading databases of the deployed pre-Journal release", () => {
         const phone = await preJournalDevice("phone", remote);
         await changeOldDatabase(phone, change);
         await start(phone);
-        expect(await shownOn(phone)).toEqual(["text only on the phone", ...SHARED].sort());
+        expect(await shownOn(phone)).toEqual(expect.arrayContaining(["text only on the phone", ...SHARED]));
         await stop(phone);
     });
 
@@ -235,6 +239,18 @@ describe("upgrading databases of the deployed pre-Journal release", () => {
         await resetByOldRelease(phone, "laptop");
         await start(phone);
         expect(await shownOn(phone)).toContain("text only on the phone");
+        await stop(phone);
+    });
+
+    test("a database is not taken for an older copy because its clock was ahead before", async () => {
+        const remote = await makeRemote();
+        const phone = await preJournalDevice("phone", remote);
+        await changeOldDatabase(phone, addOldEntry("ahead", "2027-06-01T00:00:00.000Z"));
+        await publishLiveDatabase(phone);
+        await changeOldDatabase(phone, addOldEntry("corrected", "2026-12-31T00:00:00.000Z"));
+
+        await start(phone);
+        expect(await shownOn(phone)).toEqual(expect.arrayContaining(["text ahead", "text corrected"]));
         await stop(phone);
     });
 

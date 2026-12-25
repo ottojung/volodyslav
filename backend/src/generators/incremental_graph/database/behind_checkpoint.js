@@ -142,10 +142,12 @@ async function refuseMigrationBehindCheckpoint(capabilities, database, workDir) 
  *   once, and a database the previous release went on using and synchronized has that
  *   release's checkpoint as the latest one;
  * - the checkpoint gave out more node numbers. No release ever takes one back;
- * - a node without inputs, which is where everything the user enters is kept, is missing
- *   or was modified earlier than in the checkpoint. A synchronization keeps the later one of
- *   two, and never deletes such a node. It does delete nodes with several inputs, so those say
- *   nothing.
+ * - a node without inputs, which is where everything the user enters is kept, is missing.
+ *   A synchronization never deletes such a node. It does delete nodes with several inputs, so
+ *   those say nothing;
+ * - the entry list was modified earlier than in the checkpoint and lacks an entry which the
+ *   checkpoint has. The time alone does not show it: a clock which was ahead and has been
+ *   corrected since gives a newer list an earlier time.
  *
  * Right after a reset the checkpoint can be the other device's database. It is not
  * compared, because the reset may not have reached the live database.
@@ -199,17 +201,48 @@ async function holdsLaterInput(capabilities, database, checkpoint) {
     const own = parseIdentifierLookup(await storage.global.get(IDENTIFIERS_KEY), 'pre-Journal database');
     const inputs = [...parseIdentifierLookup(savedIdentifiers, 'own checkpoint').idToKey]
         .filter(([, key]) => deriveCurrentInputKeys(scheme, key).length === 0);
-    const savedTimestamps = await held.readValues(
-        inputs.map(([identifier]) => ({ sublevel: 'timestamps', key: identifier }))
-    );
-    for (const [index, [, key]] of inputs.entries()) {
+    for (const [savedIdentifier, key] of inputs) {
         const identifier = own.keyToId.get(String(key));
-        const timestamps = identifier === undefined ? undefined : await storage.timestamps.get(identifier);
-        if (compareIsoTimestamps(timestamps?.modifiedAt, modifiedAtOf(savedTimestamps[index])) < 0) {
+        if (identifier === undefined) {
+            return true;
+        }
+        const [savedTimestamps, savedValue] = await held.readValues([
+            { sublevel: 'timestamps', key: savedIdentifier },
+            { sublevel: 'values', key: savedIdentifier },
+        ]);
+        const timestamps = await storage.timestamps.get(identifier);
+        if (
+            compareIsoTimestamps(timestamps?.modifiedAt, modifiedAtOf(savedTimestamps)) < 0 &&
+            lacksEntryOf(await storage.values.get(identifier), savedValue)
+        ) {
             return true;
         }
     }
     return false;
+}
+
+/**
+ * The ids of the entries a stored entry list holds; none for any other value.
+ *
+ * @param {unknown} value
+ * @returns {Array<unknown>}
+ */
+function entryIdsOf(value) {
+    if (typeof value !== 'object' || value === null || !('type' in value) || value.type !== 'all_events' ||
+        !('events' in value) || !Array.isArray(value.events)) {
+        return [];
+    }
+    return value.events.map((event) => event?.id);
+}
+
+/**
+ * @param {unknown} ownValue
+ * @param {unknown} savedValue
+ * @returns {boolean}
+ */
+function lacksEntryOf(ownValue, savedValue) {
+    const own = new Set(entryIdsOf(ownValue));
+    return entryIdsOf(savedValue).some((id) => !own.has(id));
 }
 
 /**
