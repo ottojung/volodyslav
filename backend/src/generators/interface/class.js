@@ -371,23 +371,22 @@ class InterfaceClass {
      * Returns true when the event has at least one materialized transcription,
      * or when it has no audio files at all (nothing to transcribe).
      * Used by the diary-summary pipeline to avoid triggering new AI calls.
-     * @param {string} eventId
+     * @param {Event} event
      * @returns {Promise<boolean>}
      */
-    async isTranscribed(eventId) {
-        return await internalIsTranscribed(this, eventId);
+    async isTranscribed(event) {
+        return await internalIsTranscribed(this, event);
     }
 
     /**
      * Returns the combined diary content for a given entry.
-     * Pulls the typed description from `entry_description(e)` and the
-     * transcribed audio recording from already-materialized `event_transcription(e, a)` nodes.
+     * The transcribed audio recording comes from finished `transcription(a)` nodes only.
      * Never triggers new AI transcription calls.
-     * @param {string} eventId
+     * @param {Event} event
      * @returns {Promise<{ typedText: string | undefined, transcribedAudioRecording: string | undefined }>}
      */
-    async entryDiaryContent(eventId) {
-        return await internalEntryDiaryContent(this, eventId);
+    async entryDiaryContent(event) {
+        return await internalEntryDiaryContent(this, event);
     }
 }
 

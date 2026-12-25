@@ -196,7 +196,7 @@ async function _runDiarySummaryPipelineUnlocked(capabilities, callbacks) {
 
         // Skip events whose audio has not yet been transcribed to avoid triggering
         // new AI transcription calls. Entries with no audio always pass this gate.
-        const isTranscribed = await capabilities.interface.isTranscribed(eventId);
+        const isTranscribed = await capabilities.interface.isTranscribed(event);
         if (!isTranscribed) {
             continue;
         }
@@ -205,7 +205,7 @@ async function _runDiarySummaryPipelineUnlocked(capabilities, callbacks) {
         let typedText;
         let transcribedAudioRecording;
         try {
-            const content = await capabilities.interface.entryDiaryContent(eventId);
+            const content = await capabilities.interface.entryDiaryContent(event);
             typedText = content.typedText;
             transcribedAudioRecording = content.transcribedAudioRecording;
         } catch (error) {

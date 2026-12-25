@@ -77,3 +77,38 @@ test("the hourly diary summary adds nothing to the Journal for entries it has no
     expect(await journalBytes(capabilities) - before).toBe(0);
     expect(capabilities.aiDiarySummary.updateSummary).toHaveBeenCalledTimes(5);
 }, 60000);
+
+test("the hourly diary summary adds nothing to the Journal for entries it cannot finish", async () => {
+    const capabilities = getTestCapabilities();
+    ensureLiveDatabaseDirectory(capabilities);
+    await capabilities.interface.ensureInitialized();
+    capabilities.aiDiarySummary.updateSummary = jest.fn().mockRejectedValue(new Error("quota"));
+    for (let i = 0; i < 3; i++) {
+        await createEntry(capabilities, { original: "diary typed", input: "diary typed" });
+        await createEntry(capabilities, { original: "diary", input: "diary" });
+    }
+    await runDiarySummaryPipeline(capabilities);
+
+    await createEntry(capabilities, { original: "text other", input: "text other" });
+    const before = await journalBytes(capabilities);
+    await runDiarySummaryPipeline(capabilities);
+    expect(await journalBytes(capabilities) - before).toBe(0);
+    expect(capabilities.aiDiarySummary.updateSummary).toHaveBeenCalledTimes(6);
+}, 60000);
+
+test("showing the context of an entry adds nothing to the Journal", async () => {
+    const capabilities = getTestCapabilities();
+    ensureLiveDatabaseDirectory(capabilities);
+    await capabilities.interface.ensureInitialized();
+    for (let i = 0; i < 5; i++) {
+        await createEntry(capabilities, { original: "text #work", input: "text #work" });
+    }
+    const events = await capabilities.interface.getAllEvents();
+    await capabilities.interface.getDeletedEntryIds();
+    const before = await journalBytes(capabilities);
+    for (const event of events) {
+        const context = await capabilities.interface.getBasicContextForEventId(event.id.identifier);
+        expect(context.events).toHaveLength(5);
+    }
+    expect(await journalBytes(capabilities) - before).toBe(0);
+}, 60000);

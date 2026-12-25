@@ -36,11 +36,10 @@ function sameEventsInAnyOrder(left, right) {
 
 /**
  * @param {string} eventId
- * @param {BasicContextEntry | undefined} oldValue
  * @param {Array<SerializedEvent>} serializedEvents
- * @returns {BasicContextEntry | Unchanged}
+ * @returns {BasicContextEntry}
  */
-function computeBasicContextForEventId(eventId, oldValue, serializedEvents) {
+function basicContextOf(eventId, serializedEvents) {
     const serializedEvent = getSerializedEventForIdOrThrow(eventId, serializedEvents);
     const allEvents = serializedEvents.map(deserialize);
     const event = allEvents.find(
@@ -58,10 +57,6 @@ function computeBasicContextForEventId(eventId, oldValue, serializedEvents) {
         contextEventIds.has(candidate.id)
     );
 
-    if (oldValue !== undefined && sameEventsInAnyOrder(oldValue.events, contextSerializedEvents)) {
-        return makeUnchanged();
-    }
-
     return {
         type: "basic_context",
         eventId: eventId,
@@ -69,6 +64,20 @@ function computeBasicContextForEventId(eventId, oldValue, serializedEvents) {
     };
 }
 
+/**
+ * @param {string} eventId
+ * @param {BasicContextEntry | undefined} oldValue
+ * @param {Array<SerializedEvent>} serializedEvents
+ * @returns {BasicContextEntry | Unchanged}
+ */
+function computeBasicContextForEventId(eventId, oldValue, serializedEvents) {
+    const context = basicContextOf(eventId, serializedEvents);
+    return oldValue !== undefined && sameEventsInAnyOrder(oldValue.events, context.events)
+        ? makeUnchanged()
+        : context;
+}
+
 module.exports = {
+    basicContextOf,
     computeBasicContextForEventId,
 };

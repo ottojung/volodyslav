@@ -16,8 +16,14 @@
  * @property {() => IncrementalGraph} _requireInitializedGraph
  */
 
-const { deletedEntries, event: { isEventNotFoundError } } = require('../individual');
-const { deserialize } = require('../../event');
+const {
+    basicContext,
+    deletedEntries,
+    entryDescription,
+    event: { isEventNotFoundError },
+    eventAudiosList,
+} = require('../individual');
+const { deserialize, serialize } = require('../../event');
 const { withGraph } = require('./graph_access');
 const { defaultOfNeverSetNode } = require('./user_set_nodes');
 
@@ -69,16 +75,21 @@ async function internalGetEventTranscriptionForAudioPath(
 }
 
 /**
+ * The entry's context, computed from the entry list each time it is asked for.
+ *
+ * The `basic_context(e)` node holds the same, for the calorie estimates. Showing a context
+ * does not go through it, because the Journal keeps every value a node computes: with a
+ * tag many entries share, each look after a new entry would add them all to the Journal.
+ *
  * @param {InterfaceQueryAccess} interfaceInstance
  * @param {string} eventId
  * @returns {Promise<import('../incremental_graph/database/types').BasicContextEntry>}
  */
 async function internalGetBasicContextForEventId(interfaceInstance, eventId) {
-    const result = await pullNode(interfaceInstance, "basic_context", [eventId]);
-    if (result.type !== "basic_context") {
-        throw new Error(`Expected basic_context entry but got type: ${result.type}`);
-    }
-    return result;
+    return await withGraph(interfaceInstance, async (graph) => {
+        const inputs = [await graph.pull("all_events"), await graph.pull("deleted_entries")];
+        return basicContext.contextOf(inputs, eventId);
+    });
 }
 
 /**
@@ -274,99 +285,85 @@ async function internalGetEvent(interfaceInstance, eventId) {
 }
 
 /**
- * Returns true when the event with the given ID has at least one materialized
- * transcription, or when it has no audio files at all (in which case there is
- * nothing to transcribe and the entry is ready to be summarized).
+ * The transcription texts the graph already holds up to date for the entry's audio files.
+ *
+ * The files are looked up on disk and the transcriptions are read as they are. Asking
+ * the graph's nodes about the entry instead would write into the Journal after each
+ * change of the entry list, for every diary entry which is not in the summary yet, on
+ * every run of the pipeline. Nothing here starts an AI call.
+ *
+ * @param {InterfaceQueryAccess} interfaceInstance
+ * @param {Event} event
+ * @returns {Promise<{ audioCount: number, transcriptions: Array<import('../incremental_graph/database/types').TranscriptionResult> }>}
+ */
+async function finishedTranscriptions(interfaceInstance, event) {
+    const capabilities = interfaceInstance._getCapabilities();
+    const onDisk = await eventAudiosList.computeEventAudiosList(
+        capabilities, serialize(capabilities, event)
+    );
+    // A file the graph has listed counts too when it is not on this device now. The list is
+    // asked for once and then used as it is, up to date or not.
+    const audioPaths = new Set(onDisk.audioPaths);
+    /** @type {Array<import('../incremental_graph/database/types').TranscriptionResult>} */
+    const transcriptions = [];
+    await withGraph(interfaceInstance, async (graph) => {
+        const listed = await graph.getValue("event_audios_list", [event.id.identifier])
+            ?? await graph.pull("event_audios_list", [event.id.identifier]);
+        if (listed.type === "event_audios_list") {
+            listed.audioPaths.forEach((audioPath) => audioPaths.add(audioPath));
+        }
+        for (const audioPath of audioPaths) {
+            if (await graph.getFreshness("transcription", [audioPath]) !== "up-to-date") {
+                continue;
+            }
+            const stored = await graph.getValue("transcription", [audioPath]);
+            if (stored !== undefined && stored.type === "transcription") {
+                transcriptions.push(stored.value);
+            }
+        }
+    });
+    return { audioCount: audioPaths.size, transcriptions };
+}
+
+/**
+ * Returns true when the entry has at least one finished transcription, or when it has no
+ * audio files at all (in which case there is nothing to transcribe and the entry is ready
+ * to be summarized).
  *
  * This is used by the diary-summary pipeline to decide whether to include an
  * entry without triggering new AI transcription calls.
  *
  * @param {InterfaceQueryAccess} interfaceInstance
- * @param {string} eventId
+ * @param {Event} event
  * @returns {Promise<boolean>}
  */
-async function internalIsTranscribed(interfaceInstance, eventId) {
-    return await withGraph(interfaceInstance, async (graph) => {
-        // The list the graph holds is used as it is, up to date or not: it is not up to
-        // date after any change of the entry list, and bringing it up to date would
-        // write into the Journal for every recording nobody has had transcribed, on
-        // every run of the pipeline. What decides here, the transcriptions, is current,
-        // and an entry which passes has its list brought up to date with its content.
-        const audioListResult = await graph.getValue("event_audios_list", [eventId])
-            ?? await graph.pull("event_audios_list", [eventId]);
-        if (audioListResult.type !== "event_audios_list") {
-            throw new Error(`Expected event_audios_list entry but got type: ${audioListResult.type}`);
-        }
-
-        // No audio files: nothing to transcribe, entry is ready.
-        if (audioListResult.audioPaths.length === 0) {
-            return true;
-        }
-
-        // At least one audio path must have an up-to-date transcription.
-        for (const audioPath of audioListResult.audioPaths) {
-            const freshness = await graph.getFreshness("transcription", [audioPath]);
-            if (freshness === "up-to-date") {
-                return true;
-            }
-        }
-
-        return false;
-    });
+async function internalIsTranscribed(interfaceInstance, event) {
+    const { audioCount, transcriptions } = await finishedTranscriptions(interfaceInstance, event);
+    return audioCount === 0 || transcriptions.length > 0;
 }
 
 /**
- * Returns the combined diary content for a given entry.
- *
- * Pulls `entry_description(e)` for the typed text and, for each audio that
- * already has a materialized `transcription(a)`, pulls
- * `event_transcription(e, a)` for the transcribed audio recording text.
- *
- * Audio files whose transcription is not up-to-date are skipped so that this
- * method never triggers new AI transcription calls.
+ * Returns the combined diary content for a given entry: its typed text, and the text of
+ * those of its recordings which have a finished transcription. Never triggers new AI
+ * transcription calls.
  *
  * @param {InterfaceQueryAccess} interfaceInstance
- * @param {string} eventId
+ * @param {Event} event
  * @returns {Promise<{ typedText: string | undefined, transcribedAudioRecording: string | undefined }>}
  */
-async function internalEntryDiaryContent(interfaceInstance, eventId) {
-    return await withGraph(interfaceInstance, async (graph) => {
-        // Pull the typed description.
-        const descriptionResult = await graph.pull("entry_description", [eventId]);
-        if (descriptionResult.type !== "entry_description") {
-            throw new Error(`Expected entry_description entry but got type: ${descriptionResult.type}`);
+async function internalEntryDiaryContent(interfaceInstance, event) {
+    const { transcriptions } = await finishedTranscriptions(interfaceInstance, event);
+    /** @type {string[]} */
+    const transcribedParts = [];
+    for (const transcription of transcriptions) {
+        if (!("message" in transcription) && transcription.text && transcription.text.trim() !== "") {
+            transcribedParts.push(transcription.text);
         }
-        const typedText = descriptionResult.description;
-
-        // Pull materialized transcriptions, combining multiple into one string.
-        const audioListResult = await graph.pull("event_audios_list", [eventId]);
-        if (audioListResult.type !== "event_audios_list") {
-            throw new Error(`Expected event_audios_list entry but got type: ${audioListResult.type}`);
-        }
-
-        /** @type {string[]} */
-        const transcribedParts = [];
-        for (const audioPath of audioListResult.audioPaths) {
-            const freshness = await graph.getFreshness("transcription", [audioPath]);
-            if (freshness !== "up-to-date") {
-                continue;
-            }
-            const transcriptionResult = await graph.pull("event_transcription", [eventId, audioPath]);
-            if (transcriptionResult.type !== "event_transcription") {
-                continue;
-            }
-            const { transcription } = transcriptionResult;
-            if (!("message" in transcription) && transcription.text && transcription.text.trim() !== "") {
-                transcribedParts.push(transcription.text);
-            }
-        }
-
-        const transcribedAudioRecording = transcribedParts.length > 0
-            ? transcribedParts.join("\n")
-            : undefined;
-
-        return { typedText, transcribedAudioRecording };
-    });
+    }
+    return {
+        typedText: entryDescription.computeEntryDescription(event).description,
+        transcribedAudioRecording: transcribedParts.length > 0 ? transcribedParts.join("\n") : undefined,
+    };
 }
 
 module.exports = {
