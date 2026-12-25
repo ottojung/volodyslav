@@ -34,6 +34,8 @@ const {
     DATABASE_SUBPATH,
     LIVE_DATABASE_WORKING_PATH,
 } = require('./gitstore');
+const { isAnotherHostsDatabase, moveLocalRepositoryAside, withOwnLatestCheckpoint } = require('./own_checkpoint');
+const { isDatabaseBehindCheckpointError, refusePreJournalDatabaseBehindCheckpoint } = require('./behind_checkpoint');
 const {
     synchronizeNoLock,
     isJournalDatabaseNotStartedError,
@@ -92,6 +94,7 @@ const {
 const {
     unifyStores,
     makeDbToDbAdapter,
+    makeRenderedSource,
     makeInMemorySchemaStorage,
 } = require('./unification');
 
@@ -159,6 +162,11 @@ module.exports = {
     isTypedDatabase,
     checkpointDatabase,
     checkpointMigration,
+    isAnotherHostsDatabase,
+    moveLocalRepositoryAside,
+    withOwnLatestCheckpoint,
+    isDatabaseBehindCheckpointError,
+    refusePreJournalDatabaseBehindCheckpoint,
     CHECKPOINT_WORKING_PATH,
     DATABASE_SUBPATH,
     LIVE_DATABASE_WORKING_PATH,
@@ -221,6 +229,7 @@ module.exports = {
     commitTransactionLookup,
     unifyStores,
     makeDbToDbAdapter,
+    makeRenderedSource,
     makeInMemorySchemaStorage,
     GRAPH_SCHEME_KEY,
     GraphSchemeError,

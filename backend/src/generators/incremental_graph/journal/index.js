@@ -183,6 +183,8 @@ const {
     artifactSupportsBootstrapTarget,
     canonicalArtifactReplica,
     deriveLegacyFreshness,
+    isCanonicalBootstrapExists,
+    isCanonicalBootstrapIndeterminate,
     isCanonicalBootstrapSnapshot,
     isCohortBootstrapSource,
     isJoinedCanonicalBootstrap,
@@ -194,6 +196,7 @@ const {
     readLegacyBootstrapState,
     resumeCanonicalBootstrapCreator,
     stageCanonicalBootstrap,
+    queryCanonicalBootstrap,
 } = require("./bootstrap");
 
 /** @typedef {import('./errors').AnyJournalError} AnyJournalError */
@@ -211,6 +214,8 @@ const {
 /** @typedef {import('./merge_contract').MergeOf} MergeOf */
 /** @typedef {import('./merge_contract').StampedChange} StampedChange */
 /** @typedef {import('./merge_stamp').MergeStamp} MergeStamp */
+const { streamEndsAgree } = require("./stream_ends");
+
 /** @typedef {import('./merge_fold').MergeFold} MergeFold */
 /** @typedef {import('./records').InvalidateEvent} InvalidateEvent */
 /** @typedef {import('./records').JournalRecord} JournalRecord */
@@ -247,7 +252,8 @@ module.exports = {
     isCohortBootstrapSource, isJoinedCanonicalBootstrap, isLegacyBootstrapState,
     isResumedCanonicalCreator, joinCanonicalBootstrap, makeCanonicalBootstrapSnapshot,
     makeCohortBootstrapSource, readLegacyBootstrapState, resumeCanonicalBootstrapCreator,
-    stageCanonicalBootstrap, authorityCompare, contextOf, compareCertificates,
+    stageCanonicalBootstrap, isCanonicalBootstrapExists, isCanonicalBootstrapIndeterminate,
+    queryCanonicalBootstrap, authorityCompare, contextOf, compareCertificates,
     coversValueInvalidations, deriveFreshness, effectiveInputsOf, HeadSelectionClass,
     isEligibleCertificate, NodeFreshnessClass, occurrenceOf, ProjectionClass,
     SelectedCertificateClass, selectedValueId, selfProofReady, validateDependencyClosure,
@@ -271,7 +277,7 @@ module.exports = {
     parseJournalRecordId, predecessorJournalSequence, requireSuccessorJournalSequence,
     successorJournalSequence, recordAtSequence, recordsUpToSequence, replicaFrontier,
     requireObservedValue, resolveValueEvent, semanticEventsOfReplica, semanticEventsUpToSequence,
-    sortValidationBasis, streamOf, tryDecodeJournalRecord, validateAuthorityExtension,
+    sortValidationBasis, streamEndsAgree, streamOf, tryDecodeJournalRecord, validateAuthorityExtension,
     validateBasisValues, validateCausalContextClosure, validateCompleteLocalPrefix,
     validateCurrentShapeBasis, validateNoForwardOwnWriterReference, validateEventContext,
     validateInvalidationScope, validateJournalReplica, validateOrdinaryBasisReasons,

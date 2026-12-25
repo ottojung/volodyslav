@@ -34,6 +34,8 @@ const {
     renderChangedKeys,
     renderToFilesystem,
 } = require('./render');
+const { refuseDatabaseBehindCheckpoint, refuseMigrationBehindCheckpoint } = require('./behind_checkpoint');
+const { CHECKPOINT_WORKING_PATH, DATABASE_SUBPATH, LIVE_DATABASE_WORKING_PATH } = require('./paths');
 
 /** @typedef {import('../../../gitstore/transaction_retry').RemoteLocation} RemoteLocation */
 /** @typedef {import('./root_database').RootDatabase} RootDatabase */
@@ -70,26 +72,6 @@ const {
  * @property {LevelDatabase} levelDatabase
  * @property {import('../../../random/seed').NonDeterministicSeed} seed
  */
-
-/**
- * Path (relative to `workingDirectory()`) of the git repository that stores the
- * rendered database snapshot.
- * @type {string}
- */
-const CHECKPOINT_WORKING_PATH = "generators-database";
-
-/**
- * Subdirectory name inside `CHECKPOINT_WORKING_PATH` where the rendered
- * filesystem snapshot is written and tracked by git.
- * @type {string}
- */
-const DATABASE_SUBPATH = "rendered";
-
-/**
- * Path (relative to `workingDirectory()`) of the live LevelDB directory.
- * @type {string}
- */
-const LIVE_DATABASE_WORKING_PATH = "generators-leveldb";
 
 /**
  * @param {{ environment: Environment }} capabilities
@@ -179,6 +161,7 @@ async function checkpointDatabase(
                     keysChangedSinceRender
                 );
                 if (changed === undefined) {
+                    await refuseDatabaseBehindCheckpoint(capabilities, database, workDir, 'HEAD');
                     await renderToFilesystem(capabilities, database, outputDir, activeReplica);
                 } else {
                     capabilities.logger.logDebug(
@@ -217,6 +200,9 @@ async function checkpointDatabase(
  * The post-migration snapshot renders the newly active replica (after the switch).
  * Both are rendered to `r/` so the snapshot path is stable across migrations.
  *
+ * An older copy of the database than the one this device saved is refused before
+ * anything is committed.
+ *
  * @template T
  * @param {CheckpointCapabilities} capabilities
  * @param {RootDatabase} rootDatabase
@@ -238,6 +224,7 @@ async function checkpointMigration(
         CHECKPOINT_WORKING_PATH,
         "empty",
         async ({ workDir, commit }) => {
+            await refuseMigrationBehindCheckpoint(capabilities, rootDatabase, workDir);
             capabilities.logger.logDebug({ preMessage, postMessage }, "Rendering pre-migration database snapshot");
             await renderToFilesystem(
                 capabilities,

@@ -182,7 +182,13 @@ describe("planForeignSuffixImport, the missing suffix it streams", () => {
         // The receiver retains `A:1`; the source offers `A:1 .. A:3`, so the
         // imported range is `A:2 .. A:3`.
         const receiver = sourceOf([
-            [WRITER_A, [value(WRITER_A, "1", NODE_K, [], 100, "1-abcdefghi")]],
+            [
+                WRITER_A,
+                [
+                    value(WRITER_A, "1", NODE_K, [], 100, "1-abcdefghi"),
+                    value(WRITER_A, "2", NODE_K, [[WRITER_A, "1"]], 110, "1-abcdefghi"),
+                ],
+            ],
         ]);
         const source = recordingSource(sourceOf([
             [
@@ -202,13 +208,11 @@ describe("planForeignSuffixImport, the missing suffix it streams", () => {
         });
         expect("error" in plan).toBe(false);
 
-        // Every read opens at the first missing coordinate, including the seam
-        // check, so the retained prefix `A:1` is never read: the whole-prefix
-        // reader yields nothing at all. `incremental-graph-journal-sync.md`
-        // §Immutable overlap law requires exactly this — ordinary synchronization
-        // does not rescan the complete retained overlap.
-        expect(source.suffixFroms().length).toBeGreaterThan(0);
-        expect(new Set(source.suffixFroms())).toEqual(new Set(["2"]));
+        // `incremental-graph-journal-sync.md` §Immutable overlap law: ordinary
+        // synchronization compares only the last shared record, `A:2`, and does not
+        // rescan the retained overlap, so `A:1` is never read and the whole-prefix
+        // reader yields nothing at all.
+        expect(new Set(source.suffixFroms())).toEqual(new Set(["2", "3"]));
         expect(source.prefixReads()).toEqual([]);
     });
 

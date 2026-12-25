@@ -1,0 +1,12 @@
+{
+  "type": "config",
+  "config": {
+    "help": "h",
+    "shortcuts": [
+      {
+        "pattern": "ab",
+        "replacement": "cd"
+      }
+    ]
+  }
+}

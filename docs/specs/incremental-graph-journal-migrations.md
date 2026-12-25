@@ -93,6 +93,8 @@ artifact.graphSchemeString == expectedBootstrapTargetGraphSchemeString
 
 Otherwise bootstrap fails `JournalVersionCompatibilityError` before authoring history.
 
+The expected bootstrap target of an installation is exactly the version and graph scheme its own pre-Journal database persists: bootstrap changes neither (§1), whatever release runs it. Installations of one cohort which ran the same pre-Journal version therefore join one artifact even when they upgrade at different times and to different releases, and the ordinary Journal-aware migration then brings each from that stored version to its running release.
+
 No permanent decoder/migration ladder for every historical artifact is required.
 
 ## 4. Canonical bootstrap source decision and publication arbitration
@@ -133,7 +135,9 @@ No particular peer must reconcile, acknowledge, or return merely for bootstrap t
 
 ## 5. Canonical creator records
 
-The canonical creator uses its existing durable `DatabaseFingerprint` as `JournalAuthor` and starts its Journal at frontier zero.
+The canonical creator starts its Journal at frontier zero under a **new** `DatabaseFingerprint`, generated for this bootstrap and installed together with its records; the same holds for a joining installation (§7).
+
+A pre-Journal database can be bootstrapped more than once: an installation upgrades, a copy of its pre-Journal database is put back and used, and it upgrades again. Under the persisted fingerprint the second bootstrap would author different records at coordinates other installations already hold from the first. A new fingerprint per bootstrap keeps the two histories two writers, which the ordinary join reconciles. NodeIdentifiers which the pre-Journal database allocated are preserved and keep the prefix they were allocated under.
 
 ### 5.1 Deterministic canonical authority
 
@@ -246,11 +250,11 @@ Thus no query result alone can make a candidate canonical, and no local creator 
 
 ## 6. Creator resume and unknown publication outcome
 
-A crash may occur after conditional publication succeeds but before the creator receives the result or cuts over its local active database. It may therefore restart with supported pre-Journal state plus a staged candidate while the publication outcome is unknown.
+Conditional publication may succeed without the creator receiving the result, so the publication outcome can be unknown while this bootstrap still runs. A crash may also occur after publication and before local cutover, or after the cutover and before the ordinary migration ended (`database-lifecycle.md` §8.1); the next startup is then a new bootstrap with a new fingerprint, which finds the published artifact and joins it like any other installation. Its occurrences are the artifact's own, so the join authors no second occurrence of them.
 
 On retry/restart, first re-query the canonical source:
 
-- `Exists(B)` with `B.creatorWriter == local DatabaseFingerprint` -> validate B and use creator-resume;
+- `Exists(B)` with `B.creatorWriter ==` the fingerprint of this bootstrap -> validate B and use creator-resume;
 - `Exists(B)` with another creator -> discard any staged local candidate and ordinary-join B;
 - `DefinitelyAbsent` -> if a deterministic staged/reconstructed candidate is available, retry **that same** conditional publication; do not invent a second distinct candidate;
 - `IndeterminateOrError` -> fail without cutover.
@@ -259,7 +263,7 @@ If:
 
 ```text
 local state is still supported pre-Journal state
-artifact.creatorWriter == local DatabaseFingerprint
+artifact.creatorWriter == the DatabaseFingerprint of this bootstrap
 artifact target version/schema is supported
 ```
 
@@ -284,7 +288,7 @@ A different fingerprint cannot use creator-resume.
 
 ## 7. Joining the canonical bootstrap
 
-A joining installation keeps its own fingerprint/writer identity.
+A joining installation authors under its own new fingerprint/writer identity (§5), never the creator's.
 
 Let:
 

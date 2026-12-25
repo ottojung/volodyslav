@@ -50,7 +50,7 @@ A local installation is in one of these lifecycle states:
 - **Absent** — no supported local database/writer identity is present locally,
   including after complete loss of the local database;
 - **Legacy/migratable** — a structurally valid supported pre-Journal database
-  exists;
+  exists, possibly with the Journal of an unfinished upgrade (§8.1);
 - **Current** — active database version/schema match the running application
   and graph equals Journal replay;
 - **Incompatible for an operation** — independently valid state cannot
@@ -196,6 +196,15 @@ IncrementalGraph state. Under the normal supported Git persistence model,
 successfully published branch history is not silently rewound while still
 being treated as ordinary recoverable state.
 
+The recovery source answers with this installation's own **latest checkpoint**.
+A checkpoint is committed to the installation's branch in the local checkpoint
+repository first and pushed after that, so one which could not be pushed is only
+there. The local branch is the latest checkpoint when it holds a rendered
+database and either contains the commit of the remote branch, or the remote
+answers that it holds no such branch. When the local repository is missing,
+unreadable, behind or diverged, the remote branch is. A remote which cannot be
+asked makes the query indeterminate, whatever the local repository holds.
+
 Therefore a writer record which survives complete loss of the local database
 on some other participating installation must already have passed through the
 remote publication path. Local records written after the last successful
@@ -254,6 +263,16 @@ retained history.
 
 The restored snapshot may be at an older supported Journal version. Startup
 then runs the normal migration gate before exposing graph APIs.
+
+The latest checkpoint may also be one of a **pre-Journal** database: the
+installation was not upgraded yet, or its upgrade did not finish (§8.1). Such a
+checkpoint has no Journal of its own, so its graph and metadata are restored as
+the pre-Journal database they are, at their stored version and without any
+leftover Journal, and the bootstrap/migration gate treats the result like every
+other pre-Journal database.
+
+Either restore is written beside the live path and moved into place complete, so
+an interrupted restore leaves the installation Absent.
 
 ### 4.3 Fresh creation only after definite absence
 
@@ -437,6 +456,34 @@ version that differs from the running one, including one written by a newer
 release, is migrated in one step by the running release's callback, which
 decides what to keep, invalidate, replace, delete or create.
 
+An upgrade from pre-Journal state installs the bootstrap first and runs the
+ordinary migration after it. Stopped in between, it leaves a database which holds
+a Journal at the pre-Journal version, and the pre-Journal release can go on using
+it, changing the graph and not the Journal. This is still **supported pre-Journal
+state**: its graph is authoritative, its Journal is a leftover, and the next
+upgrade bootstraps the graph again under a new fingerprint. It is recognized by
+two facts which must both hold:
+
+- it holds `bootstrap` records, and no semantic record with a reason other than
+  `bootstrap` and `migration`. No graph API is exposed before the ordinary migration ends, and
+  every later use records other reasons, so a database with history of its own
+  never qualifies; and
+- its stored version is still the version it was bootstrapped at, which the
+  canonical bootstrap artifact names. Only the ordinary migration changes that
+  version. When the cohort definitely holds no artifact any more, the absence of
+  `migration` records stands in for this.
+
+When the records qualify and the artifact cannot be read, startup fails, as for
+every unresolved bootstrap. A database of a Journal release is never bootstrapped
+again; when its graph and Journal disagree, its migration fails and says so.
+
+A migration also refuses an **older copy** of the database, before it commits
+anything: a copy whose checkpoint repository holds records of its own writer it
+lacks, or a freshly bootstrapped pre-Journal copy when this installation's latest
+checkpoint (§4.1) holds a Journal under another version. A pre-Journal copy which
+the pre-Journal release used and synchronized again is not refused, because the
+latest checkpoint is then that release's.
+
 Absence of stored version is treated as fresh only under genuine
 fresh-creation rules; it does not erase structured existing state whose
 metadata is malformed/missing.
@@ -462,6 +509,14 @@ Representation-only change is not a separate pre-Journal decision in this
 lifecycle. Actual graph/schema/representation migration runs only after Journal
 bootstrap as an ordinary Journal-aware migration using the canonical
 whole-history codec and semantic decisions such as `keep`.
+
+That target is the version and graph scheme the pre-Journal database itself
+persists. The migration from that stored version to the running version runs
+next, as an ordinary Journal-aware migration, so an upgrade from pre-Journal
+state may skip releases whose graph schema differs.
+
+Bootstrap installs a new `DatabaseFingerprint` with the records it authors
+(`incremental-graph-journal-migrations.md` §5).
 
 The running release is not required to retain legacy bootstrap support
 forever. An artifact whose target version/schema is not exactly the release's
@@ -530,14 +585,29 @@ No computor executes during sync.
 A completely absent installation uses §4, not ordinary sync. A pre-Journal
 installation completes §8.2 before ordinary sync.
 
+### Publication of this installation's database
+
+An installation's published snapshot is always a snapshot of its own database,
+under its own writer identity. A synchronization publishes the database before it
+reads the other hosts, and publishes it again when a host merge changed it. After a
+synchronization that reports success, another installation which reads this one's
+published snapshot therefore finds everything this one shows. When nothing changed,
+nothing is published.
+
+An installation whose snapshot was never published publishes its first one the same
+way. Only a definite answer that none exists permits that; an unreachable or
+unreadable transport fails the synchronization. Publication only ever adds to the
+history already published.
+
 ### Failure handling
 
 Synchronization is not globally atomic across all remote hosts. Each host is
 processed independently: a failure for one host is recorded, its staging
 cleanup is attempted, and synchronization continues with the remaining hosts.
-Successful earlier or later host merges remain committed. After all hosts have
-been attempted, Volodyslav reports an aggregate synchronization failure if any
-host failed; the aggregate error carries the per-host failure records. This
+Successful earlier or later host merges remain committed, and are published. After
+all hosts have been attempted, Volodyslav reports an aggregate synchronization failure if any
+host failed; the aggregate error carries the per-host failure records, and one for
+this installation when publishing the merged database failed too. This
 documented partial-success behavior is not corruption. The pairwise procedure
 and the multi-source execution rule are normative in
 `incremental-graph-journal-sync.md` §Multi-source execution.
@@ -564,7 +634,14 @@ fails `JournalWriterBehindError` before importing/authorship. This is the same
 corrupted/unsupported lifecycle condition as §5; reset does not repair it and
 there is no existing-writer rollback-recovery transition.
 
-An explicit reset or synchronization requested on a completely absent installation first runs the absent-state decision of §4: it restores this installation's own history when that exists, and creates a new writer identity (§4.3) only on definite absence. The reset then runs on that receiver; it never adopts the source's writer (§14). Continuing an existing writer is only absent-state restoration (§4). The Journal synchronization and reset operations never stand in for that decision: asked of an installation that has not been started (no live database, or one that holds no Journal state and no graph row, such as one an interrupted attempt left behind), they refuse before writing or pushing anything, so neither mints an identity of its own. A leftover directory of that kind comes from an interrupted creation of the database; startup opens it and initializes it under the identity it holds, which is the fresh-creation identity §4 had already chosen. Pre-Journal bootstrap
+The receiver publishes its own database before the reset changes anything and
+again after it succeeded (§9 `Publication of this installation's database`), so the
+state the reset replaces stays in its published history. The source snapshot is held
+at one immutable cut taken before the first of these publications, and is never
+published as the receiver's. A refused or failed reset leaves the receiver's database
+selected as it was, and its own published snapshot holding that database.
+
+An explicit reset or synchronization requested before startup opened the database runs startup first, whether or not a live directory exists, so a database that still needs its bootstrap or migration gets it before it is synchronized or reset. On a completely absent installation that is the absent-state decision of §4: it restores this installation's own history when that exists, and creates a new writer identity (§4.3) only on definite absence. The reset then runs on that receiver; it never adopts the source's writer (§14). Continuing an existing writer is only absent-state restoration (§4). The Journal synchronization and reset operations never stand in for that decision: asked of an installation that has not been started (no live database, or one that holds no Journal state and no graph row, such as one an interrupted attempt left behind), they refuse before writing or pushing anything, so neither mints an identity of its own. A leftover directory of that kind comes from an interrupted creation of the database; startup opens it and initializes it under the identity it holds, which is the fresh-creation identity §4 had already chosen. Pre-Journal bootstrap
 join is also not reset: divergent bootstrap values represent pre-existing
 legacy facts and do not inherit reset's causally-later target-repair
 semantics.

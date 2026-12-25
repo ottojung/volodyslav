@@ -58,6 +58,7 @@ const {
     takeRetainedState,
 } = require("./retained_registry");
 
+const { retainedRecords } = require("./retained_records");
 const { reconcileCommittedFrontier, reconcileRetainedWriterHead } = require("./writer_head");
 
 
@@ -88,6 +89,7 @@ module.exports = {
     readCurrentOccurrence,
     readJournalSource,
     readRetainedJournal,
+    retainedRecords,
     readRetainedLengths,
     readRetainedReplayState,
     reconcileCommittedFrontier,

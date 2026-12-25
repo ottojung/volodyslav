@@ -1,10 +1,11 @@
 const path = require('path');
-const { transaction } = require('../../../gitstore');
+const { workingRepository } = require('../../../gitstore');
 const {
     CHECKPOINT_WORKING_PATH,
     DATABASE_SUBPATH,
     LIVE_DATABASE_WORKING_PATH,
 } = require('./gitstore');
+const { publishDatabase } = require('./publish_database');
 const { makeRootDatabase, LAST_NODE_INDEX_KEY } = require('./root_database');
 const { scanFromFilesystem } = require('./render');
 const { requireValidFingerprint } = require('./fingerprint');
@@ -144,16 +145,6 @@ async function importResetSnapshotIntoDatabase(capabilities, database, workTree,
         await capabilities.creator.createDirectory(importDirectory);
     }
 
-    // A Journal reset needs a started receiver: one that retains its Journal state or
-    // graph rows. A receiver with neither has had no absent-state decision made for it
-    // (an installation left half created by an earlier attempt), so the reset refuses,
-    // before anything is written, rather than give it an identity of its own
-    // (database-lifecycle.md §4, §10).
-    if (journalReset !== undefined
-        && !(await isStartedReplica(database.schemaStorageForReplica(database.currentReplicaName())))) {
-        throw new JournalDatabaseNotStartedError('reset');
-    }
-
     const preImportFingerprint = database.getFingerprint();
 
     await scanFromFilesystem(
@@ -240,18 +231,61 @@ async function importResetSnapshotIntoDatabase(capabilities, database, workTree,
 }
 
 /**
+ * Run a callback on a temporary work tree of one commit of the checkpoint repository.
+ *
+ * @template T
  * @param {Capabilities} capabilities
- * @param {string} workTree
+ * @param {string} commit
+ * @param {(workTree: string) => Promise<T>} callback
+ * @returns {Promise<T>}
+ */
+async function withCommitWorkTree(capabilities, commit, callback) {
+    const repository = path.join(capabilities.environment.workingDirectory(), CHECKPOINT_WORKING_PATH);
+    const workTree = await capabilities.creator.createTemporaryDirectory();
+    try {
+        await capabilities.git.call(
+            '-C', repository, '-c', 'safe.directory=*',
+            'worktree', 'add', '--quiet', '--detach', workTree, commit
+        );
+        return await callback(workTree);
+    } finally {
+        // A failed cleanup must not hide how the reset itself went.
+        try {
+            await capabilities.deleter.deleteDirectory(workTree);
+            await capabilities.git.call(
+                '-C', repository, '-c', 'safe.directory=*',
+                'worktree', 'prune'
+            );
+        } catch (error) {
+            capabilities.logger.logInfo(
+                { workTree, error },
+                'Failed to remove the temporary work tree of a reset'
+            );
+        }
+    }
+}
+
+/**
+ * Reset the live database to the snapshot another host's branch holds.
+ *
+ * This host's own branch holds only its own database throughout. The source snapshot is
+ * read at the commit its branch is at when the reset begins, and only from there. The
+ * live database is checkpointed and pushed before the reset replaces anything in it, so
+ * entries which were not synchronized yet are in this host's Git history, and once more
+ * after the reset succeeded. A refused or failed reset leaves the live database selected
+ * as it was, and the branch holding it.
+ *
+ * @param {Capabilities} capabilities
+ * @param {{ url: string }} remoteLocation
+ * @param {string} hostname - The host to reset to.
  * @param {ResetReceiverToSnapshot | undefined} journalReset
  * @returns {Promise<void>}
  */
-async function replaceLiveDatabaseWithResetSnapshot(capabilities, workTree, journalReset) {
-    const workingDirectory = capabilities.environment.workingDirectory();
+async function synchronizeResetToHostname(capabilities, remoteLocation, hostname, journalReset) {
     const liveDatabasePath = path.join(
-        workingDirectory,
+        capabilities.environment.workingDirectory(),
         LIVE_DATABASE_WORKING_PATH
     );
-
     const liveDbExisted = (await capabilities.checker.directoryExists(liveDatabasePath)) !== null;
     if (journalReset !== undefined && !liveDbExisted) {
         // Checked before anything opens the directory, so a refused reset leaves no
@@ -259,48 +293,47 @@ async function replaceLiveDatabaseWithResetSnapshot(capabilities, workTree, jour
         throw new JournalDatabaseNotStartedError('reset');
     }
 
-    let database = await makeRootDatabase(
+    const sourceCommit = await workingRepository.fetchHostCommit(
         capabilities,
-        liveDatabasePath
+        CHECKPOINT_WORKING_PATH,
+        remoteLocation,
+        hostname
     );
 
+    let database = await makeRootDatabase(capabilities, liveDatabasePath);
     try {
-        const switchedReplica = await importResetSnapshotIntoDatabase(
+        // A Journal reset needs a started receiver: one that retains its Journal state or
+        // graph rows. A receiver with neither has had no absent-state decision made for it
+        // (an installation left half created by an earlier attempt), so the reset refuses,
+        // before anything is written or pushed, rather than give it an identity of its own
+        // (database-lifecycle.md §4, §10).
+        if (journalReset !== undefined
+            && !(await isStartedReplica(database.schemaStorageForReplica(database.currentReplicaName())))) {
+            throw new JournalDatabaseNotStartedError('reset');
+        }
+        if (liveDbExisted) {
+            await publishDatabase(capabilities, 'pre-reset checkpoint', database, remoteLocation);
+        }
+        const openDatabase = database;
+        const switchedReplica = await withCommitWorkTree(
             capabilities,
-            database,
-            workTree,
-            liveDbExisted,
-            journalReset
+            sourceCommit,
+            async (workTree) => await importResetSnapshotIntoDatabase(
+                capabilities,
+                openDatabase,
+                workTree,
+                liveDbExisted,
+                journalReset
+            )
         );
         if (switchedReplica) {
             await database.close();
             database = await makeRootDatabase(capabilities, liveDatabasePath);
         }
+        await publishDatabase(capabilities, `reset to ${hostname}`, database, remoteLocation);
     } finally {
         await database.close();
     }
-}
-
-/**
- * @param {Capabilities} capabilities
- * @param {{ url: string }} remoteLocation
- * @param {ResetReceiverToSnapshot | undefined} journalReset
- * @returns {Promise<void>}
- */
-async function synchronizeResetToHostname(capabilities, remoteLocation, journalReset) {
-    await transaction(
-        capabilities,
-        CHECKPOINT_WORKING_PATH,
-        remoteLocation,
-        async (store) => {
-            const workTree = await store.getWorkTree();
-            await replaceLiveDatabaseWithResetSnapshot(
-                capabilities,
-                workTree,
-                journalReset
-            );
-        }
-    );
 }
 
 module.exports = {

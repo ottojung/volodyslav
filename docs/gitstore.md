@@ -42,7 +42,8 @@ A persistent clone of the authoritative store, kept on disk inside `environment.
 `workingRepository.getRepository(capabilities, workingPath, initial_state)` is the gatekeeper:
 
 - If the local copy does not yet exist (no `HEAD` file), it is created:
-  - For a `RemoteLocation`: cloned from the remote URL, then made pushable.
+  - For a `RemoteLocation` which holds this host's branch: cloned from the remote URL, then made pushable.
+  - For a `RemoteLocation` which answers that it holds no such branch (a new host): a new repo is initialised as for `"empty"` and connected to the remote. Nothing is pushed yet; the first `synchronize` after a commit creates the branch. A remote that cannot be reached is an error, never taken for one without the branch.
   - For `"empty"`: a new repo is initialised, made pushable, and seeded with one empty commit so the branch exists.
 - If the local copy already exists, the call returns immediately without touching the remote.
 
@@ -93,7 +94,7 @@ await checkpointSession(capabilities, workingPath, initial_state, async ({ workD
 
 **Before invoking the callback**, `checkpointSession` always performs these steps automatically:
 
-1. **Reset and clean**: aborts any in-progress `merge`/`rebase`/`cherry-pick`/`revert`, then makes the repository clean. On a repository that already has commits, this includes `git reset --hard HEAD` and `git clean -fd`. On an unborn repository (no commits yet), gitstore still runs this cleanup path and may first create an `"Initial empty commit"` so the work tree can be reset into a deterministic clean state. This **discards all uncommitted changes and untracked files** in the work tree.
+1. **Reset and clean**: deletes lock files (`index.lock` and the like) which a killed git process left more than five minutes ago, aborts any in-progress `merge`/`rebase`/`cherry-pick`/`revert`, then makes the repository clean. On a repository that already has commits, this includes `git reset --hard HEAD` and `git clean -fd`. On an unborn repository (no commits yet), gitstore still runs this cleanup path and may first create an `"Initial empty commit"` so the work tree can be reset into a deterministic clean state. This **discards all uncommitted changes and untracked files** in the work tree.
 2. **Ensure hostname branch**: checks out the `<hostname>-main` branch with `git checkout -B`, creating or resetting that branch as needed, including after unborn-repository initialization.
 
 Do not call `checkpointSession` if the working copy may contain uncommitted state you want to preserve. Use the lower-level gitstore APIs directly in that case.
@@ -180,14 +181,22 @@ Three independent operations that work on the same local copy for different purp
 | | `workingRepository.synchronize` | `gitstore.transaction` | `gitstore.checkpoint` |
 |---|---|---|---|
 | **Purpose** | Bi-directional sync with real remote | Atomically mutate files via temp work tree | Directly commit current working copy state |
-| **Direction** | pull from remote, then push to remote, and for generators optionally merge other fetched hostname branches | clone → transform → push to working copy | `add --all` + `commit` on working copy |
+| **Direction** | pull this host's branch from remote, then push it | clone → transform → push to working copy | `add --all` + `commit` on working copy |
 | **Temp dir** | No | Yes (cleaned up always) | No |
 | **Push to remote** | Yes | No (writes to local working copy only) | No |
 | **Retries** | Up to 100 attempts | Up to `maxAttempts` (default 5) on `PushError` | None |
 | **Nothing-to-commit** | N/A | N/A | No-op (skips commit) |
 | **Mutex** | No | Yes | Yes |
 
-`synchronize` is never called inside `transaction` or `checkpoint`. They operate independently: transactions and checkpoints write to the local working copy; synchronisation propagates those writes to the real remote and pulls in changes made elsewhere.
+`synchronize` is never called inside `transaction` or `checkpoint`, except to set up a working copy which does not exist yet. They operate independently: transactions and checkpoints write to the local working copy; synchronisation propagates those writes to the real remote and pulls in changes made elsewhere.
+
+### How `synchronize` pulls and pushes
+
+The local branch is fast-forwarded to `origin/<hostname>-main` and pushed with an ordinary push: gitstore never force-pushes and never deletes a remote branch. A local branch that has diverged from the remote one is an error.
+
+One kind of local branch has no history in common with the remote one without having diverged from it: a working copy created as `"empty"` and connected to the remote later, for example because a migration made a checkpoint while the working copy was missing. Its latest commit is a snapshot of this host's current state, so `synchronize` places it on top of the remote branch (`git merge --strategy=ours --allow-unrelated-histories`), keeping its files and both histories, and pushes the result. When such a working copy holds no files, it takes over the remote branch instead.
+
+`synchronize` succeeds for an existing working copy only after its push succeeded.
 
 ---
 
@@ -205,17 +214,23 @@ fetched one commit deep. The active branch is derived from
 `[0-9a-zA-Z_-]+`. Using `--no-single-branch` keeps all remote hostname branches
 discoverable locally without pulling their full history.
 
-For the generators database, synchronisation performs one extra reconciliation
-pass after the normal pull/push (or clone/reset) flow:
+### Synchronising the generators database
 
-1. `git fetch origin`
-2. enumerate `refs/remotes/origin/*`
-3. merge every matching `origin/<hostname>-main` branch except the current one
+A host's branch holds checkpoints of that host's own database and nothing else. A
+synchronisation:
 
-The merge uses `git merge --no-edit --allow-unrelated-histories` because host
-branches may have diverged from separate roots. Merge failures are collected per
-hostname so synchronisation can keep merging the remaining branches and then
-report an organized summary of the hosts that failed.
+1. renders the live database into the working copy, commits it, and pushes this
+   host's branch;
+2. fetches every other `origin/<hostname>-main` branch and merges its database
+   into the live one, collecting failures per hostname so that one failing host does
+   not stop the others; and
+3. when a merge changed the live database, renders, commits and pushes again, so that
+   this host's branch holds what it just received.
+
+Step 3 also runs when some of the hosts failed to merge. If its push fails, the
+synchronisation fails; when hosts failed to merge as well, the report lists that
+failure next to theirs, under this host's name. Without a change there is no commit
+and nothing to push, so hosts which have everything stop producing commits.
 
 ### Sync reset targets (`Reset to Host`)
 
@@ -223,10 +238,21 @@ The sync API supports one reset payload form:
 
 - `{"reset_to_hostname": "<hostname>"}` — reset to the specific hostname branch (`<hostname>-main`).
 
-When `reset_to_hostname` is provided, the local working branch remains the
-current host branch, but its files are reset to match
-`origin/<hostname>-main` (including deletions). If that reset changes files, a
-new commit is created with a merge-like reset message.
+When `reset_to_hostname` is provided, the live database is reset to the snapshot
+that `origin/<hostname>-main` holds:
+
+1. the source branch is fetched and the commit it is at is noted; a host without a
+   branch is refused here;
+2. this host's own database is committed and pushed to its own branch, so entries
+   which were not synchronised yet are in its Git history;
+3. the source snapshot is read from the noted commit and the live database is reset to
+   it; and
+4. the resulting database is committed and pushed to this host's own branch.
+
+The source snapshot is never written to this host's branch, which therefore keeps this
+host's identity throughout. A reset that is refused or fails leaves the live database
+as it was, and the branch holding it. Resetting to this host's own name returns to what
+its branch held on the remote when the reset began.
 This is what powers the frontend **Reset to Host** mode.
 
 To power the **Reset to Host** UI, the backend also exposes a hostname discovery

@@ -39,9 +39,10 @@ class JournalForkError extends JournalError {
     constructor(recordId, firstMeaning, secondMeaning) {
         super(
             "JournalForkError",
-            `Writer coordinate ${recordId} has two different canonical meanings: ` +
-                `${firstMeaning} and ${secondMeaning}. Immutable writer-history disagreement ` +
-                `is not an ordinary graph conflict.`
+            `Writer coordinate ${recordId} holds two different records, so the writer's ` +
+                `history forked: two copies of one database kept writing. Nothing was ` +
+                `imported. Immutable writer-history disagreement is not an ordinary graph ` +
+                `conflict.`
         );
         this.recordId = recordId;
         this.firstMeaning = firstMeaning;
@@ -311,9 +312,10 @@ class JournalWriterBehindError extends JournalError {
     constructor(localWriter, localHeadSequence, sourceHeadSequence) {
         super(
             "JournalWriterBehindError",
-            `Local writer ${localWriter} is at ${localWriter}:${localHeadSequence}, ahead of the ` +
-                `source's ${localWriter}:${sourceHeadSequence}. This is unsupported state, not a ` +
-                `request to repair the receiver.`
+            `This database holds the records of its own writer ${localWriter} only up to ` +
+                `${localHeadSequence}, but that writer's records up to ${sourceHeadSequence} exist. ` +
+                `So the database is an older copy, or another device uses a copy of it. ` +
+                `Nothing was imported.`
         );
         this.localWriter = localWriter;
         this.localHeadSequence = localHeadSequence;

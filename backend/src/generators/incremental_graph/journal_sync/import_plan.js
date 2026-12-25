@@ -79,7 +79,7 @@
 
 const { makeAdmittedIndex, validateImportedRecord } = require("./admission");
 const { validateAdmittedRelationsWithRetained } = require("./retained_closure");
-const { readRetainedOverlap } = require("./retained_overlap");
+const { readRetainedOverlap, validateSharedPrefixEnds } = require("./retained_overlap");
 
 const {
     compareJournalSequence,
@@ -422,6 +422,10 @@ async function planForeignSuffixImport(plan) {
                 ),
             };
         }
+    }
+    const fork = await validateSharedPrefixEnds(source, receiver);
+    if (fork !== undefined) {
+        return { error: fork };
     }
 
     /** @type {ImportedSuffix[]} */

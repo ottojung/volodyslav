@@ -91,7 +91,7 @@ m = min(frontierR[A], frontierS[A])
 
 Then their prefixes A:1..m are identical. In particular there is no supported state pair with an agreeing prefix A:1..k followed by distinct A:k+1 records while both continuations remain eligible to coexist or later combine.
 
-Thus ordinary synchronization/reset may rely on shared-prefix identity and validate only newly admitted/affected state as required by `$id-6845129073418625`; they are not required to rescan historical overlap merely to re-prove this lifecycle theorem.
+Thus ordinary synchronization/reset may rely on shared-prefix identity and validate only newly admitted/affected state as required by `$id-6845129073418625`; they are not required to rescan historical overlap merely to re-prove this lifecycle theorem. Comparing the last shared record of each writer (`incremental-graph-journal-sync.md` §Immutable overlap law) detects inputs outside the supported domain; the theorem does not depend on it.
 
 If conflicting same-ID evidence is nevertheless encountered while validating newly affected state or during explicit rebuild/maintenance, the input is corrupted/unsupported and is rejected as `JournalForkError`. The implementation does not reconcile such evidence using payload equality, authority, source preference, Git ancestry, or ID remapping.
 
@@ -248,7 +248,7 @@ If reaching the proposed bootstrap target requires semantic/time/allocator-depen
 
 ## Law 26: bootstrap creator resume is exact and non-authoring
 
-When local pre-Journal fingerprint equals `artifact.creatorWriter`, creator-resume directly compares persisted legacy semantics with `project(artifact)`. Equality installs exactly artifact history and reconstructs writer state without new semantic records. Mismatch is `JournalBootstrapForkError`.
+When the fingerprint of the running bootstrap equals `artifact.creatorWriter`, creator-resume directly compares persisted legacy semantics with `project(artifact)`. Equality installs exactly artifact history and reconstructs writer state without new semantic records. Mismatch is `JournalBootstrapForkError`.
 
 ## Law 27: bootstrap join does not invent legacy causality
 

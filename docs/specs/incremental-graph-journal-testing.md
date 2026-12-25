@@ -511,14 +511,20 @@ Assert artifact:
 
 Artifact target mismatch with running release fails `JournalVersionCompatibilityError`; indefinite historical support is not required.
 
-### Creator-resume crash regression
+### Creator crash and repeated-bootstrap regression
 
 Fixture:
 
 1. legacy C receives definite absence;
 2. C publishes canonical artifact;
-3. C crashes before local Journal cutover;
+3. C crashes before local Journal cutover, or cuts over and is later put back to a copy of its pre-Journal database and used;
 4. restart source returns that artifact while local persisted legacy DB remains.
+
+Expected: C joins its own artifact under a new fingerprint, authors no second occurrence of an unchanged legacy occurrence, keeps every entry added after the copy was put back, and other installations which already hold C's first history import the second without a fork.
+
+### Creator-resume regression
+
+Fixture: the publication response is lost and the same bootstrap re-queries the source.
 
 Expected when creator fingerprint and persisted legacy semantics match:
 
@@ -897,7 +903,7 @@ For each current database version test golden fixtures, round trip, malformed-fi
 
 At the supported boundary which newly admits/constructs offending records—ordinary local publication for its new batch, synchronization/reset import for newly admitted records, bootstrap construction/join, or Journal-aware migration—reject structural/causal defects in that newly affected state: stream gaps, missing/transitively-open context, wrong own-prefix, authority not extending causality, bad validation references/bases, illegal ordinary `"unknown"`, invalid value/proof scope references, NodeIdentifier collision, decreasing writer-state watermark, mixed record formats, and evidence that an existing local writer has lost a surviving suffix.
 
-Same-ID body disagreement across historical overlap is different: Laws 8/8a prove it impossible for compatible supported lifecycle states. Ordinary sync/reset do not rescan old overlap to rediscover it. An explicitly injected/corrupt fork fixture is rejected when explicit rebuild/maintenance validation actually reads the conflicting history.
+Same-ID body disagreement across historical overlap is different: Laws 8/8a prove it impossible for compatible supported lifecycle states. Ordinary sync/reset compare the last shared record of each writer, so a fork which reached that record is rejected with `JournalForkError`, and do not rescan older overlap to rediscover one. An explicitly injected/corrupt fork fixture is rejected when explicit rebuild/maintenance validation actually reads the conflicting history.
 
 Routine open and ordinary absent restoration of an already-committed trusted snapshot are not required to rediscover these conditions by rescanning retained history; their source/committed-state contracts must already hold.
 

@@ -13,6 +13,7 @@ const { openHeldGitSnapshot } = require('./held_git_snapshot');
 const { carriesJournalState } = require('./sync_merge');
 const { getRootDatabase } = require('./get_root_database');
 const { DATABASE_SUBPATH } = require('./gitstore');
+const { describeHostFailure } = require('./host_failure');
 
 /** @typedef {import('./synchronize').Capabilities} Capabilities */
 /** @typedef {import('./root_database').RootDatabase} RootDatabase */
@@ -23,7 +24,7 @@ const { DATABASE_SUBPATH } = require('./gitstore');
  * held synchronization is supplied.
  *
  * @param {Capabilities} capabilities
- * @param {{ rootDatabase: RootDatabase, journalSyncFromHeld?: SyncReceiverFromHeld }} state
+ * @param {{ rootDatabase: RootDatabase, receiverChanged: boolean, journalSyncFromHeld?: SyncReceiverFromHeld }} state
  * @param {string} workDir
  * @param {string} remoteBranch
  * @param {string} hostname
@@ -59,6 +60,7 @@ async function mergeHeldHostFromCommit(capabilities, state, workDir, remoteBranc
         }
         const { changed } = result;
         if (changed) {
+            state.receiverChanged = true;
             await state.rootDatabase.close();
             state.rootDatabase = await getRootDatabase(capabilities);
         }
@@ -67,7 +69,7 @@ async function mergeHeldHostFromCommit(capabilities, state, workDir, remoteBranc
             'Successfully merged host branch'
         );
     } catch (err) {
-        recordHostFailure(hostname, err instanceof Error ? err.message : String(err), false);
+        recordHostFailure(hostname, describeHostFailure(capabilities, err), false);
         capabilities.logger.logInfo(
             { hostname, error: err },
             'Failed to merge host branch; continuing with remaining hosts'
