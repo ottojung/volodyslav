@@ -29,7 +29,7 @@ const path = require("path");
 
 const { getRootDatabase } = require("../src/generators/incremental_graph/database");
 const { runMigration, runCanonicalBootstrapGate } = require("../src/generators/incremental_graph");
-const { readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
 const { makeInterface } = require("../src/generators/interface");

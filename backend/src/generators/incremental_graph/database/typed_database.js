@@ -41,8 +41,8 @@
  * @property {(key: TKey, value: TValue) => DatabasePutOperation<TValue, TKey>} putOp - Store a value operation
  * @property {(key: TKey) => DatabaseDelOperation<TValue, TKey>} delOp - Delete a value operation
  * @property {(options?: {gte?: TKey, lt?: TKey, limit?: number}) => AsyncIterable<TKey>} keys - Iterate keys, optionally within a bounded range
- * @property {(options?: {gte?: TKey, lte?: TKey, limit?: number}) => AsyncIterable<[TKey, TValue]>} entries - Bounded key/value range iterator
- * @property {() => Promise<void>} clear - Clear all entries
+ * @property {(options?: {gte?: TKey, lte?: TKey, limit?: number, reverse?: boolean}) => AsyncIterable<[TKey, TValue]>} entries - Bounded key/value range iterator
+ * @property {(options?: {gte?: TKey, lte?: TKey, reverse?: boolean}) => Promise<void>} clear - Remove the entries of a range, or all of them, in key order or in reverse
  */
 
 /**
@@ -157,7 +157,7 @@ class TypedDatabaseClass {
 
     /**
      * Iterate a bounded range without a record point-get or a history scan.
-     * @param {{gte?: TKey, lte?: TKey, limit?: number}} [options]
+     * @param {{gte?: TKey, lte?: TKey, limit?: number, reverse?: boolean}} [options]
      * @returns {AsyncIterable<[TKey, TValue]>}
      */
     async *entries(options) {
@@ -167,11 +167,14 @@ class TypedDatabaseClass {
     }
 
     /**
-     * Clear all entries in the database.
+     * Remove the entries of a range, or all of them. The removal is not one atomic write:
+     * a crash during it leaves the entries it had not reached, and it goes in key order,
+     * or in reverse key order when `reverse` is set.
+     * @param {{gte?: TKey, lte?: TKey, reverse?: boolean}} [options]
      * @returns {Promise<void>}
      */
-    async clear() {
-        await this.sublevel.clear();
+    async clear(options) {
+        await this.sublevel.clear(options ?? {});
     }
 }
 

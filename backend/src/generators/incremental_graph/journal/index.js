@@ -132,6 +132,8 @@ const {
     validateWriterStateMonotonicity,
 } = require("./well_formedness");
 
+const { validateJournalSource } = require("./well_formedness_stream");
+
 const {
     validateAuthorityExtension,
     validateCausalContextClosure,
@@ -280,7 +282,7 @@ module.exports = {
     sortValidationBasis, streamEndsAgree, streamOf, tryDecodeJournalRecord, validateAuthorityExtension,
     validateBasisValues, validateCausalContextClosure, validateCompleteLocalPrefix,
     validateCurrentShapeBasis, validateNoForwardOwnWriterReference, validateEventContext,
-    validateInvalidationScope, validateJournalReplica, validateOrdinaryBasisReasons,
+    validateInvalidationScope, validateJournalReplica, validateJournalSource, validateOrdinaryBasisReasons,
     validateRecordReferences, validateRetainedRangeCoverage, validateSameIdentityAgreement,
     validateStreamContiguity, validateTarget, validateTransitiveClosure,
     validateWriterStateMonotonicity, makeJournalBootstrapForkError, makeJournalCausalClosureError,

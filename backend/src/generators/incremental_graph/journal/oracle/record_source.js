@@ -82,6 +82,10 @@ function canonicalSequence(digits) {
  *   which ended the prefix, or `undefined` while the prefix is intact. A
  *   non-`undefined` failure means the reader delivered a partial prefix, and the
  *   consumer must not treat it as a whole one.
+ * @property {() => Promise<void>} [close] - Release what the reader holds open. A
+ *   consumer which may stop before the end of the retained prefix, for a failure of its
+ *   own or of the reader, calls it when it is done. A reader over an in-memory supply
+ *   has none.
  */
 
 /**

@@ -36,8 +36,8 @@ const { getRootDatabase } = require("../src/generators/incremental_graph/databas
 const { createIncrementalGraph } = require("../src/generators/incremental_graph");
 const {
     readCommittedWriterState,
-    readRetainedJournal,
 } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const { validateJournalReplica, isValueEvent, isInvalidateEvent } = require("../src/generators/incremental_graph/journal");
 const { journalSequenceToString } = require("../src/generators/incremental_graph/journal");
 

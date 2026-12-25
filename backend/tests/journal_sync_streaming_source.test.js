@@ -37,8 +37,8 @@ const {
 const {
     makeJournalRecordKey,
     readJournalSource,
-    readRetainedJournal,
 } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const {
     journalAuthorToString,
     makeJournalAuthor,

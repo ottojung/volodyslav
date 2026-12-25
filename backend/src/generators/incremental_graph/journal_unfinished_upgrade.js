@@ -20,9 +20,11 @@
  *   `incremental-graph-journal-migrations.md`). Only the ordinary migration changes it,
  *   to the version of a Journal release, which the pre-Journal artifact never names.
  *
- * The reason `migration` is accepted because a migration stopped just before its cutover
+ * The reason `migration` is accepted because a migration stopped before its cutover
  * leaves its records in the inactive replica, and a synchronization by the pre-Journal
- * release selects that replica without touching its Journal.
+ * release selects that replica without touching its Journal. Stopped while it still
+ * copied the history, the migration leaves only the first records of the bootstrap there,
+ * or nothing at all (`migration_journal.js`), so the records decide this case as well.
  */
 
 const {

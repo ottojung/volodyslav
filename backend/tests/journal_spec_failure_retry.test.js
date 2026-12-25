@@ -6,7 +6,8 @@
  * the failure only into the very first publication of an empty database.
  */
 const { makeSpecGraph, checkGraphEqualsReplay, value } = require("./journal_spec_graph_helpers");
-const { readRetainedJournal, readCommittedWriterState } = require("../src/generators/incremental_graph/journal_store");
+const { readCommittedWriterState } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const { journalSequenceToString, validateJournalReplica } = require("../src/generators/incremental_graph/journal");
 
 describe("Journal spec: failed publication after history exists", () => {

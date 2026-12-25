@@ -181,19 +181,23 @@ function canonicalWriterOrder(source) {
 async function streamWithReport(source, visit) {
     for (const author of canonicalWriterOrder(source)) {
         const reader = source.prefixReaderOf(author);
-        for (;;) {
-            const record = await reader.nextRecord();
-            if (record === undefined) {
-                break;
+        try {
+            for (;;) {
+                const record = await reader.nextRecord();
+                if (record === undefined) {
+                    break;
+                }
+                const reported = visit(record);
+                if (reported !== undefined) {
+                    return reported;
+                }
             }
-            const reported = visit(record);
-            if (reported !== undefined) {
-                return reported;
+            const mergeFailure = reader.failure();
+            if (mergeFailure !== undefined) {
+                return mergeFailure;
             }
-        }
-        const mergeFailure = reader.failure();
-        if (mergeFailure !== undefined) {
-            return mergeFailure;
+        } finally {
+            await reader.close?.();
         }
     }
     return undefined;

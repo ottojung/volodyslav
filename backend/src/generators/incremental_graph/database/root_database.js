@@ -26,7 +26,7 @@ const {
     unsafeStringToNodeIdentifier,
     versionToString,
 } = require('./types');
-const { RAW_BATCH_CHUNK_SIZE } = require('./constants');
+const { RAW_BATCH_CHUNK_SIZE, RAW_BATCH_TEXT_LENGTH } = require('./constants');
 
 /** The inner key of a replica's committed Journal state. */
 const JOURNAL_STATE_INNER_KEY = '!journal!state';
@@ -1685,4 +1685,5 @@ module.exports = { GRAPH_SCHEME_KEY,
     isMissingIdentifierLookupError,
     LAST_NODE_INDEX_KEY,
     RAW_BATCH_CHUNK_SIZE,
+    RAW_BATCH_TEXT_LENGTH,
 };

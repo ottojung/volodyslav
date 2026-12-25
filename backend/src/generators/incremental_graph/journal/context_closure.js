@@ -175,6 +175,22 @@ function mergeContextMaximum(left, right) {
 }
 
 /**
+ * The index entry of a writer's next semantic event: the running maxima through the
+ * previous entry, extended by the event.
+ *
+ * @param {CausalIndexEntry | undefined} previous
+ * @param {SemanticEvent} event
+ * @returns {CausalIndexEntry}
+ */
+function nextCausalIndexEntry(previous, event) {
+    const context = mergeContextMaximum(previous === undefined ? [] : previous.context, event.context);
+    const authority = previous === undefined || authorityCompare(event, previous.authority) > 0
+        ? { id: event.id, context: event.context, authorityTime: event.authorityTime }
+        : previous.authority;
+    return { sequence: event.id.sequence, context, authority };
+}
+
+/**
  * Build the prefix index of one replica.
  *
  * The index holds one entry per semantic event, so its size is O(H·W): the
@@ -198,15 +214,7 @@ function buildCausalContextIndex(replica) {
                 continue;
             }
             events.push(record);
-            const previous = entries[entries.length - 1];
-            const context = previous === undefined
-                ? mergeContextMaximum([], record.context)
-                : mergeContextMaximum(previous.context, record.context);
-            const authority = previous === undefined ||
-                authorityCompare(record, previous.authority) > 0
-                ? { id: record.id, context: record.context, authorityTime: record.authorityTime }
-                : previous.authority;
-            entries.push({ sequence: record.id.sequence, context, authority });
+            entries.push(nextCausalIndexEntry(entries[entries.length - 1], record));
         }
         byWriter.set(name, entries);
     }
@@ -256,7 +264,7 @@ function maximumUpTo(byWriter, name, sequence) {
  * included by the event's own context.
  *
  * @param {SemanticEvent} event
- * @param {CausalContextIndex} index
+ * @param {Pick<CausalContextIndex, "byWriter">} index
  * @returns {JournalError | undefined}
  */
 function validateTransitiveClosureIndexed(event, index) {
@@ -302,7 +310,7 @@ function validateTransitiveClosureIndexed(event, index) {
  * cross-writer predecessors are the maxima at or below each claimed coordinate.
  *
  * @param {SemanticEvent} event
- * @param {CausalContextIndex} index
+ * @param {Pick<CausalContextIndex, "byWriter">} index
  * @returns {JournalError | undefined}
  */
 function validateAuthorityExtensionIndexed(event, index) {
@@ -387,7 +395,7 @@ function validateAuthorityExtension(event, replica) {
  * Validate the whole causal context of one semantic event against an index and
  * a retained replica frontier.
  * @param {SemanticEvent} event
- * @param {CausalContextIndex} index
+ * @param {Pick<CausalContextIndex, "byWriter">} index
  * @param {JournalFrontier} retainedFrontier
  * @returns {JournalError | undefined}
  */
@@ -434,10 +442,12 @@ function validateCausalContextClosure(replica, retainedFrontier) {
 }
 
 module.exports = {
+    nextCausalIndexEntry,
     validateAuthorityExtension,
     validateCausalContextClosure,
     validateCompleteLocalPrefix,
     validateEventContext,
+    validateEventContextIndexed,
     validateRetainedRangeCoverage,
     validateTransitiveClosure,
 };

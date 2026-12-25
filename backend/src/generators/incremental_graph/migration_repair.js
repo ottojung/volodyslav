@@ -31,7 +31,6 @@
 const {
     finalizeMigrationRepair,
     journalRecordIdToString,
-    makeReplicaSource,
 } = require("./journal");
 const { deserializeNodeKey, stringToNodeKeyString } = require("./database");
 const {
@@ -43,7 +42,7 @@ const {
     selectedOccurrencesOf,
     stageRetainedRecords,
 } = require("./journal_retained");
-const { readRetainedJournal } = require("./journal_store");
+const { readRetainedJournalSource } = require("./journal_store");
 const {
     hasUncoveredValueInvalidationOf,
     makeCurrentInputKeysOfNode,
@@ -83,12 +82,12 @@ async function repairMigrationJournal(request) {
     let state = request.state;
     const currentInputKeysOfNode = makeCurrentInputKeysOfNode(graphScheme);
 
-    const retained = await readRetainedJournal(targetStorage.journal, state);
+    const retained = await readRetainedJournalSource(targetStorage.journal, state);
     if (retained instanceof Error) {
         return { error: retained };
     }
     const built = await buildRetainedReplayState({
-        source: makeReplicaSource(retained),
+        source: retained,
         localWriter,
         currentInputKeysOfNode,
         mergeOf,

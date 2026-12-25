@@ -144,6 +144,31 @@ describe("Journal spec: projection rebuild", () => {
         }
     });
 
+    test("refuses a Journal with a hole before it touches either replica", async () => {
+        const { capabilities } = await seed();
+        const contents = async (/** @type {any} */ db) => {
+            const keys = [];
+            for await (const key of db.db.keys()) keys.push(String(key));
+            return keys;
+        };
+        let before;
+        {
+            const db = await getRootDatabase(capabilities);
+            const recordKeys = await recordKeysOf(db);
+            await db.getSchemaStorage().journal.del(recordKeys[Math.floor(recordKeys.length / 2)]);
+            await db.schemaStorageForReplica(db.otherReplicaName()).global.put("version", "untouched");
+            before = await contents(db);
+            await db.close();
+        }
+        await expect(rebuildProjection(capabilities)).rejects.toThrow(/is not well formed/);
+        const db = await getRootDatabase(capabilities);
+        try {
+            expect(await contents(db)).toEqual(before);
+        } finally {
+            await db.close();
+        }
+    });
+
     test("refuses a truncated Journal and leaves the active replica unchanged", async () => {
         const { capabilities, before } = await seed();
         let activeBefore;

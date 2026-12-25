@@ -41,7 +41,7 @@ const {
     createIncrementalGraph,
 } = require("../src/generators/incremental_graph");
 
-const { readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const { makeCurrentInputKeysOfNode } = require("../src/generators/incremental_graph/journal_bootstrap_startup");
 const {
     journalAuthorToString,

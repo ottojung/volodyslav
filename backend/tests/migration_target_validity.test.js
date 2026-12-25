@@ -41,12 +41,13 @@ const {
 const {
     appendJournalPublicationOps,
     makeInitialCommittedWriterState,
-    readRetainedJournal,
 } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const { fromISOString } = require("../src/datetime");
 const { toJsonKey } = require("./test_json_key_helper");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubLogger, stubDatetime, stubEnvironment } = require("./stubs");
+const { inMemoryRanges } = require("./in_memory_ranges");
 jest.mock('../src/generators/incremental_graph/database', () => ({
     ...jest.requireActual('../src/generators/incremental_graph/database'),
     checkpointMigration: jest.fn(),
@@ -111,6 +112,7 @@ function makeInMemoryDb(table) {
         noFlushDel(key) { store.delete(key); },
         putOp(key, value) { return { type: "put", sublevel: table, key, value }; },
         delOp(key) { return { type: "del", sublevel: table, key }; },
+        ...inMemoryRanges(store),
         async *keys() {
             for (const key of [...store.keys()].sort()) yield key;
         },
