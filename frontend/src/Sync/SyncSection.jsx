@@ -31,7 +31,7 @@ function makeEmptySyncError() {
  */
 function makeSyncSuccessMessage(resetToHostname) {
   if (resetToHostname !== undefined) {
-    return `Your local data was reset to match ${resetToHostname}-main.`;
+    return `Your data was reset to match ${resetToHostname}-main. Your other devices follow at their next sync.`;
   }
 
   return 'Your local and remote data are now in sync.';
@@ -222,6 +222,9 @@ export function SyncSection() {
             <Text fontSize="sm">No hostnames available</Text>
           ) : (
             <VStack align="stretch" gap={1} role="radiogroup" aria-label="Reset host">
+              <Text fontSize="sm">
+                Entries which the chosen host does not have are removed from all your devices.
+              </Text>
               {syncHostnames.map((hostname) => (
                 <Button
                   key={hostname}

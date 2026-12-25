@@ -192,7 +192,7 @@ describe("App", () => {
         });
 
         expect(
-            screen.getByText("Your local data was reset to match alice-main.")
+            screen.getByText("Your data was reset to match alice-main. Your other devices follow at their next sync.")
         ).toBeInTheDocument();
     });
 
@@ -332,7 +332,7 @@ describe("App", () => {
             expect(postSync).toHaveBeenCalledWith("alice", expect.any(Function));
         });
         expect(
-            screen.getByText("Your local data was reset to match alice-main.")
+            screen.getByText("Your data was reset to match alice-main. Your other devices follow at their next sync.")
         ).toBeInTheDocument();
     });
 
