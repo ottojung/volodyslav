@@ -14,14 +14,13 @@ const gitstore = require('../../../gitstore');
 const path = require('path');
 const { configureRemoteForAllBranches, defaultBranch } = gitstore;
 const { listRemoteBranches } = gitstore.mergeHostBranches;
-const workingRepository = gitstore.workingRepository;
 const { parseRemoteHostnameBranch } = require('../../../hostname');
 const {
-    checkpointDatabase,
     CHECKPOINT_WORKING_PATH,
     DATABASE_SUBPATH,
     LIVE_DATABASE_WORKING_PATH,
 } = require('./gitstore');
+const { publishDatabase } = require('./publish_database');
 const {
     JournalDatabaseNotStartedError,
     isJournalDatabaseNotStartedError,
@@ -340,13 +339,12 @@ async function synchronizeNoLock(capabilities, options) {
 
     if (options?.resetToHostname !== undefined) {
         capabilities.logger.logDebug({ resetToHostname: options.resetToHostname }, 'Sync: reset-to-hostname mode selected');
-        await workingRepository.synchronize(
+        await synchronizeResetToHostname(
             capabilities,
-            CHECKPOINT_WORKING_PATH,
             remoteLocation,
-            { ...options, mergeHostBranches: false }
+            options.resetToHostname,
+            options.journalReset
         );
-        await synchronizeResetToHostname(capabilities, remoteLocation, options?.journalReset);
         capabilities.logger.logInfo(
             { remotePath, options },
             'Synchronized generators database with remote'
@@ -374,18 +372,7 @@ async function synchronizeNoLock(capabilities, options) {
             // no graph row; it is refused before anything is checkpointed or pushed.
             throw new JournalDatabaseNotStartedError('synchronization');
         }
-        await checkpointDatabase(
-            capabilities,
-            'sync checkpoint',
-            rootDatabase,
-            remoteLocation
-        );
-        await workingRepository.synchronize(
-            capabilities,
-            CHECKPOINT_WORKING_PATH,
-            remoteLocation,
-            { ...options, mergeHostBranches: false }
-        );
+        await publishDatabase(capabilities, 'sync checkpoint', rootDatabase, remoteLocation);
 
         const state = {
             rootDatabase,

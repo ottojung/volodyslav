@@ -41,12 +41,13 @@ function isPushError(object) {
 }
 
 /**
- * Determine whether a ProcessFailedError came from a git diff --exit-code
- * call that returned exit code 1, meaning differences were found.
+ * Determine whether a ProcessFailedError carries exit code 1, with which git answers
+ * a question rather than reporting a failure: `git diff --exit-code` found differences,
+ * or `git merge-base` found no common ancestor.
  * @param {unknown} error
  * @returns {boolean}
  */
-function isDiffHasChangesError(error) {
+function isExitCodeOneError(error) {
     return (
         isProcessFailedError(error) &&
         error.originalError !== undefined &&
@@ -77,7 +78,7 @@ async function hasStagedChanges(capabilities, repositoryArgs) {
         );
         return false;
     } catch (error) {
-        if (isDiffHasChangesError(error)) {
+        if (isExitCodeOneError(error)) {
             return true;
         }
         throw error;
@@ -169,11 +170,10 @@ async function makePushable(capabilities, workDirectory) {
  * @param {Capabilities} capabilities - The capabilities object containing the git command.
  * @param {string} remote_uri - The repository path to pull from (can be a remote URI or local path)
  * @param {string} work_directory - The repository directory to pull to
- * @param {{ branch?: string }} [options] - Optional clone options.
  * @returns {Promise<void>}
  */
-async function clone(capabilities, remote_uri, work_directory, options) {
-    const branch = (options && options.branch) ? options.branch : defaultBranch(capabilities);
+async function clone(capabilities, remote_uri, work_directory) {
+    const branch = defaultBranch(capabilities);
     await capabilities.git.call(
         "-c",
         "safe.directory=*",
@@ -193,7 +193,77 @@ async function clone(capabilities, remote_uri, work_directory, options) {
 }
 
 /**
- * Pull changes from the remote repository.
+ * Whether the checked out branch and `ref` have a common ancestor.
+ * @param {Capabilities} capabilities
+ * @param {string} workDirectory
+ * @param {string} ref
+ * @returns {Promise<boolean>}
+ */
+async function sharesHistoryWith(capabilities, workDirectory, ref) {
+    try {
+        await capabilities.git.call(
+            "-C", workDirectory, "-c", "safe.directory=*",
+            "merge-base", "HEAD", ref
+        );
+        return true;
+    } catch (error) {
+        if (isExitCodeOneError(error)) {
+            return false;
+        }
+        throw error;
+    }
+}
+
+/**
+ * Whether the checked out branch was begun in this repository, by its own first commit,
+ * rather than by a clone. A shallow clone also has commits without a known parent, but
+ * the commit object of each still names one.
+ * @param {Capabilities} capabilities
+ * @param {string} workDirectory
+ * @returns {Promise<boolean>}
+ */
+async function beganLocally(capabilities, workDirectory) {
+    const { stdout } = await capabilities.git.call(
+        "-C", workDirectory, "-c", "safe.directory=*",
+        "rev-list", "--max-parents=0", "HEAD"
+    );
+    for (const root of stdout.split("\n").map(line => line.trim()).filter(line => line !== "")) {
+        const commitObject = await capabilities.git.call(
+            "-C", workDirectory, "-c", "safe.directory=*",
+            "cat-file", "commit", root
+        );
+        const [header] = commitObject.stdout.split("\n\n");
+        if (header === undefined || header.split("\n").some(line => line.startsWith("parent "))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Whether the checked out commit holds any file.
+ * @param {Capabilities} capabilities
+ * @param {string} workDirectory
+ * @returns {Promise<boolean>}
+ */
+async function headHoldsFiles(capabilities, workDirectory) {
+    const { stdout } = await capabilities.git.call(
+        "-C", workDirectory, "-c", "safe.directory=*",
+        "ls-tree", "--name-only", "HEAD"
+    );
+    return stdout.trim() !== "";
+}
+
+/**
+ * Pull this host's branch from the remote repository.
+ *
+ * The local branch is fast-forwarded to the remote one. A local branch which was begun
+ * in this repository and shares no history with the remote one is a snapshot of this
+ * host's current state taken before the repository was connected to the remote: it is
+ * placed on top of the remote branch, keeping its files and both histories, so that an
+ * ordinary push publishes it. When such a branch holds no files there is no snapshot to
+ * keep, and it becomes the remote branch. Every other divergence is an error.
+ *
  * @param {Capabilities} capabilities - The capabilities object containing the git command.
  * @param {string} workDirectory - The repository directory to pull from
  * @returns {Promise<void>}
@@ -215,6 +285,36 @@ async function pull(capabilities, workDirectory) {
         "origin"
     );
     if (!(await ensureCurrentBranch(capabilities, workDirectory))) {
+        return;
+    }
+    if (
+        !(await sharesHistoryWith(capabilities, workDirectory, `origin/${branch}`)) &&
+        (await beganLocally(capabilities, workDirectory))
+    ) {
+        if (!(await headHoldsFiles(capabilities, workDirectory))) {
+            await capabilities.git.call(
+                "-C", workDirectory, "-c", "safe.directory=*",
+                "checkout", "--quiet", "-B", branch, `origin/${branch}`
+            );
+            return;
+        }
+        await capabilities.git.call(
+            "-C",
+            workDirectory,
+            "-c",
+            "safe.directory=*",
+            "-c",
+            "user.name=volodyslav",
+            "-c",
+            "user.email=volodyslav",
+            "merge",
+            "--quiet",
+            "--strategy=ours",
+            "--allow-unrelated-histories",
+            "--message",
+            `Continue origin/${branch} from the local snapshot`,
+            `origin/${branch}`
+        );
         return;
     }
     // Merge the already-fetched remote ref rather than calling git-pull,
@@ -271,73 +371,6 @@ async function push(capabilities, workDirectory) {
 }
 
 /**
- * Fetch from the remote and reset the local branch work tree to match the
- * remote branch content. If files changed, create a commit with a merge-like
- * message so reset mode remains push-safe with a normal push.
- *
- * @param {Capabilities} capabilities - The capabilities object containing the git command.
- * @param {string} workDirectory - The repository directory to reset
- * @param {string} [resetToHostname] - Optional hostname branch to reset to.
- * @returns {Promise<void>}
- * @throws {Error} When git fetch/read-tree/commit operation fails
- */
-async function fetchAndReconcile(capabilities, workDirectory, resetToHostname) {
-    const branch = resetToHostname === undefined
-        ? defaultBranch(capabilities)
-        : `${resetToHostname}-main`;
-    await configureRemoteForAllBranches(capabilities, workDirectory);
-    await capabilities.git.call(
-        "-C",
-        workDirectory,
-        "-c",
-        "safe.directory=*",
-        "-c",
-        "user.name=volodyslav",
-        "-c",
-        "user.email=volodyslav",
-        "fetch",
-        "--quiet",
-        "origin"
-    );
-    await ensureCurrentBranch(capabilities, workDirectory);
-    await capabilities.git.call(
-        "-C",
-        workDirectory,
-        "-c",
-        "safe.directory=*",
-        "-c",
-        "user.name=volodyslav",
-        "-c",
-        "user.email=volodyslav",
-        "read-tree",
-        "--quiet",
-        "--reset",
-        "-u",
-        `origin/${branch}`
-    );
-    if (!(await hasStagedChanges(capabilities, [
-        "-C", workDirectory,
-        "-c", "safe.directory=*",
-    ]))) {
-        return;
-    }
-    await capabilities.git.call(
-        "-C",
-        workDirectory,
-        "-c",
-        "safe.directory=*",
-        "-c",
-        "user.name=volodyslav",
-        "-c",
-        "user.email=volodyslav",
-        "commit",
-        "--quiet",
-        "--message",
-        `Merge-like reset to origin/${branch}`
-    );
-}
-
-/**
  * Initialize a new git repository.
  * @param {Capabilities} capabilities - The capabilities object containing the git command.
  * @param {string} workDirectory - The directory to initialize as a git repository
@@ -371,7 +404,6 @@ module.exports = {
     pull,
     mergeRemoteHostBranches,
     push,
-    fetchAndReconcile,
     init,
     PushError,
     isPushError,
