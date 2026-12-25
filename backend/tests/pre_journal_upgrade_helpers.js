@@ -252,6 +252,7 @@ module.exports = {
     SHARED,
     addEntry,
     checkpointRepository,
+    commitCheckpoint,
     liveDatabase,
     makeRemote,
     preJournalDevice,
