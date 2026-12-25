@@ -10,162 +10,22 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const { makeInterface } = require("../src/generators/interface");
-const { getRootDatabase, LIVE_DATABASE_WORKING_PATH } = require("../src/generators/incremental_graph");
-const { scanFromFilesystem } = require("../src/generators/incremental_graph/database");
-const { transaction } = require("../src/event_log_storage");
-const eventId = require("../src/event/id");
-const { fromMinutes } = require("../src/datetime/duration");
-const { fromISOString } = require("../src/datetime");
-const { getMockedRootCapabilities } = require("./spies");
-const { ensureLiveDatabaseDirectory, stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
+const { getRootDatabase } = require("../src/generators/incremental_graph");
+const {
+    SHARED, addEntry, checkpointRepository, liveDatabase, makeRemote, preJournalDevice, publishOldCheckpoint, shownOn, start, stop, sync,
+} = require("./pre_journal_upgrade_helpers");
 
 jest.setTimeout(120000);
 
-const SHARED = ["text shared 0", "text shared 2"];
-
 /**
- * A bare remote which holds no branch of either device, so each device starts as a
- * fresh installation and the two meet only through synchronization. Each device's
- * branch is created after its installation, because synchronization checks it out.
- * @returns {Promise<string>}
- */
-async function makeRemote() {
-    return await pushEmptyBranch(null, "main");
-}
-
-/**
- * Push an empty commit as `branch` to `remote`, creating the bare remote first when
- * `remote` is null.
- * @param {string | null} existingRemote
- * @param {string} branch
- * @returns {Promise<string>}
- */
-async function pushEmptyBranch(existingRemote, branch) {
-    const capabilities = getMockedRootCapabilities();
-    const remote = existingRemote ?? path.join(fs.mkdtempSync(path.join(os.tmpdir(), "offline-entries-remote-")), "remote.git");
-    const workTree = fs.mkdtempSync(path.join(os.tmpdir(), "offline-entries-seed-"));
-    const git = (/** @type {string[]} */ ...args) =>
-        capabilities.git.call("-C", workTree, "-c", "user.name=v", "-c", "user.email=v", ...args);
-    try {
-        if (existingRemote === null) {
-            await capabilities.git.call("init", "--bare", "--quiet", "--", remote);
-        }
-        await capabilities.git.call("init", "--quiet", "--initial-branch", branch, "--", workTree);
-        await git("commit", "--quiet", "--allow-empty", "-m", "seed");
-        await git("remote", "add", "origin", "--", remote);
-        await git("push", "--quiet", "origin", branch);
-    } finally {
-        fs.rmSync(workTree, { recursive: true, force: true });
-    }
-    return remote;
-}
-
-/**
- * @param {*} device
- * @returns {string}
- */
-function liveDatabase(device) {
-    return path.join(device.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
-}
-
-/**
- * A stopped device whose database is the one the pre-Journal release left.
- * @param {string} hostname
- * @param {string} remote
- */
-async function preJournalDevice(hostname, remote) {
-    const device = getMockedRootCapabilities();
-    stubLogger(device);
-    stubEnvironment(device);
-    stubDatetime(device);
-    device.environment.hostname = () => hostname;
-    device.environment.generatorsRepository = () => remote;
-    device.datetime.setDateTime(fromISOString("2027-01-01T00:00:00.000Z"));
-    ensureLiveDatabaseDirectory(device);
-    fs.rmSync(liveDatabase(device), { recursive: true, force: true });
-    const database = await getRootDatabase(device);
-    await scanFromFilesystem(
-        device,
-        database,
-        path.join(__dirname, "mock-pre-journal-snapshots", hostname, "r"),
-        database.currentReplicaName()
-    );
-    await database.close();
-    await publishSnapshot(device, remote);
-    return device;
-}
-
-/**
- * Give the device the checkpoint repository and the remote branch the pre-Journal
- * release left: a clone whose last pushed commit is the rendered snapshot.
+ * The commit of the device's branch on the remote.
  * @param {*} device
  * @param {string} remote
+ * @returns {Promise<string>}
  */
-async function publishSnapshot(device, remote) {
-    const hostname = device.environment.hostname();
-    const branch = hostname + "-main";
-    await pushEmptyBranch(remote, branch);
-    const repository = path.join(device.environment.workingDirectory(), "generators-database");
-    await device.git.call("clone", "--quiet", "--branch", branch, "--", remote, repository);
-    fs.cpSync(
-        path.join(__dirname, "mock-pre-journal-snapshots", hostname, "r"),
-        path.join(repository, "rendered", "r"),
-        { recursive: true }
-    );
-    const git = (/** @type {string[]} */ ...args) =>
-        device.git.call("-C", repository, "-c", "user.name=v", "-c", "user.email=v", ...args);
-    await git("add", "--all");
-    await git("commit", "--quiet", "-m", "sync checkpoint");
-    await git("push", "--quiet", "origin", branch);
-}
-
-/** @param {*} device */
-async function start(device) {
-    device.interface = makeInterface(() => device);
-    await device.interface.ensureInitialized();
-}
-
-/** @param {*} device */
-async function stop(device) {
-    await device.interface._database.close();
-}
-
-/**
- * @param {*} device
- * @param {string} text
- */
-async function addEntry(device, text) {
-    device.datetime.advanceByDuration(fromMinutes(1));
-    await transaction(device, async (storage) => {
-        storage.addEntry({
-            id: eventId.make(device),
-            date: device.datetime.now(),
-            original: text,
-            input: text,
-            creator: { name: "test", uuid: "00000000-0000-0000-0000-000000000001", version: "0.0.0", hostname: "test-host" },
-        }, []);
-    });
-}
-
-/** @param {*} device */
-async function sync(device) {
-    device.datetime.advanceByDuration(fromMinutes(1));
-    await device.interface.synchronizeDatabase();
-}
-
-/**
- * The texts of the entries the device shows, sorted.
- * @param {*} device
- * @returns {Promise<Array<string>>}
- */
-async function shownOn(device) {
-    /** @type {Array<string>} */
-    const texts = [];
-    for await (const entry of device.interface.getSortedEvents("dateDescending")) {
-        texts.push(entry.input);
-    }
-    return texts.sort();
+async function branchOf(device, remote) {
+    const { stdout } = await device.git.call("-C", remote, "rev-parse", device.environment.hostname() + "-main");
+    return stdout.trim();
 }
 
 describe("upgrading databases of the deployed pre-Journal release", () => {
@@ -207,7 +67,7 @@ describe("upgrading databases of the deployed pre-Journal release", () => {
         await stop(laptop);
     });
 
-    test("a device put back to its old database after an upgrade, and upgraded again, loses nothing on either device", async () => {
+    test("a device put back to its old database, used and synchronized by the old release, and upgraded again, loses nothing on either device", async () => {
         const remote = await makeRemote();
         const phone = await preJournalDevice("phone", remote);
         const laptop = await preJournalDevice("laptop", remote);
@@ -223,6 +83,13 @@ describe("upgrading databases of the deployed pre-Journal release", () => {
             await stop(phone);
             fs.rmSync(liveDatabase(phone), { recursive: true });
             fs.cpSync(old, liveDatabase(phone), { recursive: true });
+            // Started directly on the new release, the old copy would replace what the
+            // device saved since. It is refused, however often it is tried.
+            for (let attempt = 0; attempt < 2; attempt += 1) {
+                await expect(start(phone)).rejects.toThrow(/older copy than the one this host already saved/);
+            }
+            // The old release starts on it, and its synchronization saves it.
+            await publishOldCheckpoint(phone);
             await start(phone);
             for (const text of ["again 1", "again 2", "again 3"]) {
                 await addEntry(phone, text);
@@ -239,6 +106,39 @@ describe("upgrading databases of the deployed pre-Journal release", () => {
             expect(await shownOn(phone)).toEqual(everything);
             await stop(phone);
             await stop(laptop);
+        } finally {
+            fs.rmSync(old, { recursive: true, force: true });
+        }
+    });
+
+    test("an old database put back after an upgrade is refused, and moving it away continues from the saved one", async () => {
+        const remote = await makeRemote();
+        const phone = await preJournalDevice("phone", remote);
+        const old = fs.mkdtempSync(path.join(os.tmpdir(), "old-database-"));
+        const everything = ["saved since", "text only on the phone", ...SHARED].sort();
+        try {
+            fs.cpSync(liveDatabase(phone), old, { recursive: true });
+            await start(phone);
+            await addEntry(phone, "saved since");
+            await sync(phone);
+            await stop(phone);
+
+            for (const repository of ["present", "missing"]) {
+                const saved = await branchOf(phone, remote);
+                fs.rmSync(liveDatabase(phone), { recursive: true });
+                fs.cpSync(old, liveDatabase(phone), { recursive: true });
+                if (repository === "missing") {
+                    fs.rmSync(checkpointRepository(phone), { recursive: true });
+                }
+                await expect(start(phone)).rejects.toThrow(/move the generators-leveldb directory away/);
+                expect(await branchOf(phone, remote)).toBe(saved);
+
+                fs.rmSync(liveDatabase(phone), { recursive: true });
+                await start(phone);
+                expect(await shownOn(phone)).toEqual(everything);
+                await sync(phone);
+                await stop(phone);
+            }
         } finally {
             fs.rmSync(old, { recursive: true, force: true });
         }
