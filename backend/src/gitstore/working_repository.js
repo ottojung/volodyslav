@@ -14,6 +14,7 @@ const { withRetry } = require("../retryer");
 /** @typedef {import('../filesystem/creator').FileCreator} FileCreator */
 /** @typedef {import('../filesystem/deleter').FileDeleter} FileDeleter */
 /** @typedef {import('../filesystem/checker').FileChecker} FileChecker */
+/** @typedef {import('../filesystem/dirscanner').DirScanner} DirScanner */
 /** @typedef {import('../filesystem/mover').FileMover} FileMover */
 /** @typedef {import('../filesystem/writer').FileWriter} FileWriter */
 /** @typedef {import('../environment').Environment} Environment */
@@ -32,6 +33,7 @@ const { withRetry } = require("../retryer");
  * @property {FileCreator} creator - A file creator instance.
  * @property {FileDeleter} deleter - A file deleter instance.
  * @property {FileChecker} checker - A file checker instance.
+ * @property {DirScanner} scanner - A directory scanner instance.
  * @property {FileMover} mover - A file mover instance.
  * @property {FileWriter} writer - A file writer instance.
  * @property {Environment} environment - An environment instance.
@@ -195,10 +197,48 @@ async function abortOperationIfInProgress(capabilities, workDir, gitDir, operati
 }
 
 /**
+ * Delete the lock files a killed git process left in a repository.
+ *
+ * Git creates `<file>.lock` while it rewrites a file, and refuses to run while one is
+ * there. When the server and its git process are killed together nobody removes it, and
+ * without this every later synchronization and upgrade would stop at it. A lock which
+ * was written a moment ago may belong to a git process that is still running, so only
+ * a lock that has not changed for several minutes is deleted.
+ *
+ * @param {Capabilities} capabilities
+ * @param {string} gitDir
+ * @returns {Promise<void>}
+ */
+async function deleteAbandonedLocks(capabilities, gitDir) {
+    const directories = [
+        gitDir,
+        path.join(gitDir, "refs", "heads"),
+        path.join(gitDir, "refs", "remotes", "origin"),
+    ];
+    for (const directory of directories) {
+        if ((await capabilities.checker.directoryExists(directory)) === null) {
+            continue;
+        }
+        for (const member of await capabilities.scanner.scanDirectory(directory)) {
+            if (
+                member.path.endsWith(".lock") &&
+                await capabilities.checker.isFileStable(member, { sizeCheckDelayMs: 0 })
+            ) {
+                capabilities.logger.logWarning(
+                    { lock: member.path },
+                    "Deleting a lock file left by a git process that was killed"
+                );
+                await capabilities.deleter.deleteFile(member.path);
+            }
+        }
+    }
+}
+
+/**
  * Reset and clean a git repository to a known-good state before use.
  *
- * Aborts any in-progress git operations (merge, rebase, cherry-pick, revert),
- * resets the working tree to the last committed state, and removes all
+ * Deletes abandoned lock files, aborts any in-progress git operations (merge, rebase,
+ * cherry-pick, revert), resets the working tree to the last committed state, and removes all
  * untracked files and directories.  When the branch is unborn (i.e. `git init`
  * completed but the first commit was never made due to an earlier crash) a new
  * initial empty commit is created so that subsequent `git clone` calls succeed.
@@ -215,6 +255,8 @@ async function abortOperationIfInProgress(capabilities, workDir, gitDir, operati
 async function resetAndCleanRepository(capabilities, workingPath) {
     const workDir = pathToLocalRepository(capabilities, workingPath);
     const gitDir = path.join(workDir, ".git");
+
+    await deleteAbandonedLocks(capabilities, gitDir);
 
     // Abort any in-progress git operations. Fail fast if an operation remains
     // in progress after abort, because subsequent reset/clean cannot guarantee
@@ -331,7 +373,7 @@ async function synchronize(capabilities, workingPath, origin, options) {
             }
         } catch (error) {
             capabilities.logger.logInfo({ repository: remotePath, error }, "Failed to synchronize repository");
-            if (gitmethod.isMergeHostBranchesError(error)) {
+            if (gitmethod.isMergeHostBranchesError(error) || gitmethod.isDivergedBranchError(error)) {
                 throw error;
             }
             if (attempt < 100) {
