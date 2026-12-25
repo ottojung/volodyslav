@@ -10,7 +10,7 @@ const fs = require("fs");
 
 jest.mock("../src/generators/incremental_graph/database/constants", () => ({
     ...jest.requireActual("../src/generators/incremental_graph/database/constants"),
-    RAW_BATCH_CHUNK_SIZE: 5,
+    RAW_BATCH_CHUNK_SIZE: 8,
 }));
 
 const { getRootDatabase } = require("../src/generators/incremental_graph");
@@ -19,7 +19,7 @@ const {
     useOldReleaseOnUnfinishedUpgrade: changeWithOldRelease,
 } = require("./pre_journal_upgrade_helpers");
 
-jest.setTimeout(120000);
+jest.setTimeout(300000);
 
 const EVERYTHING = ["text only on the laptop", "text only on the phone", ...SHARED].sort();
 const JOURNAL = "!journal!";

@@ -256,6 +256,13 @@ describe("validateJournalSource", () => {
         streams.get("bbbbbbbbb").splice(4, 1);
         const { failure } = await validateStreaming(buildReplica(streams));
         expect(isJournalGapError(failure)).toBe(true);
+
+        // No other writer observes this one, so only the walk of its own stream can tell.
+        const alone = new Map([["aaaaaaaaa", ["1", "2", "3"].map((sequence) => (
+            { kind: "writer-state", id: "aaaaaaaaa:" + sequence, lastNodeIndex: 1 }
+        ))]]);
+        alone.get("aaaaaaaaa").splice(1, 1);
+        expect(isJournalGapError((await validateStreaming(buildReplica(alone))).failure)).toBe(true);
     });
 
     test("reports what the storage reports when an occurrence cannot be read", async () => {

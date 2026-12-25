@@ -85,7 +85,8 @@ const {
  * what the next upgrade then does with its Journal is decided by the records. So the
  * records are written before everything else and removed after everything else, last
  * record first: whatever moment the copy stops at, the target's Journal either is empty
- * or holds the first records of the history it was given.
+ * or holds the first records of the history it was given, and other keys only beside all
+ * of those records.
  *
  * @param {SchemaStorage} sourceStorage
  * @param {SchemaStorage} targetStorage

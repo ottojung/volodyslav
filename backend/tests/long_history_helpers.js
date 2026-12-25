@@ -46,6 +46,10 @@ function makeHost() {
                             control.recordsReadBeforeWriting = control.recordsRead;
                         }
                     }
+                    if (control.count === control.crashAt && method === "clear") {
+                        // LevelDB clears a range in pieces, in the order the options ask for.
+                        return original({ ...args[0], limit: 3 }).then(() => { throw new Error("injected crash"); });
+                    }
                     if (control.count >= control.crashAt) return Promise.reject(new Error("injected crash"));
                 }
                 return original(...args);
