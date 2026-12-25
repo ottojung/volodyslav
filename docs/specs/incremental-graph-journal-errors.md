@@ -15,10 +15,11 @@ Meaning:
 Examples of unsupported/corrupt evidence:
 
 - two purportedly compatible histories expose different bodies for `A:42`;
+- synchronization or reset finds that receiver and source hold different last shared records of one writer;
 - an explicit rebuild/maintenance validation finds one writer coordinate with two canonical meanings;
 - a nonconforming migration implementation rewrote one historical ID differently because the format transform depended on replica-local state.
 
-By `incremental-graph-journal-theorems.md` Laws 8 and 8a, no pair of compatible **supported** lifecycle states can contain such evidence, including a partial fork after an agreeing writer prefix. Ordinary change-bounded sync/reset therefore do not rescan unrelated historical overlap merely to search for a fork.
+By `incremental-graph-journal-theorems.md` Laws 8 and 8a, no pair of compatible **supported** lifecycle states can contain such evidence, including a partial fork after an agreeing writer prefix. Ordinary change-bounded sync/reset therefore do not rescan historical overlap to search for a fork; they compare only the last shared record of each writer (`incremental-graph-journal-sync.md` §Immutable overlap law), which reports a database copy that kept writing.
 
 If same-ID disagreement is actually encountered at a validation boundary which reads those records, required behavior is: do not merge by graph conflict authority or payload equality; fail before cutover.
 

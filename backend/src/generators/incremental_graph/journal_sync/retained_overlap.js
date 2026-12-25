@@ -19,12 +19,16 @@
  * source which offers retained coordinates has produced evidence, and only the
  * coordinates it offers are compared, so the comparison stays within the evidence
  * the source itself supplied.
+ *
+ * `validateSharedPrefixEnds` is the one comparison made without such evidence: before an
+ * import it reads the last record both sides retain of every shared writer.
  */
 
 /** @typedef {import('../journal/errors').AnyJournalError} JournalError */
 /** @typedef {import('../journal/records').JournalRecord} JournalRecord */
 /** @typedef {import('../journal/types').JournalSequence} JournalSequence */
 /** @typedef {import('../journal/oracle/record_source').PrefixReader} PrefixReader */
+/** @typedef {import('../journal/oracle/record_source').JournalSource} JournalSource */
 
 /**
  * @typedef {object} RetainedOverlap
@@ -41,10 +45,13 @@
 const {
     compareJournalSequence,
     encodeJournalRecord,
+    journalAuthorToString,
     journalRecordIdToString,
     journalSequenceToString,
     makeJournalForkError,
     makeJournalGapError,
+    suffixReaderOf,
+    ZERO_JOURNAL_SEQUENCE,
 } = require("../journal");
 
 /**
@@ -129,7 +136,58 @@ async function readRetainedOverlap(reader, retained, authorName, retainedLength)
     }
 }
 
+/**
+ * Check that source and receiver hold the same record at the end of every prefix they
+ * share.
+ *
+ * Two installations can end up writing under one writer identity: an older copy of a
+ * database is put back and used, or a database directory is copied to a second device.
+ * Their streams then hold different records at the same coordinates, and lengths alone
+ * do not show it, so an import would skip the source's records as already retained and
+ * lose them silently. Once two such streams have parted, a record names the time and
+ * content of its own operation, so the last shared coordinate shows the difference.
+ * This reads one record per writer on each side, not the shared prefix.
+ *
+ * @param {JournalSource} source
+ * @param {JournalSource} receiver
+ * @returns {Promise<JournalError | undefined>}
+ */
+async function validateSharedPrefixEnds(source, receiver) {
+    for (const author of source.writers()) {
+        const theirs = source.retainedLengthOf(author);
+        const ours = receiver.retainedLengthOf(author);
+        if (theirs === undefined || ours === undefined) {
+            continue;
+        }
+        const shared = compareJournalSequence(theirs, ours) < 0 ? theirs : ours;
+        if (compareJournalSequence(shared, ZERO_JOURNAL_SEQUENCE) === 0) {
+            continue;
+        }
+        const name = journalAuthorToString(author);
+        const offering = suffixReaderOf(source, author, shared);
+        const offered = await offering.nextRecord();
+        if (offered === undefined) {
+            return offering.failure() ?? makeJournalGapError(
+                name,
+                journalSequenceToString(shared),
+                "nothing"
+            );
+        }
+        const disagreement = await validateRetainedOverlapAgreement(
+            offered,
+            suffixReaderOf(receiver, author, shared),
+            name,
+            shared
+        );
+        if (disagreement !== undefined) {
+            return disagreement;
+        }
+    }
+    return undefined;
+}
+
 module.exports = {
     readRetainedOverlap,
     validateRetainedOverlapAgreement,
+    validateSharedPrefixEnds,
 };
