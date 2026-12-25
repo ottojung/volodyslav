@@ -86,6 +86,15 @@ const JOURNAL_STATE_KEY = stringToJournalKey("state");
 const RECORD_KEY_PREFIX = "record|";
 const { encodeRecordCoordinate } = require("./record_coordinate_key");
 
+/** The key range of every record, of all writers. */
+const RECORD_KEYS = {
+    gte: stringToJournalKey("record|"),
+    lte: stringToJournalKey("record}"),
+};
+
+/** The key ranges of everything a Journal sublevel holds beside its records. */
+const KEYS_BESIDE_RECORDS = [{ lte: RECORD_KEYS.gte }, { gte: RECORD_KEYS.lte }];
+
 /**
  * The storage key one record occupies.
  * @param {JournalAuthor} author
@@ -409,6 +418,8 @@ async function readRetainedJournal(journalDatabase, committed) {
 }
 
 module.exports = {
+    KEYS_BESIDE_RECORDS,
+    RECORD_KEYS,
     JOURNAL_STATE_KEY,
     appendJournalPublicationOps,
     appendRetainedStateOp,

@@ -12,6 +12,8 @@
  */
 
 const {
+    KEYS_BESIDE_RECORDS,
+    RECORD_KEYS,
     JOURNAL_STATE_KEY,
     appendJournalPublicationOps,
     appendRetainedStateOp,
@@ -65,6 +67,8 @@ const { reconcileCommittedFrontier, reconcileRetainedWriterHead } = require("./w
 
 
 module.exports = {
+    KEYS_BESIDE_RECORDS,
+    RECORD_KEYS,
     JOURNAL_RETAINED_STATE_KEY,
     JOURNAL_STATE_KEY,
     appendJournalPublicationOps,

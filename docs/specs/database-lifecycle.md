@@ -685,6 +685,11 @@ run while the server is stopped. It:
    mirror (`incremental-graph-journal-sync.md` §Staged publication); and
 6. clears the replica it left, which only frees its space.
 
+It streams the retained history as a migration does, so it does not hold the
+complete Journal in memory. It holds the rebuilt graph and the retained replay
+state, which still grows with history (`incremental-graph-journal-migrations.md`
+§22, Memory).
+
 It never reads the damaged graph bytes. A damaged identifier map or
 `last_node_index` does not stop it opening the database, because those are
 derived; a damaged Journal record, committed writer state, fingerprint, version

@@ -322,7 +322,7 @@ describe("reset of merge nodes", () => {
         expect(payloadOf(await replay(() => undefined), KEY_ALL)).toEqual({ type: "all_events", events: [] });
         // A migration whose target schema drops the rule and keeps the node, with the
         // value the rule made, is refused before cutover.
-        await expect(mergeIntentsOf(new Map([["records", all]]), {
+        await expect(mergeIntentsOf(makeReplicaSource(replicaOf(all)), {
             mergeOf: () => undefined, targets: [], preserved: async (key) => (key === KEY_ALL ? ruled : undefined),
         })).rejects.toThrow(/no merge rule/);
     });

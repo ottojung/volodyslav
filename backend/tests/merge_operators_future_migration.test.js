@@ -70,7 +70,9 @@ const {
     mergeStateOf,
     makeAuthorityTime,
     makeJournalFrontierFromText,
+    makeJournalReplica,
     makeMergeEvent,
+    makeReplicaSource,
     makeValueEvent,
 } = require("../src/generators/incremental_graph/journal");
 const { mergeIntentsOf } = require("../src/generators/incremental_graph/migration_merge");
@@ -270,12 +272,21 @@ describe("the merge records a migration authors", () => {
     }
 
     /**
+     * The converted history as the migration reads it.
+     * @param {Array<object>} records - One writer's stream.
+     */
+    function carriedBy(records) {
+        const replica = makeJournalReplica([[records[0].id.author, records]]);
+        if (replica instanceof Error) throw replica;
+        return makeReplicaSource(replica);
+    }
+
+    /**
      * @param {Array<object>} records
      * @param {Array<object>} events
      */
     async function intentsOf(records, events) {
-        const carried = new Map([["records", records]]);
-        return (await mergeIntentsOf(carried, {
+        return (await mergeIntentsOf(carriedBy(records), {
             mergeOf: defaultMergeOf,
             targets: [{ node: ALL_EVENTS, value: { type: "all_events", events }, modifiedAt: NOW }],
             preserved: async () => undefined,
@@ -314,7 +325,7 @@ describe("the merge records a migration authors", () => {
         ]);
         // Authored above the carried records, they make the fold hold the target.
         const target = [entry("e1", "new 1"), entry("e2", "new 2"), entry("e4", "four")];
-        const authored = (await mergeIntentsOf(new Map([["records", records]]), {
+        const authored = (await mergeIntentsOf(carriedBy(records), {
             mergeOf: defaultMergeOf,
             targets: [{ node: ALL_EVENTS, value: { type: "all_events", events: target }, modifiedAt: NOW }],
             preserved: async () => undefined,
@@ -352,7 +363,7 @@ describe("the merge records a migration authors", () => {
          * @param {object | undefined} kept
          */
         const migrate = (records, kept) =>
-            mergeIntentsOf(new Map([["records", records]]), {
+            mergeIntentsOf(carriedBy(records), {
                 mergeOf: noRules, targets: [], preserved: async (key) => (key === KEY ? kept : undefined),
             });
 

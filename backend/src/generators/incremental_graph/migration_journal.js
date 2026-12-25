@@ -21,10 +21,13 @@
  */
 
 const {
+    KEYS_BESIDE_RECORDS,
+    RECORD_KEYS,
     appendJournalPublicationOps,
     appendRetainedStateOp,
+    forEachRetainedRecord,
     readCommittedWriterState,
-    readRetainedJournal,
+    readRetainedJournalSource,
 } = require("./journal_store");
 const {
     finalizeMigrationEmission,
@@ -33,6 +36,7 @@ const {
     makeJournalAuthor,
     makeJournalPublicationError,
 } = require("./journal");
+const { makeBoundedBatchWriter } = require("./journal_publish");
 const { rewriteJournalEntry } = require("./journal_rewrite");
 const { repairMigrationJournal } = require("./migration_repair");
 const { mergeIntentsOf } = require("./migration_merge");
@@ -59,24 +63,29 @@ const {
  *
  * The target Journal is *replaced*, not merged. The inactive target is the migration's
  * to build, and §22 step 3 makes its retained history the converted source history
- * plus what the migration appends. A key the source does not retain is therefore not
- * retained history: it is residue of an earlier attempt at this same cutover, left
- * behind when that attempt failed after writing and before the pointer selected the
- * target. Carrying the source's keys without removing the target's would let a record
- * or an occurrence-index entry from a discarded attempt survive into a replica the
- * next run declares the current one, where the retained authority would select an
- * occurrence the migration never decided.
- *
- * Nothing a source retains is ever removed: the deletion is over the target's keys
- * the source lacks, which is exactly the set this call is responsible for having
- * written. No retained record is dropped, only an inactive replica's own leftovers.
+ * plus what the migration appends. Whatever the target's Journal holds before the copy
+ * is therefore not retained history: it is what the replica held when the pointer left
+ * it, or residue of an earlier attempt at this same cutover, which failed after writing
+ * and before the pointer selected the target. The target's Journal is cleared first, so
+ * neither a record nor an occurrence-index entry of a discarded attempt can survive into
+ * a replica the next run declares the current one, where the retained authority would
+ * select an occurrence the migration never decided. The source replica is only read.
  *
  * A record whose `JournalRecordId` is preserved travels under the same key it had, so
  * the rewrite changes a key only when the key itself names a node key — which is what
- * an occurrence-index entry does.
+ * an occurrence-index entry does. The rewriter refuses a codec which sends two node keys
+ * to one, so no two entries meet under one target key.
  *
- * The copy is one batch of the target storage, so the target's Journal is either
- * entirely without the retained history or entirely with it.
+ * The entries are read, rewritten and written in bounded batches, so the copy holds one
+ * batch and never the retained history. It is not atomic: an attempt which stops between
+ * two batches leaves part of the history in the target. This release never opens such a
+ * target, because the pointer moves only after the whole target is built, synced and
+ * verified, and the next attempt clears it. The pre-Journal release can select it,
+ * though, after an upgrade which stopped here (`journal_unfinished_upgrade.js`), and
+ * what the next upgrade then does with its Journal is decided by the records. So the
+ * records are written before everything else and removed after everything else, last
+ * record first: whatever moment the copy stops at, the target's Journal either is empty
+ * or holds the first records of the history it was given.
  *
  * @param {SchemaStorage} sourceStorage
  * @param {SchemaStorage} targetStorage
@@ -84,46 +93,27 @@ const {
  * @returns {Promise<void>}
  */
 async function carryRetainedJournal(sourceStorage, targetStorage, rewriter) {
-    const sourceJournal = sourceStorage.journal;
     const targetJournal = targetStorage.journal;
-    /** @type {Set<string>} */
-    const sourceKeys = new Set();
-    /** @type {Array<import('./database/root_database').DatabaseBatchOperation>} */
-    const operations = [];
-    for await (const sourceKey of sourceJournal.keys()) {
-        const key = journalKeyToString(sourceKey);
-        const value = await sourceJournal.get(sourceKey);
-        if (value === undefined) {
-            throw makeJournalPublicationError(
-                "the migration source journal key " + key + " has no stored value"
+    for (const range of KEYS_BESIDE_RECORDS) {
+        await targetJournal.clear(range);
+    }
+    await targetJournal.clear({ ...RECORD_KEYS, reverse: true });
+    const writer = makeBoundedBatchWriter(targetStorage);
+    for (const range of [RECORD_KEYS, ...KEYS_BESIDE_RECORDS]) {
+        for await (const [sourceKey, value] of sourceStorage.journal.entries(range)) {
+            const rewritten = rewriteJournalEntry(journalKeyToString(sourceKey), value, rewriter);
+            if (rewritten instanceof Error) {
+                throw rewritten;
+            }
+            await writer.push(
+                targetJournal.putOp(
+                    stringToJournalKey(rewritten.keyText),
+                    stringToJournalText(rewritten.text)
+                )
             );
         }
-        const rewritten = rewriteJournalEntry(key, value, rewriter);
-        if (rewritten instanceof Error) {
-            throw rewritten;
-        }
-        if (sourceKeys.has(rewritten.keyText)) {
-            throw makeJournalPublicationError(
-                "distinct migrated Journal entries would share physical key " + rewritten.keyText
-            );
-        }
-        sourceKeys.add(rewritten.keyText);
-        operations.push(
-            targetJournal.putOp(
-                stringToJournalKey(rewritten.keyText),
-                stringToJournalText(rewritten.text)
-            )
-        );
     }
-    for await (const targetKey of targetJournal.keys()) {
-        if (sourceKeys.has(journalKeyToString(targetKey))) {
-            continue;
-        }
-        operations.push(targetJournal.delOp(targetKey));
-    }
-    if (operations.length > 0) {
-        await targetStorage.batch(operations);
-    }
+    await writer.flush();
 }
 
 /**
@@ -201,18 +191,20 @@ async function buildMigrationJournal(sourceStorage, targetStorage, fingerprint, 
     // would otherwise be zero even though the carried writer-state metadata is
     // larger. Reify that floor during migration, without pretending a new index
     // was allocated. This is an O(H) maintenance-only scan, never routine open.
-    const carried = await readRetainedJournal(targetStorage.journal, sourceWriterState);
+    const carried = await readRetainedJournalSource(targetStorage.journal, sourceWriterState);
     if (carried instanceof Error) {
         throw carried;
     }
     const localName = journalAuthorToString(sourceWriterState.localWriter);
     let witnessedWatermark = 0;
-    for (const records of carried.values()) {
-        for (const record of records) {
-            if (isWriterStateRecord(record) && journalAuthorToString(record.id.author) === localName) {
-                witnessedWatermark = record.lastNodeIndex;
-            }
+    const unread = await forEachRetainedRecord(carried, (record) => {
+        if (isWriterStateRecord(record) && journalAuthorToString(record.id.author) === localName) {
+            witnessedWatermark = record.lastNodeIndex;
         }
+        return undefined;
+    });
+    if (unread !== undefined) {
+        throw unread;
     }
     if (witnessedWatermark > sourceWriterState.allocatorWatermark) {
         throw makeJournalPublicationError(

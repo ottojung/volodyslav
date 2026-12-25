@@ -42,6 +42,7 @@ const { getRootDatabase } = require("../src/generators/incremental_graph/databas
 const { allEvents, deletedEntries } = require("../src/generators/individual");
 const { numberComputedValue } = require("./computed_value_fixture");
 const { projectRetainedJournal } = require("./merge_rules_helpers");
+const { makeJournalRecordKey } = require("../src/generators/incremental_graph/journal_store");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
 
@@ -144,9 +145,10 @@ describe("a migration's codec carries values as opaque JSON", () => {
             .toEqual([{ type: "events_count", count: 2 }]);
 
         const text = encodeJournalRecord(bad);
-        expect(makeHistoryRewriter(makeIdentityJournalFormatCodec()).recordText(text, "record|bad")).toBe(text);
+        const key = String(required(makeJournalRecordKey(bad.id.author, bad.id.sequence)));
+        expect(makeHistoryRewriter(makeIdentityJournalFormatCodec()).recordText(text, key)).toBe(text);
         const declared = required(makeJournalFormatCodec({ rewriteComputedValue: (_key, payload) => payload }));
-        expect(makeHistoryRewriter(declared).recordText(text, "record|bad")).toBe(text);
+        expect(makeHistoryRewriter(declared).recordText(text, key)).toBe(text);
     });
 
     test("a value a migration transports into the target graph is still checked, with the reason", async () => {

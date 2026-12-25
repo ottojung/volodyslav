@@ -24,7 +24,8 @@
  * Each record becomes one `put` operation under its own author-and-coordinate key,
  * and the writer flushes a full chunk before queueing the next, so the staging path
  * holds at most `RAW_BATCH_CHUNK_SIZE` operations plus the record being staged,
- * never the complete retained history. The chunk size is the database's own
+ * never the complete retained history. A chunk is written earlier when its texts reach
+ * `RAW_BATCH_TEXT_LENGTH`, because a record carries a whole node value. The chunk size is the database's own
  * `RAW_BATCH_CHUNK_SIZE`, so a staging batch is exactly the size the rest of the
  * tree already uses for large transfers.
  */
@@ -35,7 +36,7 @@
 /** @typedef {import('../journal_sync').RecordGrowth} RecordGrowth */
 /** @typedef {import('../database/root_database').SchemaStorage} SchemaStorage */
 
-const { RAW_BATCH_CHUNK_SIZE, stringToJournalText } = require('../database');
+const { RAW_BATCH_CHUNK_SIZE, RAW_BATCH_TEXT_LENGTH, stringToJournalText } = require('../database');
 const {
     encodeJournalRecord,
     journalAuthorToString,
@@ -49,16 +50,15 @@ const {
  * A `SchemaStorage.batch` writer which never queues more than one bounded chunk.
  *
  * The properties this class carries are:
- * - at most `RAW_BATCH_CHUNK_SIZE - 1` operations are queued between `push` calls,
- *   because every `push` first flushes complete chunks; and
+ * - between `push` calls at most `RAW_BATCH_CHUNK_SIZE - 1` operations are queued, whose
+ *   value texts together are shorter than `RAW_BATCH_TEXT_LENGTH`; and
  * - every operation passed to `push` is eventually issued in a `batch` call, either
  *   by `push` itself or by the final `flush`.
  *
  * The proof of those properties is guaranteed by:
- * - `push(...)`: it appends one operation and then calls `flushCompleteChunks`,
- *   which issues every chunk of exactly `RAW_BATCH_CHUNK_SIZE` operations and
- *   leaves a remainder strictly smaller than one chunk; and
- * - `flush(...)`: it issues the remainder, if any, in one final `batch` call.
+ * - `push(...)`: it appends one operation and calls `flush` as soon as either limit is
+ *   reached; and
+ * - `flush(...)`: it issues everything queued, if anything is, in one `batch` call.
  */
 class BoundedBatchWriter {
     /**
@@ -68,20 +68,20 @@ class BoundedBatchWriter {
         this._target = target;
         /** @type {Array<*>} */
         this._pending = [];
+        this._pendingLength = 0;
     }
 
     /**
-     * Queue one operation, flushing a complete chunk when one is queued.
+     * Queue one operation, and write the queue when it is a complete chunk.
      *
      * @param {*} operation
      * @returns {Promise<void>}
      */
     async push(operation) {
         this._pending.push(operation);
-        while (this._pending.length >= RAW_BATCH_CHUNK_SIZE) {
-            const chunk = this._pending.slice(0, RAW_BATCH_CHUNK_SIZE);
-            await this._target.batch(chunk);
-            this._pending = this._pending.slice(RAW_BATCH_CHUNK_SIZE);
+        this._pendingLength += String(operation.value).length;
+        if (this._pending.length >= RAW_BATCH_CHUNK_SIZE || this._pendingLength >= RAW_BATCH_TEXT_LENGTH) {
+            await this.flush();
         }
     }
 
@@ -96,8 +96,17 @@ class BoundedBatchWriter {
         }
         const chunk = this._pending;
         this._pending = [];
+        this._pendingLength = 0;
         await this._target.batch(chunk);
     }
+}
+
+/**
+ * @param {SchemaStorage} target
+ * @returns {BoundedBatchWriter}
+ */
+function makeBoundedBatchWriter(target) {
+    return new BoundedBatchWriter(target);
 }
 
 /**
@@ -120,7 +129,7 @@ class BoundedBatchWriter {
  * @returns {Promise<void>}
  */
 async function stageRetainedRecords(target, retainedSource, makeError) {
-    const writer = new BoundedBatchWriter(target);
+    const writer = makeBoundedBatchWriter(target);
     const failure = await forEachRetainedRecord(retainedSource, async (record) => {
         const key = makeJournalRecordKey(record.id.author, record.id.sequence);
         if (key instanceof Error) {
@@ -150,7 +159,7 @@ async function stageRetainedRecords(target, retainedSource, makeError) {
  * @returns {Promise<void>}
  */
 async function stageGrowthRecords(target, recordGrowth, makeError) {
-    const writer = new BoundedBatchWriter(target);
+    const writer = makeBoundedBatchWriter(target);
     await recordGrowth.forEachRecord(async (record) => {
         const key = makeJournalRecordKey(record.id.author, record.id.sequence);
         if (key instanceof Error) {
@@ -162,7 +171,7 @@ async function stageGrowthRecords(target, recordGrowth, makeError) {
 }
 
 module.exports = {
-    BoundedBatchWriter,
+    makeBoundedBatchWriter,
     stageGrowthRecords,
     stageRetainedRecords,
 };

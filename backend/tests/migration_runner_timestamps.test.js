@@ -32,6 +32,7 @@ const {
 const { fromISOString } = require("../src/datetime");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubLogger, stubDatetime, stubEnvironment } = require("./stubs");
+const { inMemoryRanges } = require("./in_memory_ranges");
 jest.mock('../src/generators/incremental_graph/database', () => ({
     ...jest.requireActual('../src/generators/incremental_graph/database'),
     checkpointMigration: jest.fn(),
@@ -77,6 +78,7 @@ function makeInMemoryDb(table) {
         async noFlushDel(key) { store.delete(key); },
         putOp(key, value) { return { type: "put", table, key, value }; },
         delOp(key) { return { type: "del", table, key }; },
+        ...inMemoryRanges(store),
         async *keys() {
             for (const key of [...store.keys()].sort()) yield key;
         },

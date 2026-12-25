@@ -34,12 +34,11 @@ const {
     journalRecordIdToString,
     makeJournalProjectionError,
     makeJournalSourceReadError,
-    validateJournalReplica,
-    makeReplicaSource,
+    validateJournalSource,
     projectRetainedJournal,
 } = require("./journal");
 
-const { readCommittedWriterState, readRetainedJournal } = require("./journal_store");
+const { readCommittedWriterState, readRetainedJournalSource, readRetainedRecord } = require("./journal_store");
 const {
     deriveCurrentInputKeys, nodeIdentifierToString, nodeKeyStringToString, stringToNodeKeyString, LAST_NODE_INDEX_KEY } = require("./database");
 
@@ -165,14 +164,17 @@ async function verifyTargetReplica(targetStorage, targetLookup, graphScheme, loc
             "the migration target replica (" + replicaName + ") committed writer state could not be read: " + committed.message
         );
     }
-    const retained = await readRetainedJournal(targetStorage.journal, committed);
+    const retained = await readRetainedJournalSource(targetStorage.journal, committed);
     if (retained instanceof Error) {
         throw makeJournalSourceReadError(
             "the migration target replica (" + replicaName + ") retained history could not be read: " + retained.message
         );
     }
 
-    const malformed = validateJournalReplica(retained);
+    const malformed = await validateJournalSource(
+        retained,
+        (author, sequence) => readRetainedRecord(targetStorage.journal, author, sequence)
+    );
     if (malformed !== undefined) {
         throw makeJournalProjectionError(
             "the migration target replica (" + replicaName + ") retained history is not well formed: " + malformed.message,
@@ -181,7 +183,7 @@ async function verifyTargetReplica(targetStorage, targetLookup, graphScheme, loc
     }
 
     const projection = await projectRetainedJournal({
-        source: makeReplicaSource(retained),
+        source: retained,
         localWriter,
         currentInputKeysOfNode: makeCurrentInputKeysOfNode(graphScheme),
         mergeOf,
