@@ -116,7 +116,12 @@ describe("files", () => {
         capabilities.writer.syncFile = async (/** @type {*} */ file) => {
             expect(fs.readFileSync(file.path, "utf8")).toBe("audio");
             await syncFile(file);
-            steps.push("file " + path.basename(file.path));
+            steps.push("file");
+        };
+        const { moveFile } = capabilities.mover;
+        capabilities.mover.moveFile = async (/** @type {*} */ file, /** @type {string} */ destination) => {
+            await moveFile(file, destination);
+            steps.push("move to " + path.basename(destination));
         };
         capabilities.writer.syncDirectory = async (/** @type {string} */ directory) => {
             await syncDirectory(directory);
@@ -132,7 +137,8 @@ describe("files", () => {
         await processDiaryAudios(capabilities);
 
         expect(steps).toEqual([
-            "file 20250511T000000Z.good.mp3",
+            "file",
+            "move to 20250511T000000Z.good.mp3",
             "directory depth 3",
             "directory depth 2",
             "directory depth 1",

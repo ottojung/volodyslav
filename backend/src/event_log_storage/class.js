@@ -9,6 +9,7 @@ const { tryValidateEvent } = require("../event");
 /** @typedef {import("../filesystem/creator").FileCreator} FileCreator */
 /** @typedef {import("../filesystem/writer").FileWriter} FileWriter */
 /** @typedef {import("../filesystem/deleter").FileDeleter} FileDeleter */
+/** @typedef {import("../filesystem/mover").FileMover} FileMover */
 /** @typedef {import("../logger").Logger} Logger */
 /** @typedef {import("../environment").Environment} Environment */
 /** @typedef {import("../datetime").Datetime} Datetime */
@@ -19,6 +20,7 @@ const { tryValidateEvent } = require("../event");
  * @property {FileCreator} creator
  * @property {FileWriter} writer
  * @property {FileDeleter} deleter
+ * @property {FileMover} mover
  * @property {Logger} logger
  * @property {Environment} environment
  * @property {Datetime} datetime

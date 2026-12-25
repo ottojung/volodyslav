@@ -62,7 +62,7 @@ The result is a diary pipeline that is highly testable and modular even though i
 All diary entries become normal **events** in the event log graph (`all_events`). Event writes happen through `event_log_storage.transaction`, which:
 
 1. stages entries/assets/config,
-2. copies assets first, syncing each to disk,
+2. copies assets first, syncing each to disk before it appears at its final path,
 3. updates graph-backed event/config state, on disk before the transaction returns,
 4. cleans up copied assets on failure.
 
