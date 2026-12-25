@@ -31,6 +31,10 @@ jest.mock("../src/generators/incremental_graph/journal", () => {
         },
     };
 });
+jest.mock("../src/generators/incremental_graph/database/constants", () => ({
+    ...jest.requireActual("../src/generators/incremental_graph/database/constants"),
+    RAW_BATCH_CHUNK_SIZE: 100,
+}));
 jest.mock("../src/generators/incremental_graph/database", () => ({
     ...jest.requireActual("../src/generators/incremental_graph/database"),
     checkpointMigration: async (_capabilities, _database, _before, _after, callback) => await callback(),
@@ -52,15 +56,16 @@ const collectGarbage = vm.runInNewContext("gc");
 describe("a migration of a history larger than one batch", () => {
     test("holds a bounded part of the history, and so does a projection rebuild", async () => {
         const host = makeHost();
-        await publishHistory(host, 4 * RAW_BATCH_CHUNK_SIZE);
+        await publishHistory(host, 10 * RAW_BATCH_CHUNK_SIZE);
         const history = recordsOf((await contentsOf(host)).active).filter((text) => text.includes("entry_description")).length;
-        expect(history).toBeGreaterThan(500);
+        expect(history).toBeGreaterThan(300);
 
         let mostHeld = 0;
         let sinceCollection = 0;
         mockAfterDecode = () => {
             sinceCollection += 1;
-            if (sinceCollection < 100) return;
+            // At least one collection falls into the second half of every pass over the history.
+            if (sinceCollection < 150) return;
             sinceCollection = 0;
             collectGarbage();
             const held = mockDecoded.filter((reference) => reference.deref() !== undefined);
@@ -76,7 +81,7 @@ describe("a migration of a history larger than one batch", () => {
             host.control.counting = false;
             expect(mostHeld).toBeGreaterThan(0);
             // What LevelDB hands over in one read may still be reachable at a collection.
-            expect(mostHeld).toBeLessThan(200);
+            expect(mostHeld).toBeLessThan(100);
             expect(host.control.largestBatch).toBeLessThanOrEqual(RAW_BATCH_CHUNK_SIZE);
         };
         try {
@@ -134,7 +139,7 @@ describe("a migration of a history larger than one batch", () => {
             const last = keys[keys.length - 1];
             const text = JSON.parse(await journal.get(last));
             const next = keys.length + 1;
-            await journal.put(last.slice(0, -4) + String(next), JSON.stringify(text).replace(":" + keys.length + '"', ":" + next + '"'));
+            await journal.put(last.slice(0, -String(next).length) + String(next), JSON.stringify(text).replace(":" + keys.length + '"', ":" + next + '"'));
         }, /is behind retained writer/],
         ["a reference to a record which is no occurrence", async (journal, keys) => {
             for (const key of keys.slice(20)) {
@@ -149,7 +154,7 @@ describe("a migration of a history larger than one batch", () => {
         }, /referenced ValueId/],
     ])("refuses %s and keeps the active replica selected", async (_label, damage, message) => {
         const host = makeHost();
-        await publishHistory(host, RAW_BATCH_CHUNK_SIZE + 510);
+        await publishHistory(host, 3 * RAW_BATCH_CHUNK_SIZE);
         await withDatabase(host, async (db) => {
             const journal = db.getSchemaStorage().journal;
             const keys = [];
