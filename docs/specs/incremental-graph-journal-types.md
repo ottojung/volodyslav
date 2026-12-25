@@ -603,7 +603,7 @@ H = nextAuthorityTime
 
 C2 records are ordered by canonical persisted NodeKey. C3 records are ordered by canonical persisted NodeKey. C1 already uses nondecreasing `(modifiedAt, canonical NodeKey)`.
 
-Thus, including writer sequence/context allocation under the deterministic bootstrap record order, the canonical candidate is a pure function of the persisted legacy bootstrap state (including its durable writer fingerprint/allocator state) and contains no upgrade-time clock input.
+Thus, including writer sequence/context allocation under the deterministic bootstrap record order, the canonical candidate is a pure function of the persisted legacy bootstrap state (including its allocator state) and of the writer fingerprint generated for this bootstrap (`incremental-graph-journal-migrations.md` §5), and contains no upgrade-time clock input.
 
 This deterministic rule applies only to the **canonical creator candidate**. Joining-bootstrap proof/stale records are authored after observing the canonical cut and use the ordinary authority-allocation rule; they are not reconstruction of the canonical candidate.
 

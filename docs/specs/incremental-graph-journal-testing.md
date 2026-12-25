@@ -511,14 +511,20 @@ Assert artifact:
 
 Artifact target mismatch with running release fails `JournalVersionCompatibilityError`; indefinite historical support is not required.
 
-### Creator-resume crash regression
+### Creator crash and repeated-bootstrap regression
 
 Fixture:
 
 1. legacy C receives definite absence;
 2. C publishes canonical artifact;
-3. C crashes before local Journal cutover;
+3. C crashes before local Journal cutover, or cuts over and is later put back to a copy of its pre-Journal database and used;
 4. restart source returns that artifact while local persisted legacy DB remains.
+
+Expected: C joins its own artifact under a new fingerprint, authors no second occurrence of an unchanged legacy occurrence, keeps every entry added after the copy was put back, and other installations which already hold C's first history import the second without a fork.
+
+### Creator-resume regression
+
+Fixture: the publication response is lost and the same bootstrap re-queries the source.
 
 Expected when creator fingerprint and persisted legacy semantics match:
 

@@ -50,7 +50,7 @@
  */
 
 const { makeJournalAuthor, isJournalError, makeJournalVersionCompatibilityError } = require("./journal");
-const { compileValidatedGraphSchema, mergeOfNodeDefs } = require("./graph_schema");
+const { mergeOfNodeDefs } = require("./graph_schema");
 const { journalRecordsRetained, readPreJournalSourceState } = require("./journal_bootstrap_source");
 const {
     isStartupCanonicalBootstrap,
@@ -59,7 +59,7 @@ const {
     resolveCanonicalBootstrapForStartup,
 } = require("./journal_bootstrap_startup");
 const { installCanonicalBootstrap } = require("./journal_bootstrap_install");
-const { buildGraphSchemeStringFromNodeDefs, parseGraphScheme } = require("./database");
+const { parseGraphScheme } = require("./database");
 
 /**
  * @typedef {{status: "no-pre-journal-state"}} NoPreJournalState
@@ -77,7 +77,7 @@ const { buildGraphSchemeStringFromNodeDefs, parseGraphScheme } = require("./data
 async function runCanonicalBootstrapGate(request) {
     const { rootDatabase, nodeDefs, source, logger } = request;
     const storage = rootDatabase.getSchemaStorage();
-    const storedVersion = await storage.global.get("version");
+    const storedVersion = await rootDatabase.getGlobalVersion();
     if (storedVersion === undefined) {
         return { status: "no-pre-journal-state" };
     }
@@ -98,42 +98,29 @@ async function runCanonicalBootstrapGate(request) {
     if (read.retainsJournalRecords || read.materializedNodes === 0 || read.legacyState === undefined) {
         return { status: "no-pre-journal-state" };
     }
-    const fingerprint = rootDatabase.getFingerprint();
-    const localWriter = makeJournalAuthor(fingerprint);
+    // Every bootstrap authors under a new writer identity. A pre-Journal database can be
+    // bootstrapped more than once: a copy of it is put back after an upgrade, used, and
+    // upgraded again. Under its old identity the second bootstrap would write different
+    // records at record ids which other devices already hold from the first one.
+    const localWriter = makeJournalAuthor(rootDatabase.generateFingerprint());
     if (isJournalError(localWriter)) {
         throw localWriter;
     }
+    // `incremental-graph-journal-migrations.md` §1 and §3: bootstrap changes neither the
+    // graph interpretation nor the version of the pre-Journal source, so its target is
+    // exactly what the source persists. The ordinary migration, which runs next from that
+    // stored version, is what brings the graph to the running release's schema.
     const target = {
-        databaseVersion: rootDatabase.getVersion(),
-        graphSchemeString: bootstrapTargetSchemeOf(nodeDefs),
+        databaseVersion: storedVersion,
+        graphSchemeString: read.legacyState.graphSchemeString,
     };
-    // `incremental-graph-journal-migrations.md` §1 and §3: bootstrap preserves the
-    // persisted legacy graph interpretation exactly, so a supported pre-Journal source's
-    // persisted graph scheme must equal this release's canonical bootstrap target scheme.
-    // A source whose graph interpretation differs would require a schema-semantic
-    // transformation to reach the target, which is not a bootstrap: that source/target
-    // pair is unsupported and startup fails `JournalVersionCompatibilityError` before any
-    // candidate is staged or published, so no bootstrap history is authored and the
-    // supported pre-Journal database stays the active persisted state.
-    if (read.legacyState.graphSchemeString !== target.graphSchemeString) {
-        throw makeJournalVersionCompatibilityError(
-            "the supported pre-Journal source persists the graph interpretation " +
-                JSON.stringify(read.legacyState.graphSchemeString) +
-                ", which is not this release's canonical bootstrap target graph scheme, so reaching the " +
-                "bootstrap target would require a schema-semantic transformation; startup fails before " +
-                "authoring bootstrap history",
-            target.graphSchemeString,
-            read.legacyState.graphSchemeString
-        );
-    }
+    const graphScheme = parseSourceGraphScheme(target.graphSchemeString);
     const resolution = await resolveCanonicalBootstrapForStartup({
         legacyState: read.legacyState,
         localWriter,
         target,
         source,
-        currentInputKeysOfNode: makeCurrentInputKeysOfNode(
-            parseGraphScheme(JSON.parse(target.graphSchemeString))
-        ),
+        currentInputKeysOfNode: makeCurrentInputKeysOfNode(graphScheme),
         mergeOf,
     });
     if (isUnresolvedStartupCanonicalBootstrap(resolution)) {
@@ -159,14 +146,24 @@ async function runCanonicalBootstrapGate(request) {
 }
 
 /**
- * The graph scheme string the running release configures, which is the bootstrap
- * target's graph scheme and the value an artifact's own scheme is compared against.
+ * The graph scheme a pre-Journal source persists.
  *
- * @param {import('./types').NodeDef[]} nodeDefs
- * @returns {string}
+ * @param {string} graphSchemeString
+ * @returns {import('./database/graph_scheme').GraphScheme}
+ * @throws {JournalError} When the source persists a scheme this release cannot read, so
+ *   startup fails before any candidate is staged or published.
  */
-function bootstrapTargetSchemeOf(nodeDefs) {
-    return buildGraphSchemeStringFromNodeDefs(compileValidatedGraphSchema(nodeDefs).compiledNodes);
+function parseSourceGraphScheme(graphSchemeString) {
+    try {
+        return parseGraphScheme(JSON.parse(graphSchemeString));
+    } catch (error) {
+        throw makeJournalVersionCompatibilityError(
+            "the pre-Journal source persists a graph scheme this release cannot read (" +
+                String(error) + "), so it is not a supported source",
+            "a readable graph scheme",
+            graphSchemeString
+        );
+    }
 }
 
 module.exports = {
