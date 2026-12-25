@@ -6,7 +6,7 @@
  * semantic no-op. Two parts of the production path act on that:
  *
  * - the transport reads the host branch's committed metadata with `git show`, checks
- *   that the branch holds the last record of each writer it names, and, when `isSourceSnapshotIncorporated` answers that the receiver
+ *   that the branch holds the last records of each writer it names, and, when `isSourceSnapshotIncorporated` answers that the receiver
  *   covers it, skips the worktree checkout, the whole-tree scan and the
  *   synchronization; and
  * - a synchronization which is not state-advancing publishes nothing and keeps the
@@ -575,9 +575,10 @@ describe('a host branch the receiver already incorporated is not transferred aga
         }
         const later = await gitCallsOfOneSync();
 
-        // Four small metadata files, the last record of the one writer the host's
-        // frontier names, and one path lookup for a record past its head.
-        expect(first).toEqual({ show: 5, 'ls-tree': 1 });
+        // Four small metadata files, the last two records of the one writer the host's
+        // frontier names (a validation, which states no time of its own, and the value
+        // before it, which does), and one path lookup for a record past its head.
+        expect(first).toEqual({ show: 6, 'ls-tree': 1 });
         expect(later).toEqual(first);
     });
 
@@ -940,7 +941,7 @@ describe('isSourceSnapshotIncorporated', () => {
         }
     });
 
-    test('asks the source for the last record of every writer its frontier names', async () => {
+    test('asks the source for the last records of every writer its frontier names', async () => {
         const pair = await incorporatedPair('heads');
         try {
             /** @type {Array<string>} */
@@ -961,7 +962,9 @@ describe('isSourceSnapshotIncorporated', () => {
                 .filter((/** @type {[string, string]} */ entry) => entry[1] !== '0')
                 .map((/** @type {[string, string]} */ entry) => entry[0]);
             expect(writers.length).toBeGreaterThan(0);
-            expect(asked).toHaveLength(writers.length);
+            // Each writer's last record is a validation, which states no time of its own, so
+            // the value before it is compared too.
+            expect(asked).toHaveLength(2 * writers.length);
             for (const writer of writers) {
                 expect(asked.some((key) => key.startsWith('record|' + writer + '|'))).toBe(true);
             }

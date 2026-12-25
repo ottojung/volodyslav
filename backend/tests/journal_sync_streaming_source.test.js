@@ -330,15 +330,16 @@ describe("the production Journal front streams retained records", () => {
 
             expect(changed).toBe(false);
             // The source and receiver share one writer here, so there is no foreign
-            // suffix to import and nothing to publish. The only record range opened is the
-            // one record at the end of that writer's shared prefix. The observed
+            // suffix to import and nothing to publish. The only record ranges opened are the
+            // last two records of that writer's shared prefix, each read alone: the
+            // last one states no time of its own. The observed
             // high-water comes from the source's committed metadata, so the retained
             // history is never re-read to re-derive a value the source already
             // persists. A front which scanned the source would yield one entry per
             // retained record here.
             const stats = sourceRanges();
-            expect(stats.rangesOpened).toBe(1);
-            expect(stats.entriesYielded).toBe(1);
+            expect(stats.rangesOpened).toBe(2);
+            expect(stats.entriesYielded).toBe(2);
         } finally {
             await database.close();
         }
@@ -358,8 +359,8 @@ describe("the production Journal front streams retained records", () => {
 
             expect(changed).toBe(true);
             const stats = sourceRanges();
-            expect(stats.rangesOpened).toBe(1);
-            expect(stats.entriesYielded).toBe(1);
+            expect(stats.rangesOpened).toBe(2);
+            expect(stats.entriesYielded).toBe(2);
         } finally {
             await database.close();
         }

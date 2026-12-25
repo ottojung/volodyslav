@@ -21,7 +21,7 @@
  * the source itself supplied.
  *
  * `validateSharedPrefixEnds` is the one comparison made without such evidence: before an
- * import it reads the last record both sides retain of every shared writer.
+ * import it reads the last records both sides retain of every shared writer.
  */
 
 /** @typedef {import('../journal/errors').AnyJournalError} JournalError */
@@ -50,6 +50,7 @@ const {
     journalSequenceToString,
     makeJournalForkError,
     makeJournalGapError,
+    streamEndsAgree,
     suffixReaderOf,
     ZERO_JOURNAL_SEQUENCE,
 } = require("../journal");
@@ -137,16 +138,16 @@ async function readRetainedOverlap(reader, retained, authorName, retainedLength)
 }
 
 /**
- * Check that source and receiver hold the same record at the end of every prefix they
+ * Check that source and receiver hold the same records at the end of every prefix they
  * share.
  *
  * Two installations can end up writing under one writer identity: an older copy of a
  * database is put back and used, or a database directory is copied to a second device.
  * Their streams then hold different records at the same coordinates, and lengths alone
  * do not show it, so an import would skip the source's records as already retained and
- * lose them silently. Once two such streams have parted, a record names the time and
- * content of its own operation, so the last shared coordinate shows the difference.
- * This reads one record per writer on each side, not the shared prefix.
+ * lose them silently. The last shared records show the difference
+ * (`journal/stream_ends.js`). This reads a few records per writer on each side, not the
+ * shared prefix.
  *
  * @param {JournalSource} source
  * @param {JournalSource} receiver
@@ -164,21 +165,18 @@ async function validateSharedPrefixEnds(source, receiver) {
             continue;
         }
         const name = journalAuthorToString(author);
-        const offering = suffixReaderOf(source, author, shared);
-        const offered = await offering.nextRecord();
-        if (offered === undefined) {
-            return offering.failure() ?? makeJournalGapError(
-                name,
-                journalSequenceToString(shared),
-                "nothing"
-            );
-        }
-        const disagreement = await validateRetainedOverlapAgreement(
-            offered,
-            suffixReaderOf(receiver, author, shared),
-            name,
-            shared
-        );
+        /** @type {JournalError | undefined} */
+        let disagreement;
+        await streamEndsAgree(shared, async (sequence) => {
+            const offering = suffixReaderOf(source, author, sequence);
+            const record = await offering.nextRecord();
+            disagreement = record === undefined
+                ? offering.failure() ?? makeJournalGapError(name, journalSequenceToString(sequence), "nothing")
+                : await validateRetainedOverlapAgreement(
+                    record, suffixReaderOf(receiver, author, sequence), name, sequence
+                );
+            return disagreement === undefined ? { same: true, record } : { same: false };
+        });
         if (disagreement !== undefined) {
             return disagreement;
         }

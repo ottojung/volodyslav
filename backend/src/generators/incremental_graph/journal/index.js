@@ -214,6 +214,8 @@ const {
 /** @typedef {import('./merge_contract').MergeOf} MergeOf */
 /** @typedef {import('./merge_contract').StampedChange} StampedChange */
 /** @typedef {import('./merge_stamp').MergeStamp} MergeStamp */
+const { streamEndsAgree } = require("./stream_ends");
+
 /** @typedef {import('./merge_fold').MergeFold} MergeFold */
 /** @typedef {import('./records').InvalidateEvent} InvalidateEvent */
 /** @typedef {import('./records').JournalRecord} JournalRecord */
@@ -275,7 +277,7 @@ module.exports = {
     parseJournalRecordId, predecessorJournalSequence, requireSuccessorJournalSequence,
     successorJournalSequence, recordAtSequence, recordsUpToSequence, replicaFrontier,
     requireObservedValue, resolveValueEvent, semanticEventsOfReplica, semanticEventsUpToSequence,
-    sortValidationBasis, streamOf, tryDecodeJournalRecord, validateAuthorityExtension,
+    sortValidationBasis, streamEndsAgree, streamOf, tryDecodeJournalRecord, validateAuthorityExtension,
     validateBasisValues, validateCausalContextClosure, validateCompleteLocalPrefix,
     validateCurrentShapeBasis, validateNoForwardOwnWriterReference, validateEventContext,
     validateInvalidationScope, validateJournalReplica, validateOrdinaryBasisReasons,

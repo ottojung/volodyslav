@@ -111,6 +111,17 @@ async function addEntry(device, id) {
 }
 
 /**
+ * Add an entry and look at it, which makes a node of its own for the entry. The last
+ * record written then only says how many nodes the device has made.
+ * @param {*} device
+ * @param {string} id
+ */
+async function addAndOpenEntry(device, id) {
+    await addEntry(device, id);
+    await device.interface.getEvent(id);
+}
+
+/**
  * @param {*} device
  */
 async function sync(device) {
@@ -225,5 +236,69 @@ describe("a device put back to an older state", () => {
             await expect(sync(b)).rejects.toThrow(FORKED);
         }
         expect(await entriesOf(b)).toEqual(ALL_LATER);
+    });
+});
+
+/**
+ * Two devices in step at the entry "base". The first then writes one more entry, is put
+ * back to the state before it, and writes another one instead.
+ *
+ * @param {(device: *, id: string) => Promise<void>} write
+ * @param {number} minutesAhead - How far the clock of the second device is ahead.
+ */
+async function deviceWhichWroteTwice(write, minutesAhead) {
+    const remote = await makeRemote();
+    const a = await makeDevice("host-a", remote);
+    const b = await makeDevice("host-b", remote);
+    b.datetime.advanceByDuration(fromMinutes(minutesAhead));
+    await write(b, "base");
+    await sync(b);
+    await sync(a);
+    await a.interface.getEvent("base");
+    await sync(a);
+    await sync(b);
+    const copy = fs.mkdtempSync(path.join(os.tmpdir(), "old-database-"));
+    await whileStopped(a, (directory) => fs.cpSync(directory, copy, { recursive: true }));
+    await write(a, "first");
+    await sync(a);
+    await whileStopped(a, (directory) => {
+        fs.rmSync(path.join(directory, LIVE_DATABASE_WORKING_PATH), { recursive: true });
+        fs.cpSync(path.join(copy, LIVE_DATABASE_WORKING_PATH), path.join(directory, LIVE_DATABASE_WORKING_PATH), { recursive: true });
+    });
+    await write(a, "second");
+    return { a, b, remote, copy };
+}
+
+// Both histories then have the same length and end with the same record.
+describe.each([
+    ["the last record only says how many nodes there are", addAndOpenEntry, 0],
+    ["the clock is behind the other device's", addEntry, 24 * 60],
+])("a device put back to an older state and used in the same way, when %s", (_label, write, minutesAhead) => {
+    test("does not save it over its own Git branch", async () => {
+        const { a, b, copy } = await deviceWhichWroteTwice(write, minutesAhead);
+        try {
+            await expect(sync(a)).rejects.toThrow(/older copy than the one this host already saved/);
+            await sync(b);
+            expect(await entriesOf(b)).toEqual(["base", "first"]);
+        } finally {
+            fs.rmSync(copy, { recursive: true, force: true });
+        }
+    });
+
+    test("and copied to another device, is reported by the devices which meet both", async () => {
+        const { a, b, remote, copy } = await deviceWhichWroteTwice(write, minutesAhead);
+        try {
+            // What a third device under the same identity does.
+            fs.rmSync(path.join(a.environment.workingDirectory(), "generators-database"), { recursive: true });
+            await pushEmptyBranch(remote, "host-c-main");
+            a.environment.hostname = () => "host-c";
+            await expect(sync(a)).rejects.toThrow(/history forked/);
+            await sync(b).catch(() => undefined);
+            await expect(sync(b)).rejects.toThrow(/history forked/);
+            expect(await entriesOf(a)).toEqual(["base", "second"]);
+            expect(await entriesOf(b)).toHaveLength(2);
+        } finally {
+            fs.rmSync(copy, { recursive: true, force: true });
+        }
     });
 });

@@ -1,6 +1,6 @@
 /**
  * Whether a held source snapshot is already incorporated by the receiver, decided from
- * committed metadata of one coordinate per writer.
+ * committed metadata and the last records of each writer.
  *
  * `incremental-graph-journal-sync.md` §Pairwise result law item 6 makes a repeated
  * synchronization against an incorporated source a semantic no-op. A source whose committed
@@ -8,8 +8,8 @@
  * version and graph scheme, is exactly such a source:
  *
  * - every coordinate the source retains is already retained by the receiver, because
- *   both hold the same last record of every writer the source names, so there is no
- *   foreign suffix to import; and
+ *   both hold the same last records of every writer the source names
+ *   (`journal/stream_ends.js`), so there is no foreign suffix to import; and
  * - the receiver's committed projection is already normalized for everything it
  *   retains, so nothing new can require receiver-authored normalization.
  *
@@ -25,13 +25,13 @@
  * holds, and refuses a receiver whose persisted retained replay summary is missing,
  * unreadable or describes other retained lengths; that is how a damaged host is
  * reported. The predicate answers `true` only when the Journal-metadata part of those
- * checks passes at one read per writer:
+ * checks passes at a few reads per writer:
  *
  * - the receiver's committed state reconciles with its retained records;
  * - its summary metadata parses, names the receiver's own writer, and admits exactly
  *   the length the receiver retains of every writer;
  * - the source's committed frontier names at least one record, the source snapshot holds
- *   the same last record as the receiver of every writer that frontier names, and it holds no record of its
+ *   the same last records as the receiver of every writer that frontier names, and it holds no record of its
  *   own writer at the sequence after its committed head.
  *
  * It does not read the rest of either side. A covered host whose tree is damaged
@@ -48,7 +48,9 @@ const {
     journalAuthorToString,
     journalSequenceAtFrontier,
     journalSequenceToString,
+    streamEndsAgree,
     successorJournalSequence,
+    tryDecodeJournalRecord,
     ZERO_JOURNAL_SEQUENCE,
 } = require('../journal');
 const { isJournalText, journalKeyToString, journalTextToString } = require('../database');
@@ -134,7 +136,7 @@ function frontierCovers(covering, covered) {
  * in the number of writers: it reads the receiver's version, graph scheme, committed writer state and
  * summary key, reconciles that state with the last retained record of each writer,
  * compares two frontiers of one coordinate per writer, and asks the source for the last
- * record of each of its writers. On the Git transport each of those path lookups costs
+ * records of each of its writers (`journal/stream_ends.js`). On the Git transport each of those path lookups costs
  * Git time that grows with the size of the rendered journal directory (performance doc,
  * Known gaps).
  *
@@ -183,8 +185,8 @@ async function isSourceSnapshotIncorporated(request) {
     if (!frontierCovers(receiverCommitted.committedFrontier, sourceCommitted.committedFrontier)) {
         return false;
     }
-    const heads = frontierHeadKeys(sourceCommitted.committedFrontier);
-    if (heads === undefined || heads.length === 0 || !await holdsSameRecords(receiverStorage, source, heads)) {
+    if (!namesRecords(sourceCommitted.committedFrontier) ||
+        !await holdsSameRecords(receiverStorage, source, sourceCommitted.committedFrontier)) {
         return false;
     }
     const next = successorJournalSequence(sourceCommitted.writerHead);
@@ -196,21 +198,34 @@ async function isSourceSnapshotIncorporated(request) {
 }
 
 /**
- * Whether the replica holds the same record as the snapshot under every one of these keys.
+ * Whether the replica holds the same last records as the snapshot of every writer the
+ * snapshot's committed frontier names.
  *
  * Compared by content: two copies of one database which both kept writing hold different
  * records under one key.
  *
  * @param {SchemaStorage} storage
  * @param {HeldSourceSummary} source
- * @param {Array<import('../database/types').JournalKey>} keys
+ * @param {JournalFrontier} frontier
  * @returns {Promise<boolean>}
  */
-async function holdsSameRecords(storage, source, keys) {
-    for (const key of keys) {
-        const own = await storage.journal.get(key);
-        const theirs = await source.readJournalText(journalKeyToString(key));
-        if (own === undefined || theirs === undefined || journalTextToString(own) !== theirs) {
+async function holdsSameRecords(storage, source, frontier) {
+    for (const [author, last] of frontier) {
+        if (compareJournalSequence(last, ZERO_JOURNAL_SEQUENCE) <= 0) continue;
+        const agree = await streamEndsAgree(last, async (sequence) => {
+            const key = makeJournalRecordKey(author, sequence);
+            if (key instanceof Error) {
+                return { same: false };
+            }
+            const own = await storage.journal.get(key);
+            const theirs = await source.readJournalText(journalKeyToString(key));
+            if (own === undefined || theirs === undefined || journalTextToString(own) !== theirs) {
+                return { same: false };
+            }
+            const record = tryDecodeJournalRecord(theirs);
+            return record instanceof Error ? { same: true } : { same: true, record };
+        });
+        if (!agree) {
             return false;
         }
     }
@@ -219,7 +234,7 @@ async function holdsSameRecords(storage, source, keys) {
 
 /**
  * Whether a database is an older or diverged copy of the one a checkpoint of the same
- * writer holds: the checkpoint names a writer's last record which the database lacks or
+ * writer holds: the checkpoint holds last records of a writer which the database lacks or
  * holds with another content.
  *
  * Only a checkpoint of the database's own writer with a readable writer state can answer
@@ -238,8 +253,7 @@ async function isBehindCheckpoint(storage, fingerprint, checkpoint) {
     if (committed instanceof Error) {
         return false;
     }
-    const heads = frontierHeadKeys(committed.committedFrontier);
-    return heads !== undefined && !await holdsSameRecords(storage, checkpoint, heads);
+    return !await holdsSameRecords(storage, checkpoint, committed.committedFrontier);
 }
 
 /**
@@ -289,21 +303,16 @@ function summaryDescribes(raw, receiver, receiverFingerprint) {
 }
 
 /**
- * The journal key of the last record of every writer a committed frontier names.
+ * Whether a committed frontier names at least one record.
  *
  * @param {JournalFrontier} frontier
- * @returns {Array<import('../database/types').JournalKey> | undefined} `undefined` when a coordinate has no record key.
+ * @returns {boolean}
  */
-function frontierHeadKeys(frontier) {
-    /** @type {Array<import('../database/types').JournalKey>} */
-    const keys = [];
-    for (const [author, sequence] of frontier) {
-        if (compareJournalSequence(sequence, ZERO_JOURNAL_SEQUENCE) <= 0) continue;
-        const key = makeJournalRecordKey(author, sequence);
-        if (key instanceof Error) return undefined;
-        keys.push(key);
+function namesRecords(frontier) {
+    for (const [, sequence] of frontier) {
+        if (compareJournalSequence(sequence, ZERO_JOURNAL_SEQUENCE) > 0) return true;
     }
-    return keys;
+    return false;
 }
 
 module.exports = {
