@@ -44,8 +44,8 @@ const {
     JOURNAL_STATE_KEY,
     makeJournalRecordKey,
     readCommittedWriterState,
-    readRetainedJournal,
 } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const { planSyncPublication } = require("../src/generators/incremental_graph/journal_publish");
 const { makeCurrentInputKeysOfNode } = require("../src/generators/incremental_graph/journal_bootstrap_startup");
 const {

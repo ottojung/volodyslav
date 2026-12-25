@@ -27,7 +27,7 @@ const {
 const {
     makeContinuationSafeSnapshot,
 } = require('../src/generators/incremental_graph/journal_recovery_source');
-const { readRetainedJournal } = require('../src/generators/incremental_graph/journal_store');
+const { readRetainedJournal } = require('./retained_journal_helper');
 const { journalAuthorToString } = require('../src/generators/incremental_graph/journal');
 const { getMockedRootCapabilities } = require('./spies');
 const { stubEnvironment, stubLogger } = require('./stubs');

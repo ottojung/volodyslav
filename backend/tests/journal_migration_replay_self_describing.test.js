@@ -31,8 +31,8 @@ const {
 } = require("../src/generators/incremental_graph/migration_codec");
 const {
     readCommittedWriterState,
-    readRetainedJournal,
 } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const {
     makeReplicaSource,
 } = require("../src/generators/incremental_graph/journal/oracle");

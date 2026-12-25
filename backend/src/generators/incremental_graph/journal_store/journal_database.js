@@ -30,7 +30,6 @@
 
 /** @typedef {import("../journal/errors").AnyJournalError} JournalError */
 /** @typedef {import("../journal/records").JournalRecord} JournalRecord */
-/** @typedef {import("../journal/replica").JournalReplica} JournalReplica */
 /** @typedef {import("../journal/emission").CommittedWriterState} CommittedWriterState */
 /** @typedef {import("../journal/emission").FinalizedPublication} FinalizedPublication */
 /** @typedef {import("../journal/types").AuthorityTime} AuthorityTime */
@@ -56,10 +55,7 @@ const {
     makeJournalAuthor,
     makeJournalFrontier,
     makeJournalSourceReadError,
-    makeJournalReplica,
     makeJournalSequence,
-    makeReplicaSource,
-    tryDecodeJournalRecord,
     ZERO_JOURNAL_SEQUENCE,
 } = require("../journal");
 const {
@@ -69,10 +65,8 @@ const {
     makeJournalOccurrenceText,
     readCurrentOccurrence,
 } = require("./occurrence_index");
-const { reconcileCommittedFrontier, reconcileRetainedWriterHead } = require("./writer_head");
 const { appendRetainedStateOp } = require("./retained_state");
 const {
-    journalKeyToString,
     journalTextToString,
     stringToJournalKey,
     stringToJournalText,
@@ -337,86 +331,6 @@ async function appendJournalPublicationOps(journalDatabase, operations, publicat
     return undefined;
 }
 
-/**
- * Read every retained record back, grouped by writer in writer-stream order, through
- * the same current-format reader the filesystem record store uses.
- *
- * When the caller supplies the database's committed-pair metadata, the retained
- * own-writer length is reconciled against the committed writer head before the replica
- * is returned, so a database which has lost a surviving suffix of its own writer
- * history is refused rather than replayed.
- *
- * @param {JournalDatabase} journalDatabase
- * @param {CommittedWriterState | undefined} [committed] - The database's committed-pair
- *   metadata, when the caller holds it.
- * @returns {Promise<JournalReplica | JournalError>}
- */
-async function readRetainedJournal(journalDatabase, committed) {
-    /** @type {Map<string, {author: JournalAuthor, records: Array<JournalRecord>}>} */
-    const byAuthor = new Map();
-    for await (const journalKey of journalDatabase.keys()) {
-        const key = journalKeyToString(journalKey);
-        if (!key.startsWith(RECORD_KEY_PREFIX)) {
-            continue;
-        }
-        const separator = key.indexOf("|", RECORD_KEY_PREFIX.length);
-        if (separator < 0) {
-            return makeJournalSourceReadError("the journal sublevel holds a malformed record key " + key);
-        }
-        const authorText = key.slice(RECORD_KEY_PREFIX.length, separator);
-        const text = await journalDatabase.get(journalKey);
-        if (text === undefined) {
-            return makeJournalSourceReadError("the journal sublevel key " + key + " has no stored record");
-        }
-        const record = tryDecodeJournalRecord(journalTextToString(text));
-        if (record instanceof Error) {
-            return record;
-        }
-        const author = makeJournalAuthor(authorText);
-        if (author instanceof Error) {
-            return author;
-        }
-        const expectedKey = makeJournalRecordKey(author, record.id.sequence);
-        if (expectedKey instanceof Error || journalKeyToString(expectedKey) !== key) {
-            return expectedKey instanceof Error
-                ? expectedKey
-                : makeJournalSourceReadError(
-                    "the journal sublevel key " + key + " disagrees with the record it stores"
-                );
-        }
-        const stream = byAuthor.get(authorText);
-        if (stream === undefined) {
-            byAuthor.set(authorText, { author, records: [record] });
-        } else {
-            stream.records.push(record);
-        }
-    }
-    /** @type {Array<[JournalAuthor, Array<JournalRecord>]>} */
-    const streams = [];
-    for (const authorText of [...byAuthor.keys()].sort()) {
-        const stream = byAuthor.get(authorText);
-        if (stream !== undefined) {
-            streams.push([stream.author, stream.records]);
-        }
-    }
-    const replica = makeJournalReplica(streams);
-    if (replica instanceof Error) {
-        return makeJournalSourceReadError("the journal sublevel could not assemble a retained replica: " + replica.message);
-    }
-    if (committed !== undefined) {
-        const source = makeReplicaSource(replica);
-        const lost = reconcileRetainedWriterHead(source, committed);
-        if (lost !== undefined) {
-            return lost;
-        }
-        const inconsistent = reconcileCommittedFrontier(source, committed);
-        if (inconsistent !== undefined) {
-            return inconsistent;
-        }
-    }
-    return replica;
-}
-
 module.exports = {
     KEYS_BESIDE_RECORDS,
     RECORD_KEYS,
@@ -431,6 +345,5 @@ module.exports = {
     makeJournalRecordKey,
     readCommittedWriterState,
     readCurrentOccurrence,
-    readRetainedJournal,
     serializeWriterState,
 };

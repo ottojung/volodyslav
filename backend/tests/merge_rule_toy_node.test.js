@@ -26,7 +26,8 @@ const {
     makeReplicaSource,
     projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal");
-const { readCommittedWriterState, readRetainedJournal, readRetainedReplayState } = require("../src/generators/incremental_graph/journal_store");
+const { readCommittedWriterState, readRetainedReplayState } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const { projectRetainedReplay } = require("../src/generators/incremental_graph/journal_retained");
 const { syncJournalReceiverToSource } = require("../src/generators/incremental_graph/journal_publish");
 const { makeCurrentInputKeysOfNode, verifyTargetReplica } = require("../src/generators/incremental_graph/migration_verification");

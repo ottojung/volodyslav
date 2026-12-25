@@ -23,7 +23,7 @@ const os = require("os");
 
 const { getRootDatabase } = require("../src/generators/incremental_graph/database");
 const { createIncrementalGraph } = require("../src/generators/incremental_graph");
-const { readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const {
     isValueEvent,
     journalRecordIdToString,

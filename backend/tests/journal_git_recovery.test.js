@@ -103,7 +103,7 @@ test('fresh startup creates an empty replica only after Git confirms own branch 
     stubLogger(capabilities);
     await stubIncrementalDatabaseRemoteBranches(capabilities, []);
     const { makeInterface } = require('../src/generators/interface');
-    const { readRetainedJournal } = require('../src/generators/incremental_graph/journal_store');
+    const { readRetainedJournal } = require('./retained_journal_helper');
     const iface = makeInterface(() => capabilities);
     await iface.ensureInitialized();
     const replica = await readRetainedJournal(iface._database.getSchemaStorage().journal);

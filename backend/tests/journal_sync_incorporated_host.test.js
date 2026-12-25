@@ -30,7 +30,8 @@ const {
     createIncrementalGraph,
     isSourceSnapshotIncorporated,
 } = require("../src/generators/incremental_graph");
-const { makeJournalRecordKey, readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
+const { makeJournalRecordKey } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const {
     journalAuthorToString,
     makeJournalAuthor,

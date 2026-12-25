@@ -53,7 +53,8 @@ const {
     journalRecordIdToString,
     makeJournalAuthor,
 } = require("../src/generators/incremental_graph/journal");
-const { readCommittedWriterState, readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
+const { readCommittedWriterState } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const { syncJournalReceiverFromHeld, syncJournalReceiverToSource, verifyTargetReplica } = require("./merge_rules_helpers");
 const { fromMinutes } = require("../src/datetime/duration");
 const { getMockedRootCapabilities } = require("./spies");

@@ -36,7 +36,7 @@ const {
     makeCohortBootstrapSource,
 } = require("../src/generators/incremental_graph/journal");
 const { readLegacyBootstrapState } = require("../src/generators/incremental_graph/journal");
-const { readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
 const { mergeEvents } = require("./all_events_test_helpers");
 const { metaEventsComputor } = require("./meta_events_test_computor");

@@ -56,8 +56,8 @@ const {
 const {
     appendRetainedStateOp,
     makeJournalRecordKey,
-    readRetainedJournal,
 } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 
 const {
     createIncrementalGraph,

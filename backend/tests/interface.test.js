@@ -19,7 +19,8 @@ const {
     stubIncrementalDatabaseRemote,
     stubIncrementalDatabaseRemoteBranches,
 } = require("./stub_incremental_database_remote");
-const { readRetainedJournal, readCommittedWriterState } = require("../src/generators/incremental_graph/journal_store");
+const { readCommittedWriterState } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const { makeReplicaSource } = require("../src/generators/incremental_graph/journal/oracle");
 const {
     makeContinuationSafeSnapshot,

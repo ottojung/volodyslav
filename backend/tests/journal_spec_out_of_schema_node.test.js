@@ -6,7 +6,8 @@
  * compatible, so the node is stale. A zero-input node of a removed family keeps an
  * eligible certificate with an empty basis and stays fresh.
  */
-const { readCommittedWriterState, readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
+const { readCommittedWriterState } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const { makeJournalAuthor, makeReplicaSource } = require("../src/generators/incremental_graph/journal");
 const { parseGraphScheme } = require("../src/generators/incremental_graph/database");
 const { makeCurrentInputKeysOfNode } = require("../src/generators/incremental_graph/migration_verification");

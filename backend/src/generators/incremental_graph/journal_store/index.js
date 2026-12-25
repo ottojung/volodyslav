@@ -25,7 +25,6 @@ const {
     makeJournalRecordKey,
     readCommittedWriterState,
     readCurrentOccurrence,
-    readRetainedJournal,
     serializeWriterState,
 } = require("./journal_database");
 
@@ -94,7 +93,6 @@ module.exports = {
     readCommittedWriterState,
     readCurrentOccurrence,
     readJournalSource,
-    readRetainedJournal,
     readRetainedJournalSource,
     retainedRecords,
     readRetainedLengths,

@@ -36,11 +36,11 @@ const {
     keepRetainedState,
     persistedShardIntegrity,
     readCommittedWriterState,
-    readRetainedJournal,
     retainedStateScope,
     serializeWriterState,
     takeRetainedState,
 } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const { planSyncPublication } = require("../src/generators/incremental_graph/journal_publish");
 const { bringInactiveReplicaUpToActive } = require("../src/generators/incremental_graph/journal_publish/replica_catch_up");
 const { makeRootDatabase } = require("../src/generators/incremental_graph/database/root_database");

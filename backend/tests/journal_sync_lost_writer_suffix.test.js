@@ -12,7 +12,7 @@
  *
  * The three layers that must all enforce it are pinned here: the shared
  * `reconcileRetainedWriterHead` read, the semantic synchronization entry, and the two
- * production readers `readJournalSource` and `readRetainedJournal`.
+ * production readers `readJournalSource` and `readRetainedJournalSource`.
  */
 
 const fs = require("fs");
@@ -25,7 +25,7 @@ const {
     makeJournalRecordKey,
     readCommittedWriterState,
     readJournalSource,
-    readRetainedJournal,
+    readRetainedJournalSource,
     reconcileRetainedWriterHead,
 } = require("../src/generators/incremental_graph/journal_store");
 const {
@@ -34,6 +34,7 @@ const {
     journalAuthorToString,
     makeAuthorityTime,
     makeJournalAuthor,
+    makeJournalFrontier,
     makeJournalFrontierFromText,
     makeJournalReplica,
     makeJournalSequence,
@@ -345,7 +346,7 @@ function testCapabilities() {
 }
 
 describe("the production readers reconcile the retained length against the committed head", () => {
-    test("readJournalSource and readRetainedJournal reject a record deleted behind the committed head", async () => {
+    test("readJournalSource and readRetainedJournalSource reject a record deleted behind the committed head", async () => {
         const capabilities = testCapabilities();
         const database = await getRootDatabase(capabilities);
         try {
@@ -366,6 +367,16 @@ describe("the production readers reconcile the retained length against the commi
             if (author instanceof Error) {
                 return;
             }
+            const withForeignWriter = {
+                ...committed,
+                committedFrontier: made(makeJournalFrontier([
+                    ...committed.committedFrontier, [made(makeJournalAuthor(WRITER_LOCAL)), made(makeJournalSequence("1"))],
+                ])),
+            };
+            expect(isJournalSourceReadError(
+                await readRetainedJournalSource(storage.journal, withForeignWriter)
+            )).toBe(true);
+
             const key = makeJournalRecordKey(author, committed.writerHead);
             expect(key instanceof Error).toBe(false);
             if (key instanceof Error) {
@@ -380,7 +391,7 @@ describe("the production readers reconcile the retained length against the commi
             );
             expect(isJournalWriterBehindError(streamed)).toBe(true);
 
-            const retained = await readRetainedJournal(storage.journal, committed);
+            const retained = await readRetainedJournalSource(storage.journal, committed);
             expect(isJournalWriterBehindError(retained)).toBe(true);
         } finally {
             await database.close();
