@@ -23,7 +23,7 @@ const { DATABASE_SUBPATH } = require('./gitstore');
  * held synchronization is supplied.
  *
  * @param {Capabilities} capabilities
- * @param {{ rootDatabase: RootDatabase, journalSyncFromHeld?: SyncReceiverFromHeld }} state
+ * @param {{ rootDatabase: RootDatabase, receiverChanged: boolean, journalSyncFromHeld?: SyncReceiverFromHeld }} state
  * @param {string} workDir
  * @param {string} remoteBranch
  * @param {string} hostname
@@ -59,6 +59,7 @@ async function mergeHeldHostFromCommit(capabilities, state, workDir, remoteBranc
         }
         const { changed } = result;
         if (changed) {
+            state.receiverChanged = true;
             await state.rootDatabase.close();
             state.rootDatabase = await getRootDatabase(capabilities);
         }
