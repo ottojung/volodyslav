@@ -28,6 +28,8 @@ const BOTH = ["text only on the laptop", ...PHONE].sort();
 async function interruptBeforeMigration(device) {
     const lock = checkpointRepository(device) + "/.git/index.lock";
     fs.writeFileSync(lock, "");
+    const now = device.datetime.now().toMillis() / 1000;
+    fs.utimesSync(lock, now, now);
     await expect(start(device)).rejects.toThrow();
     fs.rmSync(lock);
 }
