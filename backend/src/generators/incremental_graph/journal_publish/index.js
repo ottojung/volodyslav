@@ -46,7 +46,7 @@ const {
 
 const { isBehindCheckpoint, isSourceSnapshotIncorporated } = require("./incorporated_source");
 const { keysChangedSinceRender } = require("./render_changes");
-const { stageRetainedRecords } = require("./staged_records");
+const { makeBoundedBatchWriter, stageRetainedRecords } = require("./staged_records");
 
 const {
     SyncSourceIsNotAJournalSnapshotError,
@@ -63,6 +63,7 @@ module.exports = {
     isResetSourceIsNotAJournalSnapshotError,
     isSyncSourceIsNotAJournalSnapshotError,
     keysChangedSinceRender,
+    makeBoundedBatchWriter,
     planSyncPublication,
     publishSyncOutcome,
     resetJournalReceiverToSnapshot,

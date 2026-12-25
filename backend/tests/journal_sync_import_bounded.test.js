@@ -49,8 +49,8 @@ const {
 
 const {
     JOURNAL_STATE_KEY,
-    readRetainedJournal,
 } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");

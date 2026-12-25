@@ -12,6 +12,8 @@
  */
 
 const {
+    KEYS_BESIDE_RECORDS,
+    RECORD_KEYS,
     JOURNAL_STATE_KEY,
     appendJournalPublicationOps,
     appendRetainedStateOp,
@@ -23,7 +25,6 @@ const {
     makeJournalRecordKey,
     readCommittedWriterState,
     readCurrentOccurrence,
-    readRetainedJournal,
     serializeWriterState,
 } = require("./journal_database");
 
@@ -45,6 +46,8 @@ const {
     retainedLengthTexts,
 } = require("./sublevel_source");
 
+const { readRetainedJournalSource, readRetainedRecord } = require("./retained_source");
+
 const { decodeRecordCoordinate } = require("./record_coordinate_key");
 
 const { makeJournalOccurrenceKeyOfCanonical } = require("./occurrence_index");
@@ -63,6 +66,8 @@ const { reconcileCommittedFrontier, reconcileRetainedWriterHead } = require("./w
 
 
 module.exports = {
+    KEYS_BESIDE_RECORDS,
+    RECORD_KEYS,
     JOURNAL_RETAINED_STATE_KEY,
     JOURNAL_STATE_KEY,
     appendJournalPublicationOps,
@@ -88,9 +93,10 @@ module.exports = {
     readCommittedWriterState,
     readCurrentOccurrence,
     readJournalSource,
-    readRetainedJournal,
+    readRetainedJournalSource,
     retainedRecords,
     readRetainedLengths,
+    readRetainedRecord,
     readRetainedReplayState,
     reconcileCommittedFrontier,
     reconcileRetainedWriterHead,

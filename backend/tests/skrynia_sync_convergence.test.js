@@ -38,7 +38,8 @@ const {
     journalRecordIdToString,
     makeJournalAuthor,
 } = require("../src/generators/incremental_graph/journal");
-const { readCommittedWriterState, readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
+const { readCommittedWriterState } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const { verifyTargetReplica } = require("../src/generators/incremental_graph/migration_verification");
 const { fromMinutes } = require("../src/datetime/duration");
 const { getMockedRootCapabilities } = require("./spies");

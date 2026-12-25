@@ -38,9 +38,10 @@ const {
     nodeKeyToCanonicalString,
 } = require("./journal");
 const { deserializeNodeKey, ReplicaStateInvariantError } = require("./database");
+const { forEachRetainedRecord } = require("./journal_store");
 
 /** @typedef {import('./journal/migration_emission').MigrationIntent} MigrationIntent */
-/** @typedef {import('./journal/records').JournalRecord} JournalRecord */
+/** @typedef {import('./journal/oracle/record_source').JournalSource} JournalSource */
 /** @typedef {import('./journal/records').ValueEvent | import('./journal/records').DeleteEvent} HeadRecord */
 /** @typedef {import('./journal').MergeFold} MergeFold */
 /** @typedef {import('./journal').MergeStamp} MergeStamp */
@@ -73,27 +74,29 @@ const { deserializeNodeKey, ReplicaStateInvariantError } = require("./database")
 /**
  * The selected head (the greatest-authority `ValueEvent` or `DeleteEvent`) of each
  * of some nodes in the converted history.
- * @param {{values(): Iterable<ReadonlyArray<JournalRecord>>}} carried
+ * @param {JournalSource} carried
  * @param {Set<string>} keys
- * @returns {Map<string, HeadRecord>}
+ * @returns {Promise<Map<string, HeadRecord>>}
  */
-function headsOf(carried, keys) {
+async function headsOf(carried, keys) {
     /** @type {Map<string, HeadRecord>} */
     const heads = new Map();
     if (keys.size === 0) {
         return heads;
     }
-    for (const records of carried.values()) {
-        for (const record of records) {
-            if (!isValueEvent(record) && !isDeleteEvent(record)) {
-                continue;
-            }
-            const nodeKeyString = nodeKeyToCanonicalString(record.node);
-            const head = heads.get(nodeKeyString);
-            if (keys.has(nodeKeyString) && (head === undefined || authorityCompare(record, head) > 0)) {
-                heads.set(nodeKeyString, record);
-            }
+    const unread = await forEachRetainedRecord(carried, (record) => {
+        if (!isValueEvent(record) && !isDeleteEvent(record)) {
+            return undefined;
         }
+        const nodeKeyString = nodeKeyToCanonicalString(record.node);
+        const head = heads.get(nodeKeyString);
+        if (keys.has(nodeKeyString) && (head === undefined || authorityCompare(record, head) > 0)) {
+            heads.set(nodeKeyString, record);
+        }
+        return undefined;
+    });
+    if (unread !== undefined) {
+        throw unread;
     }
     return heads;
 }
@@ -159,7 +162,7 @@ function targetHeadOf(produced, carriedHead, stamps) {
  * stamps that order against every stamp of that state as their records will
  * (`mergeStampAbove`), which by the merge rule laws (1, 2 and 4) is what makes the
  * node hold its target value.
- * @param {{values(): Iterable<ReadonlyArray<JournalRecord>>}} carried
+ * @param {JournalSource} carried
  * @param {MigrationMerges} merges
  * @param {ReadonlyArray<MigrationIntent>} [produced] - M1's value/absence intents,
  *   whose `migrate-value` intents give a created or replaced node its head.
@@ -170,13 +173,15 @@ async function mergeIntentsOf(carried, merges, produced = []) {
     const folds = new Map();
     /** @type {Set<string>} */
     const unruled = new Set();
-    for (const records of carried.values()) {
-        for (const record of records) {
-            admitIntoFolds(folds, record, merges.mergeOf);
-            if (isMergeEvent(record) && merges.mergeOf(record.node) === undefined) {
-                unruled.add(nodeKeyToCanonicalString(record.node));
-            }
+    const unread = await forEachRetainedRecord(carried, (record) => {
+        admitIntoFolds(folds, record, merges.mergeOf);
+        if (isMergeEvent(record) && merges.mergeOf(record.node) === undefined) {
+            unruled.add(nodeKeyToCanonicalString(record.node));
         }
+        return undefined;
+    });
+    if (unread !== undefined) {
+        throw unread;
     }
     /** @type {Array<[string, JsonValue]>} */
     const asked = [];
@@ -186,7 +191,7 @@ async function mergeIntentsOf(carried, merges, produced = []) {
             asked.push([nodeKeyString, kept]);
         }
     }
-    const heads = headsOf(carried, new Set([
+    const heads = await headsOf(carried, new Set([
         ...asked.map(([nodeKeyString]) => nodeKeyString),
         ...merges.targets.map((target) => nodeKeyToCanonicalString(target.node)),
     ]));

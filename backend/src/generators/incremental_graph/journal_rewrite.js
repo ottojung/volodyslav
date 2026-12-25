@@ -16,6 +16,7 @@ const {
     encodeJournalRecord,
     isJournalVersionCompatibilityError,
     isNodeKey,
+    journalRecordIdToString,
     makeDeleteEvent,
     makeInvalidateEvent,
     makeJournalVersionCompatibilityError,
@@ -29,7 +30,7 @@ const {
     sortValidationBasis,
     tryDecodeJournalRecord,
 } = require("./journal");
-const { makeJournalOccurrenceKey, decodeJournalOccurrenceText } = require("./journal_store");
+const { makeJournalOccurrenceKey, makeJournalRecordKey, decodeJournalOccurrenceText } = require("./journal_store");
 const { noTargetRepresentation, rewriteMergeEvent } = require("./journal_rewrite_merge");
 const {
     deserializeNodeKey,
@@ -74,7 +75,7 @@ const RECORD_KEY_PREFIX = "record|";
  * @property {(sourceNodeKey: NodeKey) => NodeKey | CodecRejection} nodeKey
  * @property {(sourceNodeKey: NodeKey, payload: JsonValue) => JsonValue | CodecRejection} payload
  * @property {(sourceNodeKeyString: NodeKeyString) => NodeKeyString | CodecRejection} nodeKeyString
- * @property {(recordText: string, label: string) => string | CodecRejection} recordText
+ * @property {(recordText: string, storedKey: string) => string | CodecRejection} recordText
  * @property {(occurrenceKeyText: string, label: string) => string | CodecRejection} occurrenceKeyText
  */
 
@@ -290,17 +291,24 @@ function makeHistoryRewriter(codec) {
 
     /**
      * @param {string} text
-     * @param {string} label
+     * @param {string} storedKey - The Journal sublevel key the record is stored under.
      * @returns {string | CodecRejection}
      */
-    function recordText(text, label) {
+    function recordText(text, storedKey) {
         const decoded = tryDecodeJournalRecord(text);
         if (decoded instanceof Error) {
             return makeJournalVersionCompatibilityError(
-                "retained journal record " + label + " has no deterministic target representation: " +
+                "retained journal record " + storedKey + " has no deterministic target representation: " +
                     decoded.message,
-                "a target representation of " + label,
+                "a target representation of " + storedKey,
                 "none"
+            );
+        }
+        const key = makeJournalRecordKey(decoded.id.author, decoded.id.sequence);
+        if (key instanceof Error || journalKeyToString(key) !== storedKey) {
+            return makeJournalVersionCompatibilityError(
+                "the retained journal entry " + storedKey + " disagrees with the record it stores",
+                "the key of record " + journalRecordIdToString(decoded.id), storedKey
             );
         }
         const rewritten = record(decoded);

@@ -28,10 +28,12 @@ const os = require("os");
 const path = require("path");
 
 const { getRootDatabase } = require("../src/generators/incremental_graph/database");
-const { decodeRecordCoordinate, readCommittedWriterState, readRetainedJournal } =
+const { decodeRecordCoordinate, readCommittedWriterState } =
     require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const {
     isJournalGapError,
+    isJournalRecordValidationError,
     isJournalSourceReadError,
     isJournalWriterBehindError,
     makeJournalAuthor,
@@ -293,14 +295,16 @@ describe("Journal 3 §7 lifecycle fault model: physical damage of the local stor
         await db.close();
 
         const db2 = await getRootDatabase(capabilities);
-        const replica = await readRetainedJournal(db2.getSchemaStorage().journal);
+        const { journal } = db2.getSchemaStorage();
+        const committed = await readCommittedWriterState(journal, db2.getFingerprint());
+        const replica = await readRetainedJournal(journal, committed);
         await db2.close();
 
         expect(replica).toBeInstanceOf(Error);
         if (!(replica instanceof Error)) {
             return;
         }
-        expect(isJournalSourceReadError(replica)).toBe(true);
+        expect(isJournalRecordValidationError(replica)).toBe(true);
         expect(replica.message).toMatch(/another writer/);
     });
 
@@ -320,7 +324,9 @@ describe("Journal 3 §7 lifecycle fault model: physical damage of the local stor
         await db.close();
 
         const db2 = await getRootDatabase(capabilities);
-        const replica = await readRetainedJournal(db2.getSchemaStorage().journal);
+        const { journal } = db2.getSchemaStorage();
+        const committed = await readCommittedWriterState(journal, db2.getFingerprint());
+        const replica = await readRetainedJournal(journal, committed);
         await db2.close();
 
         expect(replica).toBeInstanceOf(Error);

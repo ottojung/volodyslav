@@ -35,8 +35,8 @@ const {
 } = require("../src/generators/incremental_graph/journal");
 const {
     readCurrentOccurrence,
-    readRetainedJournal,
 } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const { numberComputedValue } = require("./computed_value_fixture");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubLogger, stubDatetime, stubEnvironment } = require("./stubs");

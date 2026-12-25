@@ -27,7 +27,7 @@ const os = require("os");
 const path = require("path");
 
 const { makeInterface } = require("../src/generators/interface");
-const { readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
 const { getMockedRootCapabilities } = require("./spies");

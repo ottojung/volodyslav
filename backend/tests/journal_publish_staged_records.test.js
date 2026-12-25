@@ -21,6 +21,7 @@
 const {
     getRootDatabase,
     RAW_BATCH_CHUNK_SIZE,
+    RAW_BATCH_TEXT_LENGTH,
 } = require("../src/generators/incremental_graph/database");
 
 const {
@@ -41,14 +42,15 @@ const {
     makeRecordGrowth,
 } = require("../src/generators/incremental_graph/journal_sync");
 
+const { makeBoundedBatchWriter } = require("../src/generators/incremental_graph/journal_publish");
 const {
     publishSyncReceiverOutcome,
 } = require("../src/generators/incremental_graph/journal_publish/sync_publication");
 
 const {
     JOURNAL_STATE_KEY,
-    readRetainedJournal,
 } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
@@ -283,5 +285,16 @@ describe("the publication front stages retained history in bounded chunks", () =
         } finally {
             await db.close();
         }
+    });
+
+    test("a chunk is written before it has all its operations when its texts are long", async () => {
+        const issued = [];
+        const writer = makeBoundedBatchWriter({ batch: async (/** @type {any[]} */ operations) => { issued.push(operations.length); } });
+        const value = "x".repeat(RAW_BATCH_TEXT_LENGTH / 4);
+        for (let count = 0; count < 10; count += 1) {
+            await writer.push({ type: "put", key: "record|" + count, value });
+        }
+        await writer.flush();
+        expect(issued).toEqual([4, 4, 2]);
     });
 });

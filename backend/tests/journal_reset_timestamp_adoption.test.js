@@ -44,7 +44,7 @@ const {
     isMergeEvent,
 } = require("../src/generators/incremental_graph/journal");
 const { defaultMergeOf } = require("./merge_rules_helpers");
-const { readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
 const { mergeEvents } = require("./all_events_test_helpers");

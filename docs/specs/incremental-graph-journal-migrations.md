@@ -607,7 +607,7 @@ JournalVersionCompatibilityError
 
 **before cutover**. It must not drop, guess, or classify that history as an ordinary migration-decision failure.
 
-Whole-history work proportional to retained Journal size is accepted and should be streamable where practical.
+Whole-history work proportional to retained Journal size is accepted. It is streamed: a migration reads the retained history as often as it needs to, one record at a time, instead of collecting it. §22 says what a migration still holds in memory (`$id-9304516876420351`).
 
 ## 11. Migration decision semantics
 
@@ -1066,6 +1066,12 @@ Migration is exclusive maintenance:
 6. one atomic cutover selects target.
 
 Failure leaves the previous active pair selected.
+
+**Building the target is not atomic, and only the cutover is.** Step 3 clears the inactive target's Journal and then writes the rewritten history in bounded batches, so a migration which stops in between leaves the target with part of the history. A Journal release never opens that state: the replica pointer still names the source, which a migration only reads, and the first write into the target already ends its standing as a faithful mirror of an earlier cut (`incremental-graph-journal-sync.md` §Staged publication). Running the migration again clears the target's Journal first, so nothing of the stopped attempt survives into the replica the cutover selects: neither a record, nor an occurrence-index entry, nor a longer stream of a writer.
+
+A pre-Journal release can open it. After an upgrade which stopped in its migration, that release still runs on the database, and its synchronization selects the other replica without touching the Journal there. The next upgrade recognizes the leftover by its records (`database-lifecycle.md` §8.1). Therefore the copy writes the records before every other Journal key, and a clear removes them after every other key and last record first: whenever a migration stops, the target's Journal is empty or holds the first records of the history it was given, and never keys without records. One such leftover is not recognized: a single writer-state record, which remains only when a clear of an earlier attempt's copy stops at exactly that record. The next upgrade then refuses to start and changes nothing.
+
+**Memory.** Steps 3 to 5 hold no more of the retained history than one write batch of the copy (at most `RAW_BATCH_CHUNK_SIZE` entries, written earlier when their texts reach `RAW_BATCH_TEXT_LENGTH`), the record at hand, and what step 5's well-formedness check keeps: the running causal maxima of each writer and a bounded number of recently named occurrences without their payloads. An occurrence a certificate names which is no longer among them is read again by its coordinate. What a migration does hold in memory is the target graph (its values, identifier map, validity edges and freshness), the node keys the codec has met, and the retained replay state it rebuilds for the target (`incremental-graph-journal-storage.md` §Change-bounded proof summary), which keeps every certificate and the live merge records of each merge node and so still grows with history.
 
 ## 23. Required tests
 

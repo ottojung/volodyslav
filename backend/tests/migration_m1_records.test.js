@@ -20,7 +20,8 @@ const {
     stringToNodeKeyString,
 } = require("../src/generators/incremental_graph/database");
 const { createIncrementalGraph } = require("../src/generators/incremental_graph");
-const { readCurrentOccurrence, readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
+const { readCurrentOccurrence } = require("../src/generators/incremental_graph/journal_store");
+const { readRetainedJournal } = require("./retained_journal_helper");
 const {
     isDeleteEvent,
     isValueEvent,
