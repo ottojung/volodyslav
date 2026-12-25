@@ -55,6 +55,7 @@ const {
     internalGetSchemaByHead,
     internalGetSchemas,
     internalGetValue,
+    internalUnsafeGetValue,
     internalListMaterializedNodes,
     internalGetCreationTime,
     internalGetModificationTime,
@@ -159,6 +160,16 @@ class IncrementalGraphClass {
      */
     async getValue(head, bindings = []) {
         return await internalGetValue(this, head, bindings);
+    }
+
+    /**
+     * The stored value, read without taking a lock. See `inspection.js`.
+     * @param {string} head
+     * @param {Array<ConstValue>} [bindings=[]]
+     * @returns {Promise<ComputedValue | undefined>}
+     */
+    async unsafeGetValue(head, bindings = []) {
+        return await internalUnsafeGetValue(this, head, bindings);
     }
 
     /** @returns {Array<CompiledNode>} */

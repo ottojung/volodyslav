@@ -47,6 +47,7 @@ const {
 const { createDefaultGraphDefinition, defaultGraphMergeOf } = require("./default_graph");
 const { makeSynchronizeDatabaseError, makeUnresolvedCanonicalBootstrapError } = require("./errors");
 const { config, diarySummary, ontology } = require("../individual");
+const { whileReplacingGraph } = require("./graph_access");
 
 /**
  * The Journal front an operation is performed with.
@@ -343,8 +344,10 @@ async function internalCanonicalBootstrapGate(capabilities, database, nodeDefs) 
  * @param {{ resetToHostname?: string }} [options]
  */
 async function internalSynchronizeDatabase(interfaceInstance, options) {
-    await holidayActivity(interfaceInstance._getCapabilities().sleeper, async () => {
-        await internalSynchronizeDatabaseNoLock(interfaceInstance, options);
+    await whileReplacingGraph(interfaceInstance, async () => {
+        await holidayActivity(interfaceInstance._getCapabilities().sleeper, async () => {
+            await internalSynchronizeDatabaseNoLock(interfaceInstance, options);
+        });
     });
 }
 

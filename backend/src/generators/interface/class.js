@@ -41,6 +41,7 @@ const {
     internalGetConfig,
     internalGetDiarySummary,
     internalGetOntology,
+    internalGetOntologyDuringPull,
     internalGetEvent,
     internalGetEventBasicContext,
     internalGetEventTranscriptionForAudioPath,
@@ -167,6 +168,16 @@ class InterfaceClass {
      */
     async getOntology() {
         return await internalGetOntology(this);
+    }
+
+    /**
+     * The ontology, for a computor. Computors run inside a pull and must not call
+     * any other method of the interface: those wait for a synchronization, which
+     * itself waits for the pull.
+     * @returns {Promise<import('../../ontology/structure').Ontology>}
+     */
+    async getOntologyDuringPull() {
+        return await internalGetOntologyDuringPull(this);
     }
 
     /**
