@@ -37,7 +37,7 @@ const {
     makeInMemorySchemaStorage,
 } = require('./db_to_db');
 
-const { makeFsToDbAdapter } = require('./fs_to_db');
+const { makeFsToDbAdapter, makeRenderedSource } = require('./fs_to_db');
 const { makeDbToFsAdapter } = require('./db_to_fs');
 
 module.exports = {
@@ -53,5 +53,6 @@ module.exports = {
     makeDbToDbAdapter,
     makeInMemorySchemaStorage,
     makeFsToDbAdapter,
+    makeRenderedSource,
     makeDbToFsAdapter,
 };

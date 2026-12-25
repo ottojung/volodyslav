@@ -183,6 +183,8 @@ const {
     artifactSupportsBootstrapTarget,
     canonicalArtifactReplica,
     deriveLegacyFreshness,
+    isCanonicalBootstrapExists,
+    isCanonicalBootstrapIndeterminate,
     isCanonicalBootstrapSnapshot,
     isCohortBootstrapSource,
     isJoinedCanonicalBootstrap,
@@ -194,6 +196,7 @@ const {
     readLegacyBootstrapState,
     resumeCanonicalBootstrapCreator,
     stageCanonicalBootstrap,
+    queryCanonicalBootstrap,
 } = require("./bootstrap");
 
 /** @typedef {import('./errors').AnyJournalError} AnyJournalError */
@@ -247,7 +250,8 @@ module.exports = {
     isCohortBootstrapSource, isJoinedCanonicalBootstrap, isLegacyBootstrapState,
     isResumedCanonicalCreator, joinCanonicalBootstrap, makeCanonicalBootstrapSnapshot,
     makeCohortBootstrapSource, readLegacyBootstrapState, resumeCanonicalBootstrapCreator,
-    stageCanonicalBootstrap, authorityCompare, contextOf, compareCertificates,
+    stageCanonicalBootstrap, isCanonicalBootstrapExists, isCanonicalBootstrapIndeterminate,
+    queryCanonicalBootstrap, authorityCompare, contextOf, compareCertificates,
     coversValueInvalidations, deriveFreshness, effectiveInputsOf, HeadSelectionClass,
     isEligibleCertificate, NodeFreshnessClass, occurrenceOf, ProjectionClass,
     SelectedCertificateClass, selectedValueId, selfProofReady, validateDependencyClosure,
