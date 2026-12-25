@@ -207,7 +207,11 @@ The implementation keeps this acquisition discipline:
 
 1. acquire the dome mode lock first;
 2. acquire any per-node telescope mutexes after that;
-3. never acquire `"daytime"` while holding a telescope mutex.
+3. never acquire `"daytime"` while holding a telescope mutex;
+4. never acquire the dome lock again while holding it: waiters are served in FIFO
+   order, so a computor which asks for `"nighttime"` again waits behind any waiter of
+   another mode, which waits for the computor's own pull. A computor that needs a
+   stored value which is not one of its inputs reads it with `unsafeGetValue()`.
 
 Inspection reads and invalidates only take the global mode lock, so they cannot
 participate in a node-level cycle.

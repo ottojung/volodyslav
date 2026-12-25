@@ -38,6 +38,8 @@ describe("assets/synchronize", () => {
         expect(firstCall).toEqual([
             "--recursive",
             "--times",
+            "--ignore-existing",
+            "--exclude=/.unfinished/",
             "--partial-dir=.rsync-partial",
             "--info=stats2",
             "--human-readable",
@@ -56,6 +58,8 @@ describe("assets/synchronize", () => {
         expect(secondCall).toEqual([
             "--recursive",
             "--times",
+            "--ignore-existing",
+            "--exclude=/.unfinished/",
             "--partial-dir=.rsync-partial",
             "--info=stats2",
             "--human-readable",
@@ -69,7 +73,7 @@ describe("assets/synchronize", () => {
         const order = [];
         const capabilities = makeCapabilities({
             rsyncCall: (...args) => {
-                order.push(args[6]); // source is the 7th arg (index 6)
+                order.push(args[args.length - 2]);
                 return Promise.resolve();
             },
         });
@@ -86,8 +90,8 @@ describe("assets/synchronize", () => {
         await synchronize(capabilities);
 
         for (const callArgs of capabilities.rsync.call.mock.calls) {
-            const source = callArgs[6];
-            const destination = callArgs[7];
+            const source = callArgs[callArgs.length - 2];
+            const destination = callArgs[callArgs.length - 1];
             expect(source).toMatch(/\/$/);
             expect(destination).toMatch(/\/$/);
         }
@@ -119,6 +123,29 @@ describe("assets/synchronize", () => {
         expect(caught).not.toBeNull();
         expect(isAssetsSynchronizationError(caught)).toBe(true);
         expect(caught.cause).toBe(originalError);
+    });
+
+    test("a failed pull does not keep the push from running, and its error is reported", async () => {
+        const originalError = new Error("server file is unreadable");
+        const rsyncCall = jest.fn().mockRejectedValueOnce(originalError).mockResolvedValue({ stdout: "", stderr: "" });
+        const capabilities = makeCapabilities({ rsyncCall });
+
+        const caught = await synchronize(capabilities).then(() => undefined, (error) => error);
+
+        expect(capabilities.rsync.call).toHaveBeenCalledTimes(2);
+        expect(isAssetsSynchronizationError(caught)).toBe(true);
+        expect(caught.message).toBe("Failed to pull assets from remote: Error: server file is unreadable");
+        expect(caught.cause).toBe(originalError);
+    });
+
+    test("when both the pull and the push fail, both are reported", async () => {
+        const rsyncCall = jest.fn()
+            .mockRejectedValueOnce(new Error("first"))
+            .mockRejectedValueOnce(new Error("second"));
+        const caught = await synchronize(makeCapabilities({ rsyncCall })).then(() => undefined, (error) => error);
+
+        expect(caught.message).toContain("Failed to pull assets from remote: Error: first");
+        expect(caught.message).toContain("Failed to push assets to remote: Error: second");
     });
 
     test("isAssetsSynchronizationError returns false for non-AssetsSynchronizationError", () => {

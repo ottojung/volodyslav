@@ -55,6 +55,7 @@ const {
     internalGetSchemaByHead,
     internalGetSchemas,
     internalGetValue,
+    internalUnsafeGetValue,
     internalListMaterializedNodes,
     internalGetCreationTime,
     internalGetModificationTime,
@@ -66,6 +67,7 @@ const { makeConcreteNodeCache } = require("./lru_cache");
 const { internalMerge } = require("./merge");
 const {
     internalPull,
+    internalPullUserValue,
 } = require("./pull");
 
 class IncrementalGraphClass {
@@ -134,6 +136,17 @@ class IncrementalGraphClass {
     }
 
     /**
+     * Pull a node whose computor holds a value the user has just given it, and have
+     * it on disk before returning. See `pull.js`.
+     * @param {string} nodeName
+     * @param {Array<ConstValue>} [bindings=[]]
+     * @returns {Promise<ComputedValue>}
+     */
+    async pullUserValue(nodeName, bindings = []) {
+        return await internalPullUserValue(this, nodeName, bindings);
+    }
+
+    /**
      * Apply a change to a node with a merge rule. See `merge.js`.
      * @param {string} nodeName
      * @param {unknown} change - A change the node's merge rule accepts in a local write.
@@ -159,6 +172,16 @@ class IncrementalGraphClass {
      */
     async getValue(head, bindings = []) {
         return await internalGetValue(this, head, bindings);
+    }
+
+    /**
+     * The stored value, read without taking a lock. See `inspection.js`.
+     * @param {string} head
+     * @param {Array<ConstValue>} [bindings=[]]
+     * @returns {Promise<ComputedValue | undefined>}
+     */
+    async unsafeGetValue(head, bindings = []) {
+        return await internalUnsafeGetValue(this, head, bindings);
     }
 
     /** @returns {Array<CompiledNode>} */

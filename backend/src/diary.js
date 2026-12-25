@@ -27,6 +27,7 @@ const { makeFromExistingFile } = require("./filesystem").file_ref;
  * @typedef {object} Capabilities
  * @property {NonDeterministicSeed} seed - A random number generator instance.
  * @property {FileDeleter} deleter - A file deleter instance.
+ * @property {import('./filesystem/mover').FileMover} mover - A file mover instance.
  * @property {DirScanner} scanner - A directory scanner instance.
  * @property {FileCopier} copier - A file copier instance.
  * @property {FileWriter} writer - A file writer instance.

@@ -5,10 +5,12 @@
 /** @typedef {import('../../event').Event} Event */
 /** @typedef {import('../incremental_graph/database/types').CaloriesEntry} CaloriesEntry */
 /** @typedef {import('../incremental_graph/database/types').EventTranscriptionEntry} EventTranscriptionEntry */
-/** @typedef {import('../incremental_graph').IncrementalGraph} IncrementalGraph
+/** @typedef {import('../incremental_graph').IncrementalGraph} IncrementalGraph */
+/** @typedef {import('./types').GeneratorsCapabilities} GeneratorsCapabilities */
 
 /**
  * @typedef {object} InterfaceQueryAccess
+ * @property {() => GeneratorsCapabilities} _getCapabilities
  * @property {() => Promise<IncrementalGraph>} ensureInitialized
  * @property {() => IncrementalGraph} _requireInitializedGraph
  */
@@ -16,6 +18,22 @@
 const { isEventNotFoundError } = require('../individual').event;
 const { deserialize } = require('../../event');
 const { SORTED_EVENTS_CACHE_SIZE } = require('./constants');
+const { withGraph } = require('./graph_access');
+const { defaultOfNeverSetNode } = require('./user_set_nodes');
+
+/**
+ * Pull one node of the interface's open graph. A node which only a user sets and
+ * nobody has set gives its default and stays unmaterialized.
+ * @param {InterfaceQueryAccess} interfaceInstance
+ * @param {string} head
+ * @param {Array<import('../incremental_graph/types').ConstValue>} [args]
+ * @returns {Promise<import('../incremental_graph/types').ComputedValue>}
+ */
+async function pullNode(interfaceInstance, head, args = []) {
+    return await withGraph(interfaceInstance, async (graph) =>
+        await defaultOfNeverSetNode(graph, head, args) ?? await graph.pull(head, args)
+    );
+}
 
 /**
  * @param {InterfaceQueryAccess} interfaceInstance
@@ -23,10 +41,7 @@ const { SORTED_EVENTS_CACHE_SIZE } = require('./constants');
  * @returns {Promise<CaloriesEntry>}
  */
 async function internalGetCaloriesForEventId(interfaceInstance, eventId) {
-    await interfaceInstance.ensureInitialized();
-    const result = await interfaceInstance
-        ._requireInitializedGraph()
-        .pull("calories", [eventId]);
+    const result = await pullNode(interfaceInstance, "calories", [eventId]);
     if (result.type !== "calories") {
         throw new Error(`Expected calories entry but got type: ${result.type}`);
     }
@@ -44,10 +59,7 @@ async function internalGetEventTranscriptionForAudioPath(
     eventId,
     audioPath
 ) {
-    await interfaceInstance.ensureInitialized();
-    const result = await interfaceInstance
-        ._requireInitializedGraph()
-        .pull("event_transcription", [eventId, audioPath]);
+    const result = await pullNode(interfaceInstance, "event_transcription", [eventId, audioPath]);
     if (result.type !== "event_transcription") {
         throw new Error(
             `Expected event_transcription entry but got type: ${result.type}`
@@ -62,10 +74,7 @@ async function internalGetEventTranscriptionForAudioPath(
  * @returns {Promise<import('../incremental_graph/database/types').BasicContextEntry>}
  */
 async function internalGetBasicContextForEventId(interfaceInstance, eventId) {
-    await interfaceInstance.ensureInitialized();
-    const result = await interfaceInstance
-        ._requireInitializedGraph()
-        .pull("basic_context", [eventId]);
+    const result = await pullNode(interfaceInstance, "basic_context", [eventId]);
     if (result.type !== "basic_context") {
         throw new Error(`Expected basic_context entry but got type: ${result.type}`);
     }
@@ -78,10 +87,7 @@ async function internalGetBasicContextForEventId(interfaceInstance, eventId) {
  * @returns {Promise<Array<Event>>}
  */
 async function internalGetEventBasicContext(interfaceInstance, event) {
-    await interfaceInstance.ensureInitialized();
-    const eventContextEntry = await interfaceInstance
-        ._requireInitializedGraph()
-        .pull("event_context");
+    const eventContextEntry = await pullNode(interfaceInstance, "event_context");
 
     if (!eventContextEntry || eventContextEntry.type !== "event_context") {
         return [event];
@@ -104,10 +110,7 @@ async function internalGetEventBasicContext(interfaceInstance, event) {
  * @returns {Promise<import('../../config/structure').Config | null>}
  */
 async function internalGetConfig(interfaceInstance) {
-    await interfaceInstance.ensureInitialized();
-    const result = await interfaceInstance
-        ._requireInitializedGraph()
-        .pull("config");
+    const result = await pullNode(interfaceInstance, "config");
     if (result.type !== "config") {
         throw new Error(`Expected config entry but got type: ${result.type}`);
     }
@@ -120,10 +123,7 @@ async function internalGetConfig(interfaceInstance) {
  * @returns {Promise<import('../incremental_graph/database/types').DiaryMostImportantInfoSummaryEntry>}
  */
 async function internalGetDiarySummary(interfaceInstance) {
-    await interfaceInstance.ensureInitialized();
-    const result = await interfaceInstance
-        ._requireInitializedGraph()
-        .pull("diary_most_important_info_summary");
+    const result = await pullNode(interfaceInstance, "diary_most_important_info_summary");
     if (result.type !== "diary_most_important_info_summary") {
         throw new Error(`Expected diary_most_important_info_summary entry but got type: ${result.type}`);
     }
@@ -135,14 +135,26 @@ async function internalGetDiarySummary(interfaceInstance) {
  * @returns {Promise<import('../../ontology/structure').Ontology>}
  */
 async function internalGetOntology(interfaceInstance) {
-    await interfaceInstance.ensureInitialized();
-    const result = await interfaceInstance
-        ._requireInitializedGraph()
-        .pull("ontology");
+    const result = await pullNode(interfaceInstance, "ontology");
     if (result.type !== "ontology") {
         throw new Error(`Expected ontology entry but got type: ${result.type}`);
     }
     return result.ontology;
+}
+
+/**
+ * Reads the ontology for a computor, which runs inside a pull: the pull holds the
+ * graph and its locks, so the value is read without acquiring them again.
+ * @param {InterfaceQueryAccess} interfaceInstance
+ * @returns {Promise<import('../../ontology/structure').Ontology>}
+ */
+async function internalGetOntologyDuringPull(interfaceInstance) {
+    const graph = interfaceInstance._requireInitializedGraph();
+    const value = await graph.unsafeGetValue("ontology") ?? await defaultOfNeverSetNode(graph, "ontology", []);
+    if (value === undefined || value.type !== "ontology") {
+        throw new Error(`Expected ontology entry but got type: ${value?.type}`);
+    }
+    return value.ontology;
 }
 
 /**
@@ -184,8 +196,6 @@ async function* internalGetSortedEvents(interfaceInstance, order) {
             `Expected 'dateAscending' or 'dateDescending'.`
         );
     }
-    await interfaceInstance.ensureInitialized();
-    const graph = interfaceInstance._requireInitializedGraph();
 
     // ── Phase 1: yield from the small cache node ─────────────────────────────
     // Pulling a small entry (≤ SORTED_EVENTS_CACHE_SIZE events) from LevelDB
@@ -193,7 +203,7 @@ async function* internalGetSortedEvents(interfaceInstance, order) {
     const cacheNodeHead =
         order === "dateAscending" ? "first_entries" : "last_entries";
 
-    const cacheEntry = await graph.pull(cacheNodeHead, [SORTED_EVENTS_CACHE_SIZE]);
+    const cacheEntry = await pullNode(interfaceInstance, cacheNodeHead, [SORTED_EVENTS_CACHE_SIZE]);
     if (cacheEntry.type !== cacheNodeHead) {
         throw new Error(
             `Expected ${cacheNodeHead} entry but got type: ${cacheEntry.type}`
@@ -215,7 +225,7 @@ async function* internalGetSortedEvents(interfaceInstance, order) {
     // check the cheap `events_count` node.  If the total number of events is
     // at most SORTED_EVENTS_CACHE_SIZE, the cache already holds everything and
     // we can return early (handles the "exactly 100 events" boundary case).
-    const countEntry = await graph.pull("events_count");
+    const countEntry = await pullNode(interfaceInstance, "events_count");
     if (countEntry.type !== "events_count") {
         throw new Error(
             `Expected events_count entry but got type: ${countEntry.type}`
@@ -236,7 +246,7 @@ async function* internalGetSortedEvents(interfaceInstance, order) {
             ? "sorted_events_ascending"
             : "sorted_events_descending";
 
-    const fullEntry = await graph.pull(fullNodeName);
+    const fullEntry = await pullNode(interfaceInstance, fullNodeName);
     if (fullEntry.type !== fullNodeName) {
         throw new Error(
             `Expected ${fullNodeName} entry but got type: ${fullEntry.type}`
@@ -258,10 +268,7 @@ async function* internalGetSortedEvents(interfaceInstance, order) {
  * @returns {Promise<number>}
  */
 async function internalGetEventsCount(interfaceInstance) {
-    await interfaceInstance.ensureInitialized();
-    const result = await interfaceInstance
-        ._requireInitializedGraph()
-        .pull("events_count");
+    const result = await pullNode(interfaceInstance, "events_count");
     if (result.type !== "events_count") {
         throw new Error(`Expected events_count entry but got type: ${result.type}`);
     }
@@ -273,10 +280,7 @@ async function internalGetEventsCount(interfaceInstance) {
  * @returns {Promise<Array<Event>>}
  */
 async function internalGetAllEvents(interfaceInstance) {
-    await interfaceInstance.ensureInitialized();
-    const result = await interfaceInstance
-        ._requireInitializedGraph()
-        .pull("all_events");
+    const result = await pullNode(interfaceInstance, "all_events");
     if (result.type !== "all_events") {
         throw new Error(`Expected all_events entry but got type: ${result.type}`);
     }
@@ -289,10 +293,7 @@ async function internalGetAllEvents(interfaceInstance) {
  * @returns {Promise<Array<string>>}
  */
 async function internalGetDeletedEntryIds(interfaceInstance) {
-    await interfaceInstance.ensureInitialized();
-    const result = await interfaceInstance
-        ._requireInitializedGraph()
-        .pull("deleted_entries");
+    const result = await pullNode(interfaceInstance, "deleted_entries");
     if (result.type !== "deleted_entries") {
         throw new Error(`Expected deleted_entries entry but got type: ${result.type}`);
     }
@@ -305,11 +306,8 @@ async function internalGetDeletedEntryIds(interfaceInstance) {
  * @returns {Promise<Event | null>}
  */
 async function internalGetEvent(interfaceInstance, eventId) {
-    await interfaceInstance.ensureInitialized();
     try {
-        const result = await interfaceInstance
-            ._requireInitializedGraph()
-            .pull("event", [eventId]);
+        const result = await pullNode(interfaceInstance, "event", [eventId]);
         if (result.type !== "event") {
             throw new Error(`Expected event entry but got type: ${result.type}`);
         }
@@ -335,28 +333,27 @@ async function internalGetEvent(interfaceInstance, eventId) {
  * @returns {Promise<boolean>}
  */
 async function internalIsTranscribed(interfaceInstance, eventId) {
-    await interfaceInstance.ensureInitialized();
-    const graph = interfaceInstance._requireInitializedGraph();
+    return await withGraph(interfaceInstance, async (graph) => {
+        const audioListResult = await graph.pull("event_audios_list", [eventId]);
+        if (audioListResult.type !== "event_audios_list") {
+            throw new Error(`Expected event_audios_list entry but got type: ${audioListResult.type}`);
+        }
 
-    const audioListResult = await graph.pull("event_audios_list", [eventId]);
-    if (audioListResult.type !== "event_audios_list") {
-        throw new Error(`Expected event_audios_list entry but got type: ${audioListResult.type}`);
-    }
-
-    // No audio files: nothing to transcribe, entry is ready.
-    if (audioListResult.audioPaths.length === 0) {
-        return true;
-    }
-
-    // At least one audio path must have an up-to-date transcription.
-    for (const audioPath of audioListResult.audioPaths) {
-        const freshness = await graph.getFreshness("transcription", [audioPath]);
-        if (freshness === "up-to-date") {
+        // No audio files: nothing to transcribe, entry is ready.
+        if (audioListResult.audioPaths.length === 0) {
             return true;
         }
-    }
 
-    return false;
+        // At least one audio path must have an up-to-date transcription.
+        for (const audioPath of audioListResult.audioPaths) {
+            const freshness = await graph.getFreshness("transcription", [audioPath]);
+            if (freshness === "up-to-date") {
+                return true;
+            }
+        }
+
+        return false;
+    });
 }
 
 /**
@@ -374,47 +371,47 @@ async function internalIsTranscribed(interfaceInstance, eventId) {
  * @returns {Promise<{ typedText: string | undefined, transcribedAudioRecording: string | undefined }>}
  */
 async function internalEntryDiaryContent(interfaceInstance, eventId) {
-    await interfaceInstance.ensureInitialized();
-    const graph = interfaceInstance._requireInitializedGraph();
-
-    // Pull the typed description.
-    const descriptionResult = await graph.pull("entry_description", [eventId]);
-    if (descriptionResult.type !== "entry_description") {
-        throw new Error(`Expected entry_description entry but got type: ${descriptionResult.type}`);
-    }
-    const typedText = descriptionResult.description;
-
-    // Pull materialized transcriptions, combining multiple into one string.
-    const audioListResult = await graph.pull("event_audios_list", [eventId]);
-    if (audioListResult.type !== "event_audios_list") {
-        throw new Error(`Expected event_audios_list entry but got type: ${audioListResult.type}`);
-    }
-
-    /** @type {string[]} */
-    const transcribedParts = [];
-    for (const audioPath of audioListResult.audioPaths) {
-        const freshness = await graph.getFreshness("transcription", [audioPath]);
-        if (freshness !== "up-to-date") {
-            continue;
+    return await withGraph(interfaceInstance, async (graph) => {
+        // Pull the typed description.
+        const descriptionResult = await graph.pull("entry_description", [eventId]);
+        if (descriptionResult.type !== "entry_description") {
+            throw new Error(`Expected entry_description entry but got type: ${descriptionResult.type}`);
         }
-        const transcriptionResult = await graph.pull("event_transcription", [eventId, audioPath]);
-        if (transcriptionResult.type !== "event_transcription") {
-            continue;
-        }
-        const { transcription } = transcriptionResult;
-        if (!("message" in transcription) && transcription.text && transcription.text.trim() !== "") {
-            transcribedParts.push(transcription.text);
-        }
-    }
+        const typedText = descriptionResult.description;
 
-    const transcribedAudioRecording = transcribedParts.length > 0
-        ? transcribedParts.join("\n")
-        : undefined;
+        // Pull materialized transcriptions, combining multiple into one string.
+        const audioListResult = await graph.pull("event_audios_list", [eventId]);
+        if (audioListResult.type !== "event_audios_list") {
+            throw new Error(`Expected event_audios_list entry but got type: ${audioListResult.type}`);
+        }
 
-    return { typedText, transcribedAudioRecording };
+        /** @type {string[]} */
+        const transcribedParts = [];
+        for (const audioPath of audioListResult.audioPaths) {
+            const freshness = await graph.getFreshness("transcription", [audioPath]);
+            if (freshness !== "up-to-date") {
+                continue;
+            }
+            const transcriptionResult = await graph.pull("event_transcription", [eventId, audioPath]);
+            if (transcriptionResult.type !== "event_transcription") {
+                continue;
+            }
+            const { transcription } = transcriptionResult;
+            if (!("message" in transcription) && transcription.text && transcription.text.trim() !== "") {
+                transcribedParts.push(transcription.text);
+            }
+        }
+
+        const transcribedAudioRecording = transcribedParts.length > 0
+            ? transcribedParts.join("\n")
+            : undefined;
+
+        return { typedText, transcribedAudioRecording };
+    });
 }
 
 module.exports = {
+    pullNode,
     internalGetAllEvents,
     internalGetDeletedEntryIds,
     internalGetSortedEvents,
@@ -424,6 +421,7 @@ module.exports = {
     internalGetConfig,
     internalGetDiarySummary,
     internalGetOntology,
+    internalGetOntologyDuringPull,
     internalGetEvent,
     internalGetEventBasicContext,
     internalGetEventTranscriptionForAudioPath,

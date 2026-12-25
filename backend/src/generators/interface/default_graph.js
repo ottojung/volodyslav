@@ -61,6 +61,9 @@ const { mergeOfNodeDefs } = require("../incremental_graph");
  * The `config` node is persisted directly in the incremental graph.
  * `InterfaceClass.setConfig(config)` writes the full config value via the
  * invalidate/recompute path, so recomputes never need to read config from disk.
+ * `config`, `ontology` and `diary_most_important_info_summary` are materialized only
+ * by setting them: the interface answers a read of one which nobody has set with its
+ * default (`user_set_nodes.js`).
  *
  * Graph adjacency:
  *   all_events, deleted_entries -> sorted_events_descending

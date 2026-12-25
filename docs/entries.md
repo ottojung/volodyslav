@@ -95,6 +95,7 @@ interface EntryData {
 - **Atomic Staging**: entry additions, deletions, config changes, and asset copies are staged inside one transaction callback before the graph is updated
 - **Graph-backed Persistence**: entries and config are persisted in incremental-graph nodes rather than separate on-disk data files
 - **Merged Entry Changes**: `all_events` and `deleted_entries` have merge rules (§Merging below, and `docs/specs/incremental-graph-journal-types.md` §MergeEvent for what the Journal does with them). A transaction does not rewrite the entry list: it merges only what it changes — an added or edited entry is put into `all_events` by its id, a deleted entry's id is put into `deleted_entries`, a restored entry's id is removed from it. Each change is one merge record in the Journal, so two devices that add entries while offline from each other both keep theirs when they sync. For one entry changed on both devices, the change with the greater authority (normally the later one) wins; changes to different entries are all kept. `all_events` lists entries by date, then by id. Adding an entry whose id is already listed replaces that entry.
+- **On Disk Before Acknowledged**: when a transaction returns, a power loss no longer drops what it saved. Each copied asset (written under `.unfinished/` in the assets root and renamed into place once it is synced) and the directories created for it are synced to disk before the graph is updated, and the graph commits the user's own writes (entries, deletions and restorations, config, ontology) with LevelDB's `sync` option. Commits of computed values are not synced one by one: a lost one is computed again
 - **Consistent Reads**: transactions can inspect the current graph-backed config while preparing updates
 
 ### Merging
@@ -116,6 +117,8 @@ A change as a merge record carries it is canonical: it names at least one key, `
 ## 6. Asset Lifecycle Management
 
 - **Creation**  upon entry ingestion.  
+- **Immutability**  a file at its final path is complete and never changes: it is written and synced under `<assets-root>/.unfinished/` first, then renamed. What a crash leaves there is deleted at the next start.  
+- **Synchronization**  (`backend/src/assets/synchronize.js`) pulls from and pushes to the assets repository with rsync. It only adds missing files: one which exists on both sides is never overwritten, so a damaged copy cannot replace a good one (nor is it repaired: delete the damaged copy, and the next sync of a device with a good one puts it back). `.unfinished/` is left out. The push runs even when the pull failed, and the pull's error is still reported.  
 - **Retention & Cleanup**  policies determine when assets become orphaned or are archived.  
 - **Deletion**  cascades or manual pruning remove assets from storage and log.
 

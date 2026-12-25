@@ -49,8 +49,13 @@ function isDestinationExistsError(object) {
 }
 
 /**
+ * @typedef {import('./file').ExistingFile} ExistingFile
+ */
+
+/**
  * @typedef {object} FileMover
  * @property {typeof moveDirectory} moveDirectory
+ * @property {typeof moveFile} moveFile
  */
 
 /**
@@ -84,11 +89,31 @@ async function moveDirectory(sourcePath, destinationPath) {
 }
 
 /**
+ * Moves (renames) a file, in one step, to a path on the same filesystem. A file already
+ * at that path is replaced.
+ * @param {ExistingFile} file
+ * @param {string} destinationPath
+ * @returns {Promise<void>}
+ */
+async function moveFile(file, destinationPath) {
+    try {
+        await fs.rename(file.path, destinationPath);
+    } catch (error) {
+        throw new FileMoverError(
+            `Failed to move file from ${file.path} to ${destinationPath}: ${String(error)}`,
+            file.path,
+            destinationPath
+        );
+    }
+}
+
+/**
  * @returns {FileMover}
  */
 function make() {
     return {
         moveDirectory,
+        moveFile,
     };
 }
 

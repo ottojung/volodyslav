@@ -8,6 +8,14 @@ const { makeUnchanged } = require("../../incremental_graph");
  */
 
 /**
+ * The entry of a config nobody has set.
+ * @returns {import('../../incremental_graph/database/types').ConfigEntry}
+ */
+function makeDefaultEntry() {
+    return { type: "config", config: null };
+}
+
+/**
  * @returns {ConfigBox}
  */
 function makeBox() {
@@ -28,7 +36,7 @@ function makeComputor(box, _capabilities) {
             if (oldValue === undefined) {
                 // We haven't set a value yet, and we also don't have an old value,
                 // so we return the default of null.
-                return { type: "config", config: null };
+                return makeDefaultEntry();
             } else {
                 // We haven't set a value yet, but we do have an old value.  This means
                 // we've previously set a value, but it was cleared by an upstream change,
@@ -56,4 +64,5 @@ function makeComputor(box, _capabilities) {
 module.exports = {
     makeBox,
     makeComputor,
+    makeDefaultEntry,
 };

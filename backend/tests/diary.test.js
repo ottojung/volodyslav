@@ -119,17 +119,17 @@ describe("processDiaryAudios", () => {
     it("continues processing when event log transaction fails for an asset", async () => {
         const capabilities = getTestCapabilities();
 
-        // Override writer to throw for the bad file's destination
+        // Override writer to throw for the bad file's content
         const diaryDir = capabilities.environment.diaryAudiosDirectory();
         const goodPath = path.join(diaryDir, "20250511T000001Z.good.mp3");
         const badPath = path.join(diaryDir, "20250511T000000Z.bad.mp3");
         await fs.mkdir(diaryDir, { recursive: true });
         await fs.writeFile(goodPath, "content");
-        await fs.writeFile(badPath, "content");
+        await fs.writeFile(badPath, "bad content");
 
         const originalWriteBuffer = capabilities.writer.writeBuffer;
         capabilities.writer.writeBuffer = jest.fn(async (file, buffer) => {
-            if (file.path.endsWith("bad.mp3")) {
+            if (buffer.toString() === "bad content") {
                 throw new Error("write failed");
             }
             return originalWriteBuffer(file, buffer);
