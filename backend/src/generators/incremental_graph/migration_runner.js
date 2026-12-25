@@ -537,8 +537,7 @@ async function runMigrationEdgeUnsafe(capabilities, rootDatabase, nodeDefs, edge
     await toStorage.global.put(LAST_NODE_INDEX_KEY, committedAllocatorWatermark);
 
     // One final fsync: all unification writes use sync:false for performance;
-    // _rawSync() issues an empty batch with sync:true to flush the WAL
-    // without rewriting any keys.
+    // _rawSync() flushes the WAL without rewriting any keys.
     await rootDatabase._rawSync();
 
     // §22 step 5. The target's graph state is a projection of the retained

@@ -84,6 +84,20 @@ describe("graph commits", () => {
         expect(writes.length).toBeGreaterThan(0);
         expect(writes).not.toContain(true);
     });
+
+    test("the flush which ends a bulk write reaches the disk and changes no key", async () => {
+        const capabilities = await getTestCapabilities();
+        const database = capabilities.interface._database;
+        const keysBefore = await database.db.keys().all();
+        /** @type {boolean[]} */
+        const writes = [];
+        watchDatabaseWrites(capabilities, (isSynced) => writes.push(isSynced));
+
+        await database._rawSync();
+
+        expect(writes).toEqual([true]);
+        await expect(database.db.keys().all()).resolves.toEqual(keysBefore);
+    });
 });
 
 describe("files", () => {
