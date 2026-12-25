@@ -39,6 +39,8 @@ const {
     CHECKPOINT_WORKING_PATH,
     refusePreJournalDatabaseBehindCheckpoint,
     isDatabaseBehindCheckpointError,
+    liveDatabaseIsEmpty,
+    moveDirectoryAside,
 } = require('./database');
 const { makeMigrationStorage, isMigrationStorage } = require('./migration_storage');
 const { runMigration, runMigrationUnsafe } = require('./migration_runner');
@@ -127,6 +129,8 @@ module.exports = {
     CHECKPOINT_WORKING_PATH,
     refusePreJournalDatabaseBehindCheckpoint,
     isDatabaseBehindCheckpointError,
+    liveDatabaseIsEmpty,
+    moveDirectoryAside,
     createIncrementalGraph,
     isIncrementalGraph,
     makeUnchanged,

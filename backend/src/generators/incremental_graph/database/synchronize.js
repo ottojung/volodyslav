@@ -142,7 +142,9 @@ async function mergeRemoteHostBranches(capabilities, state) {
     await configureRemoteForAllBranches(capabilities, workDir);
     await capabilities.git.call(
         '-C', workDir, '-c', 'safe.directory=*',
-        'fetch', '--quiet', 'origin'
+        // Without the branches the remote no longer has, so a retired device whose branch
+        // was deleted is forgotten.
+        'fetch', '--quiet', '--prune', 'origin'
     );
 
     const remoteBranches = await listRemoteBranches(capabilities, workDir);

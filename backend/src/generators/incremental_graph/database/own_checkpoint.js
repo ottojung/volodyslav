@@ -127,34 +127,47 @@ async function withOwnLatestCheckpoint(capabilities, localRepository, callback) 
 }
 
 /**
- * Move a local repository which does not hold this device's latest checkpoint aside.
- *
- * A device restored from the remote branch must not commit on top of the older or
- * diverged commits such a repository holds: its branch could never be pushed again.
- * Without a repository, the next synchronization clones the remote. The old one is
- * renamed and never deleted, because it can hold commits which were never pushed.
+ * Rename a directory to a free name next to it, if it exists. It is never deleted,
+ * because it can hold something that is nowhere else.
  *
  * @param {{
  *   checker: import('../../../filesystem/checker').FileChecker,
  *   mover: import('../../../filesystem/mover').FileMover,
  *   logger: import('../../../logger').Logger,
  * }} capabilities
+ * @param {string} directory
+ * @param {string} reason - What the log says about it.
+ * @returns {Promise<void>}
+ */
+async function moveDirectoryAside(capabilities, directory, reason) {
+    const { checker, mover, logger } = capabilities;
+    if (await checker.directoryExists(directory) === null) {
+        return;
+    }
+    let number = 1;
+    while (await checker.directoryExists(`${directory}-old-${number}`) !== null) {
+        number += 1;
+    }
+    const aside = `${directory}-old-${number}`;
+    await mover.moveDirectory(directory, aside);
+    logger.logWarning({ directory, aside }, reason);
+}
+
+/**
+ * Move a local repository which does not hold this device's latest checkpoint aside.
+ *
+ * A device restored from the remote branch must not commit on top of the older or
+ * diverged commits such a repository holds: its branch could never be pushed again.
+ * Without a repository, the next synchronization clones the remote.
+ *
+ * @param {Parameters<typeof moveDirectoryAside>[0]} capabilities
  * @param {string} localRepository
  * @returns {Promise<void>}
  */
 async function moveLocalRepositoryAside(capabilities, localRepository) {
-    const { checker, mover, logger } = capabilities;
-    if (await checker.directoryExists(localRepository) === null) {
-        return;
-    }
-    let number = 1;
-    while (await checker.directoryExists(`${localRepository}-old-${number}`) !== null) {
-        number += 1;
-    }
-    const aside = `${localRepository}-old-${number}`;
-    await mover.moveDirectory(localRepository, aside);
-    logger.logWarning(
-        { localRepository, aside },
+    await moveDirectoryAside(
+        capabilities,
+        localRepository,
         "The local repository did not hold this host's latest checkpoint, which was restored " +
             "from the remote; the local repository was renamed"
     );
@@ -185,6 +198,7 @@ module.exports = {
     RENDERED_REPLICA,
     holdsRenderedDatabase,
     isAnotherHostsDatabase,
+    moveDirectoryAside,
     moveLocalRepositoryAside,
     withOwnLatestCheckpoint,
 };

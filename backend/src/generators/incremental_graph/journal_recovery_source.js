@@ -603,6 +603,8 @@ async function writeRestoredDatabase(capabilities, databasePath, snapshot, merge
             throw rejected;
         }
         await target.batch(operations);
+        // On disk before the directory gets the live database's name.
+        await rootDatabase._rawSync();
     } finally {
         await rootDatabase.close();
     }
