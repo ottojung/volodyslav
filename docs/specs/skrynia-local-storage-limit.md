@@ -37,8 +37,8 @@ holds and fetching them back when they are needed.
 - **What is never dropped:** anything not yet sent to vau.place, and the
   bookkeeping the graph needs to decide what to recompute (freshness,
   dependents, timestamps, the identifier map, settings, the entry list).
-  This is the floor: about 23 MB on the real data today, growing by about
-  1.2 KB per entry.
+  This is the floor: a few tens of MB for a history of roughly ten
+  thousand entries, growing by about a kilobyte per entry.
 - **Where the seam is:** the database layer. A stored row is either its
   bytes or a short stub that says where the same bytes are on vau.place.
   Code above the database never sees a stub, only an error that says
@@ -82,18 +82,17 @@ cap what one operation needs, and the interface says so.
    (`journal_store/retained_shard_reader.js:30`), and keeps it in memory.
    Section "First step" says why this matters.
 
-**Sizes on the real data** (one replica of the rehearsal copy of Dec 25,
-14,025 entries over 25 months, about 19 entries a day lately; counts and
-byte totals only):
+**Orders of magnitude** for one replica of an upgraded database with a
+history of roughly ten thousand entries:
 
-| Part | Rows | Bytes | Note |
-| --- | --- | --- | --- |
-| Journal records | 15,830 | 36 MB | six old records from the upgrade, each holding the whole entry list, are 27 MB of it; the other 15,824 average 610 bytes, 97% under 1 KiB |
-| retained state | 4,400 | 14.5 MB | the entry list's shard alone is 8.9 MB |
-| values | 4,395 | 8.5 MB | entry list 4.4 MB; 132 transcriptions 1.9 MB (up to 48 KB); config 7 KB; the rest under 6 KB |
-| freshness, timestamps, occurrence, valid, global | | 2 MB | |
+| Part | Bytes | Note |
+| --- | --- | --- |
+| Journal records | tens of MB | most of it in a handful of old records from the upgrade that each hold the whole entry list; the rest are many thousands of records, nearly all under 1 KiB |
+| retained state | around ten MB | most of it in the entry list's shard |
+| values | under ten MB | about half is the entry list; transcriptions are tens of KB each; nearly everything else is a few KB or less |
+| freshness, timestamps, occurrence, valid, global | a few MB | |
 
-Media is not in that copy.
+Media comes on top.
 
 ## The stub
 
@@ -103,7 +102,7 @@ sublevel, holds either its bytes, as now, or a stub.
 **A value stub:**
 
 ```
-{ "stub": 1, "sha256": "<64 hex of the row's bytes>", "bytes": 48213,
+{ "stub": 1, "sha256": "<64 hex of the row's bytes>", "bytes": 50000,
   "record": "record|<author>|<coordinate>" }
 ```
 
@@ -140,8 +139,8 @@ lines 172-186). A fetch resolves the range through the author's current
 published state, reads whichever segments cover a to b, and checks the
 records' texts against the hash. Ranges are cut at about 1 MiB so that one
 fetch usually reads one segment. Dropping one by one would cost a 150-byte
-stub for a record that averages 610 bytes, and an entry writes about 13
-records. One stub per range costs nothing worth counting (under 1.1 MB after
+stub for a record that is usually well under 1 KiB, and an entry writes
+about a dozen records. One stub per range costs nothing worth counting (under 1.1 MB after
 three simulated years).
 
 A range may be dropped only under spec 11's rule (`skrynia-remote-journal.md`
@@ -177,8 +176,8 @@ their stub would save little. The simulation found 1 KiB and 4 KiB nearly
 the same; 4 KiB keeps fewer stubs.
 
 **Merge-node values** (`all_events`, `deleted_entries`) are never stubs.
-They stay local and are part of the floor: the entry list is 4.4 MB on the
-real data, growing by about 300 bytes per entry.
+They stay local and are part of the floor: the entry list is a few MB for
+ten thousand entries, about 300 bytes per entry.
 
 ## First step: head records by reference
 
@@ -201,9 +200,10 @@ the steps that need a payload fetch it before they take the lock.
 The commit must never throw `MissingDataError`: it takes the warm retained
 copy out of the cache before it writes (`graph_retained_cache.js`, `stage`),
 so any error there sends the next commit back to a cold read of every head.
-The commit therefore reads only floor rows and headers. This also cuts the memory a cold start needs by about
-the size of all current values (4 to 9 MB on the real data, depending on
-whether the entry list's head record from the upgrade counts). Until it lands, the limit can drop old Journal ranges
+The commit therefore reads only floor rows and headers.
+
+This also cuts the memory a cold start needs by about the size of all
+current values (several MB for ten thousand entries). Until it lands, the limit can drop old Journal ranges
 and media only.
 
 ## What gets dropped, and when
@@ -350,7 +350,7 @@ as before.
 
 | Read | Where | Can it be dropped? |
 | --- | --- | --- |
-| config, whole, to apply shortcuts | `event/from_input.js:83` | No: the entry save declares the values it reads, and those are pinned (today only config, 7 KB on the real data) |
+| config, whole, to apply shortcuts | `event/from_input.js:83` | No: the entry save declares the values it reads, and those are pinned (today only config, a few KB) |
 | the entry list, whole, and again in the merge | `transaction.js:161`, `pull.js:88/99`, `merge.js:148-149` | No: merge node |
 | the deleted list, on delete or restore only | | No: merge node |
 | `valid` of the entry list; `freshness` and `valid` of every dependent the change reaches; occurrence rows of newly stale dependents | invalidation | No: floor |
@@ -369,11 +369,12 @@ bookkeeping (`freshness`, `valid`, `timestamps`, `global`
 including the identifier map, Journal `state`, occurrence and retained-state
 rows, transport settings), plus inline rows under 4 KiB and unsent data.
 
-On the real data it is about 23 MB, counting the small rows in both
-replicas. It grows by about 1.2 KB per entry: about 300 bytes for the entry
-in the entry list, 630 bytes in the entry list's retained proof shard, which
-keeps every merged change, and the rest for the rows of new nodes. At 19
-entries a day that is about 8 MB a year, so 46 MB after three years. A limit
+For roughly ten thousand entries it is a few tens of MB, counting the
+small rows in both replicas. It grows by about a kilobyte per entry: about
+300 bytes for the entry in the entry list, a few hundred bytes in the entry
+list's retained proof shard, which keeps every merged change, and the rest
+for the rows of new nodes. At about twenty entries a day that is several MB
+a year. In the simulation the floor doubled in three years, and a limit
 under about 100 MB stops working within a few years for this reason alone.
 Settings shows the floor next to the limit and refuses a limit below it.
 
@@ -424,24 +425,24 @@ interface text says: "This caps what Volodyslav keeps in memory to go
 faster. One large operation, such as an update of the app's data format,
 can need more for a while."
 
-What it can't cap: the entry list loaded whole (4.4 MB, held a few times
+What it can't cap: the entry list loaded whole (a few MB, held a few times
 during a pull and its encoding), the identifier map, the worker's own code,
-and today the retained state's copy of every head record (4 to 9 MB),
+and today the retained state's copy of every head record (several MB),
 which the first step removes. A migration still holds the target graph and
 the retained replay state, so its memory grows with history (§22 of the
-migrations spec). The rehearsal before #1750 needed a 512 MB heap; #1750
-cut the peak at 40,000 records from 134 to 57 MB. A phone tab is the number
+migrations spec). An upgrade rehearsal before #1750 needed a heap of
+several hundred MB; #1750 cut the peak at 40,000 records from 134 to 57 MB. A phone tab is the number
 to measure first.
 
 ## What the simulation says
 
-A short script replayed three years of plausible use, day by day: 19 entries
-a day, about 3 KB of Journal records per entry, six entry views a day (60%
+A short script replayed three years of plausible use, day by day: about twenty
+entries a day, about 3 KB of Journal records per entry, six entry views a day (60%
 from the last week, 25% from the last three months, 15% from any time), a
 weekly summary that reads every transcription, a migration every six months,
-two week-long trips and 3% of other days offline, and the current state of
-the real copy as the start. Media sizes are assumptions: 10 recordings a
-month of 3 MB, and 0, 1 or 3 photos a day of 3 MB; varying them to 8 MB
+two week-long trips and 3% of other days offline, and a starting state of
+the sizes above. Media sizes are assumptions: about ten recordings a month
+of 3 MB, and 0, 1 or 3 photos a day of 3 MB; varying them to 8 MB
 audio or 5 MB photos changed the bytes fetched but not which policy won.
 
 At 1 photo a day:
@@ -518,7 +519,7 @@ A fresh reviewer read this spec against the code. What changed as a result:
 ## Lemko's to decide
 
 - Whether to make the entry list's retained proof shard stop growing with
-  every merged change. It is most of the floor's growth (about 4.4 MB a
-  year of the 8). This is a Journal change in the area of #1607, which he left
+  every merged change. It is more than half of the floor's
+  growth. This is a Journal change in the area of #1607, which he left
   for now. Without it, limits under about 100 MB stop working within a few
   years; with it, the floor grows only with the entry list itself.
