@@ -3,8 +3,8 @@
  * retained journal must satisfy before it may be treated as supported replay
  * input.
  *
- * Every rule here is a pure function over an in-memory `JournalReplica`. None
- * of them repairs history, merges a conflict, or reorders anything: a violated
+ * Every rule here is a pure function over an in-memory `JournalReplica` or over single
+ * records of it. None of them repairs history, merges a conflict, or reorders anything: a violated
  * rule is reported as the error the Journal taxonomy names, and the caller
  * decides the lifecycle consequence.
  *
@@ -109,6 +109,26 @@ function validateSameIdentityAgreement(first, second) {
 }
 
 /**
+ * One step of a writer's allocator watermark: a writer-state record may not state a
+ * smaller watermark than the writer-state record before it.
+ * @param {number | undefined} previous - The watermark before `record`, if any.
+ * @param {import('./records').WriterStateRecord} record
+ * @returns {JournalError | undefined}
+ */
+function validateWatermarkStep(previous, record) {
+    if (previous === undefined || record.lastNodeIndex >= previous) {
+        return undefined;
+    }
+    return makeJournalRecordValidationError(
+        "writer state lastNodeIndex decreases from " +
+            String(previous) +
+            " to " +
+            String(record.lastNodeIndex),
+        journalRecordIdToString(record.id)
+    );
+}
+
+/**
  * Within one continuing writer stream the allocator watermark is monotone
  * nondecreasing, and replay rejects a decrease. Only the retained stream
  * participates: continuation-safe absent restoration may discard an
@@ -124,14 +144,9 @@ function validateWriterStateMonotonicity(replica) {
             if (!isWriterStateRecord(record)) {
                 continue;
             }
-            if (previous !== undefined && record.lastNodeIndex < previous) {
-                return makeJournalRecordValidationError(
-                    "writer state lastNodeIndex decreases from " +
-                        String(previous) +
-                        " to " +
-                        String(record.lastNodeIndex),
-                    journalRecordIdToString(record.id)
-                );
+            const decrease = validateWatermarkStep(previous, record);
+            if (decrease !== undefined) {
+                return decrease;
             }
             previous = record.lastNodeIndex;
         }
@@ -271,5 +286,6 @@ module.exports = {
     validateRecordReferences,
     validateSameIdentityAgreement,
     validateStreamContiguity,
+    validateWatermarkStep,
     validateWriterStateMonotonicity,
 };
