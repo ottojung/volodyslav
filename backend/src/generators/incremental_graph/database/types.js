@@ -328,25 +328,25 @@ function versionToString(Version) {
  * @property {TranscriptionResult} transcription - The AI transcription
  */
 
+/*
+ * The next four are the values of nodes the graph had for the entry list. It has no
+ * such nodes any more: they are only read from older databases, whose migration
+ * deletes them.
+ */
+
 /**
- * Events sorted by date in descending order (most recent first).
  * @typedef {object} SortedEventsDescendingEntry
  * @property {'sorted_events_descending'} type - The type of the entry
- * @property {Array<SerializedEvent>} events - All serialized events sorted by date descending
+ * @property {Array<SerializedEvent>} events - All serialized events, newest first
  */
 
 /**
- * Events sorted by date in ascending order (oldest first).
  * @typedef {object} SortedEventsAscendingEntry
  * @property {'sorted_events_ascending'} type - The type of the entry
- * @property {Array<SerializedEvent>} events - All serialized events sorted by date ascending
+ * @property {Array<SerializedEvent>} events - All serialized events, oldest first
  */
 
 /**
- * The first `n` events in descending date order (newest first).
- * A small, fast-to-read subset used to serve the first page of results
- * without pulling the full sorted list from the database.
- * `n` is stored alongside the events so callers can assert the binding.
  * @typedef {object} LastNEntriesEntry
  * @property {'last_entries'} type - The type of the entry
  * @property {number} n - The number of entries requested (binding value)
@@ -354,10 +354,6 @@ function versionToString(Version) {
  */
 
 /**
- * The first `n` events in ascending date order (oldest first).
- * A small, fast-to-read subset used to serve the first page of results
- * when ascending order is requested, without pulling the full sorted list.
- * `n` is stored alongside the events so callers can assert the binding.
  * @typedef {object} FirstNEntriesEntry
  * @property {'first_entries'} type - The type of the entry
  * @property {number} n - The number of entries requested (binding value)

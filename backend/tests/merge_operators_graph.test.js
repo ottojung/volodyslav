@@ -200,15 +200,18 @@ async function write(device, change) {
 }
 
 /**
- * The entries a device shows, as id and text. Read through `last_entries(10)`,
- * which is built on `sorted_events_descending`, so a view two steps from the
- * merge node is checked as well as the direct one.
+ * The entries a device shows, as id and text. The nodes computed from the entries,
+ * one and two steps from the merge nodes, must show the same.
  */
 async function shownOf(device) {
-    const sorted = await device.interface.pullGraphNode("sorted_events_descending");
-    const last = await device.interface.pullGraphNode("last_entries", [10]);
-    expect(last.events).toEqual(sorted.events);
-    return sorted.events.map((event) => event.id + "=" + event.input).sort();
+    const shown = [];
+    for await (const entry of device.interface.getSortedEvents("dateDescending")) {
+        shown.push(entry.id.identifier + "=" + entry.input);
+    }
+    expect((await device.interface.pullGraphNode("events_count")).count).toBe(shown.length);
+    const { contexts } = await device.interface.pullGraphNode("event_context");
+    expect(contexts.map(({ eventId: id }) => id).sort()).toEqual(shown.map((text) => text.split("=")[0]).sort());
+    return shown.sort();
 }
 
 /** Two devices which share `first`, then go offline from each other. */

@@ -17,10 +17,6 @@ describe("default graph computor wiring", () => {
     test("uses extracted computors for direct node mappings", () => {
         const graph = createDefaultGraphDefinition({});
 
-        expect(findNode(graph, "sorted_events_descending").computor).toBe(individual.sortedEventsDescending.computor);
-        expect(findNode(graph, "sorted_events_ascending").computor).toBe(individual.sortedEventsAscending.computor);
-        expect(findNode(graph, "last_entries(n)").computor).toBe(individual.lastEntries.computor);
-        expect(findNode(graph, "first_entries(n)").computor).toBe(individual.firstEntries.computor);
         expect(findNode(graph, "events_count").computor).toBe(individual.eventsCount.computor);
         expect(findNode(graph, "meta_events").computor).toBe(individual.metaEvents.computor);
         expect(findNode(graph, "event_context").computor).toBe(individual.eventContext.computor);

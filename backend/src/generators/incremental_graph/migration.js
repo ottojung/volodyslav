@@ -165,18 +165,20 @@ function migrationCallback(capabilities, mergeOf) {
         // keep is not enough here: it validates the node against the inputs it
         // still has, and a canonical bootstrap then refuses that partial basis.
         // They also read `all_events`: when a kept merge node's elements change
-        // order, a value computed from the old order may differ (a stable sort
-        // keeps equal dates in input order, a context lists entries in it), so
-        // they are recomputed too. Their dependents are kept, so a reader that
-        // recomputes to the value it had (an Unchanged result) leaves them valid.
+        // order, a value computed from the old order may differ (a context lists
+        // entries in it), so they are recomputed too. Their dependents are kept, so
+        // a reader that recomputes to the value it had (an Unchanged result) leaves
+        // them valid.
         // `event` finds its entry by id, so the order cannot change its value.
         const reordered = allEvents.reordered || deletedEntries.reordered;
         const changedInputs = deletedEntries.created || reordered;
         const keepOrInvalidateReader = changedInputs ? invalidateNodeType : keepNodeType;
-        await keepOrInvalidateReader("sorted_events_descending", storage);
-        await keepNodeType("sorted_events_ascending", storage);
-        await keepNodeType("last_entries", storage);
-        await keepNodeType("first_entries", storage);
+        // The graph has no nodes for the entry list any more: it is read from
+        // `all_events`, which holds the entries in order.
+        await deleteNodeType("sorted_events_descending", storage);
+        await deleteNodeType("sorted_events_ascending", storage);
+        await deleteNodeType("last_entries", storage);
+        await deleteNodeType("first_entries", storage);
         await keepOrInvalidateReader("events_count", storage);
         await keepNodeType("config", storage);
         await keepOrInvalidateReader("meta_events", storage);

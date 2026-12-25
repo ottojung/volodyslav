@@ -428,7 +428,7 @@ describe("upgrading two devices to merge records", () => {
         ];
         await withPreviousRelease(device, async (graph) => {
             await graph.pull("all_events");
-            await graph.pull("sorted_events_descending");
+            await graph.pull("events_count");
             await graph.pull("calories", ["older"]);
         });
         expect(capabilities.aiCalories.estimateCalories).toHaveBeenCalledTimes(1);
@@ -439,7 +439,7 @@ describe("upgrading two devices to merge records", () => {
         expect(allEvents.events.map((/** @type {*} */ event) => event.id)).toEqual(["older", "newer"]);
         // The direct readers were invalidated by the migration, not kept as valid
         // against a list whose order they did not see.
-        await expect(upgraded._incrementalGraph.getFreshness("sorted_events_descending"))
+        await expect(upgraded._incrementalGraph.getFreshness("events_count"))
             .resolves.toBe("potentially-outdated");
         await expect(upgraded._incrementalGraph.getFreshness("basic_context", ["older"]))
             .resolves.toBe("potentially-outdated");

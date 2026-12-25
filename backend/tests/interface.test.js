@@ -659,7 +659,7 @@ describe("generators/interface", () => {
             await abandoned.ensureInitialized();
             const abandonedGraph = abandoned._incrementalGraph;
             await abandoned.mergeEntries([makeEvent("lost-event", "lost suffix node")]);
-            await abandonedGraph.pull("sorted_events_descending");
+            await abandonedGraph.pull("events_count");
             const destroyedAllocatorWatermark = await abandoned._database
                 .getSchemaStorage()
                 .global.get(LAST_NODE_INDEX_KEY);

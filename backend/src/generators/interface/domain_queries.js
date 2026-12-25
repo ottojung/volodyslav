@@ -3,6 +3,7 @@
  */
 
 /** @typedef {import('../../event').Event} Event */
+/** @typedef {import('../../event').SerializedEvent} SerializedEvent */
 /** @typedef {import('../incremental_graph/database/types').CaloriesEntry} CaloriesEntry */
 /** @typedef {import('../incremental_graph/database/types').EventTranscriptionEntry} EventTranscriptionEntry */
 /** @typedef {import('../incremental_graph').IncrementalGraph} IncrementalGraph */
@@ -15,9 +16,8 @@
  * @property {() => IncrementalGraph} _requireInitializedGraph
  */
 
-const { isEventNotFoundError } = require('../individual').event;
+const { deletedEntries, event: { isEventNotFoundError } } = require('../individual');
 const { deserialize } = require('../../event');
-const { SORTED_EVENTS_CACHE_SIZE } = require('./constants');
 const { withGraph } = require('./graph_access');
 const { defaultOfNeverSetNode } = require('./user_set_nodes');
 
@@ -158,32 +158,31 @@ async function internalGetOntologyDuringPull(interfaceInstance) {
 }
 
 /**
- * Returns an async iterator over events in sorted date order.
+ * Compare two entries by the text of their dates: by the clock time each entry
+ * shows, in the time zone it was made in.
+ * @param {SerializedEvent} left
+ * @param {SerializedEvent} right
+ * @returns {number}
+ */
+function compareShownDates(left, right) {
+    if (left.date === right.date) {
+        return 0;
+    }
+    return left.date < right.date ? -1 : 1;
+}
+
+/**
+ * Returns an async iterator over the entries which are not deleted, by the date
+ * they show, then id.
  *
- * ## Two-phase iteration for speed
+ * The list is read from `all_events` and `deleted_entries` each time and is kept
+ * nowhere else: the Journal keeps every value a node computes, so a node holding the
+ * list would write all of it again after each change. `all_events` already holds its
+ * entries by instant, then id (`individual/all_events/merge.js`), so the sort finds
+ * them in order, but for entries made in different time zones close to each other.
  *
- * For the common case (first page, small result set) the iterator avoids
- * reading the potentially-large full sorted list from LevelDB by first
- * yielding from one of two dedicated small-cache nodes:
- *
- *   - `last_entries(n)` – most-recent SORTED_EVENTS_CACHE_SIZE events
- *                         (used for `'dateDescending'` order; pulled with
- *                         n = SORTED_EVENTS_CACHE_SIZE)
- *   - `first_entries(n)` – oldest SORTED_EVENTS_CACHE_SIZE events
- *                         (used for `'dateAscending'` order; pulled with
- *                         n = SORTED_EVENTS_CACHE_SIZE)
- *
- * If and only if more than SORTED_EVENTS_CACHE_SIZE events exist (i.e. the
- * cache was filled to capacity) does the iterator fall through to the full
- * sorted list (`sorted_events_descending` / `sorted_events_ascending`),
- * skipping the first SORTED_EVENTS_CACHE_SIZE entries that were already
- * yielded from the cache.
- *
- * ## Lazy deserialization
- *
- * Each event is deserialized from its stored `SerializedEvent` form only when
- * the caller advances the iterator (i.e. pulls the next value).  This avoids
- * allocating full Event objects for entries the caller never consumes.
+ * Each event is deserialized only when the caller advances the iterator, so a
+ * caller which takes one page does not pay for the rest.
  *
  * @param {InterfaceQueryAccess} interfaceInstance
  * @param {'dateAscending'|'dateDescending'} order
@@ -197,66 +196,20 @@ async function* internalGetSortedEvents(interfaceInstance, order) {
         );
     }
 
-    // ── Phase 1: yield from the small cache node ─────────────────────────────
-    // Pulling a small entry (≤ SORTED_EVENTS_CACHE_SIZE events) from LevelDB
-    // is much faster than pulling the full sorted list.
-    const cacheNodeHead =
-        order === "dateAscending" ? "first_entries" : "last_entries";
-
-    const cacheEntry = await pullNode(interfaceInstance, cacheNodeHead, [SORTED_EVENTS_CACHE_SIZE]);
-    if (cacheEntry.type !== cacheNodeHead) {
-        throw new Error(
-            `Expected ${cacheNodeHead} entry but got type: ${cacheEntry.type}`
-        );
-    }
-
-    const cachedEvents = cacheEntry.events;
-    for (const serialized of cachedEvents) {
-        yield deserialize(serialized);
-    }
-
-    // If the cache held fewer than SORTED_EVENTS_CACHE_SIZE events then all
-    // events have been yielded — there is no full list to fall through to.
-    if (cachedEvents.length < SORTED_EVENTS_CACHE_SIZE) {
-        return;
-    }
-
-    // The cache is exactly full.  Before paying for a full sorted-list read,
-    // check the cheap `events_count` node.  If the total number of events is
-    // at most SORTED_EVENTS_CACHE_SIZE, the cache already holds everything and
-    // we can return early (handles the "exactly 100 events" boundary case).
-    const countEntry = await pullNode(interfaceInstance, "events_count");
-    if (countEntry.type !== "events_count") {
-        throw new Error(
-            `Expected events_count entry but got type: ${countEntry.type}`
-        );
-    }
-    if (countEntry.count <= SORTED_EVENTS_CACHE_SIZE) {
-        return;
-    }
-
-    // ── Phase 2: continue from the full sorted list ───────────────────────────
-    // We already yielded the first SORTED_EVENTS_CACHE_SIZE events from the
-    // cache, so iterate the remaining events by index via Array.entries().
-    // Using entries() means each element is typed as SerializedEvent (not
-    // SerializedEvent | undefined), avoiding both a slice() copy and an
-    // index-access type widening.
-    const fullNodeName =
-        order === "dateAscending"
-            ? "sorted_events_ascending"
-            : "sorted_events_descending";
-
-    const fullEntry = await pullNode(interfaceInstance, fullNodeName);
-    if (fullEntry.type !== fullNodeName) {
-        throw new Error(
-            `Expected ${fullNodeName} entry but got type: ${fullEntry.type}`
-        );
-    }
-
-    for (const [i, serialized] of fullEntry.events.entries()) {
-        if (i >= SORTED_EVENTS_CACHE_SIZE) {
-            yield deserialize(serialized);
+    const shown = await withGraph(interfaceInstance, async (graph) => {
+        const allEvents = await graph.pull("all_events");
+        if (allEvents.type !== "all_events") {
+            throw new Error(`Expected all_events entry but got type: ${allEvents.type}`);
         }
+        const deletedIds = deletedEntries.deletedIdsOf(await graph.pull("deleted_entries"), "getSortedEvents");
+        // Sorted in a copy: the list belongs to the graph's stored value.
+        return [...deletedEntries.visibleEvents(allEvents.events, deletedIds)].sort(compareShownDates);
+    });
+    if (order === "dateDescending") {
+        shown.reverse();
+    }
+    for (const serialized of shown) {
+        yield deserialize(serialized);
     }
 }
 

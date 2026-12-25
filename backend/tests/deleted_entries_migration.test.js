@@ -16,6 +16,7 @@ const { transaction } = require("../src/event_log_storage");
 const { getEntries } = require("../src/entry");
 const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
+const { RETIRED_LIST_HEADS, retiredListNodeDefs } = require("./retired_list_nodes");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubIncrementalDatabaseRemote } = require("./stub_incremental_database_remote");
 const {
@@ -53,12 +54,15 @@ function makeEvent(id, date) {
  * @returns {Array<import("../src/generators/incremental_graph/types").NodeDef>}
  */
 function previousReleaseGraph(capabilities, entries) {
-    return createDefaultGraphDefinition(
-        capabilities,
-        individual.config.makeBox(),
-        individual.diarySummary.makeBox(),
-        individual.ontology.makeBox()
-    )
+    return [
+        ...createDefaultGraphDefinition(
+            capabilities,
+            individual.config.makeBox(),
+            individual.diarySummary.makeBox(),
+            individual.ontology.makeBox()
+        ),
+        ...retiredListNodeDefs(),
+    ]
         .filter((nodeDef) => nodeDef.output !== "deleted_entries")
         .map((nodeDef) => {
             if (nodeDef.output === "all_events") {
@@ -129,8 +133,9 @@ describe("migrating to deleted_entries", () => {
         const afterDelete = await getEntries(capabilities, { page: 1, limit: 10 });
         expect(afterDelete.results.map((entry) => eventId.toString(entry.id))).toEqual(["newer"]);
         await expect(upgraded.getEventsCount()).resolves.toBe(1);
-        const ascending = await upgraded.pullGraphNode("sorted_events_ascending");
-        expect(ascending.events.map((/** @type {*} */ event) => event.id)).toEqual(["newer"]);
+        // The nodes which stored the entry list are gone.
+        const heads = (await upgraded.listMaterializedNodes()).map(([head]) => head);
+        expect(heads.filter((head) => RETIRED_LIST_HEADS.includes(head))).toEqual([]);
         const context = await upgraded.pullGraphNode("event_context");
         expect(context.contexts.map((/** @type {*} */ item) => item.eventId)).toEqual(["newer"]);
 
