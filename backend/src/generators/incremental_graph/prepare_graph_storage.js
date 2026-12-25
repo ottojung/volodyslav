@@ -36,6 +36,7 @@
 
 const {
     compileValidatedGraphSchema,
+    mergeOfHeadIndex,
 } = require("./graph_schema");
 const {
     GRAPH_SCHEME_KEY,
@@ -93,17 +94,19 @@ function currentInputKeysOfGraphScheme(graphScheme) {
  * @param {RootDatabase} rootDatabase
  * @param {SchemaStorage} schemaStorage
  * @param {GraphScheme} graphScheme
+ * @param {import('./journal').MergeOf} mergeOf
  * @param {Array<*>} operations
  * @returns {Promise<void>}
  */
-async function initializeRetainedReplayState(rootDatabase, schemaStorage, graphScheme, operations) {
+async function initializeRetainedReplayState(rootDatabase, schemaStorage, graphScheme, mergeOf, operations) {
     const localWriter = makeJournalAuthor(rootDatabase.getFingerprint());
     if (localWriter instanceof Error) {
         throw localWriter;
     }
     const state = makeEmptyRetainedReplayState(
         localWriter,
-        currentInputKeysOfGraphScheme(graphScheme)
+        currentInputKeysOfGraphScheme(graphScheme),
+        mergeOf
     );
     const rejected = await appendRetainedStateOp(schemaStorage.journal, operations, state);
     if (rejected !== undefined) {
@@ -214,7 +217,7 @@ async function prepareIncrementalGraphStorage(rootDatabase, nodeDefs) {
             version: currentVersion,
             graphSchemeString,
         }, operations);
-        await initializeRetainedReplayState(rootDatabase, schemaStorage, graphScheme, operations);
+        await initializeRetainedReplayState(rootDatabase, schemaStorage, graphScheme, mergeOfHeadIndex(headIndex), operations);
         await schemaStorage.batch(operations);
     } else if (storedVersion === undefined && storedScheme !== undefined) {
         throw new GraphSchemeError(

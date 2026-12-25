@@ -34,10 +34,9 @@ const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
 const { makeInterface } = require("../src/generators/interface");
 const { createDefaultGraphDefinition } = require("../src/generators/interface/default_graph");
-const { allEvents, config, diarySummary, ontology } = require("../src/generators/individual");
+const { config, diarySummary, ontology } = require("../src/generators/individual");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubLogger, stubEnvironment, stubDatetime, stubRandomSeed, ensureLiveDatabaseDirectory } = require("./stubs");
-const { stubIncrementalDatabaseRemote } = require("./stub_incremental_database_remote");
 
 const CREATOR = {
     name: "tester",
@@ -56,7 +55,6 @@ function testCapabilities() {
     stubEnvironment(capabilities);
     stubRandomSeed(capabilities);
     ensureLiveDatabaseDirectory(capabilities);
-    stubIncrementalDatabaseRemote(capabilities);
     return capabilities;
 }
 
@@ -137,7 +135,7 @@ async function buildDatabase(capabilities, extraPulls) {
     await first._requireInitializedGraph().pull("all_events");
 
     for (let i = 0; i < extraPulls; i += 1) {
-        await first.update([
+        await first.mergeEntries([
             {
                 id: eventId.fromString("aaaaaaaaa:" + (100 + i)),
                 date: fromISOString("2020-03-01T09:00:00.000Z"),
@@ -167,13 +165,11 @@ async function routineOpenWithInstrumentation(capabilities) {
     storage.journal = instrumented;
 
     const configBox = config.makeBox();
-    const allEventsBox = allEvents.makeBox();
     const diarySummaryBox = diarySummary.makeBox();
     const ontologyBox = ontology.makeBox();
     const nodeDefs = createDefaultGraphDefinition(
         capabilities,
         configBox,
-        allEventsBox,
         diarySummaryBox,
         ontologyBox
     );
@@ -236,13 +232,11 @@ describe("Journal 3 routine-open history-independence", () => {
             }
 
             const configBox = config.makeBox();
-            const allEventsBox = allEvents.makeBox();
-            const diarySummaryBox = diarySummary.makeBox();
+                    const diarySummaryBox = diarySummary.makeBox();
             const ontologyBox = ontology.makeBox();
             const nodeDefs = createDefaultGraphDefinition(
                 capabilities,
                 configBox,
-                allEventsBox,
                 diarySummaryBox,
                 ontologyBox
             );

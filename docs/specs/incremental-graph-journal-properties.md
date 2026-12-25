@@ -49,6 +49,10 @@ It is idempotent, commutative, and associative. Join never rewrites a record.
 
 `project(J)` is deterministic, but `project(J join K)` is not a fieldwise merge of current graph snapshots. Union may select another occurrence, change effective proof, reveal invalidation, stale a dependent, or require semantic normalization.
 
+### Merge nodes are the fieldwise exception
+
+For a node with a merge rule, union does merge: its value is what the rule makes of the union's merge records, and the rule's admission is order-, grouping- and duplicate-independent (`incremental-graph-journal-theorems.md` §Merge rule laws), so the union's value depends only on the union of the records, not on which side held which. For the default graph's keyed sets (`docs/entries.md` §Merging) this is a join (commutative, associative, idempotent): `project(J join K)` holds every key of `project(J)` and `project(K)` whose winning change is a put in the union, and a key both sides changed takes the change with the greater stamp (an ordinary change above a restatement, then greater authority). Its dependents are still not a join: a dependent which observed only one side's merges is stale in the union.
+
 ## Causality versus authority
 
 `happenedBefore` is a transitive partial order. `authorityCompare` is a deterministic total precedence order extending it.

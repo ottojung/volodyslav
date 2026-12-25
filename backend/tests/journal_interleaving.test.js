@@ -47,7 +47,6 @@ const {
 const {
     makeReplicaSource,
     makeUnionSource,
-    projectRetainedJournal,
     readerOverIterable,
     selectCertificates,
     selectSemanticHeads,
@@ -67,6 +66,7 @@ const {
     replicaOf,
     schemaOf,
 } = require("./interleaving_space");
+const { projectRetainedJournal } = require("./merge_rules_helpers");
 
 /**
  * A readable label for one element of a comparison grid, so a violation names the

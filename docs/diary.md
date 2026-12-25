@@ -62,8 +62,8 @@ The result is a diary pipeline that is highly testable and modular even though i
 All diary entries become normal **events** in the event log graph (`all_events`). Event writes happen through `event_log_storage.transaction`, which:
 
 1. stages entries/assets/config,
-2. copies assets first,
-3. updates graph-backed event/config state,
+2. copies assets first, syncing each to disk before it appears at its final path,
+3. updates graph-backed event/config state, on disk before the transaction returns,
 4. cleans up copied assets on failure.
 
 This gives atomic behavior at the application-transaction level.
@@ -294,8 +294,8 @@ This combination gives robust day-to-day operation for a personal tool without o
 
 ### Entry listing and diary search
 
-- Main entry retrieval uses sorted event iterators from graph nodes.
-- First-page optimization via `last_entries(n)`/`first_entries(n)` caches reduces heavy reads.
+- Main entry retrieval iterates over the entries of the `all_events` node in date order.
+- The diary summary, which runs every hour, asks the graph about an entry only when the entry is not in the summary yet, and does not bring anything up to date for a recording which has no transcription. Each node the graph brings up to date is written down in the Journal, so asking about every diary entry would add to it for each of them after every change of the entry list.
 
 ---
 

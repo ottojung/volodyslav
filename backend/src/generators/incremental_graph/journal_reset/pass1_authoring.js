@@ -5,8 +5,9 @@
 /** @typedef {import('../journal/errors').AnyJournalError} JournalError */
 /** @typedef {import('./pass1').ResetValueId} ResetValueId */
 
-const { isValueEvent, nodeKeyToCanonicalString } = require("../journal");
+const { isJournalProjectionError, isValueEvent, nodeKeyToCanonicalString } = require("../journal");
 const { deleteRequestOf, valueRequestOf } = require("./pass1");
+const { mergeRequestOf } = require("./pass1_merge");
 
 const PASS_ONE_CHUNK_SIZE = 64;
 
@@ -16,10 +17,12 @@ const PASS_ONE_CHUNK_SIZE = 64;
  * @param {object} request
  * @param {() => Generator<import('./pass1').ResetDomainEntry>} request.domain
  * @param {Map<string, ResetValueId>} request.valueIds
+ * @param {(nodeKeyString: string) => import('../journal/merge_fold').MergeFold | undefined} request.foldOf
+ * @param {import('../journal').MergeOf} request.mergeOf
  * @param {(requests: ReadonlyArray<import('./authoring').ResetRequest>) => {publication: import('./authoring').ResetPublication} | {error: JournalError}} request.allocateInto
  * @returns {{done: true} | {error: JournalError}}
  */
-function authorPassOne({ domain, valueIds, allocateInto }) {
+function authorPassOne({ domain, valueIds, foldOf, mergeOf, allocateInto }) {
     /** @type {import('./authoring').ResetRequest[]} */
     let requests = [];
     const flush = () => {
@@ -40,7 +43,29 @@ function authorPassOne({ domain, valueIds, allocateInto }) {
     };
 
     for (const entry of domain()) {
-        const valueRequest = valueRequestOf(entry);
+        const merge = entry.target === undefined ? undefined : mergeOf(entry.target.nodeKey);
+        const valueRequest = valueRequestOf(entry, merge, merge === undefined ? foldOf(entry.nodeKeyString) : undefined);
+        /** @type {import('./pass1_merge').ResetMergeRequest | undefined} */
+        let mergeRequest;
+        try {
+            mergeRequest = mergeRequestOf(entry, foldOf(entry.nodeKeyString), merge, valueRequest !== undefined);
+        } catch (error) {
+            if (isJournalProjectionError(error)) {
+                return { error };
+            }
+            throw error;
+        }
+        if (mergeRequest !== undefined) {
+            if (valueRequest !== undefined) requests.push(valueRequest);
+            requests.push(mergeRequest);
+            if (requests.length >= PASS_ONE_CHUNK_SIZE) {
+                const failure = flush();
+                if (failure !== undefined) {
+                    return { error: failure };
+                }
+            }
+            if (valueRequest !== undefined) continue;
+        }
         if (valueRequest !== undefined) {
             requests.push(valueRequest);
             if (requests.length === PASS_ONE_CHUNK_SIZE) {

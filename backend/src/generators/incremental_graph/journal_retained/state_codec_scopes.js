@@ -23,6 +23,7 @@ const {
     makeJournalSequence,
 } = require("../journal");
 const { ProofSummaryClass } = require("./proof_summary");
+const { decodeFolds, encodeFolds } = require("./state_codec_folds");
 const {
     compareText,
     decodeSelected,
@@ -101,6 +102,7 @@ function encodeProofs(proofs) {
                 [...byInput.entries()].map(([inputKeyString, maximum]) => [inputKeyString, encodeMaximum(maximum)]),
             ]),
         ]),
+        folds: encodeFolds(proofs.folds),
     };
 }
 
@@ -179,9 +181,10 @@ function decodeProofScoped(value, what) {
 /**
  * @param {unknown} value
  * @param {CurrentInputKeysOfNode} currentInputKeysOfNode
+ * @param {import('../journal').MergeOf} mergeOf
  * @returns {ProofSummary | JournalError}
  */
-function decodeProofs(value, currentInputKeysOfNode) {
+function decodeProofs(value, currentInputKeysOfNode, mergeOf) {
     if (typeof value !== "object" || value === null) {
         return malformed("proofs");
     }
@@ -229,14 +232,21 @@ function decodeProofs(value, currentInputKeysOfNode) {
     if (proofScoped instanceof Error) {
         return proofScoped;
     }
-    return new ProofSummaryClass(
+    const folds = decodeFolds(fieldOf(value, "folds"));
+    if (folds instanceof Error) {
+        return folds;
+    }
+    const summary = new ProofSummaryClass(
         selected,
         currentInputKeysOfNode,
+        mergeOf,
         certificates,
         nodeScoped,
         valueScoped,
         proofScoped
     );
+    summary.folds = folds;
+    return summary;
 }
 
 module.exports = {

@@ -50,7 +50,6 @@ const {
     stubRandomSeed,
     ensureLiveDatabaseDirectory,
 } = require("./stubs");
-const { stubIncrementalDatabaseRemote } = require("./stub_incremental_database_remote");
 
 const CREATOR = {
     name: "tester",
@@ -70,7 +69,6 @@ function testCapabilities() {
     stubDatetime(capabilities);
     stubRandomSeed(capabilities);
     ensureLiveDatabaseDirectory(capabilities);
-    stubIncrementalDatabaseRemote(capabilities);
     return capabilities;
 }
 
@@ -85,7 +83,7 @@ async function buildLiveJournal(capabilities) {
     const interfaceInstance = makeInterface(() => capabilities);
     await interfaceInstance.ensureInitialized();
     await interfaceInstance._requireInitializedGraph().pull("all_events");
-    await interfaceInstance.update([
+    await interfaceInstance.mergeEntries([
         {
             id: eventId.fromString("aaaaaaaaa:100"),
             date: fromISOString("2020-03-01T09:00:00.000Z"),
@@ -94,12 +92,23 @@ async function buildLiveJournal(capabilities) {
             creator: CREATOR,
         },
     ]);
-    await interfaceInstance.update([
+    await interfaceInstance.mergeEntries([
         {
             id: eventId.fromString("aaaaaaaaa:101"),
             date: fromISOString("2020-03-02T09:00:00.000Z"),
             original: "extra event 1",
             input: "extra event 1",
+            creator: CREATOR,
+        },
+    ]);
+    // Each entry is one merge record, so a third entry keeps the local stream long
+    // enough to damage in its middle.
+    await interfaceInstance.mergeEntries([
+        {
+            id: eventId.fromString("aaaaaaaaa:102"),
+            date: fromISOString("2020-03-03T09:00:00.000Z"),
+            original: "extra event 2",
+            input: "extra event 2",
             creator: CREATOR,
         },
     ]);

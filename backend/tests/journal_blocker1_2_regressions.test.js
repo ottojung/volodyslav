@@ -3,9 +3,11 @@
  * review of the Journal record layer at 4f249032.
  *
  * - Blocker 1: `ComputedValue` was discriminated on its `type` tag alone, so a
- *   persisted payload whose members did not match the union member it named was
- *   accepted by the record layer, survived the canonical codec and was then
- *   consumed as the value it claimed to be.
+ *   payload whose members did not match the union member it named was accepted
+ *   and then consumed as the value it claimed to be. The record layer now holds a
+ *   payload as opaque JSON, and the graph's value check (`computedValueViolation`)
+ *   is what refuses such a payload where it enters the graph
+ *   (`journal_opaque_payload.test.js`), so the tests below pin that check.
  * - Blocker 2: `validateCurrentShapeBasis` and `isEligibleCertificate` were two
  *   implementations of the same current-shape rule which disagreed, in both
  *   directions, on concrete inputs, and the journal suite could not tell which
@@ -43,13 +45,13 @@ const {
 const {
     isEligibleCertificate,
     makeReplicaSource,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal/oracle");
 
 const {
     COMPUTED_VALUE_TYPE_TAGS,
     computedValueViolation,
 } = require("../src/generators/incremental_graph/database");
+const { projectRetainedJournal } = require("./merge_rules_helpers");
 
 const NODE_K = { head: "event", args: [{ id: 1 }] };
 const NODE_D = { head: "event", args: [{ id: 2 }] };
@@ -121,6 +123,7 @@ const VALID_MEMBERS = [
     { tag: "entry_description", payload: { type: "entry_description", description: "typed text" } },
     { tag: "diary_most_important_info_summary", payload: { type: "diary_most_important_info_summary", markdown: "#", summaryDate: "2020-01-01", processedEntries: { "aaaaaaaaa:1": "2020-01-01" }, updatedAt: "2020-01-01T00:00:00.000Z", model: "m", version: "1" } },
     { tag: "ontology", payload: { type: "ontology", ontology: ONTOLOGY } },
+    { tag: "deleted_entries", payload: { type: "deleted_entries", ids: ["aaaaaaaaa:1"] } },
 ];
 
 function contextOf(coordinates) {
@@ -280,10 +283,10 @@ const NO_SUMMARIES = new Map();
 
 describe("blocker 1: the payload is validated against the union member it names", () => {
     test("every member of the union has exactly one canonical valid payload", () => {
-        // The union declares eighteen members. A nineteenth variant added to the
+        // The union declares nineteen members. A twentieth variant added to the
         // union without a shape here has no canonical payload and is caught by
         // this count.
-        expect(VALID_MEMBERS).toHaveLength(18);
+        expect(VALID_MEMBERS).toHaveLength(19);
     });
 
     test("the discriminant set is exactly the union's members, in both directions", () => {
@@ -293,7 +296,7 @@ describe("blocker 1: the payload is validated against the union member it names"
         expect(new Set(VALID_MEMBERS.map((member) => member.tag))).toEqual(
             new Set(COMPUTED_VALUE_TYPE_TAGS)
         );
-        expect(COMPUTED_VALUE_TYPE_TAGS.size).toBe(18);
+        expect(COMPUTED_VALUE_TYPE_TAGS.size).toBe(19);
     });
 
     test.each(VALID_MEMBERS)("$tag: a canonical payload is accepted end to end", ({ payload }) => {
@@ -317,17 +320,13 @@ describe("blocker 1: the payload is validated against the union member it names"
         ["a meta event with an action no meta event declares", { type: "meta_events", meta_events: [{ action: "injected", event: EVENT }] }],
         ["a context entry whose context is not an array of events", { type: "event_context", contexts: [{ eventId: "a", context: [SERIALIZED_EVENT] }] }],
         ["a last-entries binding which is not a number", { type: "last_entries", n: "10", events: [] }],
-    ])("a payload with %s is rejected end to end", (_label, payload) => {
+    ])("a payload with %s is rejected by the graph's value check, and the record layer holds it as opaque JSON", (_label, payload) => {
         // Each of these names a current union member and is therefore accepted by a
         // predicate which reads only the discriminant.
-        const built = valueAt(WRITER_A + ":1", [], NODE_K, payload);
-        expect(isJournalRecordValidationError(built)).toBe(true);
         expect(computedValueViolation(payload)).toBeDefined();
-        expect(
-            isJournalRecordValidationError(
-                currentFormatValidateRecord(valueBodyWithPayload(WRITER_A + ":1", payload))
-            )
-        ).toBe(true);
+        const built = valueAt(WRITER_A + ":1", [], NODE_K, payload);
+        expect(isJournalRecordValidationError(built)).toBe(false);
+        expect(currentFormatValidateRecord(valueBodyWithPayload(WRITER_A + ":1", payload))).toBeUndefined();
     });
 
     test("a payload which is not an object at all is rejected", () => {

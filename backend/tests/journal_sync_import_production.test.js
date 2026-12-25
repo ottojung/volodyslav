@@ -39,8 +39,6 @@ const {
 
 const {
     createIncrementalGraph,
-    resetJournalReceiverToSnapshot,
-    syncJournalReceiverToSource,
 } = require("../src/generators/incremental_graph");
 
 const { readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
@@ -49,11 +47,11 @@ const {
     journalAuthorToString,
     makeJournalAuthor,
     makeReplicaSource,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal");
 
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
+const { projectRetainedJournal, resetJournalReceiverToSnapshot, syncJournalReceiverToSource } = require("./merge_rules_helpers");
 
 jest.setTimeout(180000);
 

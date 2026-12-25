@@ -45,11 +45,8 @@ const {
 } = require("../src/generators/incremental_graph/journal");
 
 const {
-    buildRetainedReplayState,
-    deserializeRetainedReplayState,
     eligibleProofEdgeUnion,
     forkRetainedReplayState,
-    makeEmptyRetainedReplayState,
     projectRetainedReplay,
     selectedOccurrencesOf,
     serializeRetainedReplayState,
@@ -60,7 +57,6 @@ const {
     appendRetainedStateOp,
     makeJournalRecordKey,
     readRetainedJournal,
-    readRetainedReplayState,
 } = require("../src/generators/incremental_graph/journal_store");
 
 const {
@@ -74,6 +70,7 @@ const {
 } = require("../src/generators/incremental_graph/database");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubEnvironment, stubLogger } = require("./stubs");
+const { buildRetainedReplayState, deserializeRetainedReplayState, makeEmptyRetainedReplayState, readRetainedReplayState } = require("./merge_rules_helpers");
 
 const NODE_A = { head: "event", args: [{ id: 1 }] };
 const NODE_B = { head: "event", args: [{ id: 2 }] };

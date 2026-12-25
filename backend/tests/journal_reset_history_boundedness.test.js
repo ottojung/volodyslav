@@ -14,15 +14,14 @@ const {
     makeJournalReplica,
     makeReplicaSource,
     makeValueEvent,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal");
 const { SnapshotIdentityClass } = require("../src/generators/incremental_graph/journal_sync");
 const {
-    buildRetainedReplayState,
     makeResetSource,
     resetToSource,
 } = require("../src/generators/incremental_graph/journal_reset");
 const { withCollectedRecords } = require("./journal_record_growth_helper");
+const { buildRetainedReplayState, projectRetainedJournal } = require("./merge_rules_helpers");
 
 const LOCAL = "aaaaaaaaa";
 const PEER = "bbbbbbbbb";

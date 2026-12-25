@@ -11,15 +11,20 @@
  * source, resolves the canonical bootstrap when it is, installs the resolved cut, and
  * reports the outcome. Three of its four outcomes leave the replica alone:
  *
- * - `no-pre-journal-state` — the replica is fresh, empty, or already retains Journal
- *   records, so startup continues with whatever the migration gate selected. Startup
- *   never reads a Journal replica as a pre-Journal source.
+ * - `no-pre-journal-state` — the replica is fresh, empty, or a Journal replica, so
+ *   startup continues with whatever the migration gate selected. Startup never reads a
+ *   Journal replica as a pre-Journal source. A replica an unfinished upgrade left at its
+ *   pre-Journal version is not one, although it holds a Journal
+ *   (`journal_unfinished_upgrade.js`): it is bootstrapped again from its graph.
  * - `unresolved-canonical-bootstrap` — the cohort slot's durable state is unknown, so
  *   nothing was written, the pre-Journal database is still the active persisted state,
  *   and the caller fails startup. §8.2 requires a re-query before any retry, so this
  *   outcome is reported rather than retried here.
  * - `canonical-bootstrapped` — the resolved cut was installed and the replica pointer
  *   moved.
+ *
+ * A database which holds another device's Journal is refused by name
+ * (`journal_foreign_writer.js`), because nothing after this gate can use it.
  *
  * A `JournalError` from reading the source, from the arbitration, or from either
  * consumer is thrown: those are compatibility and fork conditions which startup must
@@ -47,11 +52,14 @@
  * @property {CohortBootstrapSource | undefined} source - The configured cohort bootstrap source.
  *   Absent when the deployment configures none, which is a fail-closed condition for a
  *   supported pre-Journal replica and is not a condition at all for any other replica.
+ * @property {() => Promise<void>} [refuseOlderCopy] - Called before a pre-Journal database
+ *   is bootstrapped; it throws when the database is an older copy of the one this
+ *   installation already saved, so that nothing is authored from such a copy.
  */
 
-const { makeJournalAuthor, isJournalError, makeJournalVersionCompatibilityError } = require("./journal");
-const { compileValidatedGraphSchema } = require("./graph_schema");
-const { journalRecordsRetained, readPreJournalSourceState } = require("./journal_bootstrap_source");
+const { makeJournalAuthor, isJournalError } = require("./journal");
+const { mergeOfNodeDefs } = require("./graph_schema");
+const { journalRecordsRetained, parseSourceGraphScheme, readPreJournalSourceState } = require("./journal_bootstrap_source");
 const {
     isStartupCanonicalBootstrap,
     isUnresolvedStartupCanonicalBootstrap,
@@ -59,7 +67,10 @@ const {
     resolveCanonicalBootstrapForStartup,
 } = require("./journal_bootstrap_startup");
 const { installCanonicalBootstrap } = require("./journal_bootstrap_install");
-const { buildGraphSchemeStringFromNodeDefs, parseGraphScheme } = require("./database");
+const { isUnfinishedUpgrade } = require("./journal_unfinished_upgrade");
+const { refuseJournalOfAnotherDevice } = require("./journal_foreign_writer");
+const { retainedRecords } = require("./journal_store");
+const { versionToString } = require("./database");
 
 /**
  * @typedef {{status: "no-pre-journal-state"}} NoPreJournalState
@@ -75,70 +86,84 @@ const { buildGraphSchemeStringFromNodeDefs, parseGraphScheme } = require("./data
  * @returns {Promise<CanonicalBootstrapGateOutcome>}
  */
 async function runCanonicalBootstrapGate(request) {
-    const { rootDatabase, nodeDefs, source, logger } = request;
+    const { rootDatabase, nodeDefs, source, logger, refuseOlderCopy } = request;
     const storage = rootDatabase.getSchemaStorage();
-    const storedVersion = await storage.global.get("version");
+    const storedVersion = await rootDatabase.getGlobalVersion();
     if (storedVersion === undefined) {
         return { status: "no-pre-journal-state" };
     }
-    // An installation which already retains Journal records is past bootstrap. Answer
-    // that from one bounded key read before reading the pre-Journal source state, which
+    // An installation which already retains Journal records is past bootstrap, unless an
+    // unfinished upgrade left them. At the running version, answer that from one bounded
+    // key read before reading the pre-Journal source state, which
     // loads every materialized row. `$id-7429043816351276` permits current-graph
     // work on routine open, so this is an optimisation rather than a requirement:
     // routine open need not pay for the whole graph merely to learn that there is
     // nothing to bootstrap.
     if (await journalRecordsRetained(storage)) {
-        return { status: "no-pre-journal-state" };
+        const unfinished = source !== undefined && await isUnfinishedUpgrade({
+            storedVersion: versionToString(storedVersion),
+            runningVersion: versionToString(rootDatabase.getVersion()),
+            records: retainedRecords(storage.journal),
+            source,
+        });
+        if (isJournalError(unfinished)) {
+            return unresolvedOutcome(unfinished.message, logger);
+        }
+        if (!unfinished) {
+            await refuseJournalOfAnotherDevice(storage, rootDatabase.getFingerprint());
+            return { status: "no-pre-journal-state" };
+        }
+        if (logger !== undefined) {
+            logger.logInfo({ storedVersion }, "An earlier upgrade was interrupted; bootstrapping its graph again");
+        }
     }
-    const read = await readPreJournalSourceState(storage);
+    const read = await readPreJournalSourceState(storage, nodeDefs);
     if (isJournalError(read)) {
         throw read;
     }
-    if (read.retainsJournalRecords || read.materializedNodes === 0 || read.legacyState === undefined) {
+    if (read.materializedNodes === 0 || read.legacyState === undefined) {
         return { status: "no-pre-journal-state" };
     }
-    const fingerprint = rootDatabase.getFingerprint();
-    const localWriter = makeJournalAuthor(fingerprint);
+    if (refuseOlderCopy !== undefined) {
+        await refuseOlderCopy();
+    }
+    if (read.leftOut.length > 0 && logger !== undefined) {
+        logger.logWarning(
+            { leftOut: read.leftOut },
+            `The upgrade leaves out ${read.leftOut.length} computed values an older release stored in another shape; they are computed again when needed`
+        );
+    }
+    // Every bootstrap authors under a new writer identity. A pre-Journal database can be
+    // bootstrapped more than once: a copy of it is put back after an upgrade, used, and
+    // upgraded again. Under its old identity the second bootstrap would write different
+    // records at record ids which other devices already hold from the first one.
+    const localWriter = makeJournalAuthor(rootDatabase.generateFingerprint());
     if (isJournalError(localWriter)) {
         throw localWriter;
     }
+    // `incremental-graph-journal-migrations.md` §1 and §3: bootstrap changes neither the
+    // graph interpretation nor the version of the pre-Journal source, so its target is
+    // exactly what the source persists. The ordinary migration, which runs next from that
+    // stored version, is what brings the graph to the running release's schema.
     const target = {
-        databaseVersion: rootDatabase.getVersion(),
-        graphSchemeString: bootstrapTargetSchemeOf(nodeDefs),
+        databaseVersion: storedVersion,
+        graphSchemeString: read.legacyState.graphSchemeString,
     };
-    // `incremental-graph-journal-migrations.md` §1 and §3: bootstrap preserves the
-    // persisted legacy graph interpretation exactly, so a supported pre-Journal source's
-    // persisted graph scheme must equal this release's canonical bootstrap target scheme.
-    // A source whose graph interpretation differs would require a schema-semantic
-    // transformation to reach the target, which is not a bootstrap: that source/target
-    // pair is unsupported and startup fails `JournalVersionCompatibilityError` before any
-    // candidate is staged or published, so no bootstrap history is authored and the
-    // supported pre-Journal database stays the active persisted state.
-    if (read.legacyState.graphSchemeString !== target.graphSchemeString) {
-        throw makeJournalVersionCompatibilityError(
-            "the supported pre-Journal source persists the graph interpretation " +
-                JSON.stringify(read.legacyState.graphSchemeString) +
-                ", which is not this release's canonical bootstrap target graph scheme, so reaching the " +
-                "bootstrap target would require a schema-semantic transformation; startup fails before " +
-                "authoring bootstrap history",
-            target.graphSchemeString,
-            read.legacyState.graphSchemeString
-        );
+    const graphScheme = parseSourceGraphScheme(target.graphSchemeString);
+    if (isJournalError(graphScheme)) {
+        throw graphScheme;
     }
+    const mergeOf = mergeOfNodeDefs(nodeDefs);
     const resolution = await resolveCanonicalBootstrapForStartup({
         legacyState: read.legacyState,
         localWriter,
         target,
         source,
-        currentInputKeysOfNode: makeCurrentInputKeysOfNode(
-            parseGraphScheme(JSON.parse(target.graphSchemeString))
-        ),
+        currentInputKeysOfNode: makeCurrentInputKeysOfNode(graphScheme),
+        mergeOf,
     });
     if (isUnresolvedStartupCanonicalBootstrap(resolution)) {
-        if (logger !== undefined) {
-            logger.logInfo({}, "Canonical bootstrap unresolved: " + resolution.detail);
-        }
-        return { status: "unresolved-canonical-bootstrap", detail: resolution.detail };
+        return unresolvedOutcome(resolution.detail, logger);
     }
     if (isJournalError(resolution)) {
         throw resolution;
@@ -146,7 +171,7 @@ async function runCanonicalBootstrapGate(request) {
     if (!isStartupCanonicalBootstrap(resolution)) {
         throw new Error("the canonical bootstrap gate received neither a resolution nor an outcome");
     }
-    const replica = await installCanonicalBootstrap(rootDatabase, resolution);
+    const replica = await installCanonicalBootstrap(rootDatabase, resolution, mergeOf);
     if (logger !== undefined) {
         logger.logInfo(
             { operation: resolution.operation, replica },
@@ -157,14 +182,15 @@ async function runCanonicalBootstrapGate(request) {
 }
 
 /**
- * The graph scheme string the running release configures, which is the bootstrap
- * target's graph scheme and the value an artifact's own scheme is compared against.
- *
- * @param {import('./types').NodeDef[]} nodeDefs
- * @returns {string}
+ * @param {string} detail
+ * @param {Logger | undefined} logger
+ * @returns {UnresolvedCanonicalBootstrap}
  */
-function bootstrapTargetSchemeOf(nodeDefs) {
-    return buildGraphSchemeStringFromNodeDefs(compileValidatedGraphSchema(nodeDefs).compiledNodes);
+function unresolvedOutcome(detail, logger) {
+    if (logger !== undefined) {
+        logger.logInfo({}, "Canonical bootstrap unresolved: " + detail);
+    }
+    return { status: "unresolved-canonical-bootstrap", detail };
 }
 
 module.exports = {

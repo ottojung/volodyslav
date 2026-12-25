@@ -25,6 +25,8 @@ const promises = {
     mkdir: (p, options) => current().promises.mkdir(p, options ?? {}),
     /** @param {string} p */
     stat: (p) => current().promises.stat(p),
+    /** @param {string} p @param {string} [_flags] */
+    open: (p, _flags) => current().promises.open(p),
     /** @param {string} p */
     readdir: (p) => current().promises.readdir(p),
     /** @param {string} p */

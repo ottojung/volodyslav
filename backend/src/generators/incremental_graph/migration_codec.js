@@ -15,7 +15,6 @@
 const { makeJournalVersionCompatibilityError } = require("./journal");
 
 /** @typedef {import('./database/node_key').NodeKey} NodeKey */
-/** @typedef {import('./database/types').ComputedValue} ComputedValue */
 
 /**
  * The rejection §9a requires when retained history has no deterministic target
@@ -33,7 +32,8 @@ const { makeJournalVersionCompatibilityError } = require("./journal");
  *
  * @typedef {object} JournalFormatCodecTransforms
  * @property {(sourceKey: NodeKey) => NodeKey} [rewriteNodeKey]
- * @property {(sourceKey: NodeKey, payload: ComputedValue) => ComputedValue} [rewriteComputedValue]
+ * @property {(sourceKey: NodeKey, payload: unknown) => unknown} [rewriteComputedValue] - The
+ *   target-version value of a source-version payload.
  */
 
 /**
@@ -46,6 +46,15 @@ const { makeJournalVersionCompatibilityError } = require("./journal");
  *   not present itself as one;
  * - the codec is frozen, so a migration definition cannot change its own
  *   transition halfway through rewriting retained history.
+ *
+ * A codec carries values as opaque JSON, as the Journal holds them: it does not
+ * check that a rewritten value is a current-version `ComputedValue`. Retained
+ * history may hold a value no replay selects, such as a superseded one another
+ * device wrote, and a check here would let such a value block every later
+ * migration. The graph checks the values that enter it: the values a migration
+ * transports into the target graph (`migration_source.js`,
+ * `migration_occurrences.js`), and every selected value a later projection
+ * lowers.
  *
  * The proof of those properties is guaranteed by:
  * - This class can only be introduced through `makeJournalFormatCodec(...)` and
@@ -64,7 +73,7 @@ const { makeJournalVersionCompatibilityError } = require("./journal");
 class JournalFormatCodecClass {
     /**
      * @param {(sourceKey: NodeKey) => NodeKey} rewriteNodeKey
-     * @param {(sourceKey: NodeKey, payload: ComputedValue) => ComputedValue} rewriteComputedValue
+     * @param {(sourceKey: NodeKey, payload: unknown) => unknown} rewriteComputedValue
      */
     constructor(rewriteNodeKey, rewriteComputedValue) {
         this.rewriteNodeKey = rewriteNodeKey;
@@ -108,7 +117,7 @@ function makeJournalFormatCodec(transforms) {
     const declared = transforms ?? {};
     /** @type {(sourceKey: NodeKey) => NodeKey} */
     let rewriteNodeKey;
-    /** @type {(sourceKey: NodeKey, payload: ComputedValue) => ComputedValue} */
+    /** @type {(sourceKey: NodeKey, payload: unknown) => unknown} */
     let rewriteComputedValue;
     const declaredNodeKeyTransform = declared.rewriteNodeKey;
     const declaredValueTransform = declared.rewriteComputedValue;

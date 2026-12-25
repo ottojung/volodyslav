@@ -136,7 +136,31 @@ async function ensureCurrentBranch(capabilities, workDirectory) {
     return hasRemoteBranch;
 }
 
+/**
+ * Whether the remote holds this host's branch, asked of the remote itself.
+ *
+ * Absence is reported only when the remote answered: a remote which cannot be
+ * reached or read makes this throw, so it is never taken for one without the branch.
+ *
+ * @param {Capabilities} capabilities
+ * @param {string} remotePath
+ * @returns {Promise<boolean>}
+ */
+async function remoteHoldsCurrentBranch(capabilities, remotePath) {
+    const { stdout } = await capabilities.git.call(
+        "-c",
+        "safe.directory=*",
+        "ls-remote",
+        "--heads",
+        "--",
+        remotePath,
+        `refs/heads/${defaultBranch(capabilities)}`
+    );
+    return stdout.trim() !== "";
+}
+
 module.exports = {
     configureRemoteForAllBranches,
     ensureCurrentBranch,
+    remoteHoldsCurrentBranch,
 };

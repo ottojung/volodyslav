@@ -209,6 +209,45 @@ Establishing continuation safety must not require contacting/discovering every p
 
 This does not substitute for pre-Journal creator-resume.
 
+## Opaque payloads
+
+`backend/tests/pre_journal_old_values.test.js` upgrades databases of the last pre-Journal release which hold values of older releases (`incremental-graph-journal-migrations.md` §1): entries and AI results are kept as they are, cached values in an old shape are left out with their dependents and computed again, and an unreadable user value stops the upgrade with nothing published. `backend/tests/entry_list_journal_growth.test.js` shows that adding an entry and showing the list adds one entry to the Journal.
+
+`backend/tests/journal_opaque_payload.test.js` shows the Journal holds a payload as opaque JSON (`incremental-graph-journal-types.md` §ValueEvent, §Value shapes): a value record whose payload has a shape `computed_value.js` does not know, or is not an object at all, is valid, round-trips through the canonical codec, and replays with that payload from one device's history and from its union with another device's; the record holds what `JSON.stringify` writes for a live value, and a payload with no JSON form is refused. The graph still refuses a value which is not a `ComputedValue` where it enters the graph: a computor result of a wrong member type or of an unknown shape fails `InvalidComputorReturnValueError`, and a synchronization whose source holds a malformed value record for a real node fails `InvalidComputedValueError` with the receiver's replica pointer and graph as they were.
+
+`backend/tests/journal_opaque_payload_boundaries.test.js` covers where an opaque value meets code that knows node values: a superseded record with a malformed payload, which no replay selects, is carried unchanged by the identity codec and by a declared one, while a migration whose codec rewrites a transported value into a malformed one fails with the reason before cutover; the keyed-set merge rules refuse a target that is not an object, not of their node or has an element without a key with an ordinary error naming the node, and restating such a value, a reset toward it and a projection selecting it are each a `JournalProjectionError`; and a pre-Journal replica holding a value the graph does not accept is an unsupported bootstrap source. `backend/tests/journal_sync_staged_held.test.js` also checks that a staged synchronization refused for a malformed value writes nothing into the inactive replica, so the retry needs no whole copy.
+
+## Merge tests
+
+`backend/tests/merge_rule_laws.test.js` checks the merge rule laws (`incremental-graph-journal-theorems.md` §Merge rule laws) by one generic procedure for every merge rule of the default graph and for the test-only rules of `backend/tests/merge_rule_toy_rules.js`: admission with shuffled, duplicated and batched stamped changes gives JSON-equal states, `toward` reaches random targets, `apply` is admission of the newest change, renaming every stamp to another in the same order changes neither the value nor `toward`, a refused change is refused from any state in every batching and the accepted ones alone are not, and a state and its JSON round trip give one value and one `toward` change; that the checks of laws 4 to 6 catch rules made to break them; and that merge stamps rank every restatement below every ordinary change.
+
+`backend/tests/merge_rule_toy_node.test.js` shows the Journal is generic: a tally node whose rule exists only in the test's schema keeps both devices' additions across a synchronization, its dependent recomputes, the graph equals the replay of its Journal, and the retained replay state projects what replay does.
+
+`backend/tests/journal_merge_operators.test.js` covers the record layer and replay of `MergeEvent` (`incremental-graph-journal-types.md` §MergeEvent) for the default graph's merge nodes:
+
+- a merge record carries any plain JSON change and round-trips through the canonical codec; replay refuses one with a change the rule does not accept, and a selected `ValueEvent` whose payload the rule cannot restate, as a projection error;
+- without merge rules, the same records (a delete, merges below and above it, a dependent validated before the later merges) replay alike in the oracle, the declarative model and the retained state built whole, staged and read back: the node holds its head's payload, its time is that of its greatest merge record above the head, and the dependent is stale;
+- the fold gives the same value for any admission order and with duplicates, for merges alone and for merges mixed with deletes;
+- entries are ordered by the instant of their date, then id: entries at one instant whose dates are spelled with different offsets are in id order, by a full sort and by merges into the stored list alike;
+- the streaming oracle, the declarative reference model and the retained replay state (built whole, staged incrementally in shuffled batches, and read back from its persisted form) agree on the merged value of edit-versus-edit, delete-versus-restore of one id, a whole-payload base with merges over it, and a node deleted and created again, whose earlier merges, and merges below the delete from a writer which did not see it, do not come back;
+- a dependent validated before another writer's merge is stale until a validation observes that merge.
+
+`backend/tests/merge_rule_removed_node.test.js` runs real migrations of a schema with the tally: one that removes its family migrates and replays the history it carries; one that keeps the tally without its rule is refused, and one that replaces its value migrates and replays; a codec that rewrites the tally's values migrates through M1's restatement; and a node that gains a merge rule keeps its whole value, which the restatement and the head's payload do not count twice. `backend/tests/merge_operators_future_migration.test.js` also checks the refusal of `mergeIntentsOf` directly. `backend/tests/compiled_node.test.js` checks that a merge rule is refused on a node whose output takes arguments.
+
+`backend/tests/merge_operators_graph.test.js` checks `IncrementalGraph.merge` and its emission; `backend/tests/offline_entries_sync.test.js` checks through the shipped synchronization that two devices which each added an entry while offline both keep both.
+
+### Reset of merge nodes
+
+`backend/tests/journal_reset_merge_nodes.test.js`: after a reset, the receiver's value of a merge node equals the source's, including the removal of entries only the receiver held, also when the receiver created the node itself, when the receiver's occurrence has greater authority than the source's, and when the source's value is held only in its occurrence's payload; the reset's committed-result check accepts each result, and the receiver's journal replayed by the oracle and by the declarative model gives the same values. A merge node the source deleted is absent after the reset, and created again it does not revive the receiver's earlier entries.
+
+### Migration of merge nodes
+
+- `backend/tests/migration_fixture_populated_remote.test.js`: migrating the pre-merge fixture authors one `MergeEvent(reason="bootstrap")`, the restatement, putting all 26 entries, lists every entry afterwards, and reproduces the checked-in migrated fixture exactly;
+- `backend/tests/deleted_entries_migration.test.js`: a database from before `deleted_entries` keeps its entries listed and gets an empty `deleted_entries`;
+- `backend/tests/merge_operators_upgrade_sync.test.js`: two devices which each rewrote the whole list while offline both keep their entries through their first synchronization after both upgraded; and when the stored list is out of date order, the migration invalidates the direct readers, which recompute, while `calories(e)`, whose `basic_context(e)` recomputes to the same value, is revalidated without calling the AI estimator again;
+- `backend/tests/journal_bootstrap_merge_order.test.js`: the pre-Journal read reads the readers of a merge node stored out of its rule's order as legacy-stale;
+- `backend/tests/merge_operators_future_migration.test.js`: a later migration which rewrites entries that entry operations wrote (and drops one) starts up, and the migrated device and a device which syncs from it hold the rewritten entries; the migration authors the restatement toward the target as `MergeEvent(reason="bootstrap")` and what it cannot change, the keys an ordinary record decides, as `MergeEvent(reason="migration")`, so a database written before merge records is still restated wholly as a restatement, and the two records bring the node to the target.
+
 ## Reset tests
 
 Generated reset tests cover held-snapshot compatibility, old-history retention, repeat no-op, preservation of the matching raw-union selected ValueId, exact target absence, partial validity, stale persistence, and unseen later concurrency.
@@ -474,14 +513,20 @@ Assert artifact:
 
 Artifact target mismatch with running release fails `JournalVersionCompatibilityError`; indefinite historical support is not required.
 
-### Creator-resume crash regression
+### Creator crash and repeated-bootstrap regression
 
 Fixture:
 
 1. legacy C receives definite absence;
 2. C publishes canonical artifact;
-3. C crashes before local Journal cutover;
+3. C crashes before local Journal cutover, or cuts over and is later put back to a copy of its pre-Journal database and used;
 4. restart source returns that artifact while local persisted legacy DB remains.
+
+Expected: C joins its own artifact under a new fingerprint, authors no second occurrence of an unchanged legacy occurrence, keeps every entry added after the copy was put back, and other installations which already hold C's first history import the second without a fork.
+
+### Creator-resume regression
+
+Fixture: the publication response is lost and the same bootstrap re-queries the source.
 
 Expected when creator fingerprint and persisted legacy semantics match:
 
@@ -860,7 +905,7 @@ For each current database version test golden fixtures, round trip, malformed-fi
 
 At the supported boundary which newly admits/constructs offending records—ordinary local publication for its new batch, synchronization/reset import for newly admitted records, bootstrap construction/join, or Journal-aware migration—reject structural/causal defects in that newly affected state: stream gaps, missing/transitively-open context, wrong own-prefix, authority not extending causality, bad validation references/bases, illegal ordinary `"unknown"`, invalid value/proof scope references, NodeIdentifier collision, decreasing writer-state watermark, mixed record formats, and evidence that an existing local writer has lost a surviving suffix.
 
-Same-ID body disagreement across historical overlap is different: Laws 8/8a prove it impossible for compatible supported lifecycle states. Ordinary sync/reset do not rescan old overlap to rediscover it. An explicitly injected/corrupt fork fixture is rejected when explicit rebuild/maintenance validation actually reads the conflicting history.
+Same-ID body disagreement across historical overlap is different: Laws 8/8a prove it impossible for compatible supported lifecycle states. Ordinary sync/reset compare the last shared record of each writer, so a fork which reached that record is rejected with `JournalForkError`, and do not rescan older overlap to rediscover one. An explicitly injected/corrupt fork fixture is rejected when explicit rebuild/maintenance validation actually reads the conflicting history.
 
 Routine open and ordinary absent restoration of an already-committed trusted snapshot are not required to rediscover these conditions by rescanning retained history; their source/committed-state contracts must already hold.
 

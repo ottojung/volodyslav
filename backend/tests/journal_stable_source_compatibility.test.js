@@ -29,8 +29,6 @@ const {
 } = require("../src/generators/incremental_graph/database");
 const {
     createIncrementalGraph,
-    resetJournalReceiverToSnapshot,
-    syncJournalReceiverToSource,
 } = require("../src/generators/incremental_graph");
 const {
     ResetSourceIsNotAJournalSnapshotError,
@@ -47,13 +45,15 @@ const {
 } = require("../src/generators/incremental_graph/journal_store");
 
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
-const metaEventsComputor = require("../src/generators/individual/meta_events/wrapper").computor;
+const { mergeEvents } = require("./all_events_test_helpers");
+const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventContextComputor = require("../src/generators/individual/event_context/wrapper").computor;
 
 const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
+const { resetJournalReceiverToSnapshot, syncJournalReceiverToSource } = require("./merge_rules_helpers");
 
 jest.setTimeout(120000);
 
@@ -71,11 +71,11 @@ const CREATOR = {
  * @param {object} capabilities
  * @param {object} db
  * @param {string} original
+ * @param {{withEntries?: boolean}} [options] - `withEntries: false` leaves `all_events` unmaterialized.
  * @returns {Promise<import("../src/generators/incremental_graph").IncrementalGraph>}
  */
-async function makeRealGraph(capabilities, db, original) {
-    const box = allEventsModule.makeBox();
-    box.value = [
+async function makeRealGraph(capabilities, db, original, options = {}) {
+    const events = [
         {
             id: eventId.fromString("aaaaaaaaa:1"),
             date: fromISOString("2020-01-01T09:00:00.000Z"),
@@ -84,11 +84,12 @@ async function makeRealGraph(capabilities, db, original) {
             creator: CREATOR,
         },
     ];
-    return await createIncrementalGraph(capabilities, db, [
+    const graph = await createIncrementalGraph(capabilities, db, [
         {
             output: "all_events",
             inputs: [],
-            computor: allEventsModule.makeComputor(box, {}),
+            computor: allEventsModule.computor,
+            merge: require("../src/generators/individual").allEvents.merge,
             isDeterministic: false,
             hasSideEffects: false,
         },
@@ -107,6 +108,10 @@ async function makeRealGraph(capabilities, db, original) {
             hasSideEffects: false,
         },
     ]);
+    if (options.withEntries !== false) {
+        await mergeEvents(graph, events);
+    }
+    return graph;
 }
 
 /**
@@ -508,7 +513,7 @@ describe("a newly created receiver accepts its first held Journal snapshot", () 
             const foreignCapabilities = testCapabilities();
             const foreign = await getRootDatabase(foreignCapabilities);
             try {
-                await makeRealGraph(capabilities, database, "fresh receiver");
+                await makeRealGraph(capabilities, database, "fresh receiver", { withEntries: false });
                 const graph = await makeRealGraph(foreignCapabilities, foreign, "published source");
                 await graph.pull("event_context");
                 const receiver = database.currentReplicaName();

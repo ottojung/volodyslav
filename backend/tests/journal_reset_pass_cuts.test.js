@@ -38,16 +38,15 @@ const {
     makeReplicaSource,
     makeAuthorityTime,
     makeValueEvent,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal");
 
 const { SnapshotIdentityClass } = require("../src/generators/incremental_graph/journal_sync");
 
 const {
-    buildRetainedReplayState,
     makeResetSource,
     resetToSource,
 } = require("../src/generators/incremental_graph/journal_reset");
+const { buildRetainedReplayState, projectRetainedJournal } = require("./merge_rules_helpers");
 
 const NODE_A = { head: "event", args: [{ id: 1 }] };
 const NOW = "2020-01-01T00:00:00.000Z";

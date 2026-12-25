@@ -256,6 +256,14 @@ function versionToString(Version) {
  */
 
 /**
+ * The ids of the entries the user has deleted. A deleted entry stays in
+ * `all_events`; the nodes that show entries leave these ids out.
+ * @typedef {object} DeletedEntriesEntry
+ * @property {'deleted_entries'} type - The type of the entry
+ * @property {Array<string>} ids - Ids of deleted entries, each once, sorted
+ */
+
+/**
  * @typedef {object} ConfigEntry
  * @property {'config'} type - The type of the entry
  * @property {import('../../../config/structure').Config | null} config - The configuration or null if not found
@@ -320,25 +328,25 @@ function versionToString(Version) {
  * @property {TranscriptionResult} transcription - The AI transcription
  */
 
+/*
+ * The next four are the values of nodes the graph had for the entry list. It has no
+ * such nodes any more: they are only read from older databases, whose migration
+ * deletes them.
+ */
+
 /**
- * Events sorted by date in descending order (most recent first).
  * @typedef {object} SortedEventsDescendingEntry
  * @property {'sorted_events_descending'} type - The type of the entry
- * @property {Array<SerializedEvent>} events - All serialized events sorted by date descending
+ * @property {Array<SerializedEvent>} events - All serialized events, newest first
  */
 
 /**
- * Events sorted by date in ascending order (oldest first).
  * @typedef {object} SortedEventsAscendingEntry
  * @property {'sorted_events_ascending'} type - The type of the entry
- * @property {Array<SerializedEvent>} events - All serialized events sorted by date ascending
+ * @property {Array<SerializedEvent>} events - All serialized events, oldest first
  */
 
 /**
- * The first `n` events in descending date order (newest first).
- * A small, fast-to-read subset used to serve the first page of results
- * without pulling the full sorted list from the database.
- * `n` is stored alongside the events so callers can assert the binding.
  * @typedef {object} LastNEntriesEntry
  * @property {'last_entries'} type - The type of the entry
  * @property {number} n - The number of entries requested (binding value)
@@ -346,10 +354,6 @@ function versionToString(Version) {
  */
 
 /**
- * The first `n` events in ascending date order (oldest first).
- * A small, fast-to-read subset used to serve the first page of results
- * when ascending order is requested, without pulling the full sorted list.
- * `n` is stored alongside the events so callers can assert the binding.
  * @typedef {object} FirstNEntriesEntry
  * @property {'first_entries'} type - The type of the entry
  * @property {number} n - The number of entries requested (binding value)
@@ -403,7 +407,7 @@ function versionToString(Version) {
 
 /**
  * Database Value Disjoint Union Type
- * @typedef {AllEventsEntry | SortedEventsDescendingEntry | SortedEventsAscendingEntry | LastNEntriesEntry | FirstNEntriesEntry | EventsCountEntry | ConfigEntry | MetaEventsEntry | EventContextDatabaseEntry | EventEntry | BasicContextEntry | CaloriesEntry | TranscriptionEntry | EventTranscriptionEntry | EventAudiosListEntry | EntryDescriptionEntry | DiaryMostImportantInfoSummaryEntry | OntologyEntry} ComputedValue
+ * @typedef {AllEventsEntry | DeletedEntriesEntry | SortedEventsDescendingEntry | SortedEventsAscendingEntry | LastNEntriesEntry | FirstNEntriesEntry | EventsCountEntry | ConfigEntry | MetaEventsEntry | EventContextDatabaseEntry | EventEntry | BasicContextEntry | CaloriesEntry | TranscriptionEntry | EventTranscriptionEntry | EventAudiosListEntry | EntryDescriptionEntry | DiaryMostImportantInfoSummaryEntry | OntologyEntry} ComputedValue
  */
 
 const { COMPUTED_VALUE_TYPE_TAGS } = require("./computed_value");

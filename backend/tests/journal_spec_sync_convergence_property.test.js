@@ -31,7 +31,8 @@ const {
 } = require("../src/generators/incremental_graph/journal");
 const { withCollectedRecords } = require("./journal_record_growth_helper");
 const { SnapshotIdentityClass, synchronizeRetainedJournal } = require("../src/generators/incremental_graph/journal_sync");
-const { buildRetainedReplayState, projectRetainedReplay } = require("../src/generators/incremental_graph/journal_retained");
+const { projectRetainedReplay } = require("../src/generators/incremental_graph/journal_retained");
+const { buildRetainedReplayState } = require("./merge_rules_helpers");
 
 jest.setTimeout(240000);
 

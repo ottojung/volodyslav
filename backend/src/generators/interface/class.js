@@ -6,7 +6,6 @@
 /** @typedef {import('../incremental_graph/database/root_database').RootDatabase} RootDatabase */
 /** @typedef {import('../incremental_graph').IncrementalGraph} IncrementalGraph */
 /** @typedef {import('./types').GeneratorsCapabilities} GeneratorsCapabilities */
-/** @typedef {import('../individual/all_events/wrapper').AllEventsBox} AllEventsBox */
 /** @typedef {import('../individual/config/wrapper').ConfigBox} ConfigBox */
 /** @typedef {import('../individual/ontology/wrapper').OntologyBox} OntologyBox */
 
@@ -29,10 +28,12 @@ const {
     internalSetConfig,
     internalSetDiarySummary,
     internalSetOntology,
-    internalUpdate,
+    internalChangeDeletedEntryIds,
+    internalMergeEntries,
 } = require("./graph_api");
 const {
     internalGetAllEvents,
+    internalGetDeletedEntryIds,
     internalGetSortedEvents,
     internalGetEventsCount,
     internalGetBasicContextForEventId,
@@ -40,6 +41,7 @@ const {
     internalGetConfig,
     internalGetDiarySummary,
     internalGetOntology,
+    internalGetOntologyDuringPull,
     internalGetEvent,
     internalGetEventBasicContext,
     internalGetEventTranscriptionForAudioPath,
@@ -68,12 +70,6 @@ class InterfaceClass {
     _database;
 
     /**
-     * Boxed event list captured by the all_events computor.
-     * @type {AllEventsBox | null}
-     */
-    _allEventsBox;
-
-    /**
      * Boxed config captured by the config computor.
      * @type {ConfigBox | null}
      */
@@ -99,7 +95,6 @@ class InterfaceClass {
         this._getCapabilities = getCapabilities;
         this._incrementalGraph = null;
         this._database = null;
-        this._allEventsBox = null;
         this._configBox = null;
         this._diarySummaryBox = null;
         this._ontologyBox = null;
@@ -128,11 +123,13 @@ class InterfaceClass {
     }
 
     /**
-     * @param {Array<Event>} newEntries
+     * Merge entries into `all_events`: each entry is added, or replaces the entry
+     * with its id. Entries already held unchanged are left alone.
+     * @param {Array<Event>} entries
      * @returns {Promise<void>}
      */
-    async update(newEntries) {
-        await internalUpdate(this, newEntries);
+    async mergeEntries(entries) {
+        await internalMergeEntries(this, entries);
     }
 
     /**
@@ -171,6 +168,16 @@ class InterfaceClass {
      */
     async getOntology() {
         return await internalGetOntology(this);
+    }
+
+    /**
+     * The ontology, for a computor. Computors run inside a pull and must not call
+     * any other method of the interface: those wait for a synchronization, which
+     * itself waits for the pull.
+     * @returns {Promise<import('../../ontology/structure').Ontology>}
+     */
+    async getOntologyDuringPull() {
+        return await internalGetOntologyDuringPull(this);
     }
 
     /**
@@ -262,14 +269,7 @@ class InterfaceClass {
     }
 
     /**
-     * Returns an async iterator over events in sorted date order.
-     *
-     * The first up to SORTED_EVENTS_CACHE_SIZE events are yielded from a small
-     * dedicated cache node (`last_entries(n)` for descending, `first_entries(n)`
-     * for ascending; both pulled with n = SORTED_EVENTS_CACHE_SIZE) which can
-     * be read from LevelDB much faster than the full sorted list.  Only if more
-     * events exist does the iterator fall through to the complete
-     * `sorted_events_descending` / `sorted_events_ascending` node.
+     * Returns an async iterator over the entries which are not deleted, in date order.
      *
      * Events are deserialized lazily — one at a time as the caller advances the
      * iterator — so callers that stop early (e.g. after collecting a single
@@ -292,13 +292,32 @@ class InterfaceClass {
     }
 
     /**
-     * Returns all events from the incremental graph.
+     * Returns all events from the incremental graph, deleted ones included.
      * Reads from the cached `all_events` graph node instead of performing a
      * full gitstore transaction, making reads significantly faster.
      * @returns {Promise<Array<Event>>}
      */
     async getAllEvents() {
         return await internalGetAllEvents(this);
+    }
+
+    /**
+     * Returns the ids of the entries the user has deleted. A deleted entry stays
+     * in `getAllEvents()`; the sorted views and the count leave it out.
+     * @returns {Promise<Array<string>>}
+     */
+    async getDeletedEntryIds() {
+        return await internalGetDeletedEntryIds(this);
+    }
+
+    /**
+     * Change the set of deleted entry ids: add `deletedIds`, remove `restoredIds`.
+     * @param {Array<string>} deletedIds
+     * @param {Array<string>} restoredIds
+     * @returns {Promise<void>}
+     */
+    async changeDeletedEntryIds(deletedIds, restoredIds) {
+        await internalChangeDeletedEntryIds(this, deletedIds, restoredIds);
     }
 
     /**
@@ -352,23 +371,22 @@ class InterfaceClass {
      * Returns true when the event has at least one materialized transcription,
      * or when it has no audio files at all (nothing to transcribe).
      * Used by the diary-summary pipeline to avoid triggering new AI calls.
-     * @param {string} eventId
+     * @param {Event} event
      * @returns {Promise<boolean>}
      */
-    async isTranscribed(eventId) {
-        return await internalIsTranscribed(this, eventId);
+    async isTranscribed(event) {
+        return await internalIsTranscribed(this, event);
     }
 
     /**
      * Returns the combined diary content for a given entry.
-     * Pulls the typed description from `entry_description(e)` and the
-     * transcribed audio recording from already-materialized `event_transcription(e, a)` nodes.
+     * The transcribed audio recording comes from finished `transcription(a)` nodes only.
      * Never triggers new AI transcription calls.
-     * @param {string} eventId
+     * @param {Event} event
      * @returns {Promise<{ typedText: string | undefined, transcribedAudioRecording: string | undefined }>}
      */
-    async entryDiaryContent(eventId) {
-        return await internalEntryDiaryContent(this, eventId);
+    async entryDiaryContent(event) {
+        return await internalEntryDiaryContent(this, event);
     }
 }
 

@@ -26,6 +26,7 @@
 /** @typedef {import('./proof_summary').ProofSummary} ProofSummary */
 /** @typedef {import('./retained').RetainedReplayState} RetainedReplayState */
 
+const { forkMergeFold } = require("../journal");
 const { ProofSummaryClass } = require("./proof_summary");
 const { RetainedReplayStateClass } = require("./retained");
 
@@ -109,14 +110,19 @@ function copyThreeLevelsDown(original) {
  * @returns {ProofSummary}
  */
 function forkProofSummary(summary) {
-    return new ProofSummaryClass(
+    const forked = new ProofSummaryClass(
         new Map(summary.selected),
         summary.currentInputKeysOfNode,
+        summary.mergeOf,
         copyOneLevelDown(summary.certificates),
         copyOneLevelDown(summary.nodeScoped),
         copyTwoLevelsDown(summary.valueScoped),
         copyThreeLevelsDown(summary.proofScoped)
     );
+    for (const [nodeKeyString, fold] of summary.folds) {
+        forked.folds.set(nodeKeyString, forkMergeFold(fold));
+    }
+    return forked;
 }
 
 /**

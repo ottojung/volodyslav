@@ -21,19 +21,20 @@ const {
  * receiver is performed by the Journal reset rather than by adopting the snapshot's
  * rows. The operation is given the front its mode names, so a reset which reaches a
  * Journal receiver resets it through the Journal instead of stopping at the missing
- * front.
+ * front. Each front runs with the running release's merge rules.
  *
  * @param {{ resetToHostname?: string } | undefined} options
+ * @param {import('../incremental_graph').MergeOf} mergeOf
  * @returns {{ resetToHostname?: string, journalReset?: import('../incremental_graph/journal_publish').ResetReceiverToSnapshot, journalSync?: import('../incremental_graph/journal_publish').SyncReceiverToSource, journalSyncFromHeld?: import('../incremental_graph/journal_publish').SyncReceiverFromHeld, journalSourceIncorporated?: import('../incremental_graph/journal_publish').SourceIncorporatedCheck } | undefined}
  */
-function withJournalSync(options) {
+function withJournalSync(options, mergeOf) {
     if (options?.resetToHostname !== undefined) {
-        return { ...options, journalReset: resetJournalReceiverToSnapshot };
+        return { ...options, journalReset: (request) => resetJournalReceiverToSnapshot({ ...request, mergeOf }) };
     }
     return {
         ...options,
-        journalSync: syncJournalReceiverToSource,
-        journalSyncFromHeld: syncJournalReceiverFromHeld,
+        journalSync: (request) => syncJournalReceiverToSource({ ...request, mergeOf }),
+        journalSyncFromHeld: (request) => syncJournalReceiverFromHeld({ ...request, mergeOf }),
         journalSourceIncorporated: isSourceSnapshotIncorporated,
     };
 }
@@ -47,24 +48,24 @@ function withJournalSync(options) {
  *
  * @param {GeneratorsCapabilities} capabilities
  * @param {{ resetToHostname?: string } | undefined} options
+ * @param {import('../incremental_graph').MergeOf} mergeOf - The running release's merge rule per node.
  * @returns {Promise<void>}
  */
-async function synchronizeThroughSelectedTransport(capabilities, options) {
+async function synchronizeThroughSelectedTransport(capabilities, options, mergeOf) {
+    const fronts = withJournalSync(options, mergeOf);
     if (!await skryniaSync.isSkryniaTransportSelected(capabilities)) {
-        await synchronizeNoLock(capabilities, withJournalSync(options));
+        await synchronizeNoLock(capabilities, fronts);
         return;
     }
-    if (options?.resetToHostname !== undefined) {
-        await skryniaSync.resetSkryniaNoLock(capabilities, {
-            target: options.resetToHostname,
-            journalReset: resetJournalReceiverToSnapshot,
-        });
+    const { journalReset, journalSyncFromHeld, journalSourceIncorporated } = fronts ?? {};
+    if (options?.resetToHostname !== undefined && journalReset !== undefined) {
+        await skryniaSync.resetSkryniaNoLock(capabilities, { target: options.resetToHostname, journalReset, mergeOf });
         return;
     }
-    await skryniaSync.synchronizeSkryniaNoLock(capabilities, {
-        journalSyncFromHeld: syncJournalReceiverFromHeld,
-        journalSourceIncorporated: isSourceSnapshotIncorporated,
-    });
+    if (journalSyncFromHeld === undefined || journalSourceIncorporated === undefined) {
+        throw new Error('the synchronization fronts are missing');
+    }
+    await skryniaSync.synchronizeSkryniaNoLock(capabilities, { journalSyncFromHeld, journalSourceIncorporated });
 }
 
 module.exports = { synchronizeThroughSelectedTransport };

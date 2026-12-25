@@ -5,7 +5,8 @@
  * §4 makes the completely absent local database the one external-loss case, and
  * makes its recovery a decision rather than a fallback: startup queries a
  * transport-neutral `InstallationRecoverySource`, and the answer is exactly one
- * of `Exists(ContinuationSafeSnapshot)`, `DefinitelyAbsent`, or
+ * of `Exists(ContinuationSafeSnapshot)` (or, for an installation which has not been
+ * upgraded yet, `Exists(PreJournalSnapshot)`), `DefinitelyAbsent`, or
  * `IndeterminateOrError`. Only definite absence permits fresh creation; an
  * indeterminate or failed query is fatal and never falls back to fresh creation
  * or to a synchronization from an empty local database.
@@ -28,7 +29,7 @@ const {
     journalAuthorToString,
     makeJournalPublicationError,
 } = require("./journal");
-const { GRAPH_SCHEME_KEY, LAST_NODE_INDEX_KEY, parseGraphScheme } = require("./database");
+const { GRAPH_SCHEME_KEY, IDENTIFIERS_KEY, LAST_NODE_INDEX_KEY, parseGraphScheme } = require("./database");
 const path = require("path");
 const { makeRootDatabase, LIVE_DATABASE_WORKING_PATH } = require("./database");
 const { planSyncPublication } = require("./journal_publish");
@@ -174,22 +175,79 @@ function makeContinuationSafeSnapshot(fields) {
 }
 
 /**
+ * One row of a rendered database: its key inside a replica, such as `!global!version`,
+ * and its value.
+ *
+ * @typedef {{key: string, value: unknown}} ReplicaRow
+ */
+
+/**
+ * A held checkpoint of a pre-Journal database.
+ *
+ * The properties that this class carries are:
+ * - `rows` is the whole graph and metadata the checkpoint holds, and no Journal, so the
+ *   database restored from it is the pre-Journal database at its own stored version,
+ *   which the startup gate bootstraps and migrates like any other.
+ *
+ * The proof of those properties is guaranteed by:
+ * - `makePreJournalSnapshot(rows)`: the only function which introduces this class. It
+ *   rejects Journal rows and rows which lack the metadata every started database has.
+ */
+class PreJournalSnapshotClass {
+    /**
+     * @param {ReadonlyArray<ReplicaRow>} rows
+     */
+    constructor(rows) {
+        this.rows = Object.freeze([...rows]);
+        Object.freeze(this);
+    }
+}
+
+/** @typedef {PreJournalSnapshotClass} PreJournalSnapshot */
+
+/**
+ * @param {unknown} value
+ * @returns {value is PreJournalSnapshot}
+ */
+function isPreJournalSnapshot(value) {
+    return value instanceof PreJournalSnapshotClass;
+}
+
+/**
+ * @param {ReadonlyArray<ReplicaRow>} rows
+ * @returns {PreJournalSnapshot | JournalError}
+ */
+function makePreJournalSnapshot(rows) {
+    const keys = new Set(rows.map((row) => row.key));
+    for (const name of ["version", GRAPH_SCHEME_KEY, IDENTIFIERS_KEY, LAST_NODE_INDEX_KEY, "fingerprint"]) {
+        if (!keys.has("!global!" + name)) {
+            return makeJournalPublicationError("the pre-Journal checkpoint holds no " + name);
+        }
+    }
+    if (rows.some((row) => row.key.startsWith("!journal!"))) {
+        return makeJournalPublicationError("the pre-Journal checkpoint holds a Journal");
+    }
+    return new PreJournalSnapshotClass(rows);
+}
+
+/**
  * `queryInstallationRecovery()` answered `Exists`.
  *
  * The properties that this class carries are:
- * - `snapshot` is a validated continuation-safe snapshot whose restore is
- *   authorized.
+ * - `snapshot` is a validated snapshot whose restore is authorized: a continuation-safe
+ *   one, or one of a pre-Journal database.
  *
  * The proof of those properties is guaranteed by:
  * - `observeInstallationRecovery(raw)`: produces this variant only from a value
- *   accepted by `isContinuationSafeSnapshot`, which holds only for the frozen
- *   instances built by `makeContinuationSafeSnapshot`.
+ *   accepted by `isContinuationSafeSnapshot` or `isPreJournalSnapshot`, which hold only
+ *   for the frozen instances built by `makeContinuationSafeSnapshot` and
+ *   `makePreJournalSnapshot`.
  *
- * @param {ContinuationSafeSnapshot} snapshot
+ * @param {ContinuationSafeSnapshot | PreJournalSnapshot} snapshot
  */
 class RecoveryExistsClass {
     /**
-     * @param {ContinuationSafeSnapshot} snapshot
+     * @param {ContinuationSafeSnapshot | PreJournalSnapshot} snapshot
      */
     constructor(snapshot) {
         this.snapshot = snapshot;
@@ -374,7 +432,7 @@ function describeRawResult(raw) {
  * @returns {RecoveryExists | RecoveryDefinitelyAbsent | RecoveryIndeterminate}
  */
 function observeInstallationRecovery(raw) {
-    if (isContinuationSafeSnapshot(raw)) {
+    if (isContinuationSafeSnapshot(raw) || isPreJournalSnapshot(raw)) {
         return new RecoveryExistsClass(raw);
     }
     if (raw === null) {
@@ -436,19 +494,24 @@ function committedPairOperations(snapshot, target) {
  * synchronization or reset uses.
  *
  * The restore is built in a staging directory beside the live path and moved into
- * place only after its one write succeeded and the database closed, so the live
+ * place only after everything was written and the database closed, so the live
  * directory appears complete or not at all. A restore that fails or is interrupted
  * leaves the installation `Absent`, and the next startup takes the absent-state
  * decision again rather than mistaking a half-built directory for an existing
  * database (`database-lifecycle.md` §4.1, §13a.2). A staging directory left by an
  * interrupted restore is discarded before the next restore starts.
  *
+ * A pre-Journal snapshot is restored the same way, but as the pre-Journal database it is
+ * a checkpoint of: its rows are written as they are, and the startup gate bootstraps and
+ * migrates it.
+ *
  * @param {RestoreCapabilities} capabilities
- * @param {ContinuationSafeSnapshot} snapshot
+ * @param {ContinuationSafeSnapshot | PreJournalSnapshot} snapshot
+ * @param {import('./journal').MergeOf} mergeOf - The running release's merge rule per node.
  * @returns {Promise<void>}
  */
-async function restoreAbsentFrom(capabilities, snapshot) {
-    if (!isContinuationSafeSnapshot(snapshot)) {
+async function restoreAbsentFrom(capabilities, snapshot, mergeOf) {
+    if (!isContinuationSafeSnapshot(snapshot) && !isPreJournalSnapshot(snapshot)) {
         throw makeJournalPublicationError("the recovery snapshot is not a continuation-safe snapshot");
     }
     const livePath = path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
@@ -460,7 +523,11 @@ async function restoreAbsentFrom(capabilities, snapshot) {
         await capabilities.deleter.deleteDirectory(stagingPath);
     }
     await capabilities.creator.createDirectory(stagingPath);
-    await writeRestoredDatabase(capabilities, stagingPath, snapshot);
+    if (isPreJournalSnapshot(snapshot)) {
+        await writePreJournalDatabase(capabilities, stagingPath, snapshot);
+    } else {
+        await writeRestoredDatabase(capabilities, stagingPath, snapshot, mergeOf);
+    }
     await capabilities.mover.moveDirectory(stagingPath, livePath);
 }
 
@@ -473,16 +540,37 @@ function restoreStagingPath(livePath) {
 }
 
 /**
+ * Write a pre-Journal checkpoint's rows into the database at `databasePath`.
+ * @param {DatabaseCapabilities} capabilities
+ * @param {string} databasePath
+ * @param {PreJournalSnapshot} snapshot
+ * @returns {Promise<void>}
+ */
+async function writePreJournalDatabase(capabilities, databasePath, snapshot) {
+    const rootDatabase = await makeRootDatabase(capabilities, databasePath);
+    try {
+        const replica = "!" + rootDatabase.currentReplicaName() + "!";
+        await rootDatabase._rawPutAll(snapshot.rows.map(({ key, value }) => ({ key: replica + key, value })));
+        await rootDatabase._rawSync();
+    } finally {
+        await rootDatabase.close();
+    }
+}
+
+/**
  * Write the restored pair into the database at `databasePath` in one batch.
  * @param {DatabaseCapabilities} capabilities
  * @param {string} databasePath
  * @param {ContinuationSafeSnapshot} snapshot
+ * @param {import('./journal').MergeOf} mergeOf
  * @returns {Promise<void>}
  */
-async function writeRestoredDatabase(capabilities, databasePath, snapshot) {
+async function writeRestoredDatabase(capabilities, databasePath, snapshot, mergeOf) {
     const rootDatabase = await makeRootDatabase(capabilities, databasePath);
     try {
-        await materializeSnapshotInto(rootDatabase.getSchemaStorage(), snapshot);
+        await materializeSnapshotInto(rootDatabase.getSchemaStorage(), snapshot, mergeOf);
+        // On disk before the directory gets the live database's name.
+        await rootDatabase._rawSync();
     } finally {
         await rootDatabase.close();
     }
@@ -499,9 +587,10 @@ async function writeRestoredDatabase(capabilities, databasePath, snapshot) {
  *
  * @param {SchemaStorage} target
  * @param {ContinuationSafeSnapshot} snapshot
+ * @param {import('./journal').MergeOf} mergeOf - The running release's merge rule per node.
  * @returns {Promise<void>}
  */
-async function materializeSnapshotInto(target, snapshot) {
+async function materializeSnapshotInto(target, snapshot, mergeOf) {
     const outcome = {
         records: snapshot.records,
         projection: snapshot.projection,
@@ -512,6 +601,7 @@ async function materializeSnapshotInto(target, snapshot) {
         records: snapshot.records,
         localWriter: snapshot.localWriter,
         currentInputKeysOfNode: (nodeKeyString) => template(nodeKeyString) ?? [],
+        mergeOf,
     });
     if ("error" in built) {
         throw built.error;
@@ -540,11 +630,13 @@ async function materializeSnapshotInto(target, snapshot) {
 module.exports = {
     isContinuationSafeSnapshot,
     isInstallationRecoverySource,
+    isPreJournalSnapshot,
     isRecoveryDefinitelyAbsent,
     isRecoveryExists,
     isRecoveryIndeterminate,
     makeContinuationSafeSnapshot,
     makeInstallationRecoverySource,
+    makePreJournalSnapshot,
     materializeSnapshotInto,
     queryInstallationRecovery,
     restoreAbsentFrom,

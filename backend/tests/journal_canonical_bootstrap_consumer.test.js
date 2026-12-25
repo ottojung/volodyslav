@@ -27,12 +27,9 @@ const {
     arbitrateCanonicalBootstrap,
     isJoinedCanonicalBootstrap,
     isResumedCanonicalCreator,
-    joinCanonicalBootstrap,
     makeCanonicalBootstrapSnapshot,
     makeCohortBootstrapSource,
     readLegacyBootstrapState,
-    resumeCanonicalBootstrapCreator,
-    stageCanonicalBootstrap,
 } = require("../src/generators/incremental_graph/journal/bootstrap");
 
 const {
@@ -42,6 +39,7 @@ const {
     makeJournalAuthor,
     nodeKeyToCanonicalString,
 } = require("../src/generators/incremental_graph/journal");
+const { joinCanonicalBootstrap, resumeCanonicalBootstrapCreator, stageCanonicalBootstrap } = require("./merge_rules_helpers");
 
 const CREATOR = "aaaaaaaaa";
 const JOINER = "bbbbbbbbb";

@@ -113,12 +113,9 @@ describe("Journal spec: an absent installation reset to a live peer keeps workin
     const {
         createIncrementalGraph,
         isSourceSnapshotIncorporated,
-        resetJournalReceiverToSnapshot,
-        syncJournalReceiverFromHeld,
-        syncJournalReceiverToSource,
-    } = require("../src/generators/incremental_graph");
+} = require("../src/generators/incremental_graph");
     const { makeJournalAuthor } = require("../src/generators/incremental_graph/journal");
-    const { verifyTargetReplica } = require("../src/generators/incremental_graph/migration_verification");
+    const { resetJournalReceiverToSnapshot, syncJournalReceiverFromHeld, syncJournalReceiverToSource, verifyTargetReplica } = require("./merge_rules_helpers");
     const { GRAPH_SCHEME_KEY, parseGraphScheme } = require("../src/generators/incremental_graph/database");
     const { fromMinutes } = require("../src/datetime/duration");
 

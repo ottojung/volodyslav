@@ -52,6 +52,8 @@ const { streamWithReport, validateContextClaim } = require("./scan");
 const { isPresent, selectSemanticHeads, selectedValueId } = require("./heads");
 const { summarizeInvalidations } = require("./invalidations");
 const { selectCertificates } = require("./certificates");
+const { foldMergeRecords } = require("./merges");
+const { projectedMergeOccurrence } = require("../merge_fold");
 const {
     deriveFreshness,
     occurrenceOf,
@@ -85,6 +87,8 @@ const {
  *   projection is reconstructed. It affects only `lastNodeIndex`.
  * @property {CurrentInputKeysOfNode} currentInputKeysOfNode - The current
  *   schema's direct inputs per node.
+ * @property {import("../merge_contract").MergeOf} mergeOf - The current schema's
+ *   merge rule per node.
  */
 
 /**
@@ -187,11 +191,16 @@ async function projectRetainedJournal(options) {
     if ("error" in invalidations) {
         return invalidations.error;
     }
+    const merges = await foldMergeRecords(source, options.mergeOf);
+    if ("error" in merges) {
+        return merges.error;
+    }
 
     const certificates = await selectCertificates(source, {
         occurrences: {
             valueIdOf: (nodeKeyString) => selectedValueId(heads.selections, nodeKeyString),
             authorOf: (name) => names.get(name),
+            mergeCoverageOf: (nodeKeyString) => merges.folds.get(nodeKeyString)?.coverage,
         },
         summaries: invalidations.summaries,
         currentInputKeysOfNode,
@@ -225,7 +234,11 @@ async function projectRetainedJournal(options) {
         if (winner === undefined || !isValueEvent(winner)) {
             continue;
         }
-        projected.push(occurrenceOf(winner, nodeKeyString, nodeFreshness));
+        const merged = projectedMergeOccurrence(winner, merges.folds.get(nodeKeyString), options.mergeOf, nodeKeyString);
+        if (merged instanceof Error) {
+            return merged;
+        }
+        projected.push(occurrenceOf(winner, nodeKeyString, nodeFreshness, merged));
     }
     const selfProofReadyNodes = new Set();
     const unmarkedPropagatedStaleness = new Set();

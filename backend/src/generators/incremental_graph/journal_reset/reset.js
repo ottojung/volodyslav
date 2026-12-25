@@ -300,7 +300,9 @@ async function resetToSource(request) {
             return allocated;
         }
         stageRetainedRecords(staged, allocated.records);
-        authored.push(...allocated.records);
+        for (const record of allocated.records) {
+            authored.push(record);
+        }
         state = allocated.writerState;
         return { publication: allocated };
     };
@@ -314,7 +316,13 @@ async function resetToSource(request) {
     // ---- Pass 1: target presence and value occurrences -------------------
     /** @type {Map<string, ResetValueId>} */
     const valueIds = new Map();
-    const passOne = authorPassOne({ domain, valueIds, allocateInto });
+    const passOne = authorPassOne({
+        domain,
+        valueIds,
+        foldOf: (nodeKeyString) => staged.proofs.folds.get(nodeKeyString),
+        mergeOf: staged.proofs.mergeOf,
+        allocateInto,
+    });
     if ("error" in passOne) {
         return passOne;
     }

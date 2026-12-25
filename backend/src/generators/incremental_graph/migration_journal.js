@@ -35,6 +35,7 @@ const {
 } = require("./journal");
 const { rewriteJournalEntry } = require("./journal_rewrite");
 const { repairMigrationJournal } = require("./migration_repair");
+const { mergeIntentsOf } = require("./migration_merge");
 const {
     journalKeyToString,
     stringToJournalKey,
@@ -185,9 +186,11 @@ async function publishMigrationM1(targetStorage, state, intents, publicationInst
  * @param {Map<import('./database/types').NodeIdentifier, import('./database/types').Freshness>} targetFreshness - The target's freshness flags, which M3 encodes.
  * @param {import('./database/graph_scheme').GraphScheme} graphScheme - The target schema.
  * @param {import('./database/identifier_lookup').IdentifierLookup} targetLookup - The target replica's identifier lookup.
+ * @param {import('./migration_merge').MigrationMerges} mergeTargets - The target-present merge nodes, whose
+ *   merge records M1 brings to their target values.
  * @returns {Promise<number>} - The final committed allocator watermark after M1-M3.
  */
-async function buildMigrationJournal(sourceStorage, targetStorage, fingerprint, intents, publicationInstant, allocatorWatermark, rewriter, desiredValid, targetFreshness, graphScheme, targetLookup) {
+async function buildMigrationJournal(sourceStorage, targetStorage, fingerprint, intents, publicationInstant, allocatorWatermark, rewriter, desiredValid, targetFreshness, graphScheme, targetLookup, mergeTargets) {
     await carryRetainedJournal(sourceStorage, targetStorage, rewriter);
     const sourceWriterState = await readCommittedWriterState(sourceStorage.journal, fingerprint);
     if (sourceWriterState instanceof Error) {
@@ -221,7 +224,7 @@ async function buildMigrationJournal(sourceStorage, targetStorage, fingerprint, 
     const targetWriterState = await publishMigrationM1(
         targetStorage,
         sourceWriterState,
-        intents,
+        [...intents, ...await mergeIntentsOf(carried, mergeTargets, intents)],
         publicationInstant,
         allocatorWatermark,
         forceWriterStateRecord
@@ -244,6 +247,7 @@ async function buildMigrationJournal(sourceStorage, targetStorage, fingerprint, 
         targetFreshness,
         state: targetWriterState,
         publicationInstant,
+        mergeOf: mergeTargets.mergeOf,
     });
     if ("error" in repaired) {
         throw repaired.error;

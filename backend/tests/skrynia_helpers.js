@@ -82,7 +82,27 @@ function makeMemoryMediaLibrary() {
     };
 }
 
+/**
+ * The merge rules of a test graph with no merge nodes, for the Journal fronts.
+ * @type {import('../src/generators/incremental_graph').MergeOf}
+ */
+const NO_MERGE_RULES = () => undefined;
+
+/**
+ * The synchronization fronts `synchronizeSkryniaNoLock` takes, with `mergeOf`.
+ * @param {import('../src/generators/incremental_graph').MergeOf} [mergeOf]
+ */
+function skryniaSyncOptions(mergeOf = NO_MERGE_RULES) {
+    const { isSourceSnapshotIncorporated, syncJournalReceiverFromHeld } = require("../src/generators/incremental_graph");
+    return {
+        journalSourceIncorporated: isSourceSnapshotIncorporated,
+        journalSyncFromHeld: (request) => syncJournalReceiverFromHeld({ ...request, mergeOf }),
+    };
+}
+
 module.exports = {
+    NO_MERGE_RULES,
+    skryniaSyncOptions,
     APP_URL,
     ENDPOINT,
     PROGRAM_ID,

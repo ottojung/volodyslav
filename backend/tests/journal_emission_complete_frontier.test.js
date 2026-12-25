@@ -38,8 +38,8 @@ const {
 } = require("../src/generators/incremental_graph/journal");
 const {
     makeReplicaSource,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal/oracle");
+const { projectRetainedJournal } = require("./merge_rules_helpers");
 
 const LOCAL = "aaaaaaaaa";
 const PEER = "bbbbbbbbb";

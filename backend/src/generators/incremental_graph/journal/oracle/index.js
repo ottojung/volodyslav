@@ -50,8 +50,11 @@ const {
     validateNodeIdentifierDistinctness,
 } = require("./projection");
 const { projectRetainedJournal, readContextAndWatermark } = require("./project");
+const { admitIntoFolds, foldMergeRecords } = require("./merges");
 
 module.exports = {
+    admitIntoFolds,
+    foldMergeRecords,
     HeadSelectionClass,
     NodeFreshnessClass,
     ProjectionClass,

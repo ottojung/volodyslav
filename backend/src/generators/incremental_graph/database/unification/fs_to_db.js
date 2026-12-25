@@ -108,8 +108,11 @@ async function walkFilesRecursively(capabilities, dir) {
     const files = [];
     for (const child of children) {
         if (await capabilities.checker.directoryExists(child.path)) {
-            const nested = await walkFilesRecursively(capabilities, child.path);
-            files.push(...nested);
+            // One at a time: a call takes about 125,000 arguments at most, and the Journal's
+            // directory can hold more files than that.
+            for (const nested of await walkFilesRecursively(capabilities, child.path)) {
+                files.push(nested);
+            }
         } else if (await capabilities.checker.fileExists(child.path)) {
             files.push(child.path);
         }
@@ -118,15 +121,14 @@ async function walkFilesRecursively(capabilities, dir) {
 }
 
 /**
- * Create a filesystem-to-DB unification adapter.
+ * The rows a rendered snapshot directory holds, keyed as in one database sublevel.
  *
  * @param {FsToDbCapabilities} capabilities
- * @param {RootDatabase} rootDatabase
  * @param {string} inputDir - Absolute path of the snapshot directory.
  * @param {string} sublevel - Validated top-level sublevel name (e.g. "x", "_meta").
- * @returns {UnificationAdapter}
+ * @returns {Pick<UnificationAdapter, "listSourceKeys" | "readSource">}
  */
-function makeFsToDbAdapter(capabilities, rootDatabase, inputDir, sublevel) {
+function makeRenderedSource(capabilities, inputDir, sublevel) {
     const sublevelPathPrefix = sublevel + '/';
 
     /**
@@ -152,8 +154,6 @@ function makeFsToDbAdapter(capabilities, rootDatabase, inputDir, sublevel) {
      * @type {Map<string, string>}
      */
     const sourceKeyToAbsPath = new Map();
-
-    const rawKeyPrefix = '!' + sublevel + '!';
 
     return {
         async *listSourceKeys() {
@@ -186,14 +186,6 @@ function makeFsToDbAdapter(capabilities, rootDatabase, inputDir, sublevel) {
             }
         },
 
-        async *listTargetKeys() {
-            // Stream target keys in LevelDB order (already sorted); no value
-            // caching needed since readTarget() does an on-demand lookup.
-            for await (const rawKey of rootDatabase._rawKeysForSublevel(sublevel)) {
-                yield rawKey;
-            }
-        },
-
         async readSource(rawKey) {
             // Use the original discovered path to preserve filename casing.
             // keyToRelativePath() always produces canonical uppercase encoding,
@@ -204,6 +196,31 @@ function makeFsToDbAdapter(capabilities, rootDatabase, inputDir, sublevel) {
             }
             const content = await capabilities.reader.readFileAsText(absPath);
             return parseRawValue(rawKey, content);
+        },
+    };
+}
+
+/**
+ * Create a filesystem-to-DB unification adapter.
+ *
+ * @param {FsToDbCapabilities} capabilities
+ * @param {RootDatabase} rootDatabase
+ * @param {string} inputDir - Absolute path of the snapshot directory.
+ * @param {string} sublevel - Validated top-level sublevel name (e.g. "x", "_meta").
+ * @returns {UnificationAdapter}
+ */
+function makeFsToDbAdapter(capabilities, rootDatabase, inputDir, sublevel) {
+    const rawKeyPrefix = '!' + sublevel + '!';
+
+    return {
+        ...makeRenderedSource(capabilities, inputDir, sublevel),
+
+        async *listTargetKeys() {
+            // Stream target keys in LevelDB order (already sorted); no value
+            // caching needed since readTarget() does an on-demand lookup.
+            for await (const rawKey of rootDatabase._rawKeysForSublevel(sublevel)) {
+                yield rawKey;
+            }
         },
 
         async readTarget(rawKey) {
@@ -235,6 +252,7 @@ function makeFsToDbAdapter(capabilities, rootDatabase, inputDir, sublevel) {
 }
 
 module.exports = {
+    makeRenderedSource,
     makeFsToDbAdapter,
     UnrecordedKeyError,
     isUnrecordedKeyError,

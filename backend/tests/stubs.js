@@ -1,4 +1,5 @@
 const path = require("path");
+const { execFileSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const defaultBranch = require("../src/gitstore/default_branch");
@@ -77,6 +78,9 @@ function stubEnvironment(capabilities) {
  * Tests should opt into this explicitly when they need the bootstrap path to
  * observe an existing local database directory.
  *
+ * An empty directory is no database, so startup asks the generators repository whether
+ * this host saved one. A test which has no such repository gets an empty one.
+ *
  * @param {object} capabilities
  */
 function ensureLiveDatabaseDirectory(capabilities) {
@@ -85,6 +89,10 @@ function ensureLiveDatabaseDirectory(capabilities) {
         LIVE_DATABASE_WORKING_PATH
     );
     fs.mkdirSync(liveDatabaseDir, { recursive: true });
+    const remote = capabilities.environment.generatorsRepository();
+    if (!fs.existsSync(remote)) {
+        execFileSync("git", ["init", "--quiet", "--bare", "--", remote]);
+    }
 }
 
 /**

@@ -86,7 +86,7 @@ async function listResetTargets(capabilities) {
 
 /**
  * @param {SkryniaCapabilities} capabilities
- * @param {{ target: string, journalReset: ResetReceiverToSnapshot }} options
+ * @param {{ target: string, journalReset: ResetReceiverToSnapshot, mergeOf: import('../journal').MergeOf }} options
  * @returns {Promise<void>}
  */
 async function resetSkryniaNoLock(capabilities, options) {
@@ -118,10 +118,11 @@ async function resetSkryniaNoLock(capabilities, options) {
             lastNodeIndex: pinned.state.lastNodeIndex,
             graphSchemeString: pinned.state.graphScheme,
             databaseVersion: pinned.state.databaseVersion,
+            mergeOf: options.mergeOf,
         });
         const inactive = database.otherReplicaName();
         await database.clearReplicaStorage(inactive);
-        await materializeSnapshotInto(database.schemaStorageForReplica(inactive), snapshot);
+        await materializeSnapshotInto(database.schemaStorageForReplica(inactive), snapshot, options.mergeOf);
         const changed = await options.journalReset({
             database, capabilities, receiver: database.currentReplicaName(), source: inactive,
         });

@@ -31,6 +31,7 @@ const { skryniaSync } = require("../../generators");
  * @property {import('../../subprocess/command').Command} git - A command instance for Git operations.
  * @property {import('../../random/seed').NonDeterministicSeed} seed - A random number generator.
  * @property {import('../../filesystem/deleter').FileDeleter} deleter - A file deleter instance.
+ * @property {import('../../filesystem/mover').FileMover} mover - A file mover instance.
  * @property {import('../../filesystem/copier').FileCopier} copier - A file copier instance.
  * @property {import('../../filesystem/writer').FileWriter} writer - A file writer instance.
  * @property {import('../../sleeper').SleepCapability} sleeper - A sleeper instance.

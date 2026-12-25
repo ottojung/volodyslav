@@ -9,14 +9,14 @@
  * test materialized, so
  * the emission law `incremental-graph-journal-emission.md` states,
  * `project(Jafter) == Gafter`, is asserted over the whole emission path rather
- * than over a record the test built for the purpose. It drives the five real
+ * than over a record the test built for the purpose. It drives the six real
  * computors whose output needs neither
  * a filesystem nor an AI capability —
- * `all_events`, `meta_events`, `event_context`, `event(e)`, and
+ * `all_events`, `deleted_entries`, `meta_events`, `event_context`, `event(e)`, and
  * `entry_description(e)` — through the whole path.
  *
  * The graph scheme this suite compiles comes from `createDefaultGraphDefinition`
- * in `interface/default_graph.js`, filtered to the five heads below, and the
+ * in `interface/default_graph.js`, filtered to the six heads below, and the
  * computor attached to each of those heads is the one that module attaches. The
  * remaining values in this file are either the real output of a real computor or
  * a value the real store read back from durable storage through the
@@ -35,7 +35,7 @@ const {
     nodeKeyToCanonicalString,
     validateJournalReplica,
 } = require("../src/generators/incremental_graph/journal");
-const { projectRetainedJournal, makeReplicaSource } = require("../src/generators/incremental_graph/journal/oracle");
+const { makeReplicaSource } = require("../src/generators/incremental_graph/journal/oracle");
 const {
     appendJournalPublicationOps,
     readRetainedJournal,
@@ -51,16 +51,17 @@ const {
 const { makeNodeIdentifier } = require("../src/generators/incremental_graph/database/node_identifier");
 
 const { createDefaultGraphDefinition } = require("../src/generators/interface/default_graph");
-const allEventsModule = require("../src/generators/individual/all_events/wrapper");
+const { serialize } = require("../src/event");
 
-/** The outputs the real graph declares for the five heads this suite materializes. */
-const MATERIALIZED_HEADS = new Set(["all_events", "meta_events", "event_context", "event(e)", "entry_description(e)"]);
+/** The outputs the real graph declares for the six heads this suite materializes. */
+const MATERIALIZED_HEADS = new Set(["all_events", "deleted_entries", "meta_events", "event_context", "event(e)", "entry_description(e)"]);
 
 const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
 
 const { getMockedRootCapabilities } = require("./spies");
 const { stubLogger, stubEnvironment } = require("./stubs");
+const { projectRetainedJournal } = require("./merge_rules_helpers");
 
 const CREATOR = {
     name: "tester",
@@ -143,22 +144,20 @@ function realEvents() {
 }
 
 /**
- * The real node definitions for the five heads this suite materializes, taken
+ * The real node definitions for the six heads this suite materializes, taken
  * from `interface/default_graph.js` itself and compiled and validated by the
  * repository's own schema compiler. The computor attached to each head is the
  * one that module attaches, and the graph scheme used to derive each node's
  * current direct inputs is that module's adjacency for those heads.
  *
  * The other heads the real graph declares are left out because this suite does
- * not materialize them and never drives their computors. The five heads are
+ * not materialize them and never drives their computors. The six heads are
  * closed under the adjacency the module declares for them, so no current input
  * of a materialized node is missing from the compiled scheme.
  * @returns {{graphScheme: object, computors: Record<string, Function>}}
  */
 function realGraph() {
-    const box = allEventsModule.makeBox();
-    box.value = realEvents();
-    const nodeDefs = createDefaultGraphDefinition({}, undefined, box)
+    const nodeDefs = createDefaultGraphDefinition({})
         .filter((nodeDef) => MATERIALIZED_HEADS.has(nodeDef.output));
     if (nodeDefs.length !== MATERIALIZED_HEADS.size) {
         throw new Error("the real graph no longer defines exactly the heads this suite materializes");
@@ -183,12 +182,13 @@ function nodeHeadOf(output) {
 }
 
 /**
- * The five semantic node keys this suite materializes, in dependency order.
+ * The six semantic node keys this suite materializes, in dependency order.
  * @returns {Array<{node: object, key: string}>}
  */
 function materializationOrder() {
     return [
         { node: { head: stringToNodeName("all_events"), args: [] }, key: "all_events" },
+        { node: { head: stringToNodeName("deleted_entries"), args: [] }, key: "deleted_entries" },
         { node: { head: stringToNodeName("event"), args: [{ id: "aaaaaaaaa:1" }] }, key: "event:aaaaaaaaa:1" },
         { node: { head: stringToNodeName("meta_events"), args: [] }, key: "meta_events" },
         { node: { head: stringToNodeName("entry_description"), args: [{ id: "aaaaaaaaa:1" }] }, key: "entry_description:aaaaaaaaa:1" },
@@ -204,13 +204,22 @@ function materializationOrder() {
  */
 async function runRealComputors() {
     const { graphScheme, computors } = realGraph();
-    const allEvents = await computors.all_events(undefined, undefined, []);
+    // `all_events` has a merge rule: its computor gives the initial empty value,
+    // and the entries reach it as one merge, whose fold is what its dependents read.
+    const initialAllEvents = await computors.all_events(undefined, undefined, []);
+    const allEvents = {
+        type: "all_events",
+        events: realEvents().map((event) => serialize({}, event)),
+    };
     const eventValue = await computors.event([allEvents], undefined, ["aaaaaaaaa:1"]);
-    const metaEvents = await computors.meta_events([allEvents], undefined, []);
+    const deletedEntries = await computors.deleted_entries(undefined, undefined, []);
+    const metaEvents = await computors.meta_events([allEvents, deletedEntries], undefined, []);
     const entryDescription = await computors.entry_description([eventValue], undefined, []);
     const eventContext = await computors.event_context([metaEvents], undefined, []);
     return {
         all_events: allEvents,
+        __initialAllEvents: initialAllEvents,
+        deleted_entries: deletedEntries,
         event: eventValue,
         meta_events: metaEvents,
         entry_description: entryDescription,
@@ -317,8 +326,37 @@ function openStore() {
  */
 async function materializeWholeGraph() {
     for (const entry of materializationOrder()) {
+        if (entry.key === "all_events") {
+            await publishMaterialization(entry, livePayloads.__initialAllEvents);
+            await publishMerge(entry, livePayloads.all_events.events);
+            continue;
+        }
         await publishMaterialization(entry, livePayloads[entry.key.split(":")[0]]);
     }
+}
+
+/**
+ * Emit one merge of entries into a merge node as its own publication.
+ * @param {{node: object, key: string}} entry
+ * @param {Array<object>} put
+ * @returns {Promise<void>}
+ */
+async function publishMerge(entry, put) {
+    const publication = finalizeEmission({
+        state: writerState,
+        intents: [{ kind: "merge", node: entry.node, change: { put, remove: [] }, modifiedAt: MODIFIED_AT }],
+        publicationInstant: PUBLICATION_INSTANT,
+        allocatorWatermark: writerState.allocatorWatermark,
+    });
+    if (publication instanceof Error) {
+        throw new Error("emission rejected a settled merge into " + entry.key + ": " + publication.message);
+    }
+    const failure = await openStore().publish(publication);
+    if (failure !== undefined) {
+        throw new Error("the store could not make the publication durable: " + failure.message);
+    }
+    everyRecord.push(...publication.records);
+    writerState = publication.writerState;
 }
 
 describe("the end-to-end Journal path over real computor output", () => {
@@ -348,7 +386,7 @@ describe("the end-to-end Journal path over real computor output", () => {
     test("the whole real graph materializes, stores durably, and replays to the graph state", async () => {
         await materializeWholeGraph();
 
-        // The store now holds five publications of the local writer as durable text.
+        // The store now holds six publications of the local writer as durable text.
         const store = openStore();
         const replica = await store.readReplica();
         if (replica instanceof Error) {
@@ -370,9 +408,9 @@ describe("the end-to-end Journal path over real computor output", () => {
             throw new Error("replay of the emitted journal was rejected: " + projection.message);
         }
 
-        expect(projection.occurrences).toHaveLength(5);
+        expect(projection.occurrences).toHaveLength(6);
         expect([...projection.unmarkedPropagatedStaleness]).toEqual([]);
-        expect(projection.lastNodeIndex).toBe(5);
+        expect(projection.lastNodeIndex).toBe(6);
 
         const graphScheme = livePayloads.__graphScheme;
         for (const entry of materializationOrder()) {

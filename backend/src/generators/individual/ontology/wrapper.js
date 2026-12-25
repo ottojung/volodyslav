@@ -11,6 +11,14 @@ const { makeUnchanged } = require("../../incremental_graph");
 const EMPTY_ONTOLOGY = Object.freeze({ types: [], modifiers: [] });
 
 /**
+ * The entry of an ontology nobody has set.
+ * @returns {import('../../incremental_graph/database/types').OntologyEntry}
+ */
+function makeDefaultEntry() {
+    return { type: "ontology", ontology: EMPTY_ONTOLOGY };
+}
+
+/**
  * @returns {OntologyBox}
  */
 function makeBox() {
@@ -30,7 +38,7 @@ function makeComputor(box, _capabilities) {
             // Initial state before explicit setOntology(). Preserve a persisted old
             // value if one already exists instead of overwriting it with defaults.
             if (oldValue === undefined) {
-                return { type: "ontology", ontology: EMPTY_ONTOLOGY };
+                return makeDefaultEntry();
             }
             return makeUnchanged();
         }
@@ -52,4 +60,5 @@ function makeComputor(box, _capabilities) {
 module.exports = {
     makeBox,
     makeComputor,
+    makeDefaultEntry,
 };

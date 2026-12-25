@@ -33,8 +33,6 @@ const {
 } = require("../src/generators/incremental_graph/database");
 const {
     createIncrementalGraph,
-    resetJournalReceiverToSnapshot,
-    syncJournalReceiverToSource,
 } = require("../src/generators/incremental_graph");
 const {
     makeJournalRecordKey,
@@ -46,17 +44,18 @@ const {
     makeJournalAuthor,
     makeJournalSequence,
     makeReplicaSource,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal");
 
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
-const metaEventsComputor = require("../src/generators/individual/meta_events/wrapper").computor;
+const { mergeEvents } = require("./all_events_test_helpers");
+const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventContextComputor = require("../src/generators/individual/event_context/wrapper").computor;
 
 const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
+const { projectRetainedJournal, resetJournalReceiverToSnapshot, syncJournalReceiverToSource } = require("./merge_rules_helpers");
 
 jest.setTimeout(120000);
 
@@ -77,8 +76,7 @@ const CREATOR = {
  * @returns {Promise<import("../src/generators/incremental_graph").IncrementalGraph>}
  */
 async function makeRealGraph(capabilities, db, original) {
-    const box = allEventsModule.makeBox();
-    box.value = [
+    const events = [
         {
             id: eventId.fromString("aaaaaaaaa:1"),
             date: fromISOString("2020-01-01T09:00:00.000Z"),
@@ -87,11 +85,12 @@ async function makeRealGraph(capabilities, db, original) {
             creator: CREATOR,
         },
     ];
-    return await createIncrementalGraph(capabilities, db, [
+    const graph = await createIncrementalGraph(capabilities, db, [
         {
             output: "all_events",
             inputs: [],
-            computor: allEventsModule.makeComputor(box, {}),
+            computor: allEventsModule.computor,
+            merge: require("../src/generators/individual").allEvents.merge,
             isDeterministic: false,
             hasSideEffects: false,
         },
@@ -110,6 +109,8 @@ async function makeRealGraph(capabilities, db, original) {
             hasSideEffects: false,
         },
     ]);
+    await mergeEvents(graph, events);
+    return graph;
 }
 
 /**
@@ -329,14 +330,16 @@ describe("the production Journal front streams retained records", () => {
 
             expect(changed).toBe(false);
             // The source and receiver share one writer here, so there is no foreign
-            // suffix to import, nothing to publish and no forward record range to open. The observed
+            // suffix to import and nothing to publish. The only record ranges opened are the
+            // last two records of that writer's shared prefix, each read alone: the
+            // last one states no time of its own. The observed
             // high-water comes from the source's committed metadata, so the retained
             // history is never re-read to re-derive a value the source already
             // persists. A front which scanned the source would yield one entry per
             // retained record here.
             const stats = sourceRanges();
-            expect(stats.rangesOpened).toBe(0);
-            expect(stats.entriesYielded).toBe(0);
+            expect(stats.rangesOpened).toBe(2);
+            expect(stats.entriesYielded).toBe(2);
         } finally {
             await database.close();
         }
@@ -356,8 +359,8 @@ describe("the production Journal front streams retained records", () => {
 
             expect(changed).toBe(true);
             const stats = sourceRanges();
-            expect(stats.rangesOpened).toBe(0);
-            expect(stats.entriesYielded).toBe(0);
+            expect(stats.rangesOpened).toBe(2);
+            expect(stats.entriesYielded).toBe(2);
         } finally {
             await database.close();
         }

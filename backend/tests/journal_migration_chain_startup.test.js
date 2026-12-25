@@ -53,17 +53,20 @@ jest.mock("../src/generators/incremental_graph", () => ({
     isRecoveryExists: jest.fn(),
     isRecoveryIndeterminate: jest.fn(),
     makeJournalPublicationError: jest.fn(),
+    mergeOfNodeDefs: jest.fn(() => () => undefined),
 }));
 
 jest.mock("../src/generators/individual", () => ({
     allEvents: { makeBox: jest.fn(() => ({})) },
     config: { makeBox: jest.fn(() => ({})) },
+    deletedEntries: { makeBox: jest.fn(() => ({})) },
     diarySummary: { makeBox: jest.fn(() => ({})) },
     ontology: { makeBox: jest.fn(() => ({})) },
 }));
 
 jest.mock("../src/generators/interface/default_graph", () => ({
     createDefaultGraphDefinition: jest.fn(() => []),
+    defaultGraphMergeOf: jest.fn(() => () => undefined),
 }));
 
 const STORED_VERSION = "0.1.0-stored";

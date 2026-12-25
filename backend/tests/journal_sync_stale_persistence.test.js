@@ -38,7 +38,6 @@ const {
     makeValidationBasisEntry,
     makeValueEvent,
     nodeKeyToCanonicalString,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal");
 
 const { withCollectedRecords } = require("./journal_record_growth_helper");
@@ -50,9 +49,9 @@ const {
 } = require("../src/generators/incremental_graph/journal_sync");
 
 const {
-    buildRetainedReplayState,
     isRetainedReplayState,
 } = require("../src/generators/incremental_graph/journal_retained");
+const { buildRetainedReplayState, projectRetainedJournal } = require("./merge_rules_helpers");
 
 const NODE_A = { head: "event", args: [{ id: 1 }] };
 const NODE_B = { head: "event", args: [{ id: 2 }] };

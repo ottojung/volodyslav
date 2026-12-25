@@ -15,15 +15,17 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const { getRootDatabase, renderToFilesystem, scanFromFilesystem } = require("../src/generators/incremental_graph/database");
-const { createIncrementalGraph, resetJournalReceiverToSnapshot } = require("../src/generators/incremental_graph");
+const { createIncrementalGraph } = require("../src/generators/incremental_graph");
 const { readCommittedWriterState } = require("../src/generators/incremental_graph/journal_store");
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
-const metaEventsComputor = require("../src/generators/individual/meta_events/wrapper").computor;
+const { mergeEvents } = require("./all_events_test_helpers");
+const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventContextComputor = require("../src/generators/individual/event_context/wrapper").computor;
 const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
+const { resetJournalReceiverToSnapshot } = require("./merge_rules_helpers");
 
 jest.setTimeout(120000);
 
@@ -40,19 +42,20 @@ const CREATOR = {
  * @param {string[]} events
  */
 async function graphOf(capabilities, database, events) {
-    const box = allEventsModule.makeBox();
-    box.value = events.map((original, index) => ({
+    const entries = events.map((original, index) => ({
         id: eventId.fromString("aaaaaaaa" + String.fromCharCode(97 + index) + ":1"),
         date: fromISOString("2020-01-01T09:00:00.000Z"),
         original,
         input: original,
         creator: CREATOR,
     }));
-    return await createIncrementalGraph(capabilities, database, [
-        { output: "all_events", inputs: [], computor: allEventsModule.makeComputor(box, {}), isDeterministic: false, hasSideEffects: false },
+    const graph = await createIncrementalGraph(capabilities, database, [
+        { output: "all_events", inputs: [], computor: allEventsModule.computor, merge: require("../src/generators/individual").allEvents.merge, isDeterministic: false, hasSideEffects: false },
         { output: "meta_events", inputs: ["all_events"], computor: metaEventsComputor, isDeterministic: true, hasSideEffects: false },
         { output: "event_context", inputs: ["meta_events"], computor: eventContextComputor, isDeterministic: true, hasSideEffects: false },
     ]);
+    await mergeEvents(graph, entries);
+    return graph;
 }
 
 function makeCapabilities() {

@@ -6,10 +6,7 @@
 const config = require('./config');
 const ontology = require('./ontology');
 const allEvents = require('./all_events');
-const sortedEventsDescending = require('./sorted_events_descending');
-const sortedEventsAscending = require('./sorted_events_ascending');
-const lastEntries = require('./last_entries');
-const firstEntries = require('./first_entries');
+const deletedEntries = require('./deleted_entries');
 const eventsCount = require('./events_count');
 const metaEvents = require('./meta_events');
 const eventContext = require('./event_context');
@@ -27,10 +24,7 @@ module.exports = {
     config,
     ontology,
     allEvents,
-    sortedEventsDescending,
-    sortedEventsAscending,
-    lastEntries,
-    firstEntries,
+    deletedEntries,
     eventsCount,
     metaEvents,
     eventContext,

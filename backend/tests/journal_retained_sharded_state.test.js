@@ -4,8 +4,7 @@
  * affected closure rather than on unrelated stored nodes.
  */
 const { makeInterface } = require("../src/generators/interface");
-const { readRetainedReplayState } =
-    require("../src/generators/incremental_graph/journal_store");
+const { readRetainedReplayState } = require("./merge_rules_helpers");
 const { makeJournalAuthor } =
     require("../src/generators/incremental_graph/journal");
 const eventId = require("../src/event/id");
@@ -15,7 +14,6 @@ const {
     stubLogger, stubEnvironment, stubDatetime, stubRandomSeed,
     ensureLiveDatabaseDirectory,
 } = require("./stubs");
-const { stubIncrementalDatabaseRemote } = require("./stub_incremental_database_remote");
 
 const CREATOR = {
     name: "tester", uuid: "0f6c1a1e-0000-4000-8000-000000000000",
@@ -26,7 +24,6 @@ function capabilities() {
     const caps = getMockedRootCapabilities();
     stubLogger(caps); stubEnvironment(caps); stubDatetime(caps);
     stubRandomSeed(caps); ensureLiveDatabaseDirectory(caps);
-    stubIncrementalDatabaseRemote(caps);
     return caps;
 }
 
@@ -41,14 +38,18 @@ function event(index) {
 }
 
 async function withGraph(count, fn) {
-    const iface = makeInterface(() => capabilities());
-    // The interface captures its capabilities at construction, so it is
-    // enough to initialize once before producing a test graph.
+    // One capabilities object for the whole graph, as production wires it
+    // (`makeInterface(() => ret)`). The interface reads its getter lazily, on
+    // initialization and on every `mergeEntries` (to serialize entries), so a
+    // getter that built fresh capabilities would set up a new temporary
+    // directory and Git remote on each call.
+    const caps = capabilities();
+    const iface = makeInterface(() => caps);
     await iface.ensureInitialized();
     try {
         const graph = iface._requireInitializedGraph();
         await graph.pull("config");
-        for (let i = 0; i < count; i++) await iface.update([event(i)]);
+        for (let i = 0; i < count; i++) await iface.mergeEntries([event(i)]);
         return await fn(iface, graph);
     } finally {
         await iface._database.close();
@@ -225,7 +226,9 @@ test("a retained head with unchanged identity but altered payload must be reject
         if (recordKey instanceof Error) throw recordKey;
         const original = await journal.get(recordKey);
         expect(original).toBeDefined();
-        const modified = String(original).replace("independent event", "altered event");
+        // The head's content changes while its identity stays. (A merge node's head
+        // carries no entries, so the reason is what changes.)
+        const modified = String(original).replace('"reason":"compute"', '"reason":"migration"');
         expect(modified).not.toBe(String(original));
         await journal.put(recordKey, modified);
         const checked = await readRetainedReplayState(journal, {

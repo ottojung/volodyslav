@@ -1,8 +1,11 @@
 const { isUnchanged } = require('../../incremental_graph');
 const { deserialize } = require('../../../event');
 const { computeMetaEvents } = require('./compute');
+const { deletedIdsOf, visibleEvents } = require('../deleted_entries');
 
 /**
+ * Inputs: `all_events`, `deleted_entries`. A deleted entry counts as removed.
+ *
  * @type {import('../../incremental_graph/types').NodeDefComputor}
  */
 const computor = async (inputs, oldValue, _bindings) => {
@@ -15,7 +18,8 @@ const computor = async (inputs, oldValue, _bindings) => {
         return { type: "meta_events", meta_events: [] };
     }
 
-    const allEvents = allEventsEntry.events.map(deserialize);
+    const deletedIds = deletedIdsOf(inputs[1], "meta_events");
+    const allEvents = visibleEvents(allEventsEntry.events, deletedIds).map(deserialize);
 
     /** @type {Array<import('./compute').MetaEvent>} */
     let currentMetaEvents = [];

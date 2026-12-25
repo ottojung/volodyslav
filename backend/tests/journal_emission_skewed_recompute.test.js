@@ -13,7 +13,7 @@
  * `journal_bootstrap_skewed_timestamp.test.js`. This suite pins the ordinary
  * production recompute path (`recompute.js` timestamp preservation through
  * `finalizeEmission`): it drives `createIncrementalGraph` and `pull` over the
- * real `all_events` computor with a controlled clock, first at `Tfuture` to
+ * a plain source computor with a controlled clock, first at `Tfuture` to
  * materialize, then at `Tnow` with changed input to recompute.
  */
 
@@ -29,19 +29,11 @@ const {
     journalRecordIdToString,
 } = require("../src/generators/incremental_graph/journal");
 
-const allEventsModule = require("../src/generators/individual/all_events/wrapper");
-
-const eventId = require("../src/event/id");
+const { makeUnchanged } = require("../src/generators/incremental_graph");
+const { textComputedValue } = require("./computed_value_fixture");
 const { fromISOString } = require("../src/datetime");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubLogger, stubEnvironment, stubDatetime } = require("./stubs");
-
-const CREATOR = {
-    name: "tester",
-    uuid: "0f6c1a1e-0000-4000-8000-000000000000",
-    version: "1.0.0",
-    hostname: "host.example",
-};
 
 /** The persisted creation instant: the future the first materialization observes. */
 const TFUTURE = "2030-06-01T00:00:00.000Z";
@@ -61,28 +53,27 @@ function testCapabilities() {
 }
 
 /**
- * A real graph with only the `all_events` head, exposing the source box so the
- * test can change the computor input between pulls.
+ * A graph with one source head whose value the test changes between pulls.
+ *
+ * `all_events` has a merge rule, so its value changes by merge records, not by
+ * recompute. The recompute path this suite pins is the one every other node
+ * takes, so a plain source node stands in for it.
  * @param {object} capabilities
  * @param {object} db
  * @returns {Promise<{graph: import("../src/generators/incremental_graph").IncrementalGraph, box: object}>}
  */
 async function makeGraph(capabilities, db) {
-    const box = allEventsModule.makeBox();
-    box.value = [
-        {
-            id: eventId.fromString("aaaaaaaaa:1"),
-            date: fromISOString("2020-01-01T09:00:00.000Z"),
-            original: "today I ate a sandwich",
-            input: "today I ate a sandwich",
-            creator: CREATOR,
-        },
-    ];
+    const box = { value: "today I ate a sandwich" };
     const graph = await createIncrementalGraph(capabilities, db, [
         {
-            output: "all_events",
+            output: "source",
             inputs: [],
-            computor: allEventsModule.makeComputor(box, {}),
+            computor: async (_inputs, oldValue) => {
+                if (oldValue !== undefined && oldValue.description === box.value) {
+                    return makeUnchanged();
+                }
+                return textComputedValue(box.value);
+            },
             isDeterministic: false,
             hasSideEffects: false,
         },
@@ -136,32 +127,23 @@ describe("ordinary recompute preserves a skewed value timestamp pair", () => {
 
     test("a changed recompute keeps createdAt=Tfuture and commits modifiedAt=Tnow", async () => {
         capabilities.datetime.setDateTime(fromISOString(TFUTURE));
-        await graph.pull("all_events");
+        await graph.pull("source");
 
         const materialized = (await readOrderedRecords(db)).filter(isValueEvent);
         expect(materialized).toHaveLength(1);
         expect(materialized[0].createdAt).toBe(TFUTURE);
         expect(materialized[0].modifiedAt).toBe(TFUTURE);
 
-        box.value = [
-            ...box.value,
-            {
-                id: eventId.fromString("aaaaaaaaa:2"),
-                date: fromISOString("2020-01-01T10:00:00.000Z"),
-                original: "the sky is blue",
-                input: "the sky is blue",
-                creator: CREATOR,
-            },
-        ];
+        box.value = "the sky is blue";
         capabilities.datetime.setDateTime(fromISOString(TNOW));
-        await graph.invalidate("all_events");
-        await graph.pull("all_events");
+        await graph.invalidate("source");
+        await graph.pull("source");
 
         const values = (await readOrderedRecords(db)).filter(isValueEvent);
         expect(values).toHaveLength(2);
         const recomputed = values[values.length - 1];
         expect(recomputed.createdAt).toBe(TFUTURE);
         expect(recomputed.modifiedAt).toBe(TNOW);
-        expect(await graph.getFreshness("all_events")).toBe("up-to-date");
+        expect(await graph.getFreshness("source")).toBe("up-to-date");
     });
 });

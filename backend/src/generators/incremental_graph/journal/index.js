@@ -99,7 +99,7 @@ const {
     makeWriterStateRecord,
 } = require("./records");
 
-const { isComputedValue, isNodeIdentifier } = require("./record_fields");
+const { isNodeIdentifier } = require("./record_fields");
 
 // Canonical current-format codec
 const {
@@ -152,6 +152,15 @@ const {
     validateTarget,
 } = require("./reference_rules");
 
+const { MERGE_REASONS, isMergeEvent, makeMergeEvent } = require("./merge_record");
+const { compareMergeStamps, mergeStampAbove, mergeStampOf, readMergeStamp } = require("./merge_stamp");
+const { changeToward, restatedValue } = require("./merge_contract");
+const { isPlainJson } = require("./immutable");
+const {
+    admitMerge, admitMergeDelete, admitMergeRecord, currentMergeState, foldedModifiedAt, forkMergeFold, makeMergeFold,
+    mergeStateOf, projectedMergeOccurrence,
+} = require("./merge_fold");
+
 // Ordinary emission finalization
 const { allocateAuthority, contextOf, finalizeEmission } = require("./emission");
 const { finalizeMigrationEmission, finalizeMigrationRepair } = require("./migration_emission");
@@ -162,7 +171,7 @@ const {
     readerOverIterable, readerOverRecordSupply, suffixReaderOf,
     SelectedCertificateClass, selectSemanticHeads, selectedValueId, selfProofReady,
     streamWithReport, summarizeInvalidations, validateDependencyClosure,
-    validateNodeIdentifierDistinctness
+    validateNodeIdentifierDistinctness, admitIntoFolds, foldMergeRecords,
 } = require("./oracle");
 
 // The canonical-bootstrap path, whose only import point is its own subfolder index.
@@ -174,6 +183,8 @@ const {
     artifactSupportsBootstrapTarget,
     canonicalArtifactReplica,
     deriveLegacyFreshness,
+    isCanonicalBootstrapExists,
+    isCanonicalBootstrapIndeterminate,
     isCanonicalBootstrapSnapshot,
     isCohortBootstrapSource,
     isJoinedCanonicalBootstrap,
@@ -185,14 +196,27 @@ const {
     readLegacyBootstrapState,
     resumeCanonicalBootstrapCreator,
     stageCanonicalBootstrap,
+    queryCanonicalBootstrap,
 } = require("./bootstrap");
 
 /** @typedef {import('./errors').AnyJournalError} AnyJournalError */
+/** @typedef {import('./immutable').JsonValue} JsonValue */
 /** @typedef {import('./basis').InvalidateScope} InvalidateScope */
 /** @typedef {import('./basis').ValidationBasis} ValidationBasis */
 /** @typedef {import('./basis').ValidationBasisEntry} ValidationBasisEntry */
 /** @typedef {import('./ordering').CausalEventRef} CausalEventRef */
 /** @typedef {import('./records').DeleteEvent} DeleteEvent */
+/** @typedef {import('./merge_record').MergeEvent} MergeEvent */
+/**
+ * @template [V=JsonValue]
+ * @typedef {import('./merge_contract').NodeMerge<V>} NodeMerge
+ */
+/** @typedef {import('./merge_contract').MergeOf} MergeOf */
+/** @typedef {import('./merge_contract').StampedChange} StampedChange */
+/** @typedef {import('./merge_stamp').MergeStamp} MergeStamp */
+const { streamEndsAgree } = require("./stream_ends");
+
+/** @typedef {import('./merge_fold').MergeFold} MergeFold */
 /** @typedef {import('./records').InvalidateEvent} InvalidateEvent */
 /** @typedef {import('./records').JournalRecord} JournalRecord */
 /** @typedef {import('./records').SemanticEvent} SemanticEvent */
@@ -223,147 +247,52 @@ const {
 /** @typedef {import('./bootstrap').JoinedCanonicalBootstrap} JoinedCanonicalBootstrap */
 
 module.exports = {
-allocateAuthority,
-    arbitrateCanonicalBootstrap,
-    artifactSupportsBootstrapTarget,
-    canonicalArtifactReplica,
-    deriveLegacyFreshness,
-    isCanonicalBootstrapSnapshot,
-    isCohortBootstrapSource,
-    isJoinedCanonicalBootstrap,
-    isLegacyBootstrapState,
-    isResumedCanonicalCreator,
-    joinCanonicalBootstrap,
-    makeCanonicalBootstrapSnapshot,
-    makeCohortBootstrapSource,
-    readLegacyBootstrapState,
-    resumeCanonicalBootstrapCreator,
-    stageCanonicalBootstrap,
-    authorityCompare,
-    contextOf,
-    compareCertificates, coversValueInvalidations, deriveFreshness, effectiveInputsOf,
-    HeadSelectionClass, isEligibleCertificate, NodeFreshnessClass, occurrenceOf, ProjectionClass,
+    allocateAuthority, arbitrateCanonicalBootstrap, artifactSupportsBootstrapTarget,
+    canonicalArtifactReplica, deriveLegacyFreshness, isCanonicalBootstrapSnapshot,
+    isCohortBootstrapSource, isJoinedCanonicalBootstrap, isLegacyBootstrapState,
+    isResumedCanonicalCreator, joinCanonicalBootstrap, makeCanonicalBootstrapSnapshot,
+    makeCohortBootstrapSource, readLegacyBootstrapState, resumeCanonicalBootstrapCreator,
+    stageCanonicalBootstrap, isCanonicalBootstrapExists, isCanonicalBootstrapIndeterminate,
+    queryCanonicalBootstrap, authorityCompare, contextOf, compareCertificates,
+    coversValueInvalidations, deriveFreshness, effectiveInputsOf, HeadSelectionClass,
+    isEligibleCertificate, NodeFreshnessClass, occurrenceOf, ProjectionClass,
     SelectedCertificateClass, selectedValueId, selfProofReady, validateDependencyClosure,
-    validateNodeIdentifierDistinctness,
-    DELETE_REASONS,
-    INVALIDATE_REASONS,
-    JournalError,
-    VALIDATE_REASONS,
-    VALUE_REASONS,
-    ZERO_JOURNAL_SEQUENCE,
-    canonicalJournalTimestamp, canonicalRecordBody,
-    compareAuthorityTime, compareJournalSequence,
-    currentFormatDecodeRecord,
-    currentFormatValidateRecord,
-    encodeJournalRecord,
-    finalizeEmission,
-    finalizeMigrationEmission, finalizeMigrationRepair,
-    frontierJoin,
-    happenedBefore,
-    isAuthorityTime,
-    isBaselineValidationReason,
-    isDeleteEvent,
-    isInvalidateEvent,
-    isInvalidateScope,
-    isJournalAuthor,
-    isJournalError,
-    isPresent,
-    isProjection,
-    readerOverIterable, readerOverRecordSupply, selectSemanticHeads,
-    streamWithReport,
-    suffixReaderOf,
-    summarizeInvalidations,
-    isJournalForkError,
-    isJournalFrontier,
-    isJournalRecord,
-    isJournalRecordId,
-    isJournalReplica,
-    isJournalSequence,
-    isPlainRecord,
-    isNodeKey,
-    isComputedValue,
-    isNodeIdentifier,
-    isSameJournalAuthor,
-    isSemanticEvent,
-    isValidateEvent,
-    isValidationBasisEntry,
-    isValueEvent,
-    isWriterStateRecord,
-    joinReplicaRecords,
-    makeAuthorityTime,
-    makeDeleteEvent,
-    makeInvalidateEvent,
-    makeJournalAuthor,
-    makeJournalFrontier,
-    makeJournalFrontierFromText,
-    makeJournalRecordId,
-    makeJournalReplica,
-    makeJournalSequence,
-    makeNodeScope,
-    makeProofScope,
-    makeValidateEvent,
-    makeValidationBasisEntry,
-    makeValueEvent,
-    makeValueScope,
-    makeWriterStateRecord,
-    nodeKeyToCanonicalString,
-    journalAuthorToString,
-    journalRecordIdToString,
-    journalSequenceAtFrontier,
-    journalSequenceToString,
-    parseJournalRecordId,
-    predecessorJournalSequence,
-    requireSuccessorJournalSequence,
-    successorJournalSequence,
-    recordAtSequence,
-    recordsUpToSequence,
-    replicaFrontier,
-    requireObservedValue,
-    resolveValueEvent,
-    semanticEventsOfReplica,
-    semanticEventsUpToSequence,
-    sortValidationBasis,
-    streamOf,
-    tryDecodeJournalRecord,
-    validateAuthorityExtension,
-    validateBasisValues,
-    validateCausalContextClosure,
-    validateCompleteLocalPrefix,
-    validateCurrentShapeBasis,
-    validateNoForwardOwnWriterReference,
-    validateEventContext,
-    validateInvalidationScope,
-    validateJournalReplica,
-    validateOrdinaryBasisReasons,
-    validateRecordReferences,
-    validateRetainedRangeCoverage,
-    validateSameIdentityAgreement,
-    validateStreamContiguity,
-    validateTarget,
-    validateTransitiveClosure,
-    validateWriterStateMonotonicity,
-    makeJournalBootstrapForkError,
-    makeJournalCausalClosureError,
-    makeJournalForkError,
-    makeJournalGapError,
-    makeJournalProjectionError,
-    makeJournalPublicationError,
-    makeJournalRecordValidationError,
-    makeJournalReferenceCausalityError,
-    makeJournalSourceReadError,
-    makeJournalVersionCompatibilityError,
-    makeJournalWriterBehindError,
-    makeUnionSource,
-    makeReplicaSource,
-    projectRetainedJournal,
-    isJournalBootstrapForkError,
-    isJournalCausalClosureError,
-    isJournalGapError,
-    isJournalProjectionError,
-    isJournalPublicationError,
-    isJournalRecordValidationError,
-    isJournalReferenceCausalityError,
-    isJournalSourceReadError,
-    isJournalVersionCompatibilityError,
-    isJournalWriterBehindError,
+    validateNodeIdentifierDistinctness, DELETE_REASONS, INVALIDATE_REASONS, JournalError,
+    VALIDATE_REASONS, VALUE_REASONS, ZERO_JOURNAL_SEQUENCE, canonicalJournalTimestamp,
+    canonicalRecordBody, compareAuthorityTime, compareJournalSequence, currentFormatDecodeRecord,
+    currentFormatValidateRecord, encodeJournalRecord, finalizeEmission, finalizeMigrationEmission,
+    finalizeMigrationRepair, frontierJoin, happenedBefore, isAuthorityTime,
+    isBaselineValidationReason, isDeleteEvent, isInvalidateEvent, isInvalidateScope,
+    isJournalAuthor, isJournalError, isPresent, isProjection, readerOverIterable,
+    readerOverRecordSupply, selectSemanticHeads, streamWithReport, suffixReaderOf,
+    summarizeInvalidations, isJournalForkError, isJournalFrontier, isJournalRecord,
+    isJournalRecordId, isJournalReplica, isJournalSequence, isPlainRecord, isNodeKey,
+    isNodeIdentifier, isSameJournalAuthor, isSemanticEvent, isValidateEvent,
+    isValidationBasisEntry, isValueEvent, isWriterStateRecord, joinReplicaRecords,
+    makeAuthorityTime, makeDeleteEvent, makeInvalidateEvent, makeJournalAuthor, makeJournalFrontier,
+    makeJournalFrontierFromText, makeJournalRecordId, makeJournalReplica, makeJournalSequence,
+    makeNodeScope, makeProofScope, makeValidateEvent, makeValidationBasisEntry, makeValueEvent,
+    makeValueScope, makeWriterStateRecord, nodeKeyToCanonicalString, journalAuthorToString,
+    journalRecordIdToString, journalSequenceAtFrontier, journalSequenceToString,
+    parseJournalRecordId, predecessorJournalSequence, requireSuccessorJournalSequence,
+    successorJournalSequence, recordAtSequence, recordsUpToSequence, replicaFrontier,
+    requireObservedValue, resolveValueEvent, semanticEventsOfReplica, semanticEventsUpToSequence,
+    sortValidationBasis, streamEndsAgree, streamOf, tryDecodeJournalRecord, validateAuthorityExtension,
+    validateBasisValues, validateCausalContextClosure, validateCompleteLocalPrefix,
+    validateCurrentShapeBasis, validateNoForwardOwnWriterReference, validateEventContext,
+    validateInvalidationScope, validateJournalReplica, validateOrdinaryBasisReasons,
+    validateRecordReferences, validateRetainedRangeCoverage, validateSameIdentityAgreement,
+    validateStreamContiguity, validateTarget, validateTransitiveClosure,
+    validateWriterStateMonotonicity, makeJournalBootstrapForkError, makeJournalCausalClosureError,
+    makeJournalForkError, makeJournalGapError, makeJournalProjectionError,
+    makeJournalPublicationError, makeJournalRecordValidationError,
+    makeJournalReferenceCausalityError, makeJournalSourceReadError,
+    makeJournalVersionCompatibilityError, makeJournalWriterBehindError, makeUnionSource,
+    makeReplicaSource, projectRetainedJournal, isJournalBootstrapForkError,
+    isJournalCausalClosureError, isJournalGapError, isJournalProjectionError,
+    isJournalPublicationError, isJournalRecordValidationError, isJournalReferenceCausalityError,
+    isJournalSourceReadError, isJournalVersionCompatibilityError, isJournalWriterBehindError,
+    MERGE_REASONS, isMergeEvent, makeMergeEvent, compareMergeStamps, mergeStampAbove, mergeStampOf, readMergeStamp,
+    isPlainJson, changeToward, restatedValue, admitIntoFolds, foldMergeRecords, admitMerge, admitMergeDelete, admitMergeRecord, currentMergeState,
+    foldedModifiedAt, forkMergeFold, makeMergeFold, mergeStateOf, projectedMergeOccurrence,
 };

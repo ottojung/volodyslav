@@ -8,8 +8,7 @@
  */
 
 const { isValidationBasisEntry } = require("./basis");
-const { deepFrozenCopy } = require("./immutable");
-const { computedValueViolation, isValidFingerprint } = require("../database");
+const { isValidFingerprint } = require("../database");
 const { makeJournalRecordValidationError } = require("./errors");
 const { fromISOString } = require("../../../datetime");
 const {
@@ -22,7 +21,6 @@ const {
 const { nodeKeyToCanonicalString } = require("./basis");
 
 /** @typedef {import('./errors').AnyJournalError} JournalError */
-/** @typedef {import('../database/types').ComputedValue} ComputedValue */
 /** @typedef {import('./types').JournalRecordId} JournalRecordId */
 
 /**
@@ -76,37 +74,6 @@ function readEnumMember(label, allowed, value) {
         };
     }
     return { ok: true, value };
-}
-
-/**
- * The current format requires a value payload to be a JSON object which belongs
- * to the current `ComputedValue` union, and belonging to a union member means
- * carrying that member's declared members with that member's declared types.
- *
- * Nothing downstream of the record layer re-validates a payload, so a payload
- * which names a current union member but does not match its shape survives the
- * canonical codec and is then consumed as the real value it claims to be, which
- * turns persisted history into a silently wrong number. The union and all
- * eighteen member typedefs are declared in this repository, in the file this
- * layer already takes its discriminant set from, and the well-formedness
- * specification names this layer as the owner of record validity, so the member
- * shape behind the discriminant is decided here rather than delegated to whoever
- * reads the payload.
- * @param {unknown} value
- * @returns {value is ComputedValue}
- */
-function isComputedValue(value) {
-    return computedValueViolation(value) === undefined;
-}
-
-/**
- * The rejection detail for a payload which is not a current-version
- * `ComputedValue`, naming the member of the union member which was wrong.
- * @param {unknown} value
- * @returns {string}
- */
-function computedValueRejection(value) {
-    return "payload is not a valid current-version computed value: " + computedValueViolation(value);
 }
 
 /**
@@ -213,24 +180,6 @@ function isNodeIdentifier(value) {
 }
 
 /**
- * A payload the record layer owns: a detached, deeply frozen copy, re-accepted as
- * a `ComputedValue` so the copy carries the nominal type without a cast.
- *
- * A record which kept the caller's payload object would let a later mutation of
- * that object change a stored record's canonical meaning, and with it the fork
- * comparison between two records which claim one identity.
- * @param {ComputedValue} payload
- * @returns {ComputedValue}
- */
-function ownedComputedValue(payload) {
-    const copy = deepFrozenCopy(payload);
-    if (!isComputedValue(copy)) {
-        throw new Error("a payload did not survive being copied into a record");
-    }
-    return copy;
-}
-
-/**
  * The coordinates of a context, in canonical author order, which is the order
  * the current format persists them in.
  * @param {import('./types').JournalFrontier} context
@@ -246,15 +195,12 @@ function contextToText(context) {
 }
 
 module.exports = {
-    computedValueRejection,
     contextToText,
     invalidBasisDetail,
-    isComputedValue,
     readEnumMember,
     isCanonicalTimestamp,
     isNodeIdentifier,
     isPlainRecord,
-    ownedComputedValue,
     readRecordId,
     unexpectedMemberError,
 };

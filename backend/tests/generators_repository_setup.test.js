@@ -154,7 +154,7 @@ function isCloneCall(args) {
 }
 
 describe("generators repository setup", () => {
-    test("fresh clone setup can reset to a different remote hostname branch", async () => {
+    test("fresh clone setup can read a different remote hostname branch and stays on its own", async () => {
         const capabilities = getTestCapabilities();
         await capabilities.logger.setup(capabilities);
         await seedGeneratorsRemote(capabilities, [
@@ -163,14 +163,12 @@ describe("generators repository setup", () => {
             ["other", "other.txt", "other branch"],
         ]);
 
-        await expect(
-            workingRepository.synchronize(
-                capabilities,
-                "generators-working",
-                { url: capabilities.environment.generatorsRepository() },
-                { resetToHostname: "hello" }
-            )
-        ).resolves.toBeUndefined();
+        const commit = await workingRepository.fetchHostCommit(
+            capabilities,
+            "generators-working",
+            { url: capabilities.environment.generatorsRepository() },
+            "hello"
+        );
 
         const workDirectory = path.join(
             capabilities.environment.workingDirectory(),
@@ -191,12 +189,13 @@ describe("generators repository setup", () => {
             )
         ).toBe(true);
         expect(await currentBranch(capabilities, workDirectory)).toBe("test-host-main");
-        expect(await hasFileInHead(capabilities, workDirectory, "hello.txt")).toBe(true);
-        expect(await hasFileInHead(capabilities, workDirectory, "test-host.txt")).toBe(false);
-        expect(await readFileInHead(capabilities, workDirectory, "hello.txt")).toBe("hello branch");
+        expect(await hasFileInHead(capabilities, workDirectory, "hello.txt")).toBe(false);
+        expect(await readFileInHead(capabilities, workDirectory, "test-host.txt")).toBe("test host branch");
+        const { stdout } = await capabilities.git.call("-C", workDirectory, "show", `${commit}:hello.txt`);
+        expect(stdout).toBe("hello branch");
     });
 
-    test("synchronize repairs existing single-branch clones so resetToHostname can use another branch", async () => {
+    test("synchronize repairs existing single-branch clones after the hostname changed", async () => {
         const capabilities = getTestCapabilities();
         await capabilities.logger.setup(capabilities);
         await seedGeneratorsRemote(capabilities, [
@@ -232,8 +231,7 @@ describe("generators repository setup", () => {
             workingRepository.synchronize(
                 capabilities,
                 "generators-working",
-                { url: capabilities.environment.generatorsRepository() },
-                { resetToHostname: "hello" }
+                { url: capabilities.environment.generatorsRepository() }
             )
         ).resolves.toBeUndefined();
 
@@ -252,38 +250,6 @@ describe("generators repository setup", () => {
             )
         ).toBe(true);
         expect(await currentBranch(capabilities, workDirectory)).toBe("hello-main");
-    });
-
-    test("resetToHostname hard-resets current hostname branch to a different hostname branch", async () => {
-        const capabilities = getTestCapabilities();
-        await capabilities.logger.setup(capabilities);
-        await seedGeneratorsRemote(capabilities, [
-            ["test-host", "test-host.txt", "test host branch"],
-            ["alice", "alice.txt", "alice branch"],
-        ]);
-
-        await workingRepository.synchronize(
-            capabilities,
-            "generators-working",
-            { url: capabilities.environment.generatorsRepository() }
-        );
-
-        await expect(
-            workingRepository.synchronize(
-                capabilities,
-                "generators-working",
-                { url: capabilities.environment.generatorsRepository() },
-                { resetToHostname: "alice" }
-            )
-        ).resolves.toBeUndefined();
-
-        const workDirectory = path.join(
-            capabilities.environment.workingDirectory(),
-            "generators-working"
-        );
-        expect(await currentBranch(capabilities, workDirectory)).toBe("test-host-main");
-        expect(await hasFileInHead(capabilities, workDirectory, "alice.txt")).toBe(true);
-        expect(await hasFileInHead(capabilities, workDirectory, "test-host.txt")).toBe(false);
     });
 
     test("clone setup retries atomically when configuring fetch refspec fails once", async () => {

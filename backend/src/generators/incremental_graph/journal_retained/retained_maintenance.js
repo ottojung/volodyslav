@@ -50,10 +50,11 @@ const {
  * @param {JournalSource} request.source - The receiver's retained journal.
  * @param {JournalAuthor} request.localWriter
  * @param {CurrentInputKeysOfNode} request.currentInputKeysOfNode
+ * @param {import('../journal').MergeOf} request.mergeOf
  * @returns {Promise<{state: RetainedReplayState} | {error: JournalError}>}
  */
 async function buildRetainedReplayState(request) {
-    const { source, localWriter, currentInputKeysOfNode } = request;
+    const { source, localWriter, currentInputKeysOfNode, mergeOf } = request;
     /** @type {Map<string, HeadSelection>} */
     const heads = new Map();
     /** @type {Map<string, JournalAuthor>} */
@@ -82,6 +83,7 @@ async function buildRetainedReplayState(request) {
         source,
         occurrences: new Map(),
         currentInputKeysOfNode,
+        mergeOf,
     });
     if ("error" in proofs) {
         return { error: proofs.error };
@@ -119,10 +121,11 @@ async function buildRetainedReplayState(request) {
  * @param {ReadonlyArray<JournalRecord>} request.records
  * @param {JournalAuthor} request.localWriter
  * @param {import('./proof_summary').CurrentInputKeysOfNode} request.currentInputKeysOfNode
+ * @param {import('../journal').MergeOf} request.mergeOf
  * @returns {Promise<{state: RetainedReplayState} | {error: JournalError}>}
  */
 async function buildRetainedReplayStateFromRecords(request) {
-    const { records, localWriter, currentInputKeysOfNode } = request;
+    const { records, localWriter, currentInputKeysOfNode, mergeOf } = request;
     /** @type {Map<string, {author: JournalAuthor, records: Array<JournalRecord>}>} */
     const byWriter = new Map();
     for (const record of records) {
@@ -154,6 +157,7 @@ async function buildRetainedReplayStateFromRecords(request) {
         source: makeReplicaSource(replica),
         localWriter,
         currentInputKeysOfNode,
+        mergeOf,
     });
 }
 

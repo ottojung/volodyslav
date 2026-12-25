@@ -31,7 +31,8 @@ const {
 } = require("../src/generators/incremental_graph/journal");
 
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
-const metaEventsComputor = require("../src/generators/individual/meta_events/wrapper").computor;
+const { mergeEvents } = require("./all_events_test_helpers");
+const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventContextComputor = require("../src/generators/individual/event_context/wrapper").computor;
 
 const eventId = require("../src/event/id");
@@ -94,11 +95,11 @@ function testCapabilities() {
 /**
  * @param {object} capabilities
  * @param {object} db
+ * @param {{withEntries?: boolean}} [options] - `withEntries: false` leaves `all_events` unmaterialized.
  * @returns {Promise<import("../src/generators/incremental_graph").IncrementalGraph>}
  */
-async function makeRealGraph(capabilities, db) {
-    const box = allEventsModule.makeBox();
-    box.value = [
+async function makeRealGraph(capabilities, db, options = {}) {
+    const events = [
         {
             id: eventId.fromString("aaaaaaaaa:1"),
             date: fromISOString("2020-01-01T09:00:00.000Z"),
@@ -107,12 +108,13 @@ async function makeRealGraph(capabilities, db) {
             creator: CREATOR,
         },
     ];
-    const allEventsComputor = allEventsModule.makeComputor(box, {});
-    return await createIncrementalGraph(capabilities, db, [
+    const allEventsComputor = allEventsModule.computor;
+    const graph = await createIncrementalGraph(capabilities, db, [
         {
             output: "all_events",
             inputs: [],
             computor: allEventsComputor,
+            merge: require("../src/generators/individual").allEvents.merge,
             isDeterministic: false,
             hasSideEffects: false,
         },
@@ -131,13 +133,18 @@ async function makeRealGraph(capabilities, db) {
             hasSideEffects: false,
         },
     ]);
+    if (options.withEntries !== false) {
+        await mergeEvents(graph, events);
+    }
+    return graph;
 }
 
 describe("the publication window one user-visible operation leaves open", () => {
     test("a three-node pull issues one durable write per node, each carrying both sides of its transition", async () => {
         const capabilities = testCapabilities();
         const db = await getRootDatabase(capabilities);
-        const graph = await makeRealGraph(capabilities, db);
+        // No entries are merged in, so the pull materializes all three nodes.
+        const graph = await makeRealGraph(capabilities, db, { withEntries: false });
         const issued = instrumentBatches(db);
 
         await graph.pull("event_context");

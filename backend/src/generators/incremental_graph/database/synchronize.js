@@ -4,7 +4,8 @@
  * Renders the current live database into the tracked filesystem snapshot,
  * pushes our branch to the remote generators repository, then performs a
  * structured, per-host graph merge using the incremental-graph merge engine
- * instead of git-level textual merges.
+ * instead of git-level textual merges. When a merge changed the live database, the
+ * result is rendered and pushed as well, so our branch holds what the database holds.
  *
  * Callers are responsible for acquiring a lock around this call so that
  * LevelDB is not written to while synchronization is in progress.
@@ -14,14 +15,13 @@ const gitstore = require('../../../gitstore');
 const path = require('path');
 const { configureRemoteForAllBranches, defaultBranch } = gitstore;
 const { listRemoteBranches } = gitstore.mergeHostBranches;
-const workingRepository = gitstore.workingRepository;
 const { parseRemoteHostnameBranch } = require('../../../hostname');
 const {
-    checkpointDatabase,
     CHECKPOINT_WORKING_PATH,
     DATABASE_SUBPATH,
     LIVE_DATABASE_WORKING_PATH,
 } = require('./gitstore');
+const { publishDatabase, publishMergedDatabase } = require('./publish_database');
 const {
     JournalDatabaseNotStartedError,
     isJournalDatabaseNotStartedError,
@@ -41,6 +41,7 @@ const {
 const { makeDbToDbAdapter, unifyStores } = require('./unification');
 const { readHeldSourceSummary } = require('./held_source_summary');
 const { mergeHeldHostFromCommit } = require('./held_host_merge');
+const { describeHostFailure } = require('./host_failure');
 
 /** @typedef {import('../../../filesystem/checker').FileChecker} FileChecker */
 /** @typedef {import('../../../filesystem/mover').FileMover} FileMover */
@@ -125,8 +126,11 @@ async function remoteSnapshotIncorporated(capabilities, rootDatabase, workDir, r
 }
 
 /**
+ * Merge every other host's branch into the live database, and record in
+ * `state.receiverChanged` whether any of them changed it.
+ *
  * @param {Capabilities} capabilities
- * @param {{ rootDatabase: RootDatabase, journalSync?: import('../journal_publish').SyncReceiverToSource, journalSyncFromHeld?: SyncReceiverFromHeld, journalSourceIncorporated?: SourceIncorporatedCheck }} state
+ * @param {{ rootDatabase: RootDatabase, receiverChanged: boolean, journalSync?: import('../journal_publish').SyncReceiverToSource, journalSyncFromHeld?: SyncReceiverFromHeld, journalSourceIncorporated?: SourceIncorporatedCheck }} state
  * @returns {Promise<void>}
  */
 async function mergeRemoteHostBranches(capabilities, state) {
@@ -138,7 +142,9 @@ async function mergeRemoteHostBranches(capabilities, state) {
     await configureRemoteForAllBranches(capabilities, workDir);
     await capabilities.git.call(
         '-C', workDir, '-c', 'safe.directory=*',
-        'fetch', '--quiet', 'origin'
+        // Without the branches the remote no longer has, so a retired device whose branch
+        // was deleted is forgotten.
+        'fetch', '--quiet', '--prune', 'origin'
     );
 
     const remoteBranches = await listRemoteBranches(capabilities, workDir);
@@ -247,6 +253,7 @@ async function mergeRemoteHostBranches(capabilities, state) {
                 );
             }
             if (switchedReplica) {
+                state.receiverChanged = true;
                 await state.rootDatabase.close();
                 state.rootDatabase = await getRootDatabase(capabilities);
             }
@@ -258,7 +265,7 @@ async function mergeRemoteHostBranches(capabilities, state) {
         } catch (err) {
             recordHostFailure(
                 hostname,
-                err instanceof Error ? err.message : String(err),
+                describeHostFailure(capabilities, err),
                 false
             );
             capabilities.logger.logInfo(
@@ -340,13 +347,12 @@ async function synchronizeNoLock(capabilities, options) {
 
     if (options?.resetToHostname !== undefined) {
         capabilities.logger.logDebug({ resetToHostname: options.resetToHostname }, 'Sync: reset-to-hostname mode selected');
-        await workingRepository.synchronize(
+        await synchronizeResetToHostname(
             capabilities,
-            CHECKPOINT_WORKING_PATH,
             remoteLocation,
-            { ...options, mergeHostBranches: false }
+            options.resetToHostname,
+            options.journalReset
         );
-        await synchronizeResetToHostname(capabilities, remoteLocation, options?.journalReset);
         capabilities.logger.logInfo(
             { remotePath, options },
             'Synchronized generators database with remote'
@@ -374,27 +380,27 @@ async function synchronizeNoLock(capabilities, options) {
             // no graph row; it is refused before anything is checkpointed or pushed.
             throw new JournalDatabaseNotStartedError('synchronization');
         }
-        await checkpointDatabase(
-            capabilities,
-            'sync checkpoint',
-            rootDatabase,
-            remoteLocation
-        );
-        await workingRepository.synchronize(
-            capabilities,
-            CHECKPOINT_WORKING_PATH,
-            remoteLocation,
-            { ...options, mergeHostBranches: false }
-        );
+        await publishDatabase(capabilities, 'sync checkpoint', rootDatabase, remoteLocation);
 
         const state = {
             rootDatabase,
+            receiverChanged: false,
             journalSync: options?.journalSync,
             journalSyncFromHeld: options?.journalSyncFromHeld,
             journalSourceIncorporated: options?.journalSourceIncorporated,
         };
         try {
-            await mergeRemoteHostBranches(capabilities, state);
+            /** @type {SyncMergeAggregateError | null} */
+            let mergeFailure = null;
+            try {
+                await mergeRemoteHostBranches(capabilities, state);
+            } catch (error) {
+                if (!isSyncMergeAggregateError(error)) {
+                    throw error;
+                }
+                mergeFailure = error;
+            }
+            await publishMergedDatabase(capabilities, state, remoteLocation, mergeFailure);
         } finally {
             rootDatabase = state.rootDatabase;
         }

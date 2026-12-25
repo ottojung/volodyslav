@@ -28,13 +28,17 @@
 
 const {
     compareNodeIdentifier,
+    computedValueViolation,
     deserializeNodeKey,
+    isComputedValue,
     GRAPH_SCHEME_KEY,
     IDENTIFIERS_KEY,
     LAST_NODE_INDEX_KEY,
+    requireComputedValue,
     serializeIdentifierLookup,
 } = require("./database");
 const { makeInvalidMigrationDecisionError } = require("./migration_errors");
+const { isJournalVersionCompatibilityError, restatedValue } = require("./journal");
 
 /** @typedef {import('./database').ReadableSchemaStorage} ReadableSchemaStorage */
 /** @typedef {import('./database/types').NodeIdentifier} NodeIdentifier */
@@ -47,6 +51,22 @@ const { makeInvalidMigrationDecisionError } = require("./migration_errors");
 /** @typedef {import('./database/identifier_lookup').IdentifierLookup} IdentifierLookup */
 /** @typedef {import('./journal_rewrite').HistoryRewriter} HistoryRewriter */
 
+
+/**
+ * The target value a migration transports, checked where it enters the target
+ * graph: the codec carries values as opaque JSON, as the Journal does.
+ * @param {NodeIdentifier} key
+ * @param {unknown} value - The rewritten value.
+ * @returns {ComputedValue}
+ */
+function transportedComputedValue(key, value) {
+    if (!isComputedValue(value)) {
+        throw makeInvalidMigrationDecisionError(
+            `Migration transports ${String(key)}, whose rewritten value is not a computed value: ${computedValueViolation(value)}`
+        );
+    }
+    return value;
+}
 
 /**
  * Create a lazy read-only source that yields the desired migration state.
@@ -78,15 +98,34 @@ const { makeInvalidMigrationDecisionError } = require("./migration_errors");
  * @param {IdentifierLookup} targetLookup - The target replica's identifier lookup, in target NodeKey
  *   representation.
  * @param {HistoryRewriter} rewriter - The migration's one source->target rewrite.
+ * @param {import('./journal').MergeOf} mergeOf - The target schema's merge rule per node.
  * @returns {ReadableSchemaStorage}
  */
-function makeLazyMigrationSource(prevStorage, sourceLookup, decisions, desiredValid, targetFreshness, newVersion, maxAllocatedIndex, sourceLastNodeIndex, fingerprint, graphSchemeString, producedOccurrences, targetLookup, rewriter) {
+function makeLazyMigrationSource(prevStorage, sourceLookup, decisions, desiredValid, targetFreshness, newVersion, maxAllocatedIndex, sourceLastNodeIndex, fingerprint, graphSchemeString, producedOccurrences, targetLookup, rewriter, mergeOf) {
     /**
      * @param {NodeIdentifier} key
      * @param {Decision} decision
      * @returns {Promise<ComputedValue | undefined>}
      */
     async function readFinalValue(key, decision) {
+        const value = await readDecidedValue(key, decision);
+        const targetKeyString = targetLookup.idToKey.get(String(key));
+        if (value === undefined || targetKeyString === undefined) {
+            return value;
+        }
+        // A node with a merge rule holds what its rule makes of its merge records, and
+        // the migration's merge records restate this value, so the graph holds the
+        // value replay gives the restatement.
+        const merge = mergeOf(deserializeNodeKey(targetKeyString));
+        return merge === undefined ? value : requireComputedValue(restatedValue(merge, value, String(targetKeyString)));
+    }
+
+    /**
+     * @param {NodeIdentifier} key
+     * @param {Decision} decision
+     * @returns {Promise<ComputedValue | undefined>}
+     */
+    async function readDecidedValue(key, decision) {
         if (decision.kind === "create" || decision.kind === "replace") {
             const occurrence = producedOccurrences.get(key);
             if (occurrence !== undefined) {
@@ -108,12 +147,12 @@ function makeLazyMigrationSource(prevStorage, sourceLookup, decisions, desiredVa
             deserializeNodeKey(sourceKeyString),
             sourceValue
         );
-        if (rewritten instanceof Error) {
+        if (isJournalVersionCompatibilityError(rewritten)) {
             throw makeInvalidMigrationDecisionError(
-                `Migration transports ${String(key)}, whose value the source->target codec could not rewrite`
+                `Migration transports ${String(key)}, whose value the source->target codec could not rewrite: ${rewritten.message}`
             );
         }
-        return rewritten;
+        return transportedComputedValue(key, rewritten);
     }
 
     const sortedDecisionOutputKeys = [...decisions.keys()]

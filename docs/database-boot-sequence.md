@@ -124,11 +124,13 @@ Ordered behavior:
 
 1. Query the transport-neutral `InstallationRecoverySource` for this installation.
 2. The source answers exactly one of:
-   - **`Exists(ContinuationSafeSnapshot)`** — open/hold that source's stable database snapshot and restore it through the receiver-less restore path (`database-lifecycle.md` §4.2). The held snapshot must establish a continuation-safe head before this installation may author another record under that writer.
+   - **`Exists(ContinuationSafeSnapshot)`** — open/hold that source's stable database snapshot and restore it through the receiver-less restore path (`database-lifecycle.md` §4.2). The held snapshot must establish a continuation-safe head before this installation may author another record under that writer. A checkpoint of a pre-Journal database is restored as that database, which the bootstrap gate then upgrades.
    - **`DefinitelyAbsent`** — fresh creation is allowed. Generate one new durable `DatabaseFingerprint`, start at local writer frontier zero, retain no foreign history, materialize an empty graph, and record current version/schema metadata.
    - **`IndeterminateOrError`** — startup fails. Failure to query or obtain known synchronized state MUST NOT fall back to fresh creation.
 
 3. Any query/read failure or indeterminate result is fatal.
+
+Fresh creation publishes nothing. The installation's first synchronization creates its published history (`database-lifecycle.md` §9).
 
 There is no `resetToHostname` attempt and no fallback to normal synchronization from an empty local database. An existing but damaged, truncated, or older local database does not enter this path; it is corrupted/unsupported.
 
@@ -149,7 +151,7 @@ After structural validation, follow the gate of `database-lifecycle.md` §8:
 3. If the stored version is a supported older Journal version, resolve and execute the canonical Journal migration chain from that stored version to the running version.
 4. If the stored version is an older Journal version without a complete canonical chain to the running version, fail `JournalVersionCompatibilityError`.
 5. If the stored version is unsupported, fail.
-6. If the state is a supported pre-Journal database, run the canonical-bootstrap-source decision (`database-lifecycle.md` §8.2): the canonical bootstrap artifact must be selected and published before any local Journal cutover or ordinary Journal authoring. An unresolved publication outcome leaves the supported pre-Journal database selected and startup fails before graph APIs are exposed.
+6. If the state is a supported pre-Journal database, including one which an unfinished upgrade left holding a Journal at its pre-Journal version (`database-lifecycle.md` §8.1), run the canonical-bootstrap-source decision (`database-lifecycle.md` §8.2): the canonical bootstrap artifact must be selected and published before any local Journal cutover or ordinary Journal authoring. An unresolved publication outcome leaves the supported pre-Journal database selected and startup fails before graph APIs are exposed.
 7. Absence of stored version is treated as fresh only under genuine fresh-creation rules; it does not erase structured existing state whose metadata is malformed/missing.
 
 ### 7.4 Exposure boundary
@@ -200,11 +202,15 @@ This protocol is restart-safe by re-running deterministic checks from the beginn
 4. **Crash after cutover commit, before follow-up side effects**
     - The new pair is active on next start; startup continues from structural/version checks.
     - Follow-up side effects in this context are limited to rendered snapshot refresh, git-visible checkpoint updates, and observability emissions.
+    - Migration checkpoints are local and need no remote. When the checkpoint repository is missing, a migration creates one, and the next synchronization connects it to this installation's published history (`gitstore.md` §How `synchronize` pulls and pushes).
 
 5. **Crash after successful migration, before interface exposure**
     - Next start re-checks state; version already current, no re-migration needed.
 
-6. **Crash during canonical bootstrap publication**
+6. **Crash after the canonical bootstrap cutover, before the ordinary migration's cutover**
+    - The active pair is the bootstrapped one, still at its pre-Journal version. Next start bootstraps its graph again and then migrates, whether or not the pre-Journal release used the database in between.
+
+7. **Crash during canonical bootstrap publication**
     - The supported pre-Journal database remains selected; next start re-queries/resolves the canonical artifact through the owned procedure before another publication attempt or cutover.
 
 ---
@@ -244,6 +250,7 @@ A compliant implementation must emit enough structured log information to recons
 | V10 | Repeated restarts at each crash cut-point | Deterministic re-entry into protocol (no silent success from wrong state) |
 | V11 | Pre-Journal database, canonical bootstrap artifact exists | Creator-resume or join completes before graph exposure |
 | V12 | Pre-Journal database, canonical bootstrap publication indeterminate | Fatal crash; pre-Journal database remains selected |
+| V13 | Older copy of the database than this installation's latest checkpoint, version differs from the running one | Fatal crash before anything is committed; moving the copy away restores the checkpoint |
 
 ---
 

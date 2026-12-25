@@ -40,10 +40,8 @@
 
 const {
     isJoinedCanonicalBootstrap,
-    joinCanonicalBootstrap,
     makeCanonicalBootstrapSnapshot,
     readLegacyBootstrapState,
-    stageCanonicalBootstrap,
 } = require("../src/generators/incremental_graph/journal/bootstrap");
 
 const {
@@ -60,9 +58,7 @@ const {
     nodeKeyToCanonicalString,
 } = require("../src/generators/incremental_graph/journal");
 
-const {
-    projectRetainedJournal,
-} = require("../src/generators/incremental_graph/journal/oracle");
+const { joinCanonicalBootstrap, projectRetainedJournal, stageCanonicalBootstrap } = require("./merge_rules_helpers");
 
 const CREATOR = "aaaaaaaaa";
 const JOINER = "bbbbbbbbb";

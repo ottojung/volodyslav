@@ -6,7 +6,7 @@
  * semantic no-op. Two parts of the production path act on that:
  *
  * - the transport reads the host branch's committed metadata with `git show`, checks
- *   that the branch holds the last record of each writer it names, and, when `isSourceSnapshotIncorporated` answers that the receiver
+ *   that the branch holds the last records of each writer it names, and, when `isSourceSnapshotIncorporated` answers that the receiver
  *   covers it, skips the worktree checkout, the whole-tree scan and the
  *   synchronization; and
  * - a synchronization which is not state-advancing publishes nothing and keeps the
@@ -29,7 +29,6 @@ const {
 const {
     createIncrementalGraph,
     isSourceSnapshotIncorporated,
-    syncJournalReceiverToSource,
 } = require("../src/generators/incremental_graph");
 const { makeJournalRecordKey, readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
 const {
@@ -40,18 +39,20 @@ const {
 const { journalKeyToString } = require("../src/generators/incremental_graph/database");
 const { readHeldSourceSummary } = require("../src/generators/incremental_graph/database/held_source_summary");
 const { makeInterface } = require("../src/generators/interface");
-const { journalTextToString } = require("../src/generators/incremental_graph/database/types");
+const { journalTextToString, stringToJournalKey } = require("../src/generators/incremental_graph/database/types");
 const { keyToRelativePath } = require("../src/generators/incremental_graph/database/encoding");
 const { stringToJournalText } = require("../src/generators/incremental_graph/database/types");
 
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
-const metaEventsComputor = require("../src/generators/individual/meta_events/wrapper").computor;
+const { mergeEvents } = require("./all_events_test_helpers");
+const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventContextComputor = require("../src/generators/individual/event_context/wrapper").computor;
 
 const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
+const { syncJournalReceiverToSource } = require("./merge_rules_helpers");
 
 jest.setTimeout(120000);
 
@@ -72,8 +73,7 @@ const CREATOR = {
  * @returns {Promise<import("../src/generators/incremental_graph").IncrementalGraph>}
  */
 async function makeRealGraph(capabilities, db, original) {
-    const box = allEventsModule.makeBox();
-    box.value = [
+    const events = [
         {
             id: eventId.fromString("aaaaaaaaa:1"),
             date: fromISOString("2020-01-01T09:00:00.000Z"),
@@ -82,11 +82,12 @@ async function makeRealGraph(capabilities, db, original) {
             creator: CREATOR,
         },
     ];
-    return await createIncrementalGraph(capabilities, db, [
+    const graph = await createIncrementalGraph(capabilities, db, [
         {
             output: "all_events",
             inputs: [],
-            computor: allEventsModule.makeComputor(box, {}),
+            computor: allEventsModule.computor,
+            merge: require("../src/generators/individual").allEvents.merge,
             isDeterministic: false,
             hasSideEffects: false,
         },
@@ -105,6 +106,8 @@ async function makeRealGraph(capabilities, db, original) {
             hasSideEffects: false,
         },
     ]);
+    await mergeEvents(graph, events);
+    return graph;
 }
 
 /**
@@ -285,19 +288,18 @@ async function retainedIdsOf(db) {
 async function summaryOf(db) {
     const storage = db.getSchemaStorage();
     const stateText = await storage.journal.get('state');
-    /** @type {Set<string>} */
-    const journalKeys = new Set();
+    /** @type {Map<string, string>} */
+    const journalTexts = new Map();
     for await (const key of storage.journal.keys()) {
-        journalKeys.add(String(key));
+        journalTexts.set(String(key), journalTextToString(await storage.journal.get(key)));
     }
     return {
         fingerprint: await storage.global.get('fingerprint'),
         version: await storage.global.get('version'),
         graphScheme: await storage.global.get('graph_scheme'),
         committedState: JSON.parse(journalTextToString(stateText)),
-        holdsJournalKeys: async (/** @type {ReadonlyArray<string>} */ keys) =>
-            keys.every((key) => journalKeys.has(key)),
-        lacksJournalKey: async (/** @type {string} */ key) => !journalKeys.has(key),
+        readJournalText: async (/** @type {string} */ key) => journalTexts.get(key),
+        lacksJournalKey: async (/** @type {string} */ key) => !journalTexts.has(key),
     };
 }
 
@@ -573,22 +575,30 @@ describe('a host branch the receiver already incorporated is not transferred aga
         }
         const later = await gitCallsOfOneSync();
 
-        // Four small metadata files, the last record of the one writer the host's
-        // frontier names, and one path lookup for a record past its head.
-        expect(first).toEqual({ show: 4, 'cat-file': 1, 'ls-tree': 1 });
+        // Four small metadata files, the last two records of the one writer the host's
+        // frontier names (a validation, which states no time of its own, and the value
+        // before it, which does), and one path lookup for a record past its head.
+        expect(first).toEqual({ show: 6, 'ls-tree': 1 });
         expect(later).toEqual(first);
     });
 
     test('the shipped synchronization entry point skips an incorporated host', async () => {
         const { receiverCapabilities, sourceDatabase } = await receiverWithPublishedSource('shipped');
         await sourceDatabase.close();
+        // This test's graph is not the release's default graph, so the interface is given
+        // its open database, and reopening after each finished synchronization stops at
+        // the schema check.
         const iface = makeInterface(() => receiverCapabilities);
-        await iface.synchronizeDatabase();
+        const synchronizeOnce = async () => {
+            iface._database = await getRootDatabase(receiverCapabilities);
+            await expect(iface.synchronizeDatabase()).rejects.toThrow(/graph_scheme string mismatch/);
+        };
+        await synchronizeOnce();
         const skipped = () => receiverCapabilities.logger.logInfo.mock.calls.filter(
             (/** @type {Array<unknown>} */ call) => call[1] === 'Host branch is already incorporated; skipping merge'
         ).length;
         expect(skipped()).toBe(0);
-        await iface.synchronizeDatabase();
+        await synchronizeOnce();
         // `Interface.synchronizeDatabase` wires the check in; without it the second
         // synchronization would check the host out again.
         expect(skipped()).toBe(1);
@@ -614,8 +624,9 @@ describe('the incorporation skip falls back to the ordinary synchronization when
 
         // Both receivers fail the same way; only their fingerprints differ.
         const anonymous = (/** @type {unknown} */ failure) => String(failure).replace(/[a-z]{16}/g, 'W');
+        // The device's own checkpoint notices the loss before any host is looked at.
         expect(ordinaryFailure).toBeDefined();
-        expect(worktreeAdds()).toBe(1);
+        expect(worktreeAdds()).toBe(0);
         expect(anonymous(skippingFailure)).toBe(anonymous(ordinaryFailure));
     });
 
@@ -762,10 +773,10 @@ describe('the incorporation skip falls back to the ordinary synchronization when
         await dropLastOwnRecord(receiverCapabilities);
         const worktreeAdds = instrumentWorktreeAdds(receiverCapabilities);
 
-        // Only the reconciliation of the receiver's committed state with its retained
-        // records notices this: the committed state still names the dropped record.
+        // The committed state and the device's own checkpoint both still name the dropped
+        // record; the checkpoint is asked first, before any host is looked at.
         const failure = await failureOf(() => productionSync(receiverCapabilities));
-        expect(worktreeAdds()).toBe(1);
+        expect(worktreeAdds()).toBe(0);
         expect(failure).toBeDefined();
     });
 
@@ -930,29 +941,32 @@ describe('isSourceSnapshotIncorporated', () => {
         }
     });
 
-    test('asks the source for the last record of every writer its frontier names', async () => {
+    test('asks the source for the last records of every writer its frontier names', async () => {
         const pair = await incorporatedPair('heads');
         try {
-            /** @type {Array<ReadonlyArray<string>>} */
+            /** @type {Array<string>} */
             const asked = [];
-            const answering = (/** @type {boolean} */ answer) => ({
+            const answering = (/** @type {(text: string | undefined) => string | undefined} */ change) => ({
                 ...pair.summary,
-                holdsJournalKeys: async (/** @type {ReadonlyArray<string>} */ keys) => {
-                    asked.push(keys);
-                    return answer;
+                readJournalText: async (/** @type {string} */ key) => {
+                    asked.push(key);
+                    return change(await pair.summary.readJournalText(key));
                 },
             });
-            expect(await check(pair.receiver, answering(false))).toBe(false);
-            expect(await check(pair.receiver, answering(true))).toBe(true);
+            expect(await check(pair.receiver, answering(() => undefined))).toBe(false);
+            // Another record under the same key: the two databases forked.
+            expect(await check(pair.receiver, answering((text) => text + ' '))).toBe(false);
+            asked.length = 0;
+            expect(await check(pair.receiver, answering((text) => text))).toBe(true);
             const writers = pair.summary.committedState.committedFrontier
                 .filter((/** @type {[string, string]} */ entry) => entry[1] !== '0')
                 .map((/** @type {[string, string]} */ entry) => entry[0]);
             expect(writers.length).toBeGreaterThan(0);
-            for (const keys of asked) {
-                expect(keys).toHaveLength(writers.length);
-                for (const writer of writers) {
-                    expect(keys.some((key) => key.startsWith('record|' + writer + '|'))).toBe(true);
-                }
+            // Each writer's last record is a validation, which states no time of its own, so
+            // the value before it is compared too.
+            expect(asked).toHaveLength(2 * writers.length);
+            for (const writer of writers) {
+                expect(asked.some((key) => key.startsWith('record|' + writer + '|'))).toBe(true);
             }
         } finally {
             await pair.receiver.close();
@@ -970,7 +984,7 @@ describe('isSourceSnapshotIncorporated', () => {
                     writerHead: '0',
                 },
                 // A fresh host which has authored nothing holds no record at all.
-                holdsJournalKeys: async () => true,
+                readJournalText: async () => 'any',
                 lacksJournalKey: async () => true,
             };
             // The ordinary path refuses a source that retains no record, so an empty
@@ -1000,7 +1014,7 @@ describe('isSourceSnapshotIncorporated', () => {
             const state = structuredClone(pair.summary.committedState);
             // A writer sorting after every real fingerprint, which the receiver does not retain.
             state.committedFrontier.push(['zzzzzzzzzzzzzzzz', '1']);
-            const ahead = { ...pair.summary, committedState: state, holdsJournalKeys: async () => true };
+            const ahead = { ...pair.summary, committedState: state, readJournalText: async () => 'any' };
             expect(await check(pair.receiver, ahead)).toBe(false);
         } finally {
             await pair.receiver.close();
@@ -1024,8 +1038,10 @@ describe('isSourceSnapshotIncorporated', () => {
             const own = summary.committedState.committedFrontier.find((/** @type {[string, string]} */ entry) => entry[1] !== '0');
             const present = journalKeyToString(makeJournalRecordKey(makeJournalAuthor(own[0]), makeJournalSequence(own[1])));
             const absent = journalKeyToString(makeJournalRecordKey(makeJournalAuthor('zzzzzzzzzzzzzzzz'), makeJournalSequence('1')));
-            expect(await summary.holdsJournalKeys([present])).toBe(true);
-            expect(await summary.holdsJournalKeys([present, absent])).toBe(false);
+            expect(await summary.readJournalText(present)).toBe(
+                journalTextToString(await db.getSchemaStorage().journal.get(stringToJournalKey(present)))
+            );
+            expect(await summary.readJournalText(absent)).toBeUndefined();
         } finally {
             await db.close();
         }

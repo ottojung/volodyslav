@@ -51,6 +51,7 @@ const {
     stringToNodeKeyString,
     setIdentifierMapping,
     makeEmptyIdentifierLookup,
+    requireComputedValue,
 } = require("./database");
 const {
     compareAuthorityTime,
@@ -154,7 +155,7 @@ function graphOperationsOf(storage, resolution) {
     for (const occurrence of resolution.projection.occurrences) {
         const identifier = occurrence.nodeIdentifier;
         operations.push(
-            storage.values.putOp(identifier, occurrence.payload),
+            storage.values.putOp(identifier, requireComputedValue(occurrence.payload)),
             storage.timestamps.putOp(identifier, {
                 createdAt: occurrence.createdAt,
                 modifiedAt: occurrence.modifiedAt,
@@ -204,9 +205,10 @@ function identifierOf(occurrences, inputKeyString) {
  *
  * @param {RootDatabase} rootDatabase
  * @param {StartupCanonicalBootstrap} resolution
+ * @param {import('./journal').MergeOf} mergeOf - The running release's merge rule per node.
  * @returns {Promise<ReplicaName>}
  */
-async function installCanonicalBootstrap(rootDatabase, resolution) {
+async function installCanonicalBootstrap(rootDatabase, resolution, mergeOf) {
     if (!isStartupCanonicalBootstrap(resolution)) {
         throw new Error("installCanonicalBootstrap requires a resolved canonical bootstrap");
     }
@@ -222,6 +224,7 @@ async function installCanonicalBootstrap(rootDatabase, resolution) {
         records: resolution.records,
         localWriter: resolution.localWriter,
         currentInputKeysOfNode,
+        mergeOf,
     });
     if ("error" in built) {
         throw built.error;
@@ -245,7 +248,12 @@ async function installCanonicalBootstrap(rootDatabase, resolution) {
     operations.push(storage.global.putOp("version", resolution.databaseVersion));
     operations.push(storage.global.putOp("fingerprint", journalAuthorToString(resolution.localWriter)));
     await storage.batch(operations);
+    // On disk before the pointer, and the pointer on disk before anything is made from the
+    // new replica: the next step commits a checkpoint of it, and a power cut must not leave a
+    // checkpoint of a database which is not there.
+    await rootDatabase._rawSync();
     await rootDatabase.setCurrentReplicaPointer(target);
+    await rootDatabase._rawSync();
     return target;
 }
 

@@ -35,7 +35,7 @@
 /** @typedef {import('./types').JournalRecordId} JournalRecordId */
 /** @typedef {import('./types').JournalSequence} JournalSequence */
 /** @typedef {import('../database/node_key').NodeKey} NodeKey */
-/** @typedef {import('../database/types').ComputedValue} ComputedValue */
+/** @typedef {import('./immutable').JsonValue} JsonValue */
 /** @typedef {import('../database/types').NodeIdentifier} NodeIdentifier */
 /** @typedef {import('./emission').CommittedWriterState} CommittedWriterState */
 /** @typedef {import('./emission').FinalizedPublication} FinalizedPublication */
@@ -50,6 +50,7 @@ const {
     makeValueEvent,
     makeWriterStateRecord,
 } = require("./records");
+const { makeMergeEvent } = require("./merge_record");
 const { allocateAuthority, contextOf, epochMillisecondsOf } = require("./emission");
 const {
     frontierJoin,
@@ -80,7 +81,7 @@ const {
  * The properties that this typedef carries are:
  * - `node` is a target-representation `NodeKey` which is present in the migration
  *   target graph and whose occurrence converted history does not already name;
- * - `payload` is the target-version `ComputedValue` of exactly that occurrence;
+ * - `payload` is the target-version value of exactly that occurrence;
  * - `reason` names why the occurrence is authored: `migration` when the migration
  *   genuinely produces the occurrence at the cut, and `bootstrap` when the migration
  *   transports a persisted legacy occurrence which no converted record names.
@@ -104,7 +105,7 @@ const {
  * @property {"migrate-value"} kind
  * @property {NodeKey} node - The target-representation node key.
  * @property {NodeIdentifier} nodeIdentifier - The materialization this occurrence belongs to.
- * @property {ComputedValue} payload - The target-version value.
+ * @property {JsonValue} payload - The target-version value.
  * @property {string} createdAt - Canonical whole-millisecond instant the occurrence was created.
  * @property {string} modifiedAt - Canonical whole-millisecond instant the occurrence was last modified.
  * @property {"migration" | "bootstrap"} reason - Why this occurrence is authored.
@@ -163,7 +164,44 @@ const {
  */
 
 /**
- * @typedef {MigrationValueIntent | MigrationDeleteIntent | MigrationInvalidateIntent} MigrationIntent
+ * One change which makes a target-present node with a merge rule hold its target
+ * value: M1 authors one `MergeEvent` per intent
+ * (`incremental-graph-journal-migrations.md` §15a). A database written before the
+ * node had merge records holds its value only in `ValueEvent` payloads, which a
+ * merge record outranks, so this is the record that keeps an upgraded database's
+ * value.
+ *
+ * The properties that this typedef carries are:
+ * - `node` names a target-present node with a merge rule;
+ * - with `reason` `"bootstrap"` (a restatement), `change` is the rule's
+ *   `toward(S, target)` for the state `S` of the converted history's merge
+ *   records; with `reason` `"migration"` (an ordinary change), it is
+ *   `toward(S', target)` for the state `S'` holding `S` and that restatement, so
+ *   it names only what an ordinary record decides and the restatement could not
+ *   change; one node has at most one intent of each reason;
+ * - `modifiedAt` is the target occurrence's modification time.
+ *
+ * The proof of those properties is guaranteed by:
+ * - this typedef cannot enforce the properties by construction;
+ * - therefore every function that constructs a `MigrationMergeIntent` is part of the
+ *   proof. The current construction site is:
+ *   - `mergeIntentsOf(...)` in `migration_merge.js`: satisfies the property
+ *     because it folds the converted history the target carries, takes each target
+ *     value and modification time from the target graph state the cutover wrote,
+ *     and asks the rule for each change in turn, emitting no intent for a change
+ *     the rule reports as `undefined`.
+ *
+ * @typedef {object} MigrationMergeIntent
+ * @property {"migrate-merge"} kind
+ * @property {NodeKey} node
+ * @property {unknown} change - Plain JSON the node's merge rule wrote, or `null` for a
+ *   change which carries only `modifiedAt`.
+ * @property {string} modifiedAt
+ * @property {"bootstrap" | "migration"} reason
+ */
+
+/**
+ * @typedef {MigrationValueIntent | MigrationDeleteIntent | MigrationInvalidateIntent | MigrationMergeIntent} MigrationIntent
  */
 
 /**
@@ -373,6 +411,8 @@ function finalizeMigrationEmission(request) {
             );
         } else if (intent.kind === "migrate-invalidate") {
             record = makeInvalidateEvent(base, makeNodeScope(), "migration");
+        } else if (intent.kind === "migrate-merge") {
+            record = makeMergeEvent(base, intent.change, intent.modifiedAt, intent.reason);
         } else {
             record = makeDeleteEvent(base, "migration");
         }

@@ -1,7 +1,8 @@
-const { isProcessFailedError, isCommandUnavailable } = require("../subprocess");
+const { isCommandUnavailable } = require("../subprocess");
 const { git } = require("../executables");
 const defaultBranch = require("./default_branch");
-const { configureRemoteForAllBranches, ensureCurrentBranch } = require("./branch_setup");
+const { ensureCurrentBranch } = require("./branch_setup");
+const { pull, isDivergedBranchError, isExitCodeOneError, isSnapshotRefusedError } = require("./pull");
 const { mergeRemoteHostBranches, MergeHostBranchesError, isMergeHostBranchesError } = require("./merge_host_branches");
 
 /** @typedef {import('../subprocess/command').Command} Command */
@@ -41,23 +42,6 @@ function isPushError(object) {
 }
 
 /**
- * Determine whether a ProcessFailedError came from a git diff --exit-code
- * call that returned exit code 1, meaning differences were found.
- * @param {unknown} error
- * @returns {boolean}
- */
-function isDiffHasChangesError(error) {
-    return (
-        isProcessFailedError(error) &&
-        error.originalError !== undefined &&
-        typeof error.originalError === 'object' &&
-        error.originalError !== null &&
-        'code' in error.originalError &&
-        error.originalError.code === 1
-    );
-}
-
-/**
  * Run git diff --cached --quiet --exit-code to determine whether there are
  * staged changes.  Repository-selection arguments such as -C, --git-dir,
  * --work-tree, etc. are passed before the git subcommand.
@@ -77,7 +61,7 @@ async function hasStagedChanges(capabilities, repositoryArgs) {
         );
         return false;
     } catch (error) {
-        if (isDiffHasChangesError(error)) {
+        if (isExitCodeOneError(error)) {
             return true;
         }
         throw error;
@@ -169,11 +153,10 @@ async function makePushable(capabilities, workDirectory) {
  * @param {Capabilities} capabilities - The capabilities object containing the git command.
  * @param {string} remote_uri - The repository path to pull from (can be a remote URI or local path)
  * @param {string} work_directory - The repository directory to pull to
- * @param {{ branch?: string }} [options] - Optional clone options.
  * @returns {Promise<void>}
  */
-async function clone(capabilities, remote_uri, work_directory, options) {
-    const branch = (options && options.branch) ? options.branch : defaultBranch(capabilities);
+async function clone(capabilities, remote_uri, work_directory) {
+    const branch = defaultBranch(capabilities);
     await capabilities.git.call(
         "-c",
         "safe.directory=*",
@@ -189,50 +172,6 @@ async function clone(capabilities, remote_uri, work_directory, options) {
         "--",
         remote_uri,
         work_directory
-    );
-}
-
-/**
- * Pull changes from the remote repository.
- * @param {Capabilities} capabilities - The capabilities object containing the git command.
- * @param {string} workDirectory - The repository directory to pull from
- * @returns {Promise<void>}
- */
-async function pull(capabilities, workDirectory) {
-    const branch = defaultBranch(capabilities);
-    await configureRemoteForAllBranches(capabilities, workDirectory);
-    await capabilities.git.call(
-        "-C",
-        workDirectory,
-        "-c",
-        "safe.directory=*",
-        "-c",
-        "user.name=volodyslav",
-        "-c",
-        "user.email=volodyslav",
-        "fetch",
-        "--quiet",
-        "origin"
-    );
-    if (!(await ensureCurrentBranch(capabilities, workDirectory))) {
-        return;
-    }
-    // Merge the already-fetched remote ref rather than calling git-pull,
-    // which would perform a redundant second fetch.
-    await capabilities.git.call(
-        "-C",
-        workDirectory,
-        "-c",
-        "safe.directory=*",
-        "-c",
-        "user.name=volodyslav",
-        "-c",
-        "user.email=volodyslav",
-        "merge",
-        "--quiet",
-        "--no-edit",
-        "--ff-only",
-        `origin/${branch}`
     );
 }
 
@@ -271,73 +210,6 @@ async function push(capabilities, workDirectory) {
 }
 
 /**
- * Fetch from the remote and reset the local branch work tree to match the
- * remote branch content. If files changed, create a commit with a merge-like
- * message so reset mode remains push-safe with a normal push.
- *
- * @param {Capabilities} capabilities - The capabilities object containing the git command.
- * @param {string} workDirectory - The repository directory to reset
- * @param {string} [resetToHostname] - Optional hostname branch to reset to.
- * @returns {Promise<void>}
- * @throws {Error} When git fetch/read-tree/commit operation fails
- */
-async function fetchAndReconcile(capabilities, workDirectory, resetToHostname) {
-    const branch = resetToHostname === undefined
-        ? defaultBranch(capabilities)
-        : `${resetToHostname}-main`;
-    await configureRemoteForAllBranches(capabilities, workDirectory);
-    await capabilities.git.call(
-        "-C",
-        workDirectory,
-        "-c",
-        "safe.directory=*",
-        "-c",
-        "user.name=volodyslav",
-        "-c",
-        "user.email=volodyslav",
-        "fetch",
-        "--quiet",
-        "origin"
-    );
-    await ensureCurrentBranch(capabilities, workDirectory);
-    await capabilities.git.call(
-        "-C",
-        workDirectory,
-        "-c",
-        "safe.directory=*",
-        "-c",
-        "user.name=volodyslav",
-        "-c",
-        "user.email=volodyslav",
-        "read-tree",
-        "--quiet",
-        "--reset",
-        "-u",
-        `origin/${branch}`
-    );
-    if (!(await hasStagedChanges(capabilities, [
-        "-C", workDirectory,
-        "-c", "safe.directory=*",
-    ]))) {
-        return;
-    }
-    await capabilities.git.call(
-        "-C",
-        workDirectory,
-        "-c",
-        "safe.directory=*",
-        "-c",
-        "user.name=volodyslav",
-        "-c",
-        "user.email=volodyslav",
-        "commit",
-        "--quiet",
-        "--message",
-        `Merge-like reset to origin/${branch}`
-    );
-}
-
-/**
  * Initialize a new git repository.
  * @param {Capabilities} capabilities - The capabilities object containing the git command.
  * @param {string} workDirectory - The directory to initialize as a git repository
@@ -364,14 +236,15 @@ async function init(capabilities, workDirectory) {
 }
 
 module.exports = {
+    isDivergedBranchError,
     ensureGitAvailable,
     commit,
     makePushable,
     clone,
     pull,
+    isSnapshotRefusedError,
     mergeRemoteHostBranches,
     push,
-    fetchAndReconcile,
     init,
     PushError,
     isPushError,

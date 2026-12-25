@@ -1,3 +1,5 @@
+const { UNFINISHED_DIRECTORY } = require("../event").asset;
+
 /** @typedef {import('../subprocess/command').Command} Command */
 /** @typedef {import('../environment').Environment} Environment */
 /** @typedef {import('../logger').Logger} Logger */
@@ -45,6 +47,12 @@ function withTrailingSlash(p) {
  * Synchronizes the assets directory with the remote repository using rsync. Does
  * nothing on the Skrynia transport.
  * Performs a pull (remote → local) followed by a push (local → remote).
+ *
+ * An asset never changes once it is written, so a file which exists on both sides is
+ * left alone on both, whatever it holds: a damaged copy cannot replace a good one.
+ * Assets which are still being written are left out.
+ *
+ * The push is attempted even when the pull fails, so new files still reach the remote.
  * @param {Capabilities} capabilities
  * @returns {Promise<void>}
  */
@@ -74,6 +82,8 @@ async function synchronize(capabilities) {
         return await capabilities.rsync.call(
             "--recursive",
             "--times",
+            "--ignore-existing",
+            `--exclude=/${UNFINISHED_DIRECTORY}/`,
             "--partial-dir=.rsync-partial",
             "--info=stats2",
             "--human-readable",
@@ -83,30 +93,23 @@ async function synchronize(capabilities) {
         );
     }
 
-    async function pull() {
-        try {
-            return await rsync(remote, local);
-        } catch (error) {
-            throw new AssetsSynchronizationError(
-                `Failed to pull assets from remote: ${error}`,
-                error,
-            );
-        }
-    }
+    /** @type {AssetsSynchronizationError[]} */
+    const errors = [];
 
-    async function push() {
-        try {
-            return await rsync(local, remote);
-        } catch (error) {
-            throw new AssetsSynchronizationError(
-                `Failed to push assets to remote: ${error}`,
-                error,
-            );
-        }
-    }
+    const pullResult = await rsync(remote, local).catch((error) => {
+        errors.push(new AssetsSynchronizationError(`Failed to pull assets from remote: ${error}`, error));
+    });
+    const pushResult = await rsync(local, remote).catch((error) => {
+        errors.push(new AssetsSynchronizationError(`Failed to push assets to remote: ${error}`, error));
+    });
 
-    const pullResult = await pull();
-    const pushResult = await push();
+    const [first, second] = errors;
+    if (first !== undefined && second !== undefined) {
+        throw new AssetsSynchronizationError(`${first.message}; ${second.message}`, first.cause);
+    }
+    if (first !== undefined) {
+        throw first;
+    }
 
     capabilities.logger.logInfo(
         { pullResult, pushResult },

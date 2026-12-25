@@ -48,7 +48,7 @@ function nodeNamesOf(state) {
     for (const mapping of [
         state.heads, state.certificates, state.selected, state.proofs.selected,
         state.proofs.certificates, state.proofs.nodeScoped, state.proofs.valueScoped,
-        state.proofs.proofScoped,
+        state.proofs.proofScoped, state.proofs.folds,
     ]) {
         for (const name of mapping.keys()) names.add(name);
     }
@@ -61,10 +61,11 @@ function encodeNodeShard(state, node) {
     const proofs = state.proofs;
     const selected = state.heads.get(node);
     const summary = new ProofSummaryClass(
-        onlyNode(proofs.selected, node), proofs.currentInputKeysOfNode,
+        onlyNode(proofs.selected, node), proofs.currentInputKeysOfNode, proofs.mergeOf,
         onlyNode(proofs.certificates, node), onlyNode(proofs.nodeScoped, node),
         onlyNode(proofs.valueScoped, node), onlyNode(proofs.proofScoped, node)
     );
+    summary.folds = onlyNode(proofs.folds, node);
     const head = selected?.winner;
     return JSON.stringify({
         node,
@@ -102,7 +103,7 @@ function encodeShardMetadata(state) {
  *   proofs: {
  *     selected: Array<unknown>, certificates: Array<unknown>,
  *     nodeScoped: Array<unknown>, valueScoped: Array<unknown>,
- *     proofScoped: Array<unknown>
+ *     proofScoped: Array<unknown>, folds: Array<unknown>
  *   }
  * }}
  */
@@ -114,7 +115,7 @@ function emptyStateFromMetadata(metadata) {
         certificates: [],
         proofs: {
             selected: [], certificates: [], nodeScoped: [],
-            valueScoped: [], proofScoped: [],
+            valueScoped: [], proofScoped: [], folds: [],
         },
     };
 }

@@ -34,12 +34,12 @@ const { runCanonicalBootstrapGate } = require("../src/generators/incremental_gra
 const {
     makeCanonicalBootstrapSnapshot,
     makeCohortBootstrapSource,
-    stageCanonicalBootstrap,
 } = require("../src/generators/incremental_graph/journal");
 const { readLegacyBootstrapState } = require("../src/generators/incremental_graph/journal");
 const { readRetainedJournal } = require("../src/generators/incremental_graph/journal_store");
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
-const metaEventsComputor = require("../src/generators/individual/meta_events/wrapper").computor;
+const { mergeEvents } = require("./all_events_test_helpers");
+const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
 const { DateTime: LuxonDateTime } = require("luxon");
@@ -52,6 +52,7 @@ const { queryCanonicalBootstrap, isCanonicalBootstrapExists } = require("../src/
 const { stubIncrementalDatabaseRemote } = require("./stub_incremental_database_remote");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubLogger, stubEnvironment, stubDatetime, stubRandomSeed, ensureLiveDatabaseDirectory } = require("./stubs");
+const { stageCanonicalBootstrap } = require("./merge_rules_helpers");
 
 const CREATOR = {
     name: "tester",
@@ -70,8 +71,7 @@ const OTHER_CREATOR = "zzzzzzzzz";
  * @returns {Promise<object>}
  */
 async function makeRealGraph(capabilities, db) {
-    const box = allEventsModule.makeBox();
-    box.value = [
+    const events = [
         {
             id: eventId.fromString("aaaaaaaaa:1"),
             date: fromISOString("2020-01-01T09:00:00.000Z"),
@@ -91,7 +91,8 @@ async function makeRealGraph(capabilities, db) {
         {
             output: "all_events",
             inputs: [],
-            computor: allEventsModule.makeComputor(box, {}),
+            computor: allEventsModule.computor,
+            merge: require("../src/generators/individual").allEvents.merge,
             isDeterministic: false,
             hasSideEffects: false,
         },
@@ -103,7 +104,7 @@ async function makeRealGraph(capabilities, db) {
             hasSideEffects: false,
         },
     ]);
-    await graph.pull("all_events");
+    await mergeEvents(graph, events);
     await graph.pull("meta_events");
     return graph;
 }
@@ -337,7 +338,7 @@ async function startupOverPreJournalInterface(unavailable = false) {
 
     const first = makeInterface(() => capabilities);
     await first.ensureInitialized();
-    await first.update([
+    await first.mergeEntries([
         {
             id: eventId.fromString("aaaaaaaaa:1"),
             date: fromISOString("2020-01-01T09:00:00.000Z"),
@@ -466,7 +467,7 @@ describe("Journal 3 startup canonical-bootstrap gate", () => {
         await db.close();
     });
 
-    test("an artifact this replica authored is resumed from the cohort's held copy", async () => {
+    test("an artifact this replica authored at an earlier attempt is joined under a new writer", async () => {
         const { db } = await preJournalReplica();
         const artifact = await ownArtifactOf(db);
         const materializationBefore = await persistedMaterialization(db);
@@ -476,9 +477,10 @@ describe("Journal 3 startup canonical-bootstrap gate", () => {
             source: holdingCohortSource(artifact),
         });
         expect(outcome.status).toBe("canonical-bootstrapped");
-        expect(outcome.operation).toBe("resume-canonical-creator");
-        // A resume transports the persisted identities: it mints no identifier, so the
-        // node key each persisted identifier names is the same one afterwards.
+        expect(outcome.operation).toBe("join-canonical-bootstrap");
+        // Every bootstrap writes under a new identity, so nothing it authors can collide
+        // with records the earlier attempt already published. The occurrences are the same
+        // ones, so the node key each persisted identifier names is the same one afterwards.
         expect(await persistedMaterialization(db)).toEqual(materializationBefore);
         await db.close();
     });
@@ -633,13 +635,12 @@ async function directInputsOf(storage, serializedLookup) {
  * @returns {Array<object>}
  */
 function nodeDefsOf() {
-    const box = allEventsModule.makeBox();
-    box.value = [];
     return [
         {
             output: "all_events",
             inputs: [],
-            computor: allEventsModule.makeComputor(box, {}),
+            computor: allEventsModule.computor,
+            merge: require("../src/generators/individual").allEvents.merge,
             isDeterministic: false,
             hasSideEffects: false,
         },
@@ -716,7 +717,7 @@ test("pre-Journal older version resolves canonical bootstrap before Journal-awar
 
     const first = makeInterface(() => capabilities);
     await first.ensureInitialized();
-    await first.update([{
+    await first.mergeEntries([{
         id: eventId.fromString("aaaaaaaaa:1"),
         date: fromISOString("2020-01-01T09:00:00.000Z"),
         original: "an event",
@@ -749,7 +750,7 @@ test("unavailable canonical transport over an older pre-Journal replica cannot m
     await stubIncrementalDatabaseRemote(capabilities);
     const first = makeInterface(() => capabilities);
     await first.ensureInitialized();
-    await first.update([{
+    await first.mergeEntries([{
         id: eventId.fromString("aaaaaaaaa:1"),
         date: fromISOString("2020-01-01T09:00:00.000Z"),
         original: "an event",

@@ -28,6 +28,7 @@ const { isDirScannerError } = require("../../filesystem").dirscanner;
  * @property {import('../../subprocess/command').Command} git - A command instance for Git operations.
  * @property {import('../../random/seed').NonDeterministicSeed} seed - A random number generator.
  * @property {import('../../filesystem/deleter').FileDeleter} deleter - A file deleter instance.
+ * @property {import('../../filesystem/mover').FileMover} mover - A file mover instance.
  * @property {import('../../filesystem/copier').FileCopier} copier - A file copier instance.
  * @property {import('../../filesystem/writer').FileWriter} writer - A file writer instance.
  * @property {import('../../sleeper').SleepCapability} sleeper - A sleeper instance.
@@ -221,6 +222,13 @@ async function handleAdditionalProperties(req, res, capabilities, reqId) {
             "additional-properties: incremental graph is not initialized",
         );
         res.status(503).json({ error: "Graph not initialized" });
+        return;
+    }
+
+    const deletedIds = await capabilities.interface.getDeletedEntryIds();
+    if (deletedIds.includes(id)) {
+        // A deleted entry is hidden, so nothing is computed for it.
+        res.status(404).json({ error: "Entry not found" });
         return;
     }
 

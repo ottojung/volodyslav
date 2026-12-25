@@ -63,14 +63,12 @@ function constantShape(expected) {
 }
 
 /**
- * A closed object: every declared member must be present with its declared
- * shape, and a member which the declaration does not declare is rejected
- * instead of being carried into meaning by whichever reader happens to see it.
+ * An object which has at least the declared members, each with its declared shape.
+ * Any other member is kept as it is and not checked.
  * @param {Record<string, Shape>} required
- * @param {Record<string, Shape>} [optional]
  * @returns {Shape}
  */
-function closedObjectShape(required, optional = {}) {
+function openObjectShape(required) {
     return (value, path) => {
         if (!isPlainRecord(value)) {
             return `${path} must be an object`;
@@ -83,6 +81,28 @@ function closedObjectShape(required, optional = {}) {
             if (violation !== undefined) {
                 return violation;
             }
+        }
+        return undefined;
+    };
+}
+
+/**
+ * A closed object: every declared member must be present with its declared
+ * shape, and a member which the declaration does not declare is rejected
+ * instead of being carried into meaning by whichever reader happens to see it.
+ * @param {Record<string, Shape>} required
+ * @param {Record<string, Shape>} [optional]
+ * @returns {Shape}
+ */
+function closedObjectShape(required, optional = {}) {
+    const declared = openObjectShape(required);
+    return (value, path) => {
+        const missing = declared(value, path);
+        if (missing !== undefined) {
+            return missing;
+        }
+        if (!isPlainRecord(value)) {
+            return `${path} must be an object`;
         }
         for (const [name, member] of Object.entries(value)) {
             if (hasOwnProperty.call(required, name)) {
@@ -170,6 +190,7 @@ module.exports = {
     nullableShape,
     numberShape,
     oneOfShape,
+    openObjectShape,
     stringOrUndefinedShape,
     stringRecordShape,
     stringShape,

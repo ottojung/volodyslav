@@ -19,6 +19,8 @@ const { nodeKeyStringToString } = require("../../database");
 const { makeJournalPublicationError } = require("../errors");
 const { epochMillisecondsOf } = require("../emission");
 const { makeValueEvent } = require("../records");
+const { makeMergeEvent } = require("../merge_record");
+const { changeToward } = require("../merge_contract");
 const { isExactSharedOccurrence, joiningValueOrder } = require("./joining_support");
 
 /** @typedef {import('../errors').AnyJournalError} JournalError */
@@ -64,6 +66,8 @@ const { isExactSharedOccurrence, joiningValueOrder } = require("./joining_suppor
  * @property {JoiningCursor} cursor - The joining replica's record cursor.
  * @property {() => Promise<Projection | JournalError>} replay - Replays the canonical
  *   cut together with the joining records authored so far.
+ * @property {import('../merge_contract').MergeOf} mergeOf - The current graph schema's
+ *   merge rule per node.
  */
 
 /**
@@ -71,7 +75,7 @@ const { isExactSharedOccurrence, joiningValueOrder } = require("./joining_suppor
  * @returns {Promise<JoiningOccurrences | JournalError>}
  */
 async function establishJoiningOccurrences(options) {
-    const { legacyState, canonicalOccurrences, cursor, replay } = options;
+    const { legacyState, canonicalOccurrences, cursor, replay, mergeOf } = options;
     // Pass J1: one occurrence per materialized joining node.
     /** @type {Map<string, JournalRecordId>} */
     const joiningOccurrenceValueId = new Map();
@@ -116,6 +120,34 @@ async function establishJoiningOccurrences(options) {
         cursor.append(record);
         joiningOccurrenceValueId.set(key, record.id);
         locallyAuthored.add(key);
+    }
+
+    // Pass J1m: a joining merge node's value is what its rule makes of its merge
+    // records, so each one this pass authored an occurrence for is followed by one
+    // bootstrap merge record restating its legacy value (the rule's change toward it
+    // from nothing). The node then holds what the rule makes of the canonical
+    // records and the joining ones together.
+    for (const legacyNode of joiningValueOrder(legacyState)) {
+        const merge = mergeOf(legacyNode.node);
+        const change = merge === undefined ? undefined : changeToward(merge, undefined, legacyNode.payload, String(legacyNode.nodeKeyString));
+        const key = nodeKeyStringToString(legacyNode.nodeKeyString);
+        if (change === undefined || !locallyAuthored.has(key)) {
+            continue;
+        }
+        const allocated = cursor.allocate(false, undefined);
+        if ("error" in allocated) {
+            return allocated.error;
+        }
+        const record = makeMergeEvent(
+            { ...allocated.fields, node: legacyNode.node },
+            change,
+            legacyNode.modifiedAt,
+            "bootstrap"
+        );
+        if (record instanceof Error) {
+            return record;
+        }
+        cursor.append(record);
     }
 
     const afterValues = await replay();

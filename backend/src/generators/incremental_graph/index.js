@@ -5,6 +5,7 @@
 
 const { createIncrementalGraph, isIncrementalGraph } = require('./class');
 const { makeUnchanged, isUnchanged } = require('./unchanged');
+const { isNotAMergeNodeError } = require('./merge');
 const { 
     makeInvalidNodeError, 
     isInvalidNode,
@@ -31,7 +32,16 @@ const {
     makeMissingTimestampError,
     isMissingTimestamp,
 } = require('./errors');
-const { makeRootDatabase, getRootDatabase, LIVE_DATABASE_WORKING_PATH, CHECKPOINT_WORKING_PATH } = require('./database');
+const {
+    makeRootDatabase,
+    getRootDatabase,
+    LIVE_DATABASE_WORKING_PATH,
+    CHECKPOINT_WORKING_PATH,
+    refusePreJournalDatabaseBehindCheckpoint,
+    isDatabaseBehindCheckpointError,
+    liveDatabaseIsEmpty,
+    moveDirectoryAside,
+} = require('./database');
 const { makeMigrationStorage, isMigrationStorage } = require('./migration_storage');
 const { runMigration, runMigrationUnsafe } = require('./migration_runner');
 const { rebuildProjection, isProjectionRebuildError } = require('./journal_rebuild');
@@ -60,10 +70,14 @@ const { gitInstallationRecoverySource } = require('./journal_git_recovery');
 const { gitCanonicalBootstrapSource } = require('./journal_git_bootstrap');
 const skryniaSync = require('./skrynia_sync');
 const {
+    compareMergeStamps,
     isCohortBootstrapSource,
     isJournalVersionCompatibilityError,
     makeJournalPublicationError,
+    readMergeStamp,
 } = require('./journal');
+const { mergeOfNodeDefs } = require('./graph_schema');
+const { computedValueViolation } = require('./database');
 const { makeIdentityJournalFormatCodec } = require('./migration_codec');
 const {
     isSourceSnapshotIncorporated,
@@ -92,7 +106,20 @@ const {
 /** @typedef {import('./class').IncrementalGraph} IncrementalGraph */
 /** @typedef {import('./unchanged').Unchanged} Unchanged */
 
+/**
+ * @template [V=import('./journal').JsonValue]
+ * @typedef {import('./journal').NodeMerge<V>} NodeMerge
+ */
+/** @typedef {import('./journal').MergeOf} MergeOf */
+/** @typedef {import('./journal').MergeStamp} MergeStamp */
+/** @typedef {import('./journal').StampedChange} StampedChange */
+
 module.exports = {
+    compareMergeStamps,
+    computedValueViolation,
+    mergeOfNodeDefs,
+    readMergeStamp,
+    isNotAMergeNodeError,
     isCohortBootstrapSource,
     isJournalVersionCompatibilityError,
     makeJournalPublicationError,
@@ -101,6 +128,10 @@ module.exports = {
     getRootDatabase,
     LIVE_DATABASE_WORKING_PATH,
     CHECKPOINT_WORKING_PATH,
+    refusePreJournalDatabaseBehindCheckpoint,
+    isDatabaseBehindCheckpointError,
+    liveDatabaseIsEmpty,
+    moveDirectoryAside,
     createIncrementalGraph,
     isIncrementalGraph,
     makeUnchanged,

@@ -9,7 +9,7 @@
  * 4. Atomically switches the replica pointer from x to y.
  */
 
-const { compileValidatedGraphSchema } = require("./graph_schema");
+const { compileValidatedGraphSchema, mergeOfHeadIndex } = require("./graph_schema");
 const {
     IDENTIFIERS_KEY,
     LAST_NODE_INDEX_KEY,
@@ -37,6 +37,7 @@ const { buildMigrationJournal } = require("./migration_journal");
 const { verifyTargetReplica } = require("./migration_verification");
 const { makeLazyMigrationSource } = require("./migration_source");
 const { canonicalJournalTimestamp, makeJournalAuthor, makeJournalVersionCompatibilityError } = require("./journal");
+const { readMergeTargets } = require("./migration_merge");
 const { readCurrentOccurrence } = require("./journal_store");
 const { checkpointMigration } = require("./database");
 const { unifyStores, makeDbToDbAdapter, deserializeNodeKey } = require("./database");
@@ -489,7 +490,8 @@ async function runMigrationEdgeUnsafe(capabilities, rootDatabase, nodeDefs, edge
         graphSchemeString,
         producedOccurrences,
         finalLookup,
-        rewriter
+        rewriter,
+        mergeOfHeadIndex(newHeadIndex)
     );
 
     // Gently unify the desired state into the target replica.
@@ -524,7 +526,8 @@ async function runMigrationEdgeUnsafe(capabilities, rootDatabase, nodeDefs, edge
         desiredValid,
         targetFreshness,
         newGraphScheme,
-        finalLookup
+        finalLookup,
+        await readMergeTargets(toStorage, decisions, finalLookup, mergeOfHeadIndex(newHeadIndex))
     );
     // The definitive allocator counter is the final Journal writer state, not
     // an earlier lazy-source estimate. The migration may carry writer-state
@@ -534,8 +537,7 @@ async function runMigrationEdgeUnsafe(capabilities, rootDatabase, nodeDefs, edge
     await toStorage.global.put(LAST_NODE_INDEX_KEY, committedAllocatorWatermark);
 
     // One final fsync: all unification writes use sync:false for performance;
-    // _rawSync() issues an empty batch with sync:true to flush the WAL
-    // without rewriting any keys.
+    // _rawSync() flushes the WAL without rewriting any keys.
     await rootDatabase._rawSync();
 
     // §22 step 5. The target's graph state is a projection of the retained
@@ -567,10 +569,14 @@ async function runMigrationEdgeUnsafe(capabilities, rootDatabase, nodeDefs, edge
         targetLookup,
         newGraphScheme,
         localWriter,
-        toReplica
+        toReplica,
+        mergeOfHeadIndex(newHeadIndex)
     );
 
     await rootDatabase.setCurrentReplicaPointer(toReplica);
+    // The pointer is on disk before the checkpoint of the migrated database is committed, so a
+    // power cut cannot leave a checkpoint which is ahead of the database.
+    await rootDatabase._rawSync();
 }
 
 module.exports = {

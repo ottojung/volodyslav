@@ -40,6 +40,19 @@ function memoryBacking() {
 const clock = { now: () => 1000 };
 
 describe("virtual file system", () => {
+    test("a file or directory opened to sync it syncs, and a missing one is refused", async () => {
+        const { backing } = memoryBacking();
+        const fs = await makeVirtualFs(backing, clock);
+        await fs.promises.mkdir("/w", { recursive: true });
+        await fs.promises.writeFile("/w/a.txt", "a");
+        for (const target of ["/w/a.txt", "/w"]) {
+            const handle = await fs.promises.open(target);
+            await handle.sync();
+            await handle.close();
+        }
+        await expect(fs.promises.open("/w/missing")).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
     test("files and directories behave like Node's, with Node's error codes", async () => {
         const { backing } = memoryBacking();
         const fs = await makeVirtualFs(backing, clock);

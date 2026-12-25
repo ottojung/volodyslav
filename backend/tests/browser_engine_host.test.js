@@ -22,18 +22,16 @@ const { getRootDatabase } = require("../src/generators/incremental_graph/databas
 const {
     createIncrementalGraph,
     isRecoveryExists,
-    isSourceSnapshotIncorporated,
     queryInstallationRecovery,
     restoreAbsentFrom,
     skryniaSync,
-    syncJournalReceiverFromHeld,
 } = require("../src/generators/incremental_graph");
 const { fromMinutes } = require("../src/datetime/duration");
-const { joinHost, makeSkryniaWorld } = require("./skrynia_helpers");
+const { joinHost, makeSkryniaWorld, NO_MERGE_RULES, skryniaSyncOptions } = require("./skrynia_helpers");
 
 jest.setTimeout(120000);
 
-const OPTIONS = { journalSourceIncorporated: isSourceSnapshotIncorporated, journalSyncFromHeld: syncJournalReceiverFromHeld };
+const OPTIONS = skryniaSyncOptions();
 
 /** @param {Record<string, string>} values */
 function nodeDefs(values) {
@@ -142,10 +140,10 @@ describe("the engine on the browser host", () => {
         c.capabilities.grantTransport = world.store.transport;
         c.capabilities.mediaLibrary = a.capabilities.mediaLibrary;
         await as(c, () => skryniaSync.joinWithInvitationLink(c.capabilities, restore.link));
-        const answer = await as(c, () => queryInstallationRecovery(skryniaSync.skryniaInstallationRecoverySource(c.capabilities)));
+        const answer = await as(c, () => queryInstallationRecovery(skryniaSync.skryniaInstallationRecoverySource(c.capabilities, NO_MERGE_RULES)));
         expect(isRecoveryExists(answer)).toBe(true);
         if (!isRecoveryExists(answer)) throw new Error("unreachable");
-        await as(c, () => restoreAbsentFrom(c.capabilities, answer.snapshot));
+        await as(c, () => restoreAbsentFrom(c.capabilities, answer.snapshot, NO_MERGE_RULES));
         expect(await valueOf(c, "a")).toBe("leaf a=a-a");
         await sync(c);
     });

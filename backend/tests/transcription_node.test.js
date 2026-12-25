@@ -1,8 +1,10 @@
+const fs = require("fs");
 const path = require("path");
 const event = require("../src/event");
 const { fromISOString } = require("../src/datetime");
 const { transaction } = require("../src/event_log_storage");
 const { makeFromExistingFile } = require("../src/filesystem/file_ref");
+const { isTranscriptionAssetNotFoundError } = require("../src/generators/individual/transcription/compute");
 const { getMockedRootCapabilities } = require("./spies");
 const {
     stubLogger,
@@ -140,6 +142,42 @@ describe("transcription(a) node", () => {
             iface._incrementalGraph.pull("transcription", ["../escape.mp3"])
         ).rejects.toThrow("Invalid asset path for transcription: ../escape.mp3");
         expect(capabilities.aiTranscription.transcribeStream).not.toHaveBeenCalled();
+    });
+
+    test("a missing audio file fails the pull, and the transcription is computed once the file arrives", async () => {
+        const capabilities = await getTestCapabilities();
+        const iface = capabilities.interface;
+        const [relativeAssetPath] = await writeDiaryEventWithAssets(capabilities, "1", ["memo.mp3"]);
+        const assetPath = path.join(capabilities.environment.eventLogAssetsDirectory(), relativeAssetPath);
+        fs.renameSync(assetPath, assetPath + ".away");
+
+        const failure = await iface.pullGraphNode("transcription", [relativeAssetPath]).then(() => undefined, (error) => error);
+        expect(isTranscriptionAssetNotFoundError(failure)).toBe(true);
+        await expect(iface.getValue("transcription", [relativeAssetPath])).resolves.toBeUndefined();
+
+        fs.renameSync(assetPath + ".away", assetPath);
+        await expect(iface.pullGraphNode("transcription", [relativeAssetPath])).resolves.toMatchObject({
+            value: { text: "This is a mocked transcription result for automated testing purposes" },
+        });
+    });
+
+    test("recomputing without the audio file keeps the finished transcription", async () => {
+        const capabilities = await getTestCapabilities();
+        const iface = capabilities.interface;
+        const [relativeAssetPath] = await writeDiaryEventWithAssets(capabilities, "1", ["memo.mp3"]);
+        const finished = await iface.pullGraphNode("transcription", [relativeAssetPath]);
+        await iface.getEventTranscriptionForAudioPath("1", relativeAssetPath);
+        const [event] = await iface.getAllEvents();
+        await expect(iface.isTranscribed(event)).resolves.toBe(true);
+        const assetPath = path.join(capabilities.environment.eventLogAssetsDirectory(), relativeAssetPath);
+        fs.rmSync(assetPath);
+        await iface.invalidateGraphNode("transcription", [relativeAssetPath]);
+
+        await expect(iface.getEventTranscriptionForAudioPath("1", relativeAssetPath)).rejects.toThrow("File not found");
+        await expect(iface.getValue("transcription", [relativeAssetPath])).resolves.toEqual(finished);
+        // The diary summary reads only finished transcriptions, so it leaves this one out.
+        await expect(iface.isTranscribed(event)).resolves.toBe(false);
+        await expect(iface.entryDiaryContent(event)).resolves.toMatchObject({ transcribedAudioRecording: undefined });
     });
 });
 

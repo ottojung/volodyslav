@@ -74,9 +74,10 @@ function isProjectionRebuildError(object) {
  * rebuilt replica active. The caller holds exclusive maintenance ownership.
  *
  * @param {RootDatabase} rootDatabase
+ * @param {import('./journal').MergeOf} mergeOf - The running release's merge rule per node.
  * @returns {Promise<ProjectionRebuildResult>}
  */
-async function rebuildProjectionNoLock(rootDatabase) {
+async function rebuildProjectionNoLock(rootDatabase, mergeOf) {
     const sourceReplica = rootDatabase.currentReplicaName();
     const source = rootDatabase.schemaStorageForReplica(sourceReplica);
     const version = await source.global.get("version");
@@ -116,6 +117,7 @@ async function rebuildProjectionNoLock(rootDatabase) {
         source: makeReplicaSource(retained),
         localWriter,
         currentInputKeysOfNode,
+        mergeOf,
     });
     if (projection instanceof Error) {
         throw new ProjectionRebuildError("the retained Journal does not replay: " + projection.message);
@@ -130,6 +132,7 @@ async function rebuildProjectionNoLock(rootDatabase) {
         source: makeReplicaSource(retained),
         localWriter,
         currentInputKeysOfNode,
+        mergeOf,
     });
     if ("error" in built) {
         throw new ProjectionRebuildError("the proof summary cannot be rebuilt: " + built.error.message);
@@ -159,7 +162,7 @@ async function rebuildProjectionNoLock(rootDatabase) {
     await target.batch(operations);
 
     const targetLookup = await rootDatabase.loadIdentifierLookupForReplica(targetReplica);
-    await verifyTargetReplica(target, targetLookup, graphScheme, localWriter, targetReplica);
+    await verifyTargetReplica(target, targetLookup, graphScheme, localWriter, targetReplica, mergeOf);
     // The replica the pointer leaves holds the damaged state. The pointer move drops the
     // mirror marker in the same write rather than recording that replica as a faithful
     // mirror, so a crash before the clear below cannot let staged synchronization catch
@@ -179,9 +182,10 @@ async function rebuildProjectionNoLock(rootDatabase) {
  * maintenance and refuses to create a database where none exists.
  *
  * @param {import('./database/types').DatabaseCapabilities & {sleeper: import('../../sleeper').SleepCapability}} capabilities
+ * @param {import('./journal').MergeOf} mergeOf - The running release's merge rule per node.
  * @returns {Promise<ProjectionRebuildResult>}
  */
-async function rebuildProjection(capabilities) {
+async function rebuildProjection(capabilities, mergeOf) {
     return await holidayActivity(capabilities.sleeper, async () => {
         const databasePath = path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
         if (await capabilities.checker.directoryExists(databasePath) === null) {
@@ -189,7 +193,7 @@ async function rebuildProjection(capabilities) {
         }
         const rootDatabase = await getRootDatabase(capabilities, { forProjectionRebuild: true });
         try {
-            return await rebuildProjectionNoLock(rootDatabase);
+            return await rebuildProjectionNoLock(rootDatabase, mergeOf);
         } finally {
             await rootDatabase.close();
         }

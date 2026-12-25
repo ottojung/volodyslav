@@ -61,6 +61,15 @@ const { keysChangedSince } = require('./journal_suffix_keys');
  */
 
 /**
+ * The merge rule lookup of a state read only for its heads, which no merge rule may be
+ * asked of.
+ * @type {import('../journal').MergeOf}
+ */
+function mergeRulesUnavailable(nodeKey) {
+    throw new Error("a checkpoint render read a merge rule of " + String(nodeKey.head));
+}
+
+/**
  * The retained state of the active replica as the process holds it, read from its shards
  * when the process holds none.
  *
@@ -87,7 +96,14 @@ async function retainedStateOf(database, replica, committed, currentInputKeysOfN
     if (isJournalError(localWriter)) {
         return undefined;
     }
-    const read = await readRetainedReplayState(storage.journal, { localWriter, currentInputKeysOfNode });
+    // A render reads only the retained heads, so it reads the state without the merge
+    // rules; every operation which takes the cached state installs its own, as it
+    // installs its own current inputs.
+    const read = await readRetainedReplayState(storage.journal, {
+        localWriter,
+        currentInputKeysOfNode,
+        mergeOf: mergeRulesUnavailable,
+    });
     if (read === undefined || read instanceof Error) {
         return undefined;
     }

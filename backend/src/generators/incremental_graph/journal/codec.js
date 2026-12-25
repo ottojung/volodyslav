@@ -116,6 +116,14 @@ function canonicalRecordBody(record) {
     if (record.kind === "delete") {
         return { ...base, reason: record.reason };
     }
+    if (record.kind === "merge") {
+        return {
+            ...base,
+            change: record.change,
+            modifiedAt: record.modifiedAt,
+            reason: record.reason,
+        };
+    }
     if (record.kind === "validate") {
         return {
             ...base,

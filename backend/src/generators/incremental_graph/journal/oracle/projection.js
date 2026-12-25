@@ -211,7 +211,7 @@ function deriveFreshness(input) {
  * @property {import("../types").NodeKey} nodeKey
  * @property {import("../types").JournalRecordId} valueId
  * @property {import("../../database/types").NodeIdentifier} nodeIdentifier
- * @property {import("../../database/types").ComputedValue} payload
+ * @property {import("../immutable").JsonValue} payload
  * @property {string} createdAt
  * @property {string} modifiedAt
  * @property {boolean} fresh
@@ -308,12 +308,29 @@ function isProjection(value) {
  * An occurrence with `createdAt` after `modifiedAt` is a valid occurrence, so
  * the two instants are carried exactly as the record holds them and are not
  * ordered against each other here.
+ *
+ * A node with a merge rule takes its payload and modification time from the
+ * fold of its merge records instead (`../merge_fold.js`), passed as `merged`.
  * @param {import("../records").ValueEvent} valueEvent
  * @param {string} nodeKeyString
  * @param {NodeFreshness} nodeFreshness
+ * @param {{payload: import("../immutable").JsonValue, modifiedAt: string} | undefined} merged
  * @returns {ProjectedOccurrence}
  */
-function occurrenceOf(valueEvent, nodeKeyString, nodeFreshness) {
+function occurrenceOf(valueEvent, nodeKeyString, nodeFreshness, merged) {
+    if (merged !== undefined) {
+        return {
+            nodeKeyString,
+            nodeKey: valueEvent.node,
+            valueId: valueEvent.id,
+            nodeIdentifier: valueEvent.nodeIdentifier,
+            payload: merged.payload,
+            createdAt: valueEvent.createdAt,
+            modifiedAt: merged.modifiedAt,
+            fresh: nodeFreshness.fresh,
+            validInputs: nodeFreshness.validInputs,
+        };
+    }
     return {
         nodeKeyString,
         nodeKey: valueEvent.node,

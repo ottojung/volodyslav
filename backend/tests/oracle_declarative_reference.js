@@ -25,12 +25,15 @@ const {
     happenedBefore,
     isDeleteEvent,
     isInvalidateEvent,
+    isMergeEvent,
+    mergeStampOf,
     isValidateEvent,
     isValueEvent,
     isWriterStateRecord,
     journalRecordIdToString,
     nodeKeyToCanonicalString,
 } = require("../src/generators/incremental_graph/journal");
+const { defaultMergeOf } = require("./merge_rules_helpers");
 
 /** @typedef {import("../src/generators/incremental_graph/journal").JournalRecord} JournalRecord */
 
@@ -227,12 +230,86 @@ function scoreCertificate(records, nodeKeyString, currentInputs, certificate) {
         if (uncoveredProofBarrier(records, nodeKeyString, inputKeyString, certificate)) {
             continue;
         }
+        if (uncoveredMerge(records, inputKeyString, certificate)) {
+            continue;
+        }
         effectiveCount++;
     }
     return {
         effectiveCount,
         coversValue: !uncoveredValueInvalidation(records, nodeKeyString, certificate),
     };
+}
+
+/**
+ * `MergeEvents(D)`, the merge records of one node, as a literal array.
+ * @param {JournalRecord[]} records
+ * @param {string} nodeKeyString
+ * @returns {JournalRecord[]}
+ */
+function mergesOf(records, nodeKeyString) {
+    return historyOf(records, nodeKeyString).filter((record) => isMergeEvent(record));
+}
+
+/**
+ * A basis entry on a merge node `D` is effective only when every merge record of
+ * `D` happened before the certificate.
+ * @param {JournalRecord[]} records
+ * @param {string} inputKeyString
+ * @param {JournalRecord} certificate
+ * @returns {boolean}
+ */
+function uncoveredMerge(records, inputKeyString, certificate) {
+    return mergesOf(records, inputKeyString).some((merge) => !happenedBefore(merge, certificate));
+}
+
+/**
+ * `LiveMergeEvents(D)`: the merge records of one node whose authority is greater
+ * than that of every `DeleteEvent` of the node, as a literal array. A delete ends
+ * a merge node's value, so a node created again does not revive what it held.
+ * @param {JournalRecord[]} records
+ * @param {string} nodeKeyString
+ * @returns {JournalRecord[]}
+ */
+function liveMergesOf(records, nodeKeyString) {
+    const deletes = historyOf(records, nodeKeyString).filter((record) => isDeleteEvent(record));
+    return mergesOf(records, nodeKeyString)
+        .filter((merge) => deletes.every((deletion) => authorityCompare(merge, deletion) > 0));
+}
+
+/**
+ * The value of a merge node, literally: the node's merge rule given, in one
+ * batch, the change of every live merge record (except those carrying only a
+ * time) with its stamp, and the head's payload restated with the head's own stamp
+ * of the restatement rank. Its modification time is that of the greatest-authority
+ * record among the head and the live merge records. A node without a merge rule
+ * holds its head's payload, with the same modification time.
+ * @param {JournalRecord[]} records
+ * @param {string} nodeKeyString
+ * @param {JournalRecord} head
+ * @param {(nodeKey: object) => object | undefined} mergeOf
+ * @returns {{payload: object, modifiedAt: string}}
+ */
+function mergedValueOf(records, nodeKeyString, head, mergeOf) {
+    const merge = mergeOf(head.node);
+    const merges = liveMergesOf(records, nodeKeyString);
+    let latest = head;
+    for (const record of merges) {
+        if (authorityCompare(record, latest) > 0) latest = record;
+    }
+    if (merge === undefined) {
+        // A node without a merge rule (a family a later release removed, say) holds
+        // its head's payload; its merge records still count for its modification time.
+        return { payload: head.payload, modifiedAt: latest.modifiedAt };
+    }
+    const changes = merges
+        .filter((record) => record.change !== null)
+        .map((record) => ({ stamp: mergeStampOf(record, record.reason), change: record.change }));
+    const base = merge.toward(undefined, head.payload);
+    if (base !== undefined) {
+        changes.push({ stamp: mergeStampOf(head, "bootstrap"), change: base });
+    }
+    return { payload: merge.valueOf(merge.admit(undefined, changes)), modifiedAt: latest.modifiedAt };
 }
 
 /**
@@ -295,8 +372,9 @@ function selectedCertificateOf(records, nodeKeyString, currentInputs) {
     }
     /**
      * `basisEntryEffective(K,C,D)` is a conjunction: the basis entry must name
-     * the input's *current* ValueId, and no uncovered proof barrier may suppress
-     * the edge. Recomputing the winning certificate's effective inputs therefore
+     * the input's *current* ValueId, no uncovered proof barrier may suppress
+     * the edge, and the certificate must have observed every merge record of a
+     * merge input. Recomputing the winning certificate's effective inputs therefore
      * has to apply both conjuncts, not only the barrier half. An `"unknown"`
      * entry never satisfies the first, so it proves nothing.
      * @type {Set<string>} */
@@ -314,6 +392,9 @@ function selectedCertificateOf(records, nodeKeyString, currentInputs) {
             continue;
         }
         if (uncoveredProofBarrier(records, nodeKeyString, inputKeyString, best.candidate)) {
+            continue;
+        }
+        if (uncoveredMerge(records, inputKeyString, best.candidate)) {
             continue;
         }
         effectiveInputs.add(inputKeyString);
@@ -480,9 +561,10 @@ function nodesMissingInputs(records, currentInputKeysOfNode) {
  * @param {import("../src/generators/incremental_graph/journal").JournalReplica} replica
  * @param {string} localWriterName
  * @param {(nodeKeyString: string) => ReadonlyArray<string>} currentInputKeysOfNode
+ * @param {(nodeKey: object) => object | undefined} [mergeOf] - The merge rule per node; the default graph's by default.
  * @returns {{publishable: boolean, rejections: string[], occurrences: Array<object>, lastNodeIndex: number}}
  */
-function declarativeProject(replica, localWriterName, currentInputKeysOfNode) {
+function declarativeProject(replica, localWriterName, currentInputKeysOfNode, mergeOf = defaultMergeOf) {
     const records = allRecordsOf(replica);
     const rejections = nodesMissingInputs(records, currentInputKeysOfNode);
     const nodeKeyStrings = [
@@ -502,13 +584,14 @@ function declarativeProject(replica, localWriterName, currentInputKeysOfNode) {
             continue;
         }
         const currentInputs = currentInputKeysOfNode(nodeKeyString);
+        const merged = mergedValueOf(records, nodeKeyString, head, mergeOf);
         projected.push({
             nodeKeyString,
             valueId: journalRecordIdToString(head.id),
             nodeIdentifier: head.nodeIdentifier,
-            payload: head.payload,
+            payload: merged.payload,
             createdAt: head.createdAt,
-            modifiedAt: head.modifiedAt,
+            modifiedAt: merged.modifiedAt,
             fresh: freshIn(records, nodeKeyString, currentInputKeysOfNode),
             validInputs: currentInputs
                 .filter((inputKeyString) =>
@@ -535,6 +618,7 @@ module.exports = {
     historyOf,
     isPresentIn,
     lastNodeIndexOf,
+    mergedValueOf,
     selectedCertificateOf,
     validationsOf,
     valueIdOf,

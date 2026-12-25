@@ -91,7 +91,7 @@ m = min(frontierR[A], frontierS[A])
 
 Then their prefixes A:1..m are identical. In particular there is no supported state pair with an agreeing prefix A:1..k followed by distinct A:k+1 records while both continuations remain eligible to coexist or later combine.
 
-Thus ordinary synchronization/reset may rely on shared-prefix identity and validate only newly admitted/affected state as required by `$id-6845129073418625`; they are not required to rescan historical overlap merely to re-prove this lifecycle theorem.
+Thus ordinary synchronization/reset may rely on shared-prefix identity and validate only newly admitted/affected state as required by `$id-6845129073418625`; they are not required to rescan historical overlap merely to re-prove this lifecycle theorem. Comparing the last shared record of each writer (`incremental-graph-journal-sync.md` §Immutable overlap law) detects inputs outside the supported domain; the theorem does not depend on it.
 
 If conflicting same-ID evidence is nevertheless encountered while validating newly affected state or during explicit rebuild/maintenance, the input is corrupted/unsupported and is rejected as `JournalForkError`. The implementation does not reconcile such evidence using payload equality, authority, source preference, Git ancestry, or ID remapping.
 
@@ -248,7 +248,7 @@ If reaching the proposed bootstrap target requires semantic/time/allocator-depen
 
 ## Law 26: bootstrap creator resume is exact and non-authoring
 
-When local pre-Journal fingerprint equals `artifact.creatorWriter`, creator-resume directly compares persisted legacy semantics with `project(artifact)`. Equality installs exactly artifact history and reconstructs writer state without new semantic records. Mismatch is `JournalBootstrapForkError`.
+When the fingerprint of the running bootstrap equals `artifact.creatorWriter`, creator-resume directly compares persisted legacy semantics with `project(artifact)`. Equality installs exactly artifact history and reconstructs writer state without new semantic records. Mismatch is `JournalBootstrapForkError`.
 
 ## Law 27: bootstrap join does not invent legacy causality
 
@@ -439,6 +439,27 @@ This is the proof obligation corresponding to `$id-2567281946348705`. Lifecycle 
 Across any collection of supported database states that can coexist or later be combined through supported operations, a given `NodeIdentifier` identifies the same node materialization lineage wherever it appears, and two distinct materialization lineages never use the same `NodeIdentifier`.
 
 This is the proof obligation corresponding to `$id-4173361406347342`. Allocation and lifecycle transitions must preserve it across all compatible supported states; continuation-safe restoration may reuse an allocation from a discarded suffix only when the earlier meaning cannot later coexist with or be combined with the restored continuation.
+
+## Law 46: merge fold convergence
+
+For a node K with a merge rule, `payload(K)` (`incremental-graph-journal-replay.md` §Merge nodes) is a function of the set of retained records alone: of the selected head, the node's DeleteEvents and its MergeEvents. The floor is a greatest element, and it filters records by authority alone, so whether a record counts does not depend on admission order. The stamps are a function of each record alone. And the rule's admission does not depend on the order, grouping or multiplicity of the stamped changes it is given (§Merge rule laws, law 1). Two replicas which hold the same records hold the same value of every merge node. A node with merge records but no merge rule in the running schema holds its head's payload, and its modification time is the greatest of the head and its live merge records, also a function of the record set.
+
+Consequently synchronization of merge records converges without synchronization-authored merges (Law 42 applies unchanged). What one change does to another is the rule's to decide; the Journal only fixes the order a rule may read, in which every ordinary change outranks every restatement and within one rank the greater authority wins.
+
+The coverage clause is order-independent too: `mergesCovered(C,D)` asks whether every merge of D happened before C, which depends only on the record set.
+
+## Merge rule laws
+
+Every merge rule (`incremental-graph-journal-types.md` §The merge rule contract) is a set of pure functions over plain JSON which satisfies:
+
+1. **Admission is order-, grouping- and duplicate-independent.** For a multiset of stamped changes with distinct stamps per change, admitting it into `undefined` in any order, in any split into batches (`admit(admit(S, A), B)`), with any change admitted any number of times, gives JSON-equal states.
+2. **`toward` reaches its target, and gives no change when already there.** For a value `T` of the node and a stamp `s` greater than every stamp behind `S`: when `toward(S, T)` is `undefined`, `valueOf(S)` equals `T`; otherwise `valueOf(admit(S, [{s, toward(S, T)}]))` equals `T`. And `toward(S, valueOf(S))` is `undefined` for every state `S`, the empty state `undefined` included.
+3. **`apply` is admission of the newest change.** For a stamp `s` greater than every stamp behind `S`: `apply(valueOf(S), c)` is `undefined` only when `valueOf(admit(S, [{s, c}]))` equals `valueOf(S)`, and otherwise its value equals `valueOf(admit(S, [{s, c}]))`, and so does `valueOf(admit(S, [{s, c'}]))` for the change `c'` it returns.
+4. **Stamps are read only through their order.** For a renaming `σ` of stamps which keeps `compareMergeStamps` between every two of them, admitting the changes of one history with their stamps renamed by `σ`, in the same batches, gives states whose `valueOf` and `toward(·, T)`, for every `T`, are JSON-equal to those of the states admitting them with their own stamps, after every batch. A rule may keep stamps in its state; it never reads a rank, time or author out of one.
+5. **Whether a change is refused depends on that change alone.** `admit(S, B)` throws exactly when some change of `B` is one the rule refuses, whatever `S`, the stamps and the other changes of `B`.
+6. **`valueOf` and `toward` are deterministic as JSON.** For JSON-equal states (a state and its JSON round trip, say) `valueOf` gives values of one JSON text, which is plain JSON, and `toward(·, T)` gives changes of one JSON text.
+
+Law 1 is what Law 46 needs. Law 2 is what makes reset (`incremental-graph-journal-reset.md` §Merge nodes) and migration (`incremental-graph-journal-migrations.md` §15a) reach their target values, since the record each authors has the greatest authority its receiver has seen; its second half is what lets them author nothing for a node already at its target, so a repeated reset or a migration that changes nothing adds no merge record, and lets replay skip restating a head whose payload is the rule's value of no change. Law 3 is what keeps the graph equal to the replay of its Journal after a local write. Law 4 is what lets the Journal ask a rule about a record before the record has its authority: migration stamps the restatement it is about to author, and the head of a node it creates or replaces, with `mergeStampAbove`, which orders against every stamp of the state as the authored record will, so the state the Journal computes with and the one replay builds give one value and one `toward`; `restatedValue` does the same for a whole value. Law 5 is what makes the oracle (one batch per node) and the retained state (records as they arrive) refuse the same records. Law 6 is what lets the Journal compare the values of JSON-equal states, which is all law 1 gives, as JSON text. `merge_rule_laws.test.js` checks all six generically for every rule of the default graph and for test-only rules, and checks that the checks of laws 4 to 6 catch a rule which breaks them.
 
 ## Verification ownership
 

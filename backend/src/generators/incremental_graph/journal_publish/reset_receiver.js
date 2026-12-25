@@ -117,6 +117,8 @@ function currentInputKeysOfGraphScheme(graphScheme) {
  * @property {ReplicaName} receiver - The activated replica, which retains `JR`.
  * @property {ReplicaName} source - The replica the held snapshot was scanned into, and
  *   which the reset is published into.
+ * @property {import('../journal').MergeOf} mergeOf - The running release's merge rule
+ *   per node.
  */
 
 /**
@@ -136,7 +138,10 @@ function currentInputKeysOfGraphScheme(graphScheme) {
  *     the replica pointer after the batch, and it reports the receiver as changed only
  *     when the reset completed.
  *
- * @typedef {(request: JournalResetRequest) => Promise<boolean>} ResetReceiverToSnapshot
+ * The synchronization which calls it supplies every member of the request but the
+ * merge rules, which the running release binds.
+ *
+ * @typedef {(request: Omit<JournalResetRequest, "mergeOf">) => Promise<boolean>} ResetReceiverToSnapshot
  */
 
 /**
@@ -153,7 +158,7 @@ function currentInputKeysOfGraphScheme(graphScheme) {
  * @returns {Promise<boolean>} Whether the active replica pointer changed.
  */
 async function resetJournalReceiverToSnapshot(request) {
-    const { database, capabilities, receiver: receiverReplica, source: sourceReplica } = request;
+    const { database, capabilities, receiver: receiverReplica, source: sourceReplica, mergeOf } = request;
     const receiverStorage = database.schemaStorageForReplica(receiverReplica);
     const sourceStorage = database.schemaStorageForReplica(sourceReplica);
 
@@ -224,10 +229,11 @@ async function resetJournalReceiverToSnapshot(request) {
     const persistedRetained = await readRetainedReplayState(receiverStorage.journal, {
         localWriter,
         currentInputKeysOfNode,
+        mergeOf,
     });
     // A receiver which retains no record has the empty summary, as a fresh database does.
     const retained = persistedRetained === undefined && !receiverRetainsRecords
-        ? makeEmptyRetainedReplayState(localWriter, currentInputKeysOfNode)
+        ? makeEmptyRetainedReplayState(localWriter, currentInputKeysOfNode, mergeOf)
         : persistedRetained;
     if (retained === undefined) {
         throw makeJournalProjectionError(

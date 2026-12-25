@@ -32,12 +32,11 @@ const {
 } = require("../src/generators/incremental_graph/database");
 const {
     createIncrementalGraph,
-    gitInstallationRecoverySource,
     isRecoveryExists,
     queryInstallationRecovery,
     LIVE_DATABASE_WORKING_PATH,
 } = require("../src/generators/incremental_graph");
-const { restoreAbsentFrom } = require("../src/generators/incremental_graph/journal_recovery_source");
+const { gitInstallationRecoverySource, restoreAbsentFrom, stageCanonicalBootstrap, verifyTargetReplica } = require("./merge_rules_helpers");
 const { runCanonicalBootstrapGate } = require("../src/generators/incremental_graph/journal_bootstrap_gate");
 const {
     journalAuthorToString,
@@ -45,11 +44,10 @@ const {
     makeCohortBootstrapSource,
     makeJournalAuthor,
     readLegacyBootstrapState,
-    stageCanonicalBootstrap,
 } = require("../src/generators/incremental_graph/journal");
-const { verifyTargetReplica } = require("../src/generators/incremental_graph/migration_verification");
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
-const metaEventsComputor = require("../src/generators/individual/meta_events/wrapper").computor;
+const { mergeEvents } = require("./all_events_test_helpers");
+const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventId = require("../src/event/id");
 const { fromISOString } = require("../src/datetime");
 const { getMockedRootCapabilities } = require("./spies");
@@ -389,10 +387,13 @@ describe("Journal spec: crash injection at startup lifecycle transitions", () =>
         };
 
         /**
-         * One startup's bootstrap gate over the live database.
+         * One startup's bootstrap gate over the live database. Every bootstrap generates
+         * a new fingerprint; each startup draws the same one here, so that the state a
+         * retry reaches can be compared with the uninterrupted one.
          * @param {*} source
          */
         const startupGate = async (source) => {
+            stubRandomSeed(capabilities);
             const db = await getRootDatabase(capabilities);
             try {
                 return await runCanonicalBootstrapGate({ rootDatabase: db, nodeDefs: nodeDefsOf(), source });
@@ -501,8 +502,7 @@ const CREATOR = {
  * @param {*} db
  */
 async function makeRealGraph(capabilities, db) {
-    const box = allEventsModule.makeBox();
-    box.value = [
+    const events = [
         {
             id: eventId.fromString("aaaaaaaaa:1"),
             date: fromISOString("2020-01-01T09:00:00.000Z"),
@@ -519,10 +519,10 @@ async function makeRealGraph(capabilities, db) {
         },
     ];
     const graph = await createIncrementalGraph(capabilities, db, [
-        { output: "all_events", inputs: [], computor: allEventsModule.makeComputor(box, {}), isDeterministic: false, hasSideEffects: false },
+        { output: "all_events", inputs: [], computor: allEventsModule.computor, merge: require("../src/generators/individual").allEvents.merge, isDeterministic: false, hasSideEffects: false },
         { output: "meta_events", inputs: ["all_events"], computor: metaEventsComputor, isDeterministic: true, hasSideEffects: false },
     ]);
-    await graph.pull("all_events");
+    await mergeEvents(graph, events);
     await graph.pull("meta_events");
 }
 
@@ -531,10 +531,8 @@ async function makeRealGraph(capabilities, db) {
  * gate compares an artifact against.
  */
 function nodeDefsOf() {
-    const box = allEventsModule.makeBox();
-    box.value = [];
     return [
-        { output: "all_events", inputs: [], computor: allEventsModule.makeComputor(box, {}), isDeterministic: false, hasSideEffects: false },
+        { output: "all_events", inputs: [], computor: allEventsModule.computor, merge: require("../src/generators/individual").allEvents.merge, isDeterministic: false, hasSideEffects: false },
         { output: "meta_events", inputs: ["all_events"], computor: metaEventsComputor, isDeterministic: true, hasSideEffects: false },
     ];
 }

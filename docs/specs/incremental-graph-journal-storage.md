@@ -56,6 +56,10 @@ Invalidate scopes encode distinctly:
 
 Storage must not collapse these scopes.
 
+A MergeEvent persists its change as the plain JSON its node's merge rule wrote, or `null` (`incremental-graph-journal-types.md` §MergeEvent). A rule writes each change in one spelling (the default graph's keyed sets order `put` by key and `remove` ascending, each key once, `docs/entries.md` §Merging), so one change has one byte spelling.
+
+Compatibility with the first release that had merge records (the one that wrote `{put, remove}` changes from the Journal itself): an ordinary merge record of `all_events` or `deleted_entries` is written byte for byte as that release wrote it. Two kinds of record differ. A reset that only fixes a merge node's modification time writes a merge record whose change is `null` (`incremental-graph-journal-reset.md` §Merge nodes), which that release refuses to read. And a migration's restatement names every key toward the target, including the keys its ordinary-rank change wins, where that release left those keys out of the restatement (`incremental-graph-journal-migrations.md` §15a); the value is the same, but the record is not. So every device has to be upgraded before it synchronizes with an upgraded one, as for every release that changes what the Journal holds.
+
 ## Causal validation support
 
 For semantic `F=(W,q)`:
@@ -160,6 +164,8 @@ Ordinary bootstrap-join semantics, including exact-shared identity/proof/freshne
 
 Journal provenance, causal metadata, proof barriers, and synchronization state are not embedded into existing `values`, `freshness`, `valid`, `timestamps`, or identifier formats. Replay lowers semantic state into those existing representations.
 
+The Journal holds a payload as opaque JSON; the `values` sublevel holds the graph's `ComputedValue`s. Lowering a payload into `values` is where it becomes a graph value, so the lowering has the graph check it (`requireComputedValue`, `incremental-graph-journal-types.md` §Value shapes) and abandons the write if it is not one.
+
 ## Committed-pair metadata
 
 The following state is part of the atomically published active Journal/projection pair and is **not** an optional rebuildable cache:
@@ -195,6 +201,8 @@ D in eligibleEffectiveProofUnion(K)
 ```
 
 `eligibleProofEdgeCount` is only the incrementally maintained index representation of replay's `eligibleEffectiveProofUnion`; it is not a third semantic proof relation. Counts are required rather than a boolean because one certificate may cease to be eligible/effective while another still proves the same edge. The summary is derived state, never semantic authority.
+
+Next to the proof counts the summary keeps, per node with a merge rule, its **fold** (`incremental-graph-journal-replay.md` §Merge nodes): the floor (the authority of the greatest delete), the greatest coordinate per writer among the node's merge records (its merge coverage), the live merge records themselves (their coordinate, authority, reason, change and `modifiedAt`) with the greatest of them, and in memory the rule's state of those records. Records admitted since the state was last read wait and are admitted into it in one batch when it is next read, in any order and any number of times; a delete which raises the floor drops the records it outranks and, when the state already held one, rebuilds the state from the records that remain. A node which received a merge seeds the affected closure of the next projection cut like a node whose occurrence changed, because its dependents' certificates are decided by whether they observed every merge. The persisted retained state stores each fold's floor, coverage and live records but not the rule's state, which reading it back rebuilds; its codec version names that format.
 
 The active summary, or an observationally equivalent indexed representation, is updated incrementally/durably whenever publication or maintenance changes a relevant certificate, invalidation/barrier, selected occurrence, current input ValueId, or schema/input shape. Imported/reset-authored records update a staged summary before cutover. Journal-aware migration may rebuild it while traversing H. A missing/stale summary requires explicit rebuild/maintenance; reset/synchronization/routine open MUST NOT fall back to scanning unrelated retained history.
 

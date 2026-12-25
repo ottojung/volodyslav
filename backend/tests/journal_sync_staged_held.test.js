@@ -39,8 +39,6 @@ const {
 const {
     createIncrementalGraph,
     isSourceSnapshotIncorporated,
-    syncJournalReceiverFromHeld,
-    syncJournalReceiverToSource,
 } = require("../src/generators/incremental_graph");
 const {
     JOURNAL_STATE_KEY,
@@ -54,10 +52,9 @@ const {
     journalAuthorToString,
     makeJournalAuthor,
     makeReplicaSource,
-    projectRetainedJournal,
     requireSuccessorJournalSequence,
 } = require("../src/generators/incremental_graph/journal");
-const { snapshotFromRenderedReplica } = require("../src/generators/incremental_graph/journal_git_recovery");
+const { projectRetainedJournal, snapshotFromRenderedReplica, syncJournalReceiverFromHeld, syncJournalReceiverToSource } = require("./merge_rules_helpers");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
 
@@ -160,13 +157,21 @@ async function makeRemote(receiverCapabilities) {
     await git("push", "--quiet", "origin", ownBranch);
     await git("checkout", "--quiet", "-b", sourceBranch);
     return {
-        async publish(sourceCapabilities, sourceDatabase) {
+        /**
+         * @param {object} sourceCapabilities
+         * @param {object} sourceDatabase
+         * @param {(renderedReplica: string) => void} [tamper] - Changes the rendered
+         *   files before they are committed.
+         */
+        async publish(sourceCapabilities, sourceDatabase, tamper) {
+            const rendered = path.join(workTree, DATABASE_SUBPATH, "r");
             await renderToFilesystem(
                 sourceCapabilities,
                 sourceDatabase,
-                path.join(workTree, DATABASE_SUBPATH, "r"),
+                rendered,
                 sourceDatabase.currentReplicaName()
             );
+            if (tamper !== undefined) tamper(rendered);
             await git("add", "--all");
             await git("commit", "--quiet", "--allow-empty", "-m", "publish");
             await git("push", "--quiet", "--force", "origin", sourceBranch);
@@ -402,8 +407,10 @@ describe("held staged synchronization", () => {
             expect(l[0].keysRead).toBe(s[0].keysRead);
             expect(l[0].stats.importedRecords).toBe(s[0].stats.importedRecords);
             // Each new record is read from Git once, however many passes read it, and
-            // the check for a record past the peer's head reads one key more.
-            expect(l[0].keysRead).toBe(4 + l[0].stats.importedRecords + 1);
+            // the check for a record past the peer's head reads one key more, as does the
+            // comparison of the last records both already hold: a writer state record,
+            // which names no time, and the record before it.
+            expect(l[0].keysRead).toBe(4 + l[0].stats.importedRecords + 3);
             expect(l[0].stats.changedNodes).toBe(s[0].stats.changedNodes);
             expect(l[0].stats.stagedOperations).toBe(s[0].stats.stagedOperations);
             // Six new nodes (three leaves, three wraps).
@@ -513,6 +520,55 @@ describe("held staged synchronization", () => {
             const committed = await readCommittedWriterState(after.getSchemaStorage().journal, after.getFingerprint(), true);
             if (committed instanceof Error) throw committed;
             expect(committed.committedFrontier.size).toBe(2);
+        } finally {
+            await after.close();
+        }
+    });
+
+    test("a staging refused for a malformed value writes nothing, so a retry needs no whole copy", async () => {
+        const receiverCapabilities = capabilitiesFor("malformed-receiver");
+        const receiver = await getRootDatabase(receiverCapabilities);
+        await (await makeGraph(receiverCapabilities, receiver)).pull("wrap", ["own"]);
+        await receiver.close();
+
+        const sourceCapabilities = capabilitiesFor("malformed-source");
+        const source = await getRootDatabase(sourceCapabilities);
+        const sourceGraph = await makeGraph(sourceCapabilities, source);
+        for (let i = 0; i < 4; i += 1) await sourceGraph.pull("wrap", ["k" + i]);
+        const remote = await makeRemote(receiverCapabilities);
+        await remote.publish(sourceCapabilities, source);
+        const first = await synchronize(receiverCapabilities);
+        expect(first[0].stats.catchUp.whole).toBe(true);
+
+        // The host publishes a value record of leaf(bad) whose payload is not an
+        // `entry_description`: the receiver imports it and its projection selects it.
+        await sourceGraph.pull("wrap", ["bad"]);
+        let tampered = 0;
+        await remote.publish(sourceCapabilities, source, (rendered) => {
+            for (const name of fs.readdirSync(path.join(rendered, "journal"))) {
+                if (!name.startsWith("record|")) continue;
+                const file = path.join(rendered, "journal", name);
+                const record = JSON.parse(fs.readFileSync(file, "utf8"));
+                if (record.kind !== "value" || record.node !== JSON.stringify({ head: "leaf", args: ["bad"] })) continue;
+                record.payload = { type: "entry_description", description: 7 };
+                fs.writeFileSync(file, JSON.stringify(record));
+                tampered += 1;
+            }
+        });
+        expect(tampered).toBe(1);
+        await expect(synchronize(receiverCapabilities)).rejects.toThrow("description");
+
+        // The host publishes its records as they are, and the retry stages from the
+        // inactive replica as it was: the refused staging wrote nothing into it.
+        await remote.publish(sourceCapabilities, source);
+        await source.close();
+        const retry = await synchronize(receiverCapabilities);
+        await remote.dispose();
+        expect(retry[0].changed).toBe(true);
+        expect(retry[0].stats.catchUp.whole).toBe(false);
+        const after = await getRootDatabase(receiverCapabilities);
+        try {
+            await expectStoredEqualsFullLowering(after);
         } finally {
             await after.close();
         }

@@ -1,6 +1,7 @@
 const event = require("../../event");
 const eventId = event.id;
-const { deleteEntry } = require("../../entry");
+const entryModule = require("../../entry");
+const { isEntryNotFoundError } = require("../../event_log_storage");
 
 /**
  * @typedef {import('../../environment').Environment} Environment
@@ -23,6 +24,7 @@ const { deleteEntry } = require("../../entry");
  * @property {Logger} logger - A logger instance.
  * @property {NonDeterministicSeed} seed - A random number generator instance.
  * @property {FileDeleter} deleter - A file deleter instance.
+ * @property {import('../../filesystem/mover').FileMover} mover - A file mover instance.
  * @property {FileCopier} copier - A file copier instance.
  * @property {FileWriter} writer - A file writer instance.
  * @property {FileAppender} appender - A file appender instance.
@@ -61,7 +63,7 @@ async function handleEntryDelete(req, res, capabilities, reqId) {
     const idObj = eventId.fromString(String(rawId));
 
     try {
-        await deleteEntry(capabilities, idObj);
+        await entryModule.deleteEntry(capabilities, idObj);
         capabilities.logger.logInfo(
             {
                 request_identifier: reqId.identifier,
@@ -73,6 +75,10 @@ async function handleEntryDelete(req, res, capabilities, reqId) {
         );
         return res.json({ success: true });
     } catch (error) {
+        if (isEntryNotFoundError(error)) {
+            // The entry does not exist, or it is already deleted.
+            return res.status(404).json({ error: "Entry not found" });
+        }
         capabilities.logger.logError(
             {
                 request_identifier: reqId.identifier,

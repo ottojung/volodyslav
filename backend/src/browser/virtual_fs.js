@@ -248,6 +248,8 @@ async function makeVirtualFs(backing, clock) {
         appendFile: async (p, data) => { await settled(); await write(p, toBytes(data), true); },
         mkdir: async (/** @type {string} */ p, /** @type {{ recursive?: boolean }} */ options) => { await settled(); return mkdir(p, options); },
         stat: async (/** @type {string} */ p) => { await settled(); return stat(p); },
+        /** A handle that syncs: a write is in IndexedDB once its batch has resolved. */
+        open: async (/** @type {string} */ p) => { await settled(); stat(p); return { sync: settled, close: async () => {} }; },
         readdir: async (/** @type {string} */ p) => {
             const target = abs(p);
             if (!metas.has(target)) throw new VirtualFsError("ENOENT", "scandir", target);

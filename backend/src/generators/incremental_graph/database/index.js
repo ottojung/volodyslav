@@ -3,7 +3,7 @@
  * Provides a LevelDB key-value store for storing generated values and event log mirrors.
  */
 
-const { computedValueViolation } = require('./computed_value');
+const { computedValueViolation, isComputedValue, isInvalidComputedValueError, requireComputedValue } = require('./computed_value');
 
 const {
     COMPUTED_VALUE_TYPE_TAGS,
@@ -34,6 +34,9 @@ const {
     DATABASE_SUBPATH,
     LIVE_DATABASE_WORKING_PATH,
 } = require('./gitstore');
+const { liveDatabaseIsEmpty } = require('./empty_live_database');
+const { isAnotherHostsDatabase, moveDirectoryAside, moveLocalRepositoryAside, withOwnLatestCheckpoint } = require('./own_checkpoint');
+const { isDatabaseBehindCheckpointError, refusePreJournalDatabaseBehindCheckpoint } = require('./behind_checkpoint');
 const {
     synchronizeNoLock,
     JournalDatabaseNotStartedError,
@@ -94,6 +97,7 @@ const {
 const {
     unifyStores,
     makeDbToDbAdapter,
+    makeRenderedSource,
     makeInMemorySchemaStorage,
 } = require('./unification');
 
@@ -152,12 +156,22 @@ module.exports = {
     requireValidFingerprint,
     COMPUTED_VALUE_TYPE_TAGS,
     computedValueViolation,
+    isComputedValue,
+    isInvalidComputedValueError,
+    requireComputedValue,
     LAST_NODE_INDEX_KEY,
     RAW_BATCH_CHUNK_SIZE,
     makeTypedDatabase,
     isTypedDatabase,
     checkpointDatabase,
     checkpointMigration,
+    isAnotherHostsDatabase,
+    liveDatabaseIsEmpty,
+    moveDirectoryAside,
+    moveLocalRepositoryAside,
+    withOwnLatestCheckpoint,
+    isDatabaseBehindCheckpointError,
+    refusePreJournalDatabaseBehindCheckpoint,
     CHECKPOINT_WORKING_PATH,
     DATABASE_SUBPATH,
     LIVE_DATABASE_WORKING_PATH,
@@ -222,6 +236,7 @@ module.exports = {
     commitTransactionLookup,
     unifyStores,
     makeDbToDbAdapter,
+    makeRenderedSource,
     makeInMemorySchemaStorage,
     GRAPH_SCHEME_KEY,
     GraphSchemeError,

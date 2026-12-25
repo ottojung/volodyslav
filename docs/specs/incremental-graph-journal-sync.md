@@ -140,11 +140,25 @@ Shared-prefix identity is a **supported-lifecycle theorem**, not an O(history) s
 
 Ordinary synchronization therefore does not rescan or compare the complete retained overlap merely to re-prove `$id-2567281946348705`. This is required by the change-bounded validation contract `$id-6845129073418625`.
 
-If same-ID disagreement is actually encountered while validating newly admitted/affected records or during explicit rebuild/maintenance, at least one input is outside the supported lifecycle domain. The operation rejects that evidence as `JournalForkError`; it is not repaired using payload equality, event authority, source preference, Git ancestry, or record-ID remapping.
+It does compare the **end** of every overlap. States outside the supported domain are easy to reach by hand: an older copy of a database is put back and used, or a database directory is copied to a second device, and two installations then write different records under one writer identity. Lengths alone do not show this, and an import which goes by lengths would skip the source's records as already retained and lose them without an error. So for every writer `A` which both sides retain, before importing anything, synchronization reads the record at
+
+```text
+A : min(frontierR[A], frontierS[A])
+```
+
+on both sides, the receiver's own writer included, and fails with `JournalForkError` when they differ. When they agree, it goes back from there, record by record, until one which states a time read from the writer's clock: a fresh authority time (logical part `0`), or the modification time of a value or merge event. Two copies of a database wrote such a record at different moments, so it shows that they parted. The records after it may not: a writer state record names only an allocator index, and while a writer's clock is behind the greatest time it has seen, authority times are only counted up, so two copies used in the same way write the same invalidations. The time is nearly always stated within the last publication, so this reads a few records per writer; it stops after 16. A shortcut which skips an already incorporated source, and the check that a database is not older than its own checkpoint (`database-lifecycle.md` §8.1), compare the same records.
+
+If same-ID disagreement is encountered there, while validating newly admitted/affected records or during explicit rebuild/maintenance, at least one input is outside the supported lifecycle domain. The operation rejects that evidence as `JournalForkError`; it is not repaired using payload equality, event authority, source preference, Git ancestry, or record-ID remapping.
 
 ## Foreign records remain foreign
 
 Imported foreign records preserve original writer/sequence, context, authority, payload/timestamps, and references. Receipt creates no acknowledgement/adoption semantic event.
+
+### Merge records
+
+A foreign `MergeEvent` is imported like any other semantic record and is never restated. Synchronization authors no merge record of its own: a merge node's value is what its rule makes of the merge records in the union (`incremental-graph-journal-replay.md` §Merge nodes), so two devices' concurrent merges both count once their histories meet, whatever order they arrive in. With the default graph's rules (`docs/entries.md` §Merging), entries two devices added while offline from each other are therefore both in `all_events` after they synchronize, and a delete on one device and a restore of the same id on another resolve to the newer one, while changes to different ids are all kept.
+
+The value of a merge node can change without its `ValueId` changing, so a dependent whose certificate did not observe an imported merge is stale by §Merge coverage of the replay specification. Phase 2 below persists that staleness like any other staleness caused by an input.
 
 ## Imported causal closure
 

@@ -156,6 +156,7 @@ Core semantic events are:
 SemanticEvent =
     | ValueEvent
     | DeleteEvent
+    | MergeEvent
     | ValidateEvent
     | InvalidateEvent
 ```
@@ -166,7 +167,7 @@ SemanticEvent =
 ValueEvent = SemanticEventBase & {
     kind: "value",
     nodeIdentifier: NodeIdentifier,
-    payload: ComputedValue,
+    payload: Json,
     createdAt: CreationTime,
     modifiedAt: ModifiedTime,
     reason: "compute" | "bootstrap" | "reset" | "migration"
@@ -174,6 +175,8 @@ ValueEvent = SemanticEventBase & {
 ```
 
 `ValueEvent.id` is the exact ValueId.
+
+The Journal never reads a payload. A payload is the node value as plain JSON: the record holds what `JSON.stringify` writes for the value it is given, and the codec and well-formedness check only that it is plain JSON (`Json`: null, booleans, finite numbers, strings, arrays and plain objects of them). What a node's value looks like is the graph's to decide, and the graph checks it where a value enters the graph (§Value shapes).
 
 The event is replay-complete: replay must not read mutable `values`/`timestamps` to discover this occurrence's payload/timestamps.
 
@@ -184,6 +187,19 @@ Deletion ends that materialization lineage. Later materialization from semantic 
 Synchronization copies a foreign ValueEvent unchanged. Receipt does not create another local ValueEvent.
 
 Reset/bootstrap/migration may create a new ValueEvent carrying an already-existing physical NodeIdentifier only when the applicable lifecycle rule genuinely creates or replaces the semantic value occurrence. The new event ID is then a distinct ValueId. Proof/freshness-only changes and whole-Journal representation rewriting preserve the existing ValueId.
+
+### Value shapes
+
+The shape of a node value is not part of the Journal contract. The graph keeps its values as `ComputedValue` (`backend/src/generators/incremental_graph/database/computed_value.js`) and checks a value against that union where it enters the graph:
+
+- a computor's result, before the graph writes it (`recompute.js`); a result which is not a `ComputedValue` fails `InvalidComputorReturnValueError`;
+- a migration's values: each value a migration decision produces, and each value a migration transports into the target graph after its codec rewrote it (`migration_occurrences.js`, `migration_source.js`); the codec itself carries values as opaque JSON (`incremental-graph-journal-migrations.md` §9a);
+- every payload a Journal projection lowers into a replica's `values` sublevel: on synchronization, reset, bootstrap, rebuild and recovery (`requireComputedValue`); a payload which is not a `ComputedValue` abandons that write before the replica pointer moves, and a staged synchronization checks them before it writes anything into the inactive replica;
+- every value of a pre-Journal replica bootstrap reads (`journal_bootstrap_source.js`). A node whose value is not a `ComputedValue` is left out when the graph can compute it again, and makes the replica an unsupported source (`JournalVersionCompatibilityError`) when it holds the user's data (`incremental-graph-journal-migrations.md` §1).
+
+The check of an entry or a transcription inside a value asks only for what the application needs of it: an `id` and a `date`, or a `text`. Every release keeps the values it finds, so older ones lack members which today's have (`docs/entries.md`), and they must be accepted wherever they are held.
+
+A merge node's value is what its rule makes of changes the rule itself checks (`admit` throws on a change it does not accept, and `toward` on a target that is not a value of its node). A foreign record whose payload is plain JSON but not a value of the running graph passes the Journal's checks; the synchronization, reset or bootstrap whose projection would make it a graph value fails before its replica pointer moves. A record whose payload no projection selects is never checked, because it never becomes a graph value.
 
 ## NodeIdentifier uniqueness basis
 
@@ -217,6 +233,69 @@ DeleteEvent = SemanticEventBase & {
 DeleteEvent is semantic absence authority for its NodeKey.
 
 It never erases old ValueEvents/payloads from history.
+
+## MergeEvent
+
+A node that more than one device writes to concurrently can be written as changes instead of whole values. Writing it as one whole `ValueEvent` would make two devices' concurrent writes lose one another, because replay keeps the greatest-authority value. Such a node's definition carries a **merge rule** (`NodeDef.merge`), and its writes are merge records:
+
+```text
+MergeEvent = SemanticEventBase & {
+    kind: "merge",
+    change: Json | null,
+    modifiedAt: ModifiedTime,
+    reason: "operation" | "bootstrap" | "reset" | "migration"
+}
+```
+
+The Journal never reads a change. A change is the plain JSON the node's merge rule wrote: the codec and well-formedness check only that it is plain JSON (null, booleans, finite numbers, strings, arrays and plain objects of them), and replay hands it back to the rule. A change of `null` carries only its `modifiedAt` and is never handed to a rule (reset authors one, `incremental-graph-journal-reset.md` §Merge nodes). Replay refuses a merge record whose change the rule does not accept. A merge record of a node which has no merge rule in the running schema (a family a later release removed, say) is not refused: it counts for coverage and the modification time, and the node holds its head's payload (`incremental-graph-journal-replay.md` §Merge nodes).
+
+### The merge rule contract
+
+A merge rule is four pure functions over plain JSON, supplied by the application's node definitions and found by the Journal through the running release's compiled schema (`MergeOf`, by node key):
+
+```text
+StampedChange = { stamp: MergeStamp, change: Json }
+
+NodeMerge = {
+    admit(state: Json | undefined, changes: ReadonlyArray<StampedChange>): Json | undefined,
+    valueOf(state: Json | undefined): Json,
+    toward(state: Json | undefined, target: Json): Json | undefined,
+    apply(value: Json, change: Json): { value: Json, change: Json } | undefined
+}
+```
+
+- `admit` returns the state holding `state`'s changes and `changes` (`undefined` is the state holding none), and throws on a change it does not accept;
+- `valueOf` is the node value of a state;
+- `toward` is a change which, stamped greater than every change behind `state`, makes the value `target`; `undefined` exactly when the value already is `target`, so `toward(state, valueOf(state))` is always `undefined`. A target is JSON the Journal read, possibly from another device, so `toward` throws on one that is not a value of its node; the Journal turns that into a `JournalProjectionError` (`changeToward`, `restatedValue`);
+- `apply` is the graph's local write: the value a node holding `value` holds after `change`, with the part of the change that changes it, or `undefined` when it changes nothing, so a no-op writes nothing.
+
+The rule satisfies the laws of `incremental-graph-journal-theorems.md` §Merge rule laws: admission is order-, grouping- and duplicate-independent, `toward` reaches its target and gives no change toward the value the state already has, `apply` is admission of the newest change, stamps are read only through their order, whether a change is refused depends on that change alone, and `valueOf` and `toward` are deterministic as JSON.
+
+A merge rule is allowed only on a node definition whose output takes no arguments: the rule is found by a node key's head, and `merge` writes the one node of that head. Schema compilation refuses a merge rule on any other definition.
+
+A node value here is opaque JSON as well. In code a rule is `NodeMerge<V>`: `admit` and `toward` take any JSON, and only `valueOf` and `apply` speak of the graph's value type `V` (`apply` is handed only a value the node holds, by the graph's local write).
+
+### Merge stamps
+
+The Journal hands each change to the rule with a **stamp** built from Journal data only, and the rule compares stamps with the Journal's `compareMergeStamps` and nothing else (law 4): it may keep a stamp in its state, but never reads a rank, a time or an author out of one. A stamp is the JSON tuple `[rank, physical, logical, author, sequence]`:
+
+- the rank is 0 for a **restatement** and 1 for an **ordinary** change. A merge record with `reason` `"bootstrap"`, and the payload of the selected `ValueEvent`, restate data a device held before it had merge records, at the moment it upgraded (`incremental-graph-journal-migrations.md` §15a) or bootstrapped. A merge record with `reason` `"operation"`, `"reset"` or `"migration"` states what a user operation, a reset or a migration changed;
+- then the record's authority (§Total semantic authority order).
+
+So every ordinary change outranks every restatement, and within a rank the greater authority wins. The order is total, and two changes have equal stamps only when they are one record's.
+
+### The value of a merge node
+
+The value of a merge node is what its rule makes of these stamped changes:
+
+- the change of every merge record whose authority is greater than that of every `DeleteEvent` of the node (the **floor**), whatever its rank. A delete ends the node's value, so a node deleted and created again does not revive the changes of its earlier life;
+- the selected `ValueEvent`'s payload, restated: `toward(undefined, payload)` with that `ValueEvent`'s own stamp of the restatement rank. The selected `ValueEvent` outranks every delete, so it is above the floor.
+
+The node's `ValueEvent`s still decide whether it exists, its `ValueId`, `NodeIdentifier` and `createdAt`. A merge record does not create a `ValueId`: the node keeps its occurrence, and what makes a dependent stale is that its certificate did not observe the merge (`incremental-graph-journal-replay.md` §Merge coverage). The node's `modifiedAt` is that of the greatest-authority merge record above the floor when it outranks the selected `ValueEvent`, and the `ValueEvent`'s otherwise; a merge record with a `null` change counts here as any other.
+
+The graph creates a merge node with the rule's value of no change (`valueOf(undefined)`), so in ordinary operation its value lives in merge records only. A whole payload matters where an occurrence carries one: an occurrence written before the node had merge records, and one that pre-Journal bootstrap transports. Restating it is what keeps such a database's value under replay before its migration has run.
+
+The default graph's merge rules, those of `all_events` and `deleted_entries`, are described in `docs/entries.md` §Merging.
 
 ## Self-describing validation basis
 
@@ -526,7 +605,7 @@ H = nextAuthorityTime
 
 C2 records are ordered by canonical persisted NodeKey. C3 records are ordered by canonical persisted NodeKey. C1 already uses nondecreasing `(modifiedAt, canonical NodeKey)`.
 
-Thus, including writer sequence/context allocation under the deterministic bootstrap record order, the canonical candidate is a pure function of the persisted legacy bootstrap state (including its durable writer fingerprint/allocator state) and contains no upgrade-time clock input.
+Thus, including writer sequence/context allocation under the deterministic bootstrap record order, the canonical candidate is a pure function of the persisted legacy bootstrap state (including its allocator state) and of the writer fingerprint generated for this bootstrap (`incremental-graph-journal-migrations.md` §5), and contains no upgrade-time clock input.
 
 This deterministic rule applies only to the **canonical creator candidate**. Joining-bootstrap proof/stale records are authored after observing the canonical cut and use the ordinary authority-allocation rule; they are not reconstruction of the canonical candidate.
 

@@ -9,24 +9,22 @@ const {
 } = require("../src/generators/incremental_graph/database");
 const {
     createIncrementalGraph,
-    isSourceSnapshotIncorporated,
     queryInstallationRecovery,
     isRecoveryExists,
     isRecoveryDefinitelyAbsent,
     restoreAbsentFrom,
     resetJournalReceiverToSnapshot,
     skryniaSync,
-    syncJournalReceiverFromHeld,
 } = require("../src/generators/incremental_graph");
 const skrynia = require("../src/skrynia");
 const { fromMinutes } = require("../src/datetime/duration");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
-const { joinHost, makeSkryniaWorld } = require("./skrynia_helpers");
+const { joinHost, makeSkryniaWorld, NO_MERGE_RULES, skryniaSyncOptions } = require("./skrynia_helpers");
 
 jest.setTimeout(120000);
 
-const OPTIONS = { journalSourceIncorporated: isSourceSnapshotIncorporated, journalSyncFromHeld: syncJournalReceiverFromHeld };
+const OPTIONS = skryniaSyncOptions();
 
 function hostCapabilities() {
     const capabilities = getMockedRootCapabilities();
@@ -235,9 +233,9 @@ describe("Skrynia synchronization", () => {
         first.grantTransport = world.store.transport;
         first.mediaLibrary = a.capabilities.mediaLibrary;
         await skryniaSync.joinWithInvitationLink(first, restore.link);
-        const answer = await queryInstallationRecovery(skryniaSync.skryniaInstallationRecoverySource(first));
+        const answer = await queryInstallationRecovery(skryniaSync.skryniaInstallationRecoverySource(first, NO_MERGE_RULES));
         expect(isRecoveryExists(answer)).toBe(true);
-        await restoreAbsentFrom(first, answer.snapshot);
+        await restoreAbsentFrom(first, answer.snapshot, NO_MERGE_RULES);
         const restored = { name: "a2", capabilities: first, device: restore.device, world: a.world };
         expect(await withGraph(restored, async (_g, db) => db.getFingerprint())).toBe(writer);
         await valueOf(restored, "leaf", "b");
@@ -257,7 +255,7 @@ describe("Skrynia synchronization", () => {
         const world = await makeSkryniaWorld();
         const capabilities = hostCapabilities();
         await joinHost(capabilities, world, "fresh");
-        const answer = await queryInstallationRecovery(skryniaSync.skryniaInstallationRecoverySource(capabilities));
+        const answer = await queryInstallationRecovery(skryniaSync.skryniaInstallationRecoverySource(capabilities, NO_MERGE_RULES));
         expect(isRecoveryDefinitelyAbsent(answer)).toBe(true);
     });
 
@@ -270,7 +268,7 @@ describe("Skrynia synchronization", () => {
         await valueOf(b, "wrap", "b");
         await sync(b);
         const writer = await withGraph(b, async (_g, db) => db.getFingerprint());
-        await skryniaSync.resetSkryniaNoLock(b.capabilities, { target: "a", journalReset: resetJournalReceiverToSnapshot });
+        await skryniaSync.resetSkryniaNoLock(b.capabilities, { target: "a", journalReset: (request) => resetJournalReceiverToSnapshot({ ...request, mergeOf: NO_MERGE_RULES }), mergeOf: NO_MERGE_RULES });
         expect(await withGraph(b, async (_g, db) => db.getFingerprint())).toBe(writer);
         expect(await valueOf(b, "wrap", "a")).toBe("wrap leaf a=a-a");
         await sync(b);

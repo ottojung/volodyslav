@@ -23,6 +23,7 @@ const { serialize } = require("../../event");
  * @property {Logger} logger - A logger instance.
  * @property {NonDeterministicSeed} seed - A random number generator instance.
  * @property {FileDeleter} deleter - A file deleter instance.
+ * @property {import('../../filesystem/mover').FileMover} mover - A file mover instance.
  * @property {FileCopier} copier - A file copier instance.
  * @property {FileWriter} writer - A file writer instance.
  * @property {FileAppender} appender - A file appender instance.
@@ -41,6 +42,7 @@ const { serialize } = require("../../event");
  * @property {number} limit - The number of items per page
  * @property {'dateAscending'|'dateDescending'} order - The order to sort entries by date
  * @property {string} [search] - Optional regex to filter entries
+ * @property {boolean} deleted - List deleted entries instead of the shown ones
  */
 
 /**
@@ -54,6 +56,7 @@ function parsePaginationParams(query) {
     const limitRaw = query["limit"];
     const orderRaw = query["order"];
     const searchRaw = query["search"];
+    const deletedRaw = query["deleted"];
 
     const page = Math.max(
         1,
@@ -91,7 +94,9 @@ function parsePaginationParams(query) {
         ? String(Array.isArray(searchRaw) ? searchRaw[0] : searchRaw)
         : undefined;
 
-    return { page, limit, order, search };
+    const deleted = String(Array.isArray(deletedRaw) ? deletedRaw[0] : deletedRaw) === "true";
+
+    return { page, limit, order, search, deleted };
 }
 
 /**
@@ -115,6 +120,9 @@ function buildNextPageUrl(req, pagination, hasMore) {
     url.searchParams.set("order", pagination.order);
     if (pagination.search !== undefined) {
         url.searchParams.set("search", pagination.search);
+    }
+    if (pagination.deleted === true) {
+        url.searchParams.set("deleted", "true");
     }
 
     return url.toString();

@@ -12,7 +12,6 @@
  * @property {() => GeneratorsCapabilities} _getCapabilities
  * @property {IncrementalGraph | null} _incrementalGraph
  * @property {RootDatabase | null} _database
- * @property {import('../individual/all_events/wrapper').AllEventsBox | null} _allEventsBox
  * @property {import('../individual/config/wrapper').ConfigBox | null} _configBox
  * @property {import('../individual/diary_most_important_info_summary/wrapper').DiarySummaryBox | null} _diarySummaryBox
  * @property {import('../individual/ontology/wrapper').OntologyBox | null} _ontologyBox
@@ -30,6 +29,10 @@ const {
     isJournalVersionCompatibilityError,
     LIVE_DATABASE_WORKING_PATH,
     runCanonicalBootstrapGate,
+    refusePreJournalDatabaseBehindCheckpoint,
+    isDatabaseBehindCheckpointError,
+    liveDatabaseIsEmpty,
+    moveDirectoryAside,
     gitInstallationRecoverySource,
     gitCanonicalBootstrapSource,
     queryInstallationRecovery,
@@ -38,12 +41,14 @@ const {
     isRecoveryExists,
     isRecoveryIndeterminate,
     makeJournalPublicationError,
+    mergeOfNodeDefs,
     skryniaSync,
 } = require("../incremental_graph");
 const { synchronizeThroughSelectedTransport } = require('./transport_selection');
-const { createDefaultGraphDefinition } = require("./default_graph");
+const { createDefaultGraphDefinition, defaultGraphMergeOf } = require("./default_graph");
 const { makeSynchronizeDatabaseError, makeUnresolvedCanonicalBootstrapError } = require("./errors");
-const { allEvents, config, diarySummary, ontology } = require("../individual");
+const { config, diarySummary, ontology } = require("../individual");
+const { whileReplacingGraph } = require("./graph_access");
 
 /** @param {InterfaceLifecycleAccess} interfaceInstance */
 function internalIsInitialized(interfaceInstance) {
@@ -101,8 +106,8 @@ async function internalEnsureInitializedNoLock(interfaceInstance) {
             : 'Bootstrap: live database directory absent; selecting bootstrap path'
     );
 
-    if (!liveDbExists) {
-        await internalBootstrap(capabilities);
+    if (!liveDbExists || await liveDatabaseIsEmpty(capabilities)) {
+        await internalBootstrap(capabilities, liveDbPath);
     }
 
     const ret = await internalEnsureInitializedWithMigration(interfaceInstance, runMigrationUnsafe);
@@ -116,7 +121,8 @@ async function internalEnsureInitializedNoLock(interfaceInstance) {
 }
 
 /**
- * Select and execute the bootstrap path when the live LevelDB is absent.
+ * Select and execute the bootstrap path when the live LevelDB is absent, or when its
+ * directory holds no database.
  *
  * `database-lifecycle.md` §4 / `database-boot-sequence.md` §7.1: the absent-state
  * decision queries the transport-neutral `InstallationRecoverySource` and follows
@@ -129,12 +135,14 @@ async function internalEnsureInitializedNoLock(interfaceInstance) {
  * adding root capabilities or persisting any transport locator.
  *
  * @param {GeneratorsCapabilities} capabilities
+ * @param {string} liveDbPath
  * @returns {Promise<void>}
  */
-async function internalBootstrap(capabilities) {
+async function internalBootstrap(capabilities, liveDbPath) {
+    const mergeOf = defaultGraphMergeOf(capabilities);
     const source = await skryniaSync.isSkryniaTransportSelected(capabilities)
-        ? skryniaSync.skryniaInstallationRecoverySource(capabilities)
-        : gitInstallationRecoverySource(capabilities);
+        ? skryniaSync.skryniaInstallationRecoverySource(capabilities, mergeOf)
+        : gitInstallationRecoverySource(capabilities, mergeOf);
     if (source instanceof Error) {
         throw source;
     }
@@ -146,7 +154,11 @@ async function internalBootstrap(capabilities) {
             {},
             'Bootstrap: installation recovery source holds a continuation-safe snapshot; restoring'
         );
-        await restoreAbsentFrom(capabilities, answer.snapshot);
+        await moveDirectoryAside(
+            capabilities, liveDbPath,
+            "The live directory held no database; it was renamed to restore this host's latest checkpoint"
+        );
+        await restoreAbsentFrom(capabilities, answer.snapshot, mergeOf);
         capabilities.logger.logInfo(
             {},
             'Bootstrap: absent-state restore completed'
@@ -198,13 +210,11 @@ async function internalEnsureInitializedWithMigration(
     capabilities.logger.logDebug({}, 'Initialization: opening root database for graph lifecycle');
     let database = await getRootDatabase(capabilities);
     const configBox = config.makeBox();
-    const allEventsBox = allEvents.makeBox();
     const diarySummaryBox = diarySummary.makeBox();
     const ontologyBox = ontology.makeBox();
     const nodeDefs = createDefaultGraphDefinition(
         capabilities,
         configBox,
-        allEventsBox,
         diarySummaryBox,
         ontologyBox
     );
@@ -238,7 +248,7 @@ async function internalEnsureInitializedWithMigration(
                     sourceVersion: storedVersion,
                     targetVersion: currentVersion,
                     codec: makeIdentityJournalFormatCodec(),
-                    callback: migrationCallback(capabilities),
+                    callback: migrationCallback(capabilities, mergeOfNodeDefs(nodeDefs)),
                 }]
         );
         if (isJournalVersionCompatibilityError(canonicalChain)) {
@@ -248,7 +258,7 @@ async function internalEnsureInitializedWithMigration(
             capabilities,
             database,
             nodeDefs,
-            migrationCallback(capabilities),
+            migrationCallback(capabilities, mergeOfNodeDefs(nodeDefs)),
             undefined,
             canonicalChain,
         );
@@ -260,7 +270,6 @@ async function internalEnsureInitializedWithMigration(
         );
         interfaceInstance._database = database;
         interfaceInstance._incrementalGraph = incrementalGraph;
-        interfaceInstance._allEventsBox = allEventsBox;
         interfaceInstance._configBox = configBox;
         interfaceInstance._diarySummaryBox = diarySummaryBox;
         interfaceInstance._ontologyBox = ontologyBox;
@@ -309,6 +318,15 @@ async function internalCanonicalBootstrapGate(capabilities, database, nodeDefs) 
         nodeDefs,
         source,
         logger: capabilities.logger,
+        refuseOlderCopy: async () => {
+            try {
+                await refusePreJournalDatabaseBehindCheckpoint(capabilities, database);
+            } catch (error) {
+                // Whether the copy is older cannot be told without the shared repository,
+                // which the bootstrap needs anyway.
+                throw isDatabaseBehindCheckpointError(error) ? error : makeUnresolvedCanonicalBootstrapError(String(error));
+            }
+        },
     });
     if (outcome.status === 'unresolved-canonical-bootstrap') {
         throw makeUnresolvedCanonicalBootstrapError(outcome.detail);
@@ -320,8 +338,10 @@ async function internalCanonicalBootstrapGate(capabilities, database, nodeDefs) 
  * @param {{ resetToHostname?: string }} [options]
  */
 async function internalSynchronizeDatabase(interfaceInstance, options) {
-    await holidayActivity(interfaceInstance._getCapabilities().sleeper, async () => {
-        await internalSynchronizeDatabaseNoLock(interfaceInstance, options);
+    await whileReplacingGraph(interfaceInstance, async () => {
+        await holidayActivity(interfaceInstance._getCapabilities().sleeper, async () => {
+            await internalSynchronizeDatabaseNoLock(interfaceInstance, options);
+        });
     });
 }
 
@@ -335,34 +355,26 @@ async function internalSynchronizeDatabaseNoLock(interfaceInstance, options) {
     capabilities.logger.logDebug({ options }, 'Synchronize: entering no-lock synchronization path');
     const database = interfaceInstance._database;
     const incrementalGraph = interfaceInstance._incrementalGraph;
-    const allEventsBox = interfaceInstance._allEventsBox;
     const configBox = interfaceInstance._configBox;
     const diarySummaryBox = interfaceInstance._diarySummaryBox;
     const ontologyBox = interfaceInstance._ontologyBox;
     if (database === null) {
-        const liveDbPath = path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
-        if ((await capabilities.checker.directoryExists(liveDbPath)) === null) {
-            // A synchronization or reset requested before startup created the database
-            // runs startup first, so an absent installation goes through the absent-state
-            // decision (restore its own history, or fresh creation only on definite
-            // absence) rather than having a new identity created for it
-            // (`database-lifecycle.md` §4, §10).
-            capabilities.logger.logDebug({ options }, 'Synchronize: no local database yet; running startup first');
-            await internalEnsureInitializedNoLock(interfaceInstance);
-            if (interfaceInstance._database === null) {
-                throw new Error('startup completed without opening the database');
-            }
-            await internalSynchronizeDatabaseNoLock(interfaceInstance, options);
-            return;
+        // A synchronization or reset requested before startup opened the database runs
+        // startup first: an absent installation then goes through the absent-state decision
+        // (restore its own history, or fresh creation only on definite absence), and an
+        // existing one through the bootstrap and migration gates, rather than being
+        // synchronized or reset as something it is not yet (`database-lifecycle.md` §4, §10).
+        capabilities.logger.logDebug({ options }, 'Synchronize: the database is not open yet; running startup first');
+        await internalEnsureInitializedNoLock(interfaceInstance);
+        if (interfaceInstance._database === null) {
+            throw new Error('startup completed without opening the database');
         }
-        capabilities.logger.logDebug({ options }, 'Synchronize: interface database is not open; synchronizing directly');
-        await synchronizeThroughSelectedTransport(capabilities, options);
+        await internalSynchronizeDatabaseNoLock(interfaceInstance, options);
         return;
     }
 
     interfaceInstance._database = null;
     interfaceInstance._incrementalGraph = null;
-    interfaceInstance._allEventsBox = null;
     interfaceInstance._configBox = null;
     interfaceInstance._diarySummaryBox = null;
     interfaceInstance._ontologyBox = null;
@@ -373,7 +385,6 @@ async function internalSynchronizeDatabaseNoLock(interfaceInstance, options) {
     } catch (error) {
         interfaceInstance._database = database;
         interfaceInstance._incrementalGraph = incrementalGraph;
-        interfaceInstance._allEventsBox = allEventsBox;
         interfaceInstance._configBox = configBox;
         interfaceInstance._diarySummaryBox = diarySummaryBox;
         interfaceInstance._ontologyBox = ontologyBox;
@@ -384,7 +395,7 @@ async function internalSynchronizeDatabaseNoLock(interfaceInstance, options) {
 
     try {
         capabilities.logger.logDebug({ options }, 'Synchronize: running synchronization through the selected transport');
-        await synchronizeThroughSelectedTransport(capabilities, options);
+        await synchronizeThroughSelectedTransport(capabilities, options, defaultGraphMergeOf(capabilities));
     } catch (error) {
         synchronizeFailure = error;
     }

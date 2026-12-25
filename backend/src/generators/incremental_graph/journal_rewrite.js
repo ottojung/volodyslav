@@ -14,7 +14,7 @@
 
 const {
     encodeJournalRecord,
-    isComputedValue,
+    isJournalVersionCompatibilityError,
     isNodeKey,
     makeDeleteEvent,
     makeInvalidateEvent,
@@ -30,6 +30,7 @@ const {
     tryDecodeJournalRecord,
 } = require("./journal");
 const { makeJournalOccurrenceKey, decodeJournalOccurrenceText } = require("./journal_store");
+const { noTargetRepresentation, rewriteMergeEvent } = require("./journal_rewrite_merge");
 const {
     deserializeNodeKey,
     journalKeyToString,
@@ -46,7 +47,7 @@ const {
 /** @typedef {import('./journal/basis').ValidationBasis} ValidationBasis */
 /** @typedef {import('./database/node_key').NodeKey} NodeKey */
 /** @typedef {import('./database/identifier_lookup').IdentifierLookup} IdentifierLookup */
-/** @typedef {import('./database/types').ComputedValue} ComputedValue */
+/** @typedef {import('./journal').JsonValue} JsonValue */
 /** @typedef {import('./database/types').JournalText} JournalText */
 /** @typedef {import('./database/types').NodeIdentifier} NodeIdentifier */
 /** @typedef {import('./database/types').NodeKeyString} NodeKeyString */
@@ -71,7 +72,7 @@ const RECORD_KEY_PREFIX = "record|";
  *
  * @typedef {object} HistoryRewriter
  * @property {(sourceNodeKey: NodeKey) => NodeKey | CodecRejection} nodeKey
- * @property {(sourceNodeKey: NodeKey, payload: ComputedValue) => ComputedValue | CodecRejection} payload
+ * @property {(sourceNodeKey: NodeKey, payload: JsonValue) => JsonValue | CodecRejection} payload
  * @property {(sourceNodeKeyString: NodeKeyString) => NodeKeyString | CodecRejection} nodeKeyString
  * @property {(recordText: string, label: string) => string | CodecRejection} recordText
  * @property {(occurrenceKeyText: string, label: string) => string | CodecRejection} occurrenceKeyText
@@ -86,22 +87,6 @@ function isThenable(value) {
         return false;
     }
     return "then" in value && typeof value.then === "function";
-}
-
-/**
- * The rejection §9a requires for a record the current-format constructors refused
- * after the codec rewrote it.
- * @param {import('./journal/records').JournalRecord} record
- * @param {AnyJournalError} error
- * @returns {CodecRejection}
- */
-function noTargetRepresentation(record, error) {
-    return makeJournalVersionCompatibilityError(
-        "retained journal record " + String(record.id) + " has no deterministic target " +
-            "representation: " + error.message,
-        "a target representation of " + String(record.id),
-        "none"
-    );
 }
 
 /**
@@ -179,8 +164,8 @@ function makeHistoryRewriter(codec) {
 
     /**
      * @param {NodeKey} sourceNodeKey
-     * @param {ComputedValue} payload
-     * @returns {ComputedValue | CodecRejection}
+     * @param {JsonValue} payload
+     * @returns {JsonValue | CodecRejection}
      */
     function payload(sourceNodeKey, payload) {
         const sourceText = nodeKeyToCanonicalString(sourceNodeKey);
@@ -204,15 +189,6 @@ function makeHistoryRewriter(codec) {
                 "a promise"
             );
         }
-        if (typeof rewritten !== "object" || rewritten === null || Array.isArray(rewritten)
-            || isComputedValue(rewritten) !== true) {
-            return makeJournalVersionCompatibilityError(
-                "the migration definition's rewriteComputedValue did not return a computed value for source node key " +
-                    sourceText,
-                "a computed value for " + sourceText,
-                String(typeof rewritten)
-            );
-        }
         return rewritten;
     }
 
@@ -230,7 +206,7 @@ function makeHistoryRewriter(codec) {
         };
         if (source.kind === "value") {
             const rewrittenPayload = payload(source.node, source.payload);
-            if (rewrittenPayload instanceof Error) {
+            if (isJournalVersionCompatibilityError(rewrittenPayload)) {
                 return rewrittenPayload;
             }
             const event = makeValueEvent(
@@ -245,6 +221,9 @@ function makeHistoryRewriter(codec) {
                 return noTargetRepresentation(source, event);
             }
             return event;
+        }
+        if (source.kind === "merge") {
+            return rewriteMergeEvent(source, fields);
         }
         if (source.kind === "delete") {
             const event = makeDeleteEvent(fields, source.reason);

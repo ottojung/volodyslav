@@ -112,6 +112,8 @@ export default [
             "**/scheduler/expression/structure.js",
             "**/generators/incremental_graph/database/node_key.js",
             "**/generators/incremental_graph/database/gitstore.js",
+            "**/generators/incremental_graph/database/behind_checkpoint.js",
+            "**/generators/incremental_graph/database/host_failure.js",
           ],
         },
       ],

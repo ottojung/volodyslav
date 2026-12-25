@@ -202,7 +202,7 @@ describe("incremental checkpoint render", () => {
         }
     });
 
-    test("a reopened database continues incrementally, and a cleared replica falls back", async () => {
+    test("a reopened database continues incrementally, and a cleared replica is not saved over the checkpoint", async () => {
         const capabilities = getTestCapabilities();
         let { db } = await seeded(capabilities, 5);
         try {
@@ -219,9 +219,10 @@ describe("incremental checkpoint render", () => {
             capabilities.logger.logDebug.mockClear();
             await db.clearReplicaStorage(db.currentReplicaName());
             await db._rawPut('!x!!values!{"head":"event","args":["only"]}', { index: 2 });
-            await checkpointDatabase(capabilities, "third", db);
+            const saved = renderedTree(capabilities);
+            await expect(checkpointDatabase(capabilities, "third", db)).rejects.toThrow("an older copy");
             expect(lastIncrementalCount(capabilities)).toBeUndefined();
-            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+            expect(renderedTree(capabilities)).toEqual(saved);
         } finally {
             await db.close();
         }
@@ -304,7 +305,7 @@ describe("the rendered tree must be the projection of a prefix of the current Jo
         }
     });
 
-    test("a Journal whose record at the rendered frontier was rewritten is rendered in full", async () => {
+    test("a Journal whose record at the rendered frontier was rewritten is not saved over the checkpoint", async () => {
         const capabilities = getTestCapabilities();
         let { db } = await seeded(capabilities, 3);
         await checkpointDatabase(capabilities, "first", db);
@@ -328,9 +329,10 @@ describe("the rendered tree must be the projection of a prefix of the current Jo
         db = await getRootDatabase(capabilities);
         try {
             capabilities.logger.logDebug.mockClear();
-            await checkpointDatabase(capabilities, "second", db);
+            const saved = renderedTree(capabilities);
+            await expect(checkpointDatabase(capabilities, "second", db)).rejects.toThrow("an older copy");
             expect(lastIncrementalCount(capabilities)).toBeUndefined();
-            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+            expect(renderedTree(capabilities)).toEqual(saved);
         } finally {
             await db.close();
         }
@@ -360,7 +362,7 @@ describe("the rendered tree must be the projection of a prefix of the current Jo
         }
     });
 
-    test("a database restored from an older copy is rendered in full", async () => {
+    test("a database restored from an older copy is not saved over the newer checkpoint", async () => {
         const capabilities = getTestCapabilities();
         const live = path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
         const copy = fs.mkdtempSync(path.join(os.tmpdir(), "render-copy-"));
@@ -383,9 +385,10 @@ describe("the rendered tree must be the projection of a prefix of the current Jo
         db = await getRootDatabase(capabilities);
         try {
             capabilities.logger.logDebug.mockClear();
-            await checkpointDatabase(capabilities, "third", db);
+            const saved = renderedTree(capabilities);
+            await expect(checkpointDatabase(capabilities, "third", db)).rejects.toThrow("an older copy");
             expect(lastIncrementalCount(capabilities)).toBeUndefined();
-            expect(renderedTree(capabilities)).toEqual(await fullRenderOf(capabilities, db));
+            expect(renderedTree(capabilities)).toEqual(saved);
         } finally {
             await db.close();
         }

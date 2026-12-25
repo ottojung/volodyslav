@@ -52,6 +52,7 @@ const {
     makeValueEvent,
     makeWriterStateRecord,
 } = require("./records");
+const { makeMergeEvent } = require("./merge_record");
 const {
     frontierJoin,
     isSameJournalAuthor,
@@ -69,7 +70,7 @@ const {
 /** @typedef {import('./types').JournalRecordId} JournalRecordId */
 /** @typedef {import('./types').JournalSequence} JournalSequence */
 /** @typedef {import('../database/node_key').NodeKey} NodeKey */
-/** @typedef {import('../database/types').ComputedValue} ComputedValue */
+/** @typedef {import('./immutable').JsonValue} JsonValue */
 /** @typedef {import('../database/types').NodeIdentifier} NodeIdentifier */
 
 /**
@@ -107,7 +108,7 @@ const {
  * @property {"materialize"} kind
  * @property {NodeKey} node
  * @property {NodeIdentifier} nodeIdentifier
- * @property {ComputedValue} payload
+ * @property {JsonValue} payload
  * @property {string} createdAt
  * @property {string} modifiedAt
  * @property {ReadonlyArray<MaterializeInput>} inputs
@@ -147,6 +148,19 @@ const {
  */
 
 /**
+ * A settled change of a node with a merge rule: the change the operation applied,
+ * which the node's value is made of with the rest (`./merge_fold.js`). Its dependents'
+ * certificates stop being effective proof until they observe it.
+ *
+ * @typedef {object} MergeIntent
+ * @property {"merge"} kind
+ * @property {NodeKey} node
+ * @property {unknown} change - Plain JSON the node's merge rule wrote, or `null` for a
+ *   change which carries only `modifiedAt`.
+ * @property {string} modifiedAt
+ */
+
+/**
  * @typedef {object} RevalidateIntent
  * @property {"revalidate"} kind
  * @property {NodeKey} node
@@ -159,7 +173,7 @@ const {
  * `kind` discriminant selects the record classes emitted for the intent, so an
  * intent can never ask for a record its variant does not define.
  *
- * @typedef {MaterializeIntent | RevalidateIntent | DeleteIntent | InvalidateNodeIntent | InvalidateValueIntent} EmissionIntent
+ * @typedef {MaterializeIntent | RevalidateIntent | MergeIntent | DeleteIntent | InvalidateNodeIntent | InvalidateValueIntent} EmissionIntent
  */
 
 /**
@@ -461,7 +475,9 @@ function finalizeEmission(request) {
         const base = { id, context, authorityTime: authority.authorityTime, node: intent.node };
         /** @type {import('./records').JournalRecord | JournalError} */
         let record;
-        if (intent.kind === "delete") {
+        if (intent.kind === "merge") {
+            record = makeMergeEvent(base, intent.change, intent.modifiedAt, "operation");
+        } else if (intent.kind === "delete") {
             record = makeDeleteEvent(base, "operation");
         } else if (intent.kind === "invalidate-node") {
             record = makeInvalidateEvent(base, makeNodeScope(), "explicit");

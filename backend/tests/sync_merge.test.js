@@ -2673,7 +2673,7 @@ describe('mergeHostIntoReplica', () => {
 
     test('invalidation propagation terminates through an already-stale cycle', async () => {
         const { propagatePotentiallyOutdated } = require('../src/generators/incremental_graph/propagation');
-        const { makeGraphStorage } = require('../src/generators/incremental_graph/graph_state');
+        const { makeGraphStorage } = require("./merge_rules_helpers");
         const capabilities = getTestCapabilities();
         let db;
         try {

@@ -35,8 +35,15 @@ For ValueEvent at least:
 
 - NodeKey is canonical/valid;
 - NodeIdentifier is valid;
-- payload is valid current-version `ComputedValue`;
+- payload is plain JSON (`incremental-graph-journal-types.md` §ValueEvent). Its shape is not a record-validity property: the graph checks it where a value enters the graph (`incremental-graph-journal-types.md` §Value shapes);
 - timestamps are valid canonical instants; their relative order is unconstrained;
+- reason is valid.
+
+For MergeEvent at least:
+
+- NodeKey is canonical/valid;
+- the change is plain JSON, or `null` (`incremental-graph-journal-types.md` §MergeEvent). Whether the node has a merge rule and whether the rule accepts the change is replay's to decide, since only the running release's schema knows the rule (`incremental-graph-journal-replay.md` §Merge nodes);
+- `modifiedAt` is a valid canonical instant;
 - reason is valid.
 
 Other event/record variants likewise validate all enum/body fields for the current version.
@@ -130,15 +137,17 @@ A node-scoped invalidation contains no ValueId reference and therefore has no va
 
 Its effect is deliberately independent of which value occurrence is currently selected. A later validation covers it only through ordinary event causality.
 
-## DeleteEvent and ValueEvent
+## DeleteEvent, ValueEvent and MergeEvent
 
-Core DeleteEvent and ValueEvent contain no semantic-event-ID references, so their cross-record well-formedness is determined by:
+Core DeleteEvent, ValueEvent and MergeEvent contain no semantic-event-ID references, so their cross-record well-formedness is determined by:
 
 - valid current-format record identity/body;
 - valid causally closed context;
 - valid authority allocation/order;
-- valid NodeKey/payload/timestamp/identifier fields; and
+- valid NodeKey/payload/change/timestamp/identifier fields; and
 - the global journal invariants.
+
+A MergeEvent names no ValueId, so it is well-formed whether or not its node is present at its authority: replay counts it only for the node's value while the node is present and the merge is above the node's last delete.
 
 ## Causal context closure
 

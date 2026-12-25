@@ -20,6 +20,7 @@ const expressApp = require("./express_app");
 const { getVersion } = require("./version");
 const { scheduleAll, ensureDailyTasksAvailable } = require("./jobs");
 const { getBasePath } = require("./base_path");
+const { deleteUnfinishedAssets } = require("./event_log_storage");
 
 /** @typedef {import('./filesystem/deleter').FileDeleter} FileDeleter */
 /** @typedef {import('./random/seed').NonDeterministicSeed} NonDeterministicSeed */
@@ -122,6 +123,7 @@ async function ensureStartupDependencies(capabilities, app) {
     await capabilities.state.ensureAccessible();
     await ensureDailyTasksAvailable(capabilities);
     await capabilities.wifiChecker.ensureAvailable();
+    await deleteUnfinishedAssets(capabilities);
     await capabilities.interface.ensureInitialized();
 }
 

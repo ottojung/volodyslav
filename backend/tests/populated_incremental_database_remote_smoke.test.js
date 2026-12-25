@@ -2,7 +2,6 @@ jest.setTimeout(30000);
 
 const path = require("path");
 const { fromISOString, isDateTime } = require("../src/datetime");
-const { SORTED_EVENTS_CACHE_SIZE } = require("../src/generators/interface/constants");
 const { LIVE_DATABASE_WORKING_PATH } = require("../src/generators/incremental_graph");
 const { LAST_NODE_INDEX_KEY } = require("../src/generators/incremental_graph/database");
 const { stubPopulatedIncrementalDatabaseRemote } = require("./stub_incremental_database_remote");
@@ -19,7 +18,7 @@ const {
     readFixtureReplica,
 } = require("./journal_startup_fixture");
 const { makeJournalAuthor } = require("../src/generators/incremental_graph/journal");
-const { resolveCanonicalBootstrapForStartup } = require("../src/generators/incremental_graph/journal_bootstrap_startup");
+const { resolveCanonicalBootstrapForStartup } = require("./merge_rules_helpers");
 
 const POPULATED_FIXTURE = path.join(
     __dirname,
@@ -28,7 +27,7 @@ const POPULATED_FIXTURE = path.join(
     "r"
 );
 
-const FIXTURE_ALLOCATOR_WATERMARK = 4;
+const FIXTURE_ALLOCATOR_WATERMARK = 5;
 
 const ANCHOR_IDS = {
     earliest: "fx-anchor-earliest",
@@ -132,7 +131,7 @@ describe("populated incremental-database remote smoke", () => {
         await expect(iface.getEvent("missing-event-id")).resolves.toBe(null);
     });
 
-    test("events_count, sorted pulls, caches, updates, context and synchronize all behave", async () => {
+    test("events_count, the sorted list, updates, context and synchronize all behave", async () => {
         const capabilities = await getTestCapabilities();
         const iface = capabilities.interface;
         await iface.ensureInitialized();
@@ -153,21 +152,6 @@ describe("populated incremental-database remote smoke", () => {
             [...asc].reverse().map((e) => e.id.identifier)
         );
 
-        const descNode = await iface._incrementalGraph.pull("sorted_events_descending");
-        const ascNode = await iface._incrementalGraph.pull("sorted_events_ascending");
-        expect(descNode.type).toBe("sorted_events_descending");
-        expect(ascNode.type).toBe("sorted_events_ascending");
-        expect(descNode.events.map((e) => e.id)).toEqual(
-            [...ascNode.events].reverse().map((e) => e.id)
-        );
-
-        const lastEntries = await iface._incrementalGraph.pull("last_entries", [SORTED_EVENTS_CACHE_SIZE]);
-        const firstEntries = await iface._incrementalGraph.pull("first_entries", [SORTED_EVENTS_CACHE_SIZE]);
-        expect(lastEntries.events).toHaveLength(26);
-        expect(firstEntries.events).toHaveLength(26);
-        expect(lastEntries.events.map((e) => e.id)).toEqual(desc.map((e) => e.id.identifier));
-        expect(firstEntries.events.map((e) => e.id)).toEqual(asc.map((e) => e.id.identifier));
-
         const newEvents = [
             {
                 id: { identifier: "fx-smoke-new-1" },
@@ -185,7 +169,7 @@ describe("populated incremental-database remote smoke", () => {
             },
         ];
 
-        await iface.update([...allEvents, ...newEvents]);
+        await iface.mergeEntries([...allEvents, ...newEvents]);
         expect(await iface.getEventsCount()).toBe(28);
         expect(await iface.getEvent(ANCHOR_IDS.focusA)).toBeTruthy();
         expect(await iface.getEvent("fx-smoke-new-1")).toBeTruthy();

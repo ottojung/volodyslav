@@ -9,6 +9,7 @@ const { tryValidateEvent } = require("../event");
 /** @typedef {import("../filesystem/creator").FileCreator} FileCreator */
 /** @typedef {import("../filesystem/writer").FileWriter} FileWriter */
 /** @typedef {import("../filesystem/deleter").FileDeleter} FileDeleter */
+/** @typedef {import("../filesystem/mover").FileMover} FileMover */
 /** @typedef {import("../logger").Logger} Logger */
 /** @typedef {import("../environment").Environment} Environment */
 /** @typedef {import("../datetime").Datetime} Datetime */
@@ -19,6 +20,7 @@ const { tryValidateEvent } = require("../event");
  * @property {FileCreator} creator
  * @property {FileWriter} writer
  * @property {FileDeleter} deleter
+ * @property {FileMover} mover
  * @property {Logger} logger
  * @property {Environment} environment
  * @property {Datetime} datetime
@@ -40,6 +42,9 @@ class EventLogStorageClass {
 
     /** @type {Set<string>} */
     absorbedDeletionIds = new Set();
+
+    /** @type {Array<EventId>} */
+    restoredIds = [];
 
     /** @type {Config | null} */
     existingConfigCache = null;
@@ -106,6 +111,22 @@ class EventLogStorageClass {
             return;
         }
         this.deletedIds.push(id);
+    }
+
+    /**
+     * Queue the restoration of a deleted entry: its id leaves the set of deleted
+     * entries, so it shows again.
+     * @param {EventId} id
+     */
+    restoreEntry(id) {
+        this.restoredIds.push(id);
+    }
+
+    /**
+     * @returns {Array<EventId>}
+     */
+    getRestoredIds() {
+        return this.restoredIds;
     }
 
     /**

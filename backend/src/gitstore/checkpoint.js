@@ -30,6 +30,7 @@ const { ensureCurrentBranch } = require("./branch_setup");
 /** @typedef {import('../filesystem/creator').FileCreator} FileCreator */
 /** @typedef {import('../filesystem/deleter').FileDeleter} FileDeleter */
 /** @typedef {import('../filesystem/checker').FileChecker} FileChecker */
+/** @typedef {import('../filesystem/dirscanner').DirScanner} DirScanner */
 /** @typedef {import('../filesystem/mover').FileMover} FileMover */
 /** @typedef {import('../filesystem/writer').FileWriter} FileWriter */
 /** @typedef {import('../environment').Environment} Environment */
@@ -45,6 +46,7 @@ const { ensureCurrentBranch } = require("./branch_setup");
  * @property {FileCreator} creator
  * @property {FileDeleter} deleter
  * @property {FileChecker} checker
+ * @property {DirScanner} scanner - A directory scanner instance.
  * @property {FileMover} mover
  * @property {FileWriter} writer
  * @property {Environment} environment

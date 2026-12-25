@@ -37,6 +37,7 @@ const {
     serializeIdentifierLookup,
     stringToJournalText,
     stringToNodeKeyString,
+    requireComputedValue,
 } = require('../database');
 const {
     encodeJournalRecord,
@@ -57,6 +58,7 @@ const { bringInactiveReplicaUpToActive } = require('./replica_catch_up');
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
 /** @typedef {import('../database/root_database').SchemaStorage} SchemaStorage */
 /** @typedef {import('../database/types').NodeIdentifier} NodeIdentifier */
+/** @typedef {import('../database/types').ComputedValue} ComputedValue */
 /** @typedef {import('../journal_sync').SyncOutcome} SyncOutcome */
 /** @typedef {import('../journal/oracle/projection').ProjectedOccurrence} ProjectedOccurrence */
 /** @typedef {import('../journal/types').JournalAuthor} JournalAuthor */
@@ -146,20 +148,46 @@ async function previousIdentifiers(storage) {
 }
 
 /**
+ * The projection's occurrences by node key, and the value of every changed node
+ * that is present, checked to be a graph value (`requireComputedValue`): the
+ * Journal holds values as opaque JSON, and these are the values the staging lowers
+ * into the graph.
+ *
+ * @param {SyncOutcome} outcome
+ * @param {ReadonlySet<string>} changed
+ * @returns {{present: Map<string, ProjectedOccurrence>, values: Map<string, ComputedValue>}}
+ */
+function presentWithCheckedValues(outcome, changed) {
+    /** @type {Map<string, ProjectedOccurrence>} */
+    const present = new Map();
+    for (const occurrence of outcome.projection.occurrences) {
+        present.set(occurrence.nodeKeyString, occurrence);
+    }
+    /** @type {Map<string, ComputedValue>} */
+    const values = new Map();
+    for (const node of changed) {
+        const now = present.get(node);
+        if (now !== undefined) {
+            values.set(node, requireComputedValue(now.payload));
+        }
+    }
+    return { present, values };
+}
+
+/**
  * The cutover's graph and index operations for the changed nodes only.
  *
  * @param {{storage: SchemaStorage, outcome: SyncOutcome, currentInputKeysOfNode: (nodeKeyString: string) => ReadonlyArray<string>}} request
  * @param {ReadonlySet<string>} changed
+ * @param {{present: Map<string, ProjectedOccurrence>, values: Map<string, ComputedValue>}} checked - The
+ *   projection's occurrences by node key and the changed nodes' checked values
+ *   (`presentWithCheckedValues`).
  * @returns {Promise<Array<*>>}
  */
-async function planChangedRows(request, changed) {
+async function planChangedRows(request, changed, checked) {
+    const { present, values } = checked;
     const { storage, outcome, currentInputKeysOfNode } = request;
     const projection = outcome.projection;
-    /** @type {Map<string, ProjectedOccurrence>} */
-    const present = new Map();
-    for (const occurrence of projection.occurrences) {
-        present.set(occurrence.nodeKeyString, occurrence);
-    }
     const before = await previousIdentifiers(storage);
     /** @param {string} node */
     const oldIdOf = (node) => before.keyToId.get(node);
@@ -183,7 +211,11 @@ async function planChangedRows(request, changed) {
             operations.push(storage.journal.delOp(makeJournalOccurrenceKeyOfCanonical(node)));
             continue;
         }
-        operations.push(storage.values.putOp(now.nodeIdentifier, now.payload));
+        const value = values.get(node);
+        if (value === undefined) {
+            throw new SyncStagedPublicationError('the changed node ' + node + ' has no checked value');
+        }
+        operations.push(storage.values.putOp(now.nodeIdentifier, value));
         operations.push(storage.freshness.putOp(
             now.nodeIdentifier, now.fresh ? 'up-to-date' : 'potentially-outdated'
         ));
@@ -267,6 +299,11 @@ async function planChangedRows(request, changed) {
  */
 async function publishSyncStaged(request) {
     const { database, fingerprint, outcome, localWriter, currentInputKeysOfNode } = request;
+    const changed = outcome.changedNodes;
+    // The values are checked before anything is written: a refused value then leaves the
+    // inactive replica as the pointer left it, still vouched for as a projection of a
+    // prefix of the active Journal, so a retry does not have to copy the whole replica.
+    const checked = presentWithCheckedValues(outcome, changed);
     const catchUp = await bringInactiveReplicaUpToActive({
         database,
         fingerprint,
@@ -296,9 +333,8 @@ async function publishSyncStaged(request) {
         }
         await writer.push(storage.journal.putOp(key, stringToJournalText(encodeJournalRecord(record))));
     }
-    const changed = outcome.changedNodes;
     /** @type {Array<*>} */
-    const derived = await planChangedRows({ storage, outcome, currentInputKeysOfNode }, changed);
+    const derived = await planChangedRows({ storage, outcome, currentInputKeysOfNode }, changed, checked);
     outcome.retainedState.persistAffected = new Set(changed);
     const rejected = await appendRetainedStateOp(storage.journal, derived, outcome.retainedState);
     if (rejected !== undefined) {

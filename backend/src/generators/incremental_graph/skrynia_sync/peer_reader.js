@@ -214,16 +214,19 @@ function makePeerReader(client, root, pinned) {
         version: state.databaseVersion,
         graphScheme: state.graphScheme,
         committedState: JSON.parse(state.writerState),
-        async holdsJournalKeys(keys) {
-            for (const key of keys) {
-                const parsed = parseRecordKey(key);
-                const coverage = parsed === undefined ? undefined : state.authors[parsed.author];
-                if (parsed === undefined || coverage === undefined || parsed.sequence < BigInt(1) ||
-                    parsed.sequence > BigInt(coverage.end)) {
-                    return false;
-                }
+        async readJournalText(key) {
+            const parsed = parseRecordKey(key);
+            const coverage = parsed === undefined ? undefined : state.authors[parsed.author];
+            if (parsed === undefined || coverage === undefined || parsed.sequence < BigInt(1) ||
+                parsed.sequence > BigInt(coverage.end)) {
+                return undefined;
             }
-            return true;
+            try {
+                const text = await readRecord(key);
+                return text === undefined ? undefined : String(text);
+            } catch {
+                return undefined;
+            }
         },
         async lacksJournalKey(key) {
             const parsed = parseRecordKey(key);

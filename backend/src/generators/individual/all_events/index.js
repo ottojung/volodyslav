@@ -1,11 +1,12 @@
 /**
  * Individual all_events module.
- * Provides the computor for the all_events graph node.
+ * Provides the computor and the merge rule of the all_events graph node.
  */
 
-const { makeBox, makeComputor } = require("./wrapper");
+const { computor } = require("./wrapper");
+const { merge } = require("./merge");
 
 module.exports = {
-    makeBox,
-    makeComputor,
+    computor,
+    merge,
 };

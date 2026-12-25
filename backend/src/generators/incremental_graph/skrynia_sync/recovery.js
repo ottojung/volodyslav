@@ -27,8 +27,9 @@ const { claimRegistration } = require('./registration');
 
 /**
  * @param {SkryniaCapabilities} capabilities
+ * @param {import('../journal').MergeOf} mergeOf - The running release's merge rule per node.
  */
-function skryniaInstallationRecoverySource(capabilities) {
+function skryniaInstallationRecoverySource(capabilities, mergeOf) {
     return makeInstallationRecoverySource({
         async queryInstallationRecovery() {
             const { store, settings, client } = await openJoinedTransport(capabilities);
@@ -54,6 +55,7 @@ function skryniaInstallationRecoverySource(capabilities) {
                     lastNodeIndex: state.lastNodeIndex,
                     graphSchemeString: state.graphScheme,
                     databaseVersion: state.databaseVersion,
+                    mergeOf,
                 });
             } finally {
                 await store.close();

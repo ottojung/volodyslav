@@ -54,75 +54,7 @@ async function pushBranch(capabilities, branch, files) {
 }
 
 describe("working_repository reset semantics", () => {
-    test("resetToHostname replaces branch files and commits the change for normal push", async () => {
-        const capabilities = getTestCapabilities();
-        await capabilities.logger.setup(capabilities);
-
-        const remoteRepoPath = capabilities.environment.eventLogRepository();
-        const currentBranch = defaultBranch(capabilities);
-        await capabilities.git.call("init", "--bare", "--", remoteRepoPath);
-
-        await pushBranch(capabilities, currentBranch, [["current.txt", "current host"]]);
-        await pushBranch(capabilities, "alice-main", [["alice.txt", "alice host"]]);
-        const currentBranchHead = (await capabilities.git.call(
-            "-c",
-            "safe.directory=*",
-            "ls-remote",
-            "--heads",
-            "--",
-            remoteRepoPath,
-            currentBranch
-        )).stdout.trim().split("\t")[0];
-        await workingRepository.synchronize(
-            capabilities,
-            "working-git-repository",
-            { url: remoteRepoPath },
-            { resetToHostname: "alice" }
-        );
-
-        const verifyTree = await capabilities.creator.createTemporaryDirectory();
-        try {
-            await capabilities.git.call(
-                "clone",
-                `--branch=${currentBranch}`,
-                remoteRepoPath,
-                verifyTree
-            );
-            expect(
-                await capabilities.checker.fileExists(path.join(verifyTree, "alice.txt"))
-            ).not.toBeNull();
-            expect(
-                await capabilities.checker.fileExists(path.join(verifyTree, "current.txt"))
-            ).toBeNull();
-            const headWithParents = (
-                await capabilities.git.call(
-                    "-C",
-                    verifyTree,
-                    "rev-list",
-                    "--parents",
-                    "-n",
-                    "1",
-                    "HEAD"
-                )
-            ).stdout.trim().split(" ");
-            expect(headWithParents).toHaveLength(2);
-            expect(headWithParents).toContain(currentBranchHead);
-            const commitMessage = (
-                await capabilities.git.call(
-                    "-C",
-                    verifyTree,
-                    "log",
-                    "-1",
-                    "--pretty=%B"
-                )
-            ).stdout.trim();
-            expect(commitMessage).toContain("Merge-like reset to origin/alice-main");
-        } finally {
-            await capabilities.deleter.deleteDirectory(verifyTree);
-        }
-    });
-
-    test("normal synchronize succeeds after cross-host reset-to-hostname", async () => {
+    test("reading another host's branch moves neither this host's local nor its remote branch", async () => {
         const capabilities = getTestCapabilities();
         await capabilities.logger.setup(capabilities);
 
@@ -131,33 +63,47 @@ describe("working_repository reset semantics", () => {
         await capabilities.git.call("init", "--bare", "--", remoteRepoPath);
         await pushBranch(capabilities, currentBranch, [["current.txt", "current host"]]);
         await pushBranch(capabilities, "alice-main", [["alice.txt", "alice host"]]);
+        const remoteCommit = async (/** @type {string} */ branch) => (await capabilities.git.call(
+            "-C", remoteRepoPath, "-c", "safe.directory=*", "rev-parse", `refs/heads/${branch}`
+        )).stdout.trim();
+        const currentBranchHead = await remoteCommit(currentBranch);
 
-        await workingRepository.synchronize(
+        const commit = await workingRepository.fetchHostCommit(
             capabilities,
             "working-git-repository",
             { url: remoteRepoPath },
-            { resetToHostname: "alice" }
+            "alice"
         );
+        expect(commit).toBe(await remoteCommit("alice-main"));
 
-        await expect(workingRepository.synchronize(
+        // An ordinary synchronization afterwards publishes nothing of the other host.
+        await workingRepository.synchronize(
             capabilities,
             "working-git-repository",
             { url: remoteRepoPath }
-        )).resolves.toBeUndefined();
+        );
+        expect(await remoteCommit(currentBranch)).toBe(currentBranchHead);
+        const workDir = path.join(capabilities.environment.workingDirectory(), "working-git-repository");
+        expect((await capabilities.git.call("-C", workDir, "rev-parse", "HEAD")).stdout.trim()).toBe(currentBranchHead);
+        expect(await capabilities.checker.fileExists(path.join(workDir, "current.txt"))).not.toBeNull();
+        expect(await capabilities.checker.fileExists(path.join(workDir, "alice.txt"))).toBeNull();
+    });
 
-        const verifyTree = await capabilities.creator.createTemporaryDirectory();
-        try {
-            await capabilities.git.call(
-                "clone",
-                `--branch=${currentBranch}`,
-                remoteRepoPath,
-                verifyTree
-            );
-            expect(
-                await capabilities.checker.fileExists(path.join(verifyTree, "alice.txt"))
-            ).not.toBeNull();
-        } finally {
-            await capabilities.deleter.deleteDirectory(verifyTree);
-        }
+    test("a host without a branch on the remote is an error", async () => {
+        const capabilities = getTestCapabilities();
+        await capabilities.logger.setup(capabilities);
+
+        const remoteRepoPath = capabilities.environment.eventLogRepository();
+        await capabilities.git.call("init", "--bare", "--", remoteRepoPath);
+        await pushBranch(capabilities, defaultBranch(capabilities), [["current.txt", "current host"]]);
+
+        const error = await workingRepository.fetchHostCommit(
+            capabilities,
+            "working-git-repository",
+            { url: remoteRepoPath },
+            "nobody"
+        ).catch((/** @type {unknown} */ caught) => caught);
+        expect(workingRepository.isWorkingRepositoryError(error)).toBe(true);
+        expect(error.message).toContain("nobody");
     });
 });

@@ -26,16 +26,15 @@ const {
     makeJournalSequence,
     makeReplicaSource,
     makeValueEvent,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal");
 
 const { SnapshotIdentityClass } = require("../src/generators/incremental_graph/journal_sync");
 
 const {
-    buildRetainedReplayState,
     makeResetSource,
     resetToSource,
 } = require("../src/generators/incremental_graph/journal_reset");
+const { buildRetainedReplayState, projectRetainedJournal } = require("./merge_rules_helpers");
 
 const WRITER_LOCAL = "aaaaaaaaa";
 const WRITER_PEER = "bbbbbbbbb";

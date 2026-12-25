@@ -29,11 +29,9 @@ const {
 } = require("../src/generators/incremental_graph/database");
 const {
     createIncrementalGraph,
-    isSourceSnapshotIncorporated,
     skryniaSync,
-    syncJournalReceiverFromHeld,
 } = require("../src/generators/incremental_graph");
-const { joinHost, makeSkryniaWorld } = require("./skrynia_helpers");
+const { joinHost, makeSkryniaWorld, NO_MERGE_RULES, skryniaSyncOptions } = require("./skrynia_helpers");
 const {
     encodeJournalRecord,
     journalAuthorToString,
@@ -55,10 +53,7 @@ const SEEDS = (process.env.CONVERGE_SEEDS ?? "1,2,3").split(",").map(Number);
 const STEPS = Number(process.env.CONVERGE_STEPS ?? 22);
 const MAX_SETTLE_ROUNDS = 8;
 
-const OPTIONS = () => ({
-    journalSourceIncorporated: isSourceSnapshotIncorporated,
-    journalSyncFromHeld: syncJournalReceiverFromHeld,
-});
+const OPTIONS = () => skryniaSyncOptions();
 
 /**
  * A small linear congruential generator, so every schedule is reproducible from its seed.
@@ -193,7 +188,7 @@ async function stateOf(host) {
         const graphScheme = parseGraphScheme(await storage.global.get(GRAPH_SCHEME_KEY));
         let check;
         try {
-            await verifyTargetReplica(storage, lookup, graphScheme, author, "active");
+            await verifyTargetReplica(storage, lookup, graphScheme, author, "active", NO_MERGE_RULES);
         } catch (error) {
             check = String(error && error.message ? error.message : error);
         }

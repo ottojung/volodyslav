@@ -50,12 +50,11 @@ const {
     synchronizeRetainedJournal,
 } = require("../src/generators/incremental_graph/journal_sync");
 
-const {
-    buildRetainedReplayState,
-} = require("../src/generators/incremental_graph/journal_retained");
+const { buildRetainedReplayState } = require("./merge_rules_helpers");
 
 const allEventsModule = require("../src/generators/individual/all_events/wrapper");
-const metaEventsComputor = require("../src/generators/individual/meta_events/wrapper").computor;
+const { mergeEvents } = require("./all_events_test_helpers");
+const { metaEventsComputor } = require("./meta_events_test_computor");
 const eventContextComputor = require("../src/generators/individual/event_context/wrapper").computor;
 
 const eventId = require("../src/event/id");
@@ -296,8 +295,7 @@ const CREATOR = {
  * @returns {Promise<import("../src/generators/incremental_graph").IncrementalGraph>}
  */
 async function makeRealGraph(capabilities, db) {
-    const box = allEventsModule.makeBox();
-    box.value = [
+    const events = [
         {
             id: eventId.fromString("aaaaaaaaa:1"),
             date: fromISOString("2020-01-01T09:00:00.000Z"),
@@ -306,11 +304,12 @@ async function makeRealGraph(capabilities, db) {
             creator: CREATOR,
         },
     ];
-    return await createIncrementalGraph(capabilities, db, [
+    const graph = await createIncrementalGraph(capabilities, db, [
         {
             output: "all_events",
             inputs: [],
-            computor: allEventsModule.makeComputor(box, {}),
+            computor: allEventsModule.computor,
+            merge: require("../src/generators/individual").allEvents.merge,
             isDeterministic: false,
             hasSideEffects: false,
         },
@@ -329,6 +328,8 @@ async function makeRealGraph(capabilities, db) {
             hasSideEffects: false,
         },
     ]);
+    await mergeEvents(graph, events);
+    return graph;
 }
 
 /**

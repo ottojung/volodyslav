@@ -27,7 +27,8 @@
 /** @typedef {import('./authoring').ResetDeleteRequest} ResetDeleteRequest */
 /** @typedef {import('./authoring').ResetValueRequest} ResetValueRequest */
 
-const { isValueEvent } = require("../journal");
+const { foldedModifiedAt, isValueEvent } = require("../journal");
+const { mergeOccurrenceMatches } = require("./pass1_merge");
 const { nodeIdentifierToString } = require("../database");
 
 /**
@@ -61,11 +62,10 @@ const { nodeIdentifierToString } = require("../database");
  */
 
 /**
- * Do two payload values describe the same computed value?
+ * Do two payload values describe the same value?
  *
- * A payload is a computed value with the shape the journal schema defines, so the
- * comparison is structural over objects, arrays and scalars rather than an
- * identity or a reference comparison. Two occurrences which recompute the same
+ * A payload is opaque plain JSON, so the comparison is structural over objects,
+ * arrays and scalars rather than an identity or a reference comparison. Two occurrences which recompute the same
  * value are the same immutable occurrence state, which is what Pass 1 targets.
  *
  * @param {unknown} left
@@ -107,15 +107,17 @@ function payloadEquals(left, right) {
  * deliberately absent: a preserved `ValueId` is not required to equal `PS.valueId(K)`.
  *
  * @param {ValueEvent} selected
+ * @param {string} modifiedAt - The modification time the selected occurrence
+ *   projects with: its own, or that of a merge record which outranks it.
  * @param {ProjectedOccurrence} target
  * @returns {boolean}
  */
-function hasTargetOccurrenceState(selected, target) {
+function hasTargetOccurrenceState(selected, modifiedAt, target) {
     return (
         nodeIdentifierToString(selected.nodeIdentifier) === nodeIdentifierToString(target.nodeIdentifier) &&
         payloadEquals(selected.payload, target.payload) &&
         selected.createdAt === target.createdAt &&
-        selected.modifiedAt === target.modifiedAt
+        modifiedAt === target.modifiedAt
     );
 }
 
@@ -217,16 +219,27 @@ function iterateResetDomain(plan) {
  * The `ValueEvent` reset must author for one domain member, if any.
  *
  * @param {ResetDomainEntry} entry
+ * @param {import('../journal').NodeMerge | undefined} merge - The node's merge rule, if it has one.
+ * @param {import('../journal').MergeFold | undefined} [fold] - The node's merge fold, if it has
+ *   merge records: for a node without a merge rule they still decide its modification time.
  * @returns {ResetValueRequest | undefined}
  */
-function valueRequestOf(entry) {
+function valueRequestOf(entry, merge, fold) {
     const target = entry.target;
     if (target === undefined) {
         return undefined;
     }
     const selection = entry.selection;
     const winner = selection === undefined ? undefined : selection.winner;
-    if (winner !== undefined && isValueEvent(winner) && hasTargetOccurrenceState(winner, target)) {
+    // A merge node's value is what its rule makes of its merge records, which
+    // `./pass1_merge.js` repairs, so its `ValueEvent` settles only its occurrence
+    // identity and its payload is the rule's value of no change.
+    const mergeMatch = mergeOccurrenceMatches(entry, merge);
+    if (mergeMatch === true) {
+        return undefined;
+    }
+    if (mergeMatch === undefined && winner !== undefined && isValueEvent(winner) &&
+        hasTargetOccurrenceState(winner, fold === undefined ? winner.modifiedAt : foldedModifiedAt(fold, winner), target)) {
         return undefined;
     }
     const node = selection === undefined ? target.nodeKey : selection.nodeKey;
@@ -234,7 +247,7 @@ function valueRequestOf(entry) {
         kind: "value",
         node,
         nodeIdentifier: target.nodeIdentifier,
-        payload: target.payload,
+        payload: merge === undefined ? target.payload : merge.valueOf(undefined),
         createdAt: target.createdAt,
         modifiedAt: target.modifiedAt,
     };

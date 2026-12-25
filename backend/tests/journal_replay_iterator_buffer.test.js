@@ -70,11 +70,11 @@ const {
 } = require("../src/generators/incremental_graph/journal");
 
 const {
-    projectRetainedJournal,
     readerOverIterable,
 } = require("../src/generators/incremental_graph/journal/oracle");
 
 const { declarativeProject } = require("./oracle_declarative_reference");
+const { projectRetainedJournal } = require("./merge_rules_helpers");
 
 const WRITER = "aaaaaaaaa";
 const NODE_D = { head: "event", args: [{ id: 2 }] };

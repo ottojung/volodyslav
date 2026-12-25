@@ -68,7 +68,6 @@ const {
     makeValidationBasisEntry,
     makeValueEvent,
     nodeKeyToCanonicalString,
-    projectRetainedJournal,
 } = require("../src/generators/incremental_graph/journal");
 
 const { withCollectedRecords } = require("./journal_record_growth_helper");
@@ -80,9 +79,7 @@ const {
     synchronizeRetainedJournal,
 } = require("../src/generators/incremental_graph/journal_sync");
 
-const {
-    buildRetainedReplayState,
-} = require("../src/generators/incremental_graph/journal_retained");
+const { buildRetainedReplayState, projectRetainedJournal } = require("./merge_rules_helpers");
 
 const WRITER_LOCAL = "aaaaaaaaa";
 const WRITER_PEER = "bbbbbbbbb";

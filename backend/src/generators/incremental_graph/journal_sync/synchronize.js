@@ -312,7 +312,9 @@ async function synchronizeRetainedJournal(request) {
             return allocated;
         }
         stageRetainedRecords(staged, allocated.records);
-        authored.push(...allocated.records);
+        for (const record of allocated.records) {
+            authored.push(record);
+        }
         return { writerState: allocated.writerState };
     };
 
