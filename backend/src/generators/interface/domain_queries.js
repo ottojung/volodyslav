@@ -287,7 +287,13 @@ async function internalGetEvent(interfaceInstance, eventId) {
  */
 async function internalIsTranscribed(interfaceInstance, eventId) {
     return await withGraph(interfaceInstance, async (graph) => {
-        const audioListResult = await graph.pull("event_audios_list", [eventId]);
+        // The list the graph holds is used as it is, up to date or not: it is not up to
+        // date after any change of the entry list, and bringing it up to date would
+        // write into the Journal for every recording nobody has had transcribed, on
+        // every run of the pipeline. What decides here, the transcriptions, is current,
+        // and an entry which passes has its list brought up to date with its content.
+        const audioListResult = await graph.getValue("event_audios_list", [eventId])
+            ?? await graph.pull("event_audios_list", [eventId]);
         if (audioListResult.type !== "event_audios_list") {
             throw new Error(`Expected event_audios_list entry but got type: ${audioListResult.type}`);
         }
