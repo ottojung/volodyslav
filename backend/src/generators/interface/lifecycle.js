@@ -365,23 +365,17 @@ async function internalSynchronizeDatabaseNoLock(interfaceInstance, options) {
     const diarySummaryBox = interfaceInstance._diarySummaryBox;
     const ontologyBox = interfaceInstance._ontologyBox;
     if (database === null) {
-        const liveDbPath = path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
-        if ((await capabilities.checker.directoryExists(liveDbPath)) === null) {
-            // A synchronization or reset requested before startup created the database
-            // runs startup first, so an absent installation goes through the absent-state
-            // decision (restore its own history, or fresh creation only on definite
-            // absence) rather than having a new identity created for it
-            // (`database-lifecycle.md` §4, §10).
-            capabilities.logger.logDebug({ options }, 'Synchronize: no local database yet; running startup first');
-            await internalEnsureInitializedNoLock(interfaceInstance);
-            if (interfaceInstance._database === null) {
-                throw new Error('startup completed without opening the database');
-            }
-            await internalSynchronizeDatabaseNoLock(interfaceInstance, options);
-            return;
+        // A synchronization or reset requested before startup opened the database runs
+        // startup first: an absent installation then goes through the absent-state decision
+        // (restore its own history, or fresh creation only on definite absence), and an
+        // existing one through the bootstrap and migration gates, rather than being
+        // synchronized or reset as something it is not yet (`database-lifecycle.md` §4, §10).
+        capabilities.logger.logDebug({ options }, 'Synchronize: the database is not open yet; running startup first');
+        await internalEnsureInitializedNoLock(interfaceInstance);
+        if (interfaceInstance._database === null) {
+            throw new Error('startup completed without opening the database');
         }
-        capabilities.logger.logDebug({ options }, 'Synchronize: interface database is not open; synchronizing directly');
-        await synchronizeNoLock(capabilities, withJournalSync(options, defaultGraphMergeOf(capabilities)));
+        await internalSynchronizeDatabaseNoLock(interfaceInstance, options);
         return;
     }
 

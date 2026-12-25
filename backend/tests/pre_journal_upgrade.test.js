@@ -10,6 +10,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
+const { makeInterface } = require("../src/generators/interface");
 const { getRootDatabase } = require("../src/generators/incremental_graph");
 const {
     SHARED, addEntry, checkpointRepository, liveDatabase, makeRemote, preJournalDevice, publishOldCheckpoint, shownOn, start, stop, sync,
@@ -142,6 +143,27 @@ describe("upgrading databases of the deployed pre-Journal release", () => {
         } finally {
             fs.rmSync(old, { recursive: true, force: true });
         }
+    });
+
+    test("a reset requested before startup opened the old database upgrades it first and keeps its identity", async () => {
+        const remote = await makeRemote();
+        const phone = await preJournalDevice("phone", remote);
+        const laptop = await preJournalDevice("laptop", remote);
+        await start(laptop);
+        await expect(sync(laptop)).rejects.toThrow(/phone/);
+
+        phone.interface = makeInterface(() => phone);
+        await phone.interface.synchronizeDatabase({ resetToHostname: "laptop" });
+        expect(await shownOn(phone)).toEqual(await shownOn(laptop));
+
+        await addEntry(phone, "added after the reset");
+        await sync(phone);
+        await sync(laptop);
+        await sync(phone);
+        expect(await shownOn(laptop)).toContain("added after the reset");
+        expect(await shownOn(phone)).toEqual(await shownOn(laptop));
+        await stop(phone);
+        await stop(laptop);
     });
 
     test("a pre-Journal database which has an unreadable graph scheme is refused before anything is published", async () => {

@@ -191,10 +191,14 @@ describe('the shipped reset entry point resets a Journal receiver through the Jo
         await publishHeldSnapshot(receiverCapabilities, sourceDatabase);
         await sourceDatabase.close();
 
+        // This test's graph is not the release's default graph, so the interface is given
+        // its open database, and reopening after the finished reset stops at the schema
+        // check.
         const iface = makeInterface(() => receiverCapabilities);
-        await iface.synchronizeDatabase({
+        iface._database = await getRootDatabase(receiverCapabilities);
+        await expect(iface.synchronizeDatabase({
             resetToHostname: receiverCapabilities.environment.hostname(),
-        });
+        })).rejects.toThrow(/graph_scheme string mismatch/);
 
         const reopened = await getRootDatabase(receiverCapabilities);
         try {
