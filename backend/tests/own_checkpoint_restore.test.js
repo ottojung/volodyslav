@@ -183,3 +183,26 @@ describe("a device which lost its live database", () => {
         }
     });
 });
+
+test.each([
+    ["is empty", (/** @type {string} */ live) => {
+        fs.rmSync(live, { recursive: true });
+        fs.mkdirSync(live);
+    }],
+    ["lost the file which names its contents", (/** @type {string} */ live) => fs.rmSync(path.join(live, "CURRENT"))],
+])("a device whose live directory %s restores its checkpoint and keeps the directory", async (_label, damage) => {
+    const remote = await makeRemote();
+    const phone = makeDevice(remote);
+    await addEntry(phone, "saved");
+    await sync(phone);
+    await phone.interface._database.close();
+    const live = path.join(phone.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
+    damage(live);
+
+    phone.interface = makeInterface(() => phone);
+    expect(await entriesOf(phone)).toEqual(["saved"]);
+    expect(fs.existsSync(live + "-old-1")).toBe(true);
+    await sync(phone);
+    expect(await entriesOf(phone)).toEqual(["saved"]);
+    await phone.interface._database.close();
+});

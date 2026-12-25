@@ -354,14 +354,16 @@ describe("generators/interface", () => {
 
             await iface.synchronizeDatabase();
 
-            expect(rawDatabases).toHaveLength(3);
-            expect(capabilities.levelDatabase.initialize).toHaveBeenCalledTimes(3);
-            // [0] initial live DB, closed at the start of synchronizeDatabase.
+            expect(rawDatabases).toHaveLength(4);
+            expect(capabilities.levelDatabase.initialize).toHaveBeenCalledTimes(4);
+            // [0] opened by startup to see whether the live directory holds a database.
             expect(rawDatabases[0].close).toHaveBeenCalledTimes(1);
-            // [1] DB opened by synchronizeNoLock during the regular sync call.
+            // [1] initial live DB, closed at the start of synchronizeDatabase.
             expect(rawDatabases[1].close).toHaveBeenCalledTimes(1);
-            // [2] the new live DB opened after synchronizeDatabase.
-            expect(rawDatabases[2].open).toHaveBeenCalled();
+            // [2] DB opened by synchronizeNoLock during the regular sync call.
+            expect(rawDatabases[2].close).toHaveBeenCalledTimes(1);
+            // [3] the new live DB opened after synchronizeDatabase.
+            expect(rawDatabases[3].open).toHaveBeenCalled();
             expect(iface.isInitialized()).toBe(true);
             await expect(iface._incrementalGraph.pull("all_events")).resolves.toMatchObject({
                 type: "all_events",
@@ -783,6 +785,7 @@ describe("generators/interface", () => {
                 LIVE_DATABASE_WORKING_PATH
             );
             await capabilities.deleter.deleteDirectory(liveDbPath);
+            await capabilities.deleter.deleteDirectory(capabilities.environment.generatorsRepository());
             // No authoritative recovery answer is obtainable; startup must fail closed.
 
             const iface = makeInterface(() => capabilities);
@@ -797,6 +800,7 @@ describe("generators/interface", () => {
                 LIVE_DATABASE_WORKING_PATH
             );
             await capabilities.deleter.deleteDirectory(liveDbPath);
+            await capabilities.deleter.deleteDirectory(capabilities.environment.generatorsRepository());
 
             const iface = makeInterface(() => capabilities);
             await expect(iface.ensureInitialized()).rejects.toThrow(/installation recovery/);

@@ -34,7 +34,8 @@ const {
     DATABASE_SUBPATH,
     LIVE_DATABASE_WORKING_PATH,
 } = require('./gitstore');
-const { isAnotherHostsDatabase, moveLocalRepositoryAside, withOwnLatestCheckpoint } = require('./own_checkpoint');
+const { liveDatabaseIsEmpty } = require('./empty_live_database');
+const { isAnotherHostsDatabase, moveDirectoryAside, moveLocalRepositoryAside, withOwnLatestCheckpoint } = require('./own_checkpoint');
 const { isDatabaseBehindCheckpointError, refusePreJournalDatabaseBehindCheckpoint } = require('./behind_checkpoint');
 const {
     synchronizeNoLock,
@@ -163,6 +164,8 @@ module.exports = {
     checkpointDatabase,
     checkpointMigration,
     isAnotherHostsDatabase,
+    liveDatabaseIsEmpty,
+    moveDirectoryAside,
     moveLocalRepositoryAside,
     withOwnLatestCheckpoint,
     isDatabaseBehindCheckpointError,

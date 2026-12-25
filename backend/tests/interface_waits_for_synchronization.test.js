@@ -85,7 +85,8 @@ describe("requests arriving while a synchronization waits for a slow pull", () =
     test("reads and writes run once, after the synchronization", async () => {
         const capabilities = await getTestCapabilities();
         const iface = capabilities.interface;
-        await iface.mergeEntries([makeEvent("first", "text first")]);
+        const first = makeEvent("first", "text first");
+        await iface.mergeEntries([first]);
         const slow = await startSlowPull(capabilities);
         const closedGraph = iface._incrementalGraph;
         const synchronization = iface.synchronizeDatabase();
@@ -104,8 +105,8 @@ describe("requests arriving while a synchronization waits for a slow pull", () =
             iface.getValue("all_events"),
             iface.getFreshness("all_events"),
             iface.listMaterializedNodes(),
-            iface.isTranscribed("first"),
-            iface.entryDiaryContent("first"),
+            iface.isTranscribed(first),
+            iface.entryDiaryContent(first),
         ];
         await tick();
         slow.release.resolve();

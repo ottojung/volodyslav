@@ -167,7 +167,8 @@ describe("transcription(a) node", () => {
         const [relativeAssetPath] = await writeDiaryEventWithAssets(capabilities, "1", ["memo.mp3"]);
         const finished = await iface.pullGraphNode("transcription", [relativeAssetPath]);
         await iface.getEventTranscriptionForAudioPath("1", relativeAssetPath);
-        await expect(iface.isTranscribed("1")).resolves.toBe(true);
+        const [event] = await iface.getAllEvents();
+        await expect(iface.isTranscribed(event)).resolves.toBe(true);
         const assetPath = path.join(capabilities.environment.eventLogAssetsDirectory(), relativeAssetPath);
         fs.rmSync(assetPath);
         await iface.invalidateGraphNode("transcription", [relativeAssetPath]);
@@ -175,8 +176,8 @@ describe("transcription(a) node", () => {
         await expect(iface.getEventTranscriptionForAudioPath("1", relativeAssetPath)).rejects.toThrow("File not found");
         await expect(iface.getValue("transcription", [relativeAssetPath])).resolves.toEqual(finished);
         // The diary summary reads only finished transcriptions, so it leaves this one out.
-        await expect(iface.isTranscribed("1")).resolves.toBe(false);
-        await expect(iface.entryDiaryContent("1")).resolves.toMatchObject({ transcribedAudioRecording: undefined });
+        await expect(iface.isTranscribed(event)).resolves.toBe(false);
+        await expect(iface.entryDiaryContent(event)).resolves.toMatchObject({ transcribedAudioRecording: undefined });
     });
 });
 

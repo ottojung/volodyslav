@@ -123,7 +123,9 @@ async function repairMigrationJournal(request) {
         }
         if (finalized.records.length > 0) {
             stageRetainedRecords(retainedState, finalized.records);
-            authored.push(...finalized.records);
+            for (const record of finalized.records) {
+                authored.push(record);
+            }
             state = finalized.writerState;
         }
         return undefined;

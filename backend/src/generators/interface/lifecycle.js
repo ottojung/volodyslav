@@ -36,6 +36,8 @@ const {
     runCanonicalBootstrapGate,
     refusePreJournalDatabaseBehindCheckpoint,
     isDatabaseBehindCheckpointError,
+    liveDatabaseIsEmpty,
+    moveDirectoryAside,
     gitInstallationRecoverySource,
     gitCanonicalBootstrapSource,
     queryInstallationRecovery,
@@ -133,8 +135,8 @@ async function internalEnsureInitializedNoLock(interfaceInstance) {
             : 'Bootstrap: live database directory absent; selecting bootstrap path'
     );
 
-    if (!liveDbExists) {
-        await internalBootstrap(capabilities);
+    if (!liveDbExists || await liveDatabaseIsEmpty(capabilities)) {
+        await internalBootstrap(capabilities, liveDbPath);
     }
 
     const ret = await internalEnsureInitializedWithMigration(interfaceInstance, runMigrationUnsafe);
@@ -148,7 +150,8 @@ async function internalEnsureInitializedNoLock(interfaceInstance) {
 }
 
 /**
- * Select and execute the bootstrap path when the live LevelDB is absent.
+ * Select and execute the bootstrap path when the live LevelDB is absent, or when its
+ * directory holds no database.
  *
  * `database-lifecycle.md` §4 / `database-boot-sequence.md` §7.1: the absent-state
  * decision queries the transport-neutral `InstallationRecoverySource` and follows
@@ -161,9 +164,10 @@ async function internalEnsureInitializedNoLock(interfaceInstance) {
  * adding root capabilities or persisting any transport locator.
  *
  * @param {GeneratorsCapabilities} capabilities
+ * @param {string} liveDbPath
  * @returns {Promise<void>}
  */
-async function internalBootstrap(capabilities) {
+async function internalBootstrap(capabilities, liveDbPath) {
     const mergeOf = defaultGraphMergeOf(capabilities);
     const source = gitInstallationRecoverySource(capabilities, mergeOf);
     if (source instanceof Error) {
@@ -176,6 +180,10 @@ async function internalBootstrap(capabilities) {
         capabilities.logger.logInfo(
             {},
             'Bootstrap: installation recovery source holds a continuation-safe snapshot; restoring'
+        );
+        await moveDirectoryAside(
+            capabilities, liveDbPath,
+            "The live directory held no database; it was renamed to restore this host's latest checkpoint"
         );
         await restoreAbsentFrom(capabilities, answer.snapshot, mergeOf);
         capabilities.logger.logInfo(

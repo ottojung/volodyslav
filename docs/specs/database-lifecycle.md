@@ -111,7 +111,11 @@ publication/cutover boundary.
 
 This section applies only when the local IncrementalGraph database is
 completely absent. An existing but damaged, truncated, or older local database
-does not enter this path.
+does not enter this path. A live directory which holds no database at all (it is empty,
+LevelDB opens it as a new database, or its creation was interrupted, so no replica has a
+version, a value or a Journal entry) is absent in this sense: starting from it as it is
+would let a device whose database was lost publish an empty one in place of the saved one.
+When the decision restores, such a directory is renamed, never deleted.
 
 The absent-state decision happens **before generating a new
 DatabaseFingerprint**.

@@ -309,6 +309,13 @@ async function holdsJournalOfAnotherDevice(capabilities, checkpoint, replicaPath
  * @param {import('./journal').MergeOf} mergeOf
  */
 async function readCheckpoint(capabilities, checkpoint, mergeOf) {
+    const rendered = await capabilities.git.call(
+        '-c', 'safe.directory=*', '-C', checkpoint, 'ls-tree', '--name-only', 'HEAD', DATABASE_SUBPATH + '/r/'
+    );
+    if (rendered.stdout.trim() === '') {
+        // A branch which was begun and never got a database.
+        return null;
+    }
     await capabilities.git.call('-c', 'safe.directory=*', '-C', checkpoint, 'reset', '--quiet', '--hard');
     const replicaPath = path.join(checkpoint, DATABASE_SUBPATH, 'r');
     if (await isPreJournalCheckpoint(capabilities, replicaPath)) {

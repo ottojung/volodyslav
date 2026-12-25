@@ -6,9 +6,10 @@
 const {
     computeBasicContextForEventId,
 } = require("./compute");
-const { computor } = require("./wrapper");
+const { computor, contextOf } = require("./wrapper");
 
 module.exports = {
     computeBasicContextForEventId,
     computor,
+    contextOf,
 };

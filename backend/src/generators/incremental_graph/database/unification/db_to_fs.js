@@ -93,8 +93,11 @@ async function walkFilesRecursively(capabilities, dir) {
     const files = [];
     for (const child of children) {
         if (await capabilities.checker.directoryExists(child.path)) {
-            const nested = await walkFilesRecursively(capabilities, child.path);
-            files.push(...nested);
+            // One at a time: a call takes about 125,000 arguments at most, and the Journal's
+            // directory can hold more files than that.
+            for (const nested of await walkFilesRecursively(capabilities, child.path)) {
+                files.push(nested);
+            }
         } else if (await capabilities.checker.fileExists(child.path)) {
             files.push(child.path);
         }
