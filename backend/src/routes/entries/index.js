@@ -35,6 +35,7 @@ const { isFilenameValidationError } = require("../../temporary");
  * @property {Logger} logger - A logger instance.
  * @property {NonDeterministicSeed} seed - A random number generator instance.
  * @property {FileDeleter} deleter - A file deleter instance.
+ * @property {import('../../filesystem/mover').FileMover} mover - A file mover instance.
  * @property {FileCopier} copier - A file copier instance.
  * @property {FileWriter} writer - A file writer instance.
  * @property {FileAppender} appender - A file appender instance.
