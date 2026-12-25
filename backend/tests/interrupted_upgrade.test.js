@@ -10,7 +10,7 @@ const fs = require("fs");
 
 const { getRootDatabase } = require("../src/generators/incremental_graph");
 const {
-    SHARED, addEntry, checkpointRepository, makeRemote, preJournalDevice, 
+    SHARED, addEntry, checkpointRepository, liveDatabase, makeRemote, preJournalDevice, publishLiveDatabase,
     runRelease, shownOn, start, stop, sync, useOldReleaseOnUnfinishedUpgrade,
 } = require("./pre_journal_upgrade_helpers");
 
@@ -94,6 +94,19 @@ describe("an upgrade which stopped halfway, after which the old release was used
         await stop(laptop);
     });
 
+    test("its checkpoint restores what the old release wrote", async () => {
+        const remote = await makeRemote();
+        const phone = await preJournalDevice("phone", remote);
+        await interruptBeforeMigration(phone);
+        await useOldReleaseOnUnfinishedUpgrade(phone, "laptop");
+        await publishLiveDatabase(phone);
+
+        fs.rmSync(liveDatabase(phone), { recursive: true });
+        await start(phone);
+        expect(await shownOn(phone)).toEqual(BOTH);
+        await stop(phone);
+    });
+
     test("it is not continued while the shared repository cannot tell", async () => {
         const remote = await makeRemote();
         const phone = await preJournalDevice("phone", remote);
@@ -158,5 +171,32 @@ describe("a database which finished its upgrade", () => {
         runRelease(phone, "v0.1.0-9001-gnext");
         await expect(start(phone)).rejects.toThrow(/Journal/);
         expect(await databaseOf(phone)).toEqual(before);
+    });
+});
+
+describe("a device whose database is gone and whose branch is still the old release's", () => {
+    test("starts the new release from it, also after a restore which stopped halfway", async () => {
+        const remote = await makeRemote();
+        const phone = await preJournalDevice("phone", remote);
+        fs.rmSync(liveDatabase(phone), { recursive: true });
+        fs.rmSync(checkpointRepository(phone), { recursive: true });
+
+        const moveDirectory = phone.mover.moveDirectory;
+        phone.mover.moveDirectory = async () => { throw new Error("the power went out"); };
+        await expect(start(phone)).rejects.toThrow(/the power went out/);
+        expect(fs.existsSync(liveDatabase(phone))).toBe(false);
+        phone.mover.moveDirectory = moveDirectory;
+
+        await start(phone);
+        expect(await shownOn(phone)).toEqual(PHONE);
+        expect(await phone.interface.getConfig()).toMatchObject({ help: "h" });
+        await addEntry(phone, "after the restore");
+        await sync(phone);
+        await stop(phone);
+
+        fs.rmSync(liveDatabase(phone), { recursive: true });
+        await start(phone);
+        expect(await shownOn(phone)).toEqual(["after the restore", ...PHONE]);
+        await stop(phone);
     });
 });

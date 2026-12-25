@@ -12,6 +12,7 @@
  * is indeterminate and must never be reinterpreted as definite absence.
  */
 const path = require('path');
+const { getVersion } = require('../../version');
 const {
     makeJournalAuthor,
     makeJournalReplica,
@@ -28,17 +29,33 @@ const {
     replicaFrontier,
 } = require('./journal');
 const { deserializeWriterState, decodeRecordCoordinate } = require('./journal_store');
-const { makeContinuationSafeSnapshot, makeInstallationRecoverySource } =
+const { gitCanonicalBootstrapSource } = require('./journal_git_bootstrap');
+const { isUnfinishedUpgrade } = require('./journal_unfinished_upgrade');
+const { makeContinuationSafeSnapshot, makeInstallationRecoverySource, makePreJournalSnapshot } =
     require('./journal_recovery_source');
 const {
     CHECKPOINT_WORKING_PATH,
     DATABASE_SUBPATH,
+    makeRenderedSource,
     withOwnLatestCheckpoint,
     deriveCurrentInputKeys,
     nodeKeyStringToString,
     parseGraphScheme,
     stringToNodeKeyString,
 } = require('./database');
+
+/**
+ * @typedef {object} RecoveryCapabilities
+ * @property {import('../../environment').Environment} environment
+ * @property {import('../../subprocess/command').Command} git
+ * @property {import('../../logger').Logger} logger
+ * @property {import('../../filesystem/creator').FileCreator} creator
+ * @property {import('../../filesystem/deleter').FileDeleter} deleter
+ * @property {import('../../filesystem/reader').FileReader} reader
+ * @property {import('../../filesystem/writer').FileWriter} writer
+ * @property {import('../../filesystem/checker').FileChecker} checker
+ * @property {import('../../filesystem/dirscanner').DirScanner} scanner
+ */
 
 /**
  * @param {{reader: import('../../filesystem/reader').FileReader}} capabilities
@@ -49,17 +66,13 @@ async function readJson(capabilities, filepath) {
 }
 
 /**
- * Read one immutable rendered Git checkpoint without constructing any live
- * receiver, fingerprint, or alternate installation.
+ * The records a rendered checkpoint retains, in the order of their file names.
  *
  * @param {{reader: import('../../filesystem/reader').FileReader, scanner: import('../../filesystem/dirscanner').DirScanner}} capabilities
- * @param {string} replicaPath
- * @param {import('./journal').MergeOf} mergeOf - The running release's merge rule per node.
+ * @param {string} journalDirectory
+ * @returns {AsyncGenerator<import('./journal').JournalRecord>}
  */
-async function snapshotFromRenderedReplica(capabilities, replicaPath, mergeOf) {
-    const journalDirectory = path.join(replicaPath, 'journal');
-    /** @type {Map<string, Array<import('./journal').JournalRecord>>} */
-    const byAuthor = new Map();
+async function* renderedRecords(capabilities, journalDirectory) {
     const members = await capabilities.scanner.scanDirectory(journalDirectory);
     for (const member of members.sort((a, b) => a.path.localeCompare(b.path))) {
         const name = path.basename(member.path);
@@ -80,9 +93,80 @@ async function snapshotFromRenderedReplica(capabilities, replicaPath, mergeOf) {
             journalSequenceToString(record.id.sequence) !== coordinate) {
             throw new Error('recovery checkpoint record key disagrees with its semantic identity');
         }
-        const records = byAuthor.get(fields[1]);
+        yield record;
+    }
+}
+
+/**
+ * Whether a rendered checkpoint is one of a pre-Journal database: it holds no Journal,
+ * or only the one an unfinished upgrade left (`journal_unfinished_upgrade.js`).
+ *
+ * @param {RecoveryCapabilities} capabilities
+ * @param {string} replicaPath
+ * @returns {Promise<boolean>}
+ */
+async function isPreJournalCheckpoint(capabilities, replicaPath) {
+    const journalDirectory = path.join(replicaPath, 'journal');
+    if (await capabilities.checker.directoryExists(journalDirectory) === null) {
+        return true;
+    }
+    const source = gitCanonicalBootstrapSource(capabilities);
+    if (source instanceof Error) {
+        throw source;
+    }
+    const unfinished = await isUnfinishedUpgrade({
+        storedVersion: await readJson(capabilities, path.join(replicaPath, 'global', 'version')),
+        runningVersion: await getVersion(capabilities),
+        records: renderedRecords(capabilities, journalDirectory),
+        source,
+    });
+    if (unfinished instanceof Error) {
+        throw unfinished;
+    }
+    return unfinished;
+}
+
+/**
+ * Read the graph of a pre-Journal checkpoint, leaving out any Journal it holds.
+ *
+ * @param {RecoveryCapabilities} capabilities
+ * @param {string} replicaPath
+ * @returns {Promise<import('./journal_recovery_source').PreJournalSnapshot>}
+ */
+async function preJournalSnapshotFromRenderedReplica(capabilities, replicaPath) {
+    // The replica name only spells the keys the files stand for; it is taken off again.
+    const rendered = makeRenderedSource(capabilities, replicaPath, 'x');
+    const rows = [];
+    for await (const rawKey of rendered.listSourceKeys()) {
+        const key = rawKey.slice('!x!'.length);
+        if (!key.startsWith('!journal!')) {
+            rows.push({ key, value: await rendered.readSource(rawKey) });
+        }
+    }
+    const snapshot = makePreJournalSnapshot(rows);
+    if (snapshot instanceof Error) {
+        throw snapshot;
+    }
+    return snapshot;
+}
+
+/**
+ * Read one immutable rendered Git checkpoint without constructing any live
+ * receiver, fingerprint, or alternate installation.
+ *
+ * @param {{reader: import('../../filesystem/reader').FileReader, scanner: import('../../filesystem/dirscanner').DirScanner}} capabilities
+ * @param {string} replicaPath
+ * @param {import('./journal').MergeOf} mergeOf - The running release's merge rule per node.
+ */
+async function snapshotFromRenderedReplica(capabilities, replicaPath, mergeOf) {
+    const journalDirectory = path.join(replicaPath, 'journal');
+    /** @type {Map<string, Array<import('./journal').JournalRecord>>} */
+    const byAuthor = new Map();
+    for await (const record of renderedRecords(capabilities, journalDirectory)) {
+        const author = journalAuthorToString(record.id.author);
+        const records = byAuthor.get(author);
         if (records === undefined) {
-            byAuthor.set(fields[1], [record]);
+            byAuthor.set(author, [record]);
         } else {
             records.push(record);
         }
@@ -195,7 +279,7 @@ async function snapshotFromRenderedReplica(capabilities, replicaPath, mergeOf) {
 
 /**
  * Construct a source from existing infrastructure, not by adding a capability.
- * @param {{ environment: import('../../environment').Environment, git: import('../../subprocess/command').Command, creator: import('../../filesystem/creator').FileCreator, deleter: import('../../filesystem/deleter').FileDeleter, reader: import('../../filesystem/reader').FileReader, scanner: import('../../filesystem/dirscanner').DirScanner }} capabilities
+ * @param {RecoveryCapabilities} capabilities
  * @param {import('./journal').MergeOf} mergeOf - The running release's merge rule per node.
  */
 function gitInstallationRecoverySource(capabilities, mergeOf) {
@@ -209,9 +293,10 @@ function gitInstallationRecoverySource(capabilities, mergeOf) {
                     return null;
                 }
                 await capabilities.git.call('-c', 'safe.directory=*', '-C', checkpoint, 'reset', '--quiet', '--hard');
-                return await snapshotFromRenderedReplica(
-                    capabilities, path.join(checkpoint, DATABASE_SUBPATH, 'r'), mergeOf
-                );
+                const replicaPath = path.join(checkpoint, DATABASE_SUBPATH, 'r');
+                return await isPreJournalCheckpoint(capabilities, replicaPath)
+                    ? await preJournalSnapshotFromRenderedReplica(capabilities, replicaPath)
+                    : await snapshotFromRenderedReplica(capabilities, replicaPath, mergeOf);
             });
         },
     });

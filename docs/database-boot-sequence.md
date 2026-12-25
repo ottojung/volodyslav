@@ -124,7 +124,7 @@ Ordered behavior:
 
 1. Query the transport-neutral `InstallationRecoverySource` for this installation.
 2. The source answers exactly one of:
-   - **`Exists(ContinuationSafeSnapshot)`** — open/hold that source's stable database snapshot and restore it through the receiver-less restore path (`database-lifecycle.md` §4.2). The held snapshot must establish a continuation-safe head before this installation may author another record under that writer.
+   - **`Exists(ContinuationSafeSnapshot)`** — open/hold that source's stable database snapshot and restore it through the receiver-less restore path (`database-lifecycle.md` §4.2). The held snapshot must establish a continuation-safe head before this installation may author another record under that writer. A checkpoint of a pre-Journal database is restored as that database, which the bootstrap gate then upgrades.
    - **`DefinitelyAbsent`** — fresh creation is allowed. Generate one new durable `DatabaseFingerprint`, start at local writer frontier zero, retain no foreign history, materialize an empty graph, and record current version/schema metadata.
    - **`IndeterminateOrError`** — startup fails. Failure to query or obtain known synchronized state MUST NOT fall back to fresh creation.
 

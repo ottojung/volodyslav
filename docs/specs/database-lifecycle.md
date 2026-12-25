@@ -264,6 +264,16 @@ retained history.
 The restored snapshot may be at an older supported Journal version. Startup
 then runs the normal migration gate before exposing graph APIs.
 
+The latest checkpoint may also be one of a **pre-Journal** database: the
+installation was not upgraded yet, or its upgrade did not finish (§8.1). Such a
+checkpoint has no Journal of its own, so its graph and metadata are restored as
+the pre-Journal database they are, at their stored version and without any
+leftover Journal, and the bootstrap/migration gate treats the result like every
+other pre-Journal database.
+
+Either restore is written beside the live path and moved into place complete, so
+an interrupted restore leaves the installation Absent.
+
 ### 4.3 Fresh creation only after definite absence
 
 Only definite absence permits fresh creation.
