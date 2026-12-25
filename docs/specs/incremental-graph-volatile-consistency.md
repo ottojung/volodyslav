@@ -209,7 +209,10 @@ When the operation completes inside its concurrency scope:
    - the updated `last_node_index` (the committed allocation watermark).
 2. Append any node records (values, freshness, timestamps) accumulated by the
    transaction to the batch.
-3. Flush the batch to LevelDB atomically.
+3. Flush the batch to LevelDB atomically. The write survives the end of the process. A
+   transaction which carries a value the user gave (a merge, or a pull of `config`,
+   `ontology` or `diary_most_important_info_summary` which sets it) also survives a power
+   loss: it calls `syncOnCommit()`, and its batch is written with LevelDB's `sync` option.
 4. **Only after a successful flush**:
    - publish the transaction lookup into `_computed.identifierLookup`;
    - advance `_computed.lastNodeIndex` to the committed watermark.

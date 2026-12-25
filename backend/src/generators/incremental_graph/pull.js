@@ -179,6 +179,23 @@ async function internalPull(graph, nodeName, bindings = []) {
 }
 
 /**
+ * Top-level pull of a node whose value the user has just given to its computor. The
+ * node's commit is on disk before the pull returns, because the value cannot be
+ * recomputed; pulls of its inputs commit as they do in any pull.
+ * @param {IncrementalGraphPullAccess} graph
+ * @param {string} nodeName
+ * @param {Array<ConstValue>} [bindings=[]]
+ * @returns {Promise<ComputedValue>}
+ */
+async function internalPullUserValue(graph, nodeName, bindings = []) {
+    const { value } = await pullTopLevel(graph, nodeName, bindings, (nodeKeyStr, operation) => {
+        operation.transaction.syncOnCommit();
+        return pullNodeWithTelescopeHeld(graph, nodeKeyStr, operation);
+    });
+    return value;
+}
+
+/**
  * Pull by serialized key from inside a computor's dependency pull.
  *
  * The nested pull is its own user operation: it opens its own transaction inside its
@@ -214,19 +231,33 @@ async function internalPullByNodeKeyDuringPull(graph, nodeKeyStr) {
  * @returns {Promise<RecomputeResult>}
  */
 async function internalSafePullWithStatus(graph, nodeName, bindings = []) {
+    return await pullTopLevel(graph, nodeName, bindings, (nodeKeyStr, operation) =>
+        pullNodeWithTelescopeHeld(graph, nodeKeyStr, operation)
+    );
+}
+
+/**
+ * Run one top-level pull operation holding the dome at nighttime and the node's
+ * telescope.
+ * @param {IncrementalGraphPullAccess} graph
+ * @param {string} nodeName
+ * @param {Array<ConstValue>} bindings
+ * @param {(nodeKeyStr: NodeKeyString, operation: UserOperation) => Promise<RecomputeResult>} pullNode
+ * @returns {Promise<RecomputeResult>}
+ */
+async function pullTopLevel(graph, nodeName, bindings, pullNode) {
     ensureNodeNameIsHead(nodeName);
     const nodeKeyStr = serializeNodeKey({ head: stringToNodeName(nodeName), args: bindings });
     return nighttimeActivity(graph.sleeper, () => telescopeActivity(
         graph.sleeper,
         nodeKeyStr,
-        () => graph.storage.withUserOperation(
-            (operation) => pullNodeWithTelescopeHeld(graph, nodeKeyStr, operation)
-        )
+        () => graph.storage.withUserOperation((operation) => pullNode(nodeKeyStr, operation))
     ));
 }
 
 module.exports = {
     internalPull,
+    internalPullUserValue,
     internalPullByNodeKeyDuringPull,
     internalSafePullWithStatus,
 };

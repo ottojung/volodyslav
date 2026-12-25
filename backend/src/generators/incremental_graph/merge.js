@@ -138,6 +138,8 @@ async function internalMerge(graph, nodeName, change) {
  * @returns {Promise<{value: ComputedValue | undefined}>}
  */
 async function mergeInTransaction(graph, tx, nodeKeyStr, merge, change) {
+    // A merge is a change the user made, so it is on disk before it is acknowledged.
+    tx.syncOnCommit();
     const batch = tx.batch;
     const nodeIdentifier = lookupNodeIdentifier(tx, nodeKeyStr);
     if (nodeIdentifier === undefined) {
