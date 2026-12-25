@@ -184,17 +184,8 @@ async function isSourceSnapshotIncorporated(request) {
         return false;
     }
     const heads = frontierHeadKeys(sourceCommitted.committedFrontier);
-    if (heads === undefined || heads.length === 0) {
+    if (heads === undefined || heads.length === 0 || !await holdsSameRecords(receiverStorage, source, heads)) {
         return false;
-    }
-    for (const head of heads) {
-        // Compared by content: two copies of one database which both kept writing hold
-        // different records under one key, and the ordinary path reports that fork.
-        const own = await receiverStorage.journal.get(head);
-        const theirs = await source.readJournalText(journalKeyToString(head));
-        if (own === undefined || theirs === undefined || journalTextToString(own) !== theirs) {
-            return false;
-        }
     }
     const next = successorJournalSequence(sourceCommitted.writerHead);
     if (next instanceof Error) {
@@ -202,6 +193,53 @@ async function isSourceSnapshotIncorporated(request) {
     }
     const beyond = makeJournalRecordKey(sourceCommitted.localWriter, next);
     return !(beyond instanceof Error) && await source.lacksJournalKey(journalKeyToString(beyond));
+}
+
+/**
+ * Whether the replica holds the same record as the snapshot under every one of these keys.
+ *
+ * Compared by content: two copies of one database which both kept writing hold different
+ * records under one key.
+ *
+ * @param {SchemaStorage} storage
+ * @param {HeldSourceSummary} source
+ * @param {Array<import('../database/types').JournalKey>} keys
+ * @returns {Promise<boolean>}
+ */
+async function holdsSameRecords(storage, source, keys) {
+    for (const key of keys) {
+        const own = await storage.journal.get(key);
+        const theirs = await source.readJournalText(journalKeyToString(key));
+        if (own === undefined || theirs === undefined || journalTextToString(own) !== theirs) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Whether a database is an older or diverged copy of the one a checkpoint of the same
+ * writer holds: the checkpoint names a writer's last record which the database lacks or
+ * holds with another content.
+ *
+ * Only a checkpoint of the database's own writer with a readable writer state can answer
+ * `true`; every other checkpoint says nothing about the database's age.
+ *
+ * @param {SchemaStorage} storage - The database's active replica.
+ * @param {string} fingerprint - The database's own fingerprint.
+ * @param {HeldSourceSummary} checkpoint
+ * @returns {Promise<boolean>}
+ */
+async function isBehindCheckpoint(storage, fingerprint, checkpoint) {
+    if (checkpoint.fingerprint !== fingerprint) {
+        return false;
+    }
+    const committed = deserializeWriterState(checkpoint.committedState, fingerprint);
+    if (committed instanceof Error) {
+        return false;
+    }
+    const heads = frontierHeadKeys(committed.committedFrontier);
+    return heads !== undefined && !await holdsSameRecords(storage, checkpoint, heads);
 }
 
 /**
@@ -269,5 +307,6 @@ function frontierHeadKeys(frontier) {
 }
 
 module.exports = {
+    isBehindCheckpoint,
     isSourceSnapshotIncorporated,
 };
