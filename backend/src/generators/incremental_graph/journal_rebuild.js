@@ -27,13 +27,13 @@ const { holidayActivity } = require("./lock");
 const {
     isJournalError,
     journalAuthorToString,
+    journalSequenceToString,
     makeJournalAuthor,
     makeJournalProjectionError,
-    makeReplicaSource,
     projectRetainedJournal,
-    validateJournalReplica,
+    validateJournalSource,
 } = require("./journal");
-const { appendRetainedStateOp, readCommittedWriterState, readRetainedJournal } = require("./journal_store");
+const { appendRetainedStateOp, readCommittedWriterState, readRetainedJournalSource, readRetainedRecord } = require("./journal_store");
 const { buildRetainedReplayState } = require("./journal_retained");
 const { planSyncPublication, stageRetainedRecords } = require("./journal_publish");
 const { makeCurrentInputKeysOfNode, verifyTargetReplica } = require("./migration_verification");
@@ -68,6 +68,20 @@ function isProjectionRebuildError(object) {
  * @property {number} nodes - How many materialized nodes the rebuilt projection holds.
  * @property {number} records - How many retained Journal records were reinstalled.
  */
+
+/**
+ * How many records a well-formed Journal retains: each writer's stream has no hole, so
+ * its greatest coordinate is its length.
+ *
+ * @param {import('./journal/oracle/record_source').JournalSource} retained
+ * @returns {number}
+ */
+function countRetainedRecords(retained) {
+    return retained.writers().reduce((total, author) => {
+        const length = retained.retainedLengthOf(author);
+        return length === undefined ? total : total + Number(journalSequenceToString(length));
+    }, 0);
+}
 
 /**
  * Rebuild the active replica's derived state from its retained Journal and make the
@@ -105,16 +119,19 @@ async function rebuildProjectionNoLock(rootDatabase, mergeOf) {
     if (isJournalError(committed)) {
         throw new ProjectionRebuildError("the committed writer state cannot be read: " + committed.message);
     }
-    const retained = await readRetainedJournal(source.journal, committed);
+    const retained = await readRetainedJournalSource(source.journal, committed);
     if (retained instanceof Error) {
         throw new ProjectionRebuildError("the retained Journal cannot be read: " + retained.message);
     }
-    const malformed = validateJournalReplica(retained);
+    const malformed = await validateJournalSource(
+        retained,
+        (author, sequence) => readRetainedRecord(source.journal, author, sequence)
+    );
     if (malformed !== undefined) {
         throw new ProjectionRebuildError("the retained Journal is not well formed: " + malformed.message);
     }
     const projection = await projectRetainedJournal({
-        source: makeReplicaSource(retained),
+        source: retained,
         localWriter,
         currentInputKeysOfNode,
         mergeOf,
@@ -129,7 +146,7 @@ async function rebuildProjectionNoLock(rootDatabase, mergeOf) {
         );
     }
     const built = await buildRetainedReplayState({
-        source: makeReplicaSource(retained),
+        source: retained,
         localWriter,
         currentInputKeysOfNode,
         mergeOf,
@@ -143,7 +160,7 @@ async function rebuildProjectionNoLock(rootDatabase, mergeOf) {
     const target = rootDatabase.schemaStorageForReplica(targetReplica);
     await stageRetainedRecords(
         target,
-        makeReplicaSource(retained),
+        retained,
         (recordKey) => new ProjectionRebuildError("record " + recordKey + " has no storage key")
     );
     const operations = [
@@ -172,7 +189,7 @@ async function rebuildProjectionNoLock(rootDatabase, mergeOf) {
     return {
         replica: targetReplica,
         nodes: projection.occurrences.length,
-        records: [...retained.values()].reduce((total, records) => total + records.length, 0),
+        records: countRetainedRecords(retained),
     };
 }
 
