@@ -300,7 +300,9 @@ async function resetToSource(request) {
             return allocated;
         }
         stageRetainedRecords(staged, allocated.records);
-        authored.push(...allocated.records);
+        for (const record of allocated.records) {
+            authored.push(record);
+        }
         state = allocated.writerState;
         return { publication: allocated };
     };
