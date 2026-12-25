@@ -14,7 +14,6 @@ const {
     stubLogger, stubEnvironment, stubDatetime, stubRandomSeed,
     ensureLiveDatabaseDirectory,
 } = require("./stubs");
-const { stubIncrementalDatabaseRemote } = require("./stub_incremental_database_remote");
 
 const CREATOR = {
     name: "tester", uuid: "0f6c1a1e-0000-4000-8000-000000000000",
@@ -25,7 +24,6 @@ function capabilities() {
     const caps = getMockedRootCapabilities();
     stubLogger(caps); stubEnvironment(caps); stubDatetime(caps);
     stubRandomSeed(caps); ensureLiveDatabaseDirectory(caps);
-    stubIncrementalDatabaseRemote(caps);
     return caps;
 }
 

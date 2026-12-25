@@ -37,7 +37,6 @@ const { createDefaultGraphDefinition } = require("../src/generators/interface/de
 const { config, diarySummary, ontology } = require("../src/generators/individual");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubLogger, stubEnvironment, stubDatetime, stubRandomSeed, ensureLiveDatabaseDirectory } = require("./stubs");
-const { stubIncrementalDatabaseRemote } = require("./stub_incremental_database_remote");
 
 const CREATOR = {
     name: "tester",
@@ -56,7 +55,6 @@ function testCapabilities() {
     stubEnvironment(capabilities);
     stubRandomSeed(capabilities);
     ensureLiveDatabaseDirectory(capabilities);
-    stubIncrementalDatabaseRemote(capabilities);
     return capabilities;
 }
 
