@@ -99,6 +99,9 @@ published state names (spec 02), and drops them again afterwards.
 
 ## 7. A new browser
 
+Superseded: graph rows are not published (`skrynia-store-layout.md`, "What
+is not published", decision D2). A new browser projects from records.
+
 Each device publishes its graph rows as content-addressed pages; a new
 browser downloads one device's published graph and its recent records.
 Its folder's state refers to sealed history already in other devices'
