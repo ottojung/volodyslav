@@ -1,0 +1,144 @@
+/**
+ * Reset to another device over the grant store
+ * (`docs/specs/skrynia-journal-sync.md` §Reset to another device, decision D2).
+ *
+ * The target's graph is not published, so the reset projects the target from its
+ * records: `PS = project(S.records)`, exactly as restore does. That image is written
+ * into the receiver's inactive replica, and the Journal reset then reads it there as its
+ * held snapshot, publishes `Jreset + project(Jreset)` into the same replica in one batch
+ * and moves the replica pointer. The receiver keeps its own identity throughout and
+ * publishes the outcome in its own folder.
+ */
+
+const path = require('path');
+const skrynia = require('../../../skrynia');
+const {
+    getRootDatabase,
+    JournalDatabaseNotStartedError,
+    LIVE_DATABASE_WORKING_PATH,
+} = require('../database');
+const { materializeSnapshotInto } = require('../journal_recovery_source');
+const { snapshotFromHeldRecords } = require('../journal_git_recovery');
+const { listPeers, pinPeer } = require('./peers');
+const { makePeerReader } = require('./peer_reader');
+const { openJoinedTransport } = require('./transport');
+const { publishLocalJournal } = require('./publish');
+const { uploadPendingMedia } = require('./media');
+const { readAllRecords } = require('./records');
+const { JournalRequiredError } = require('./errors');
+
+/** @typedef {import('./synchronize').SkryniaCapabilities} SkryniaCapabilities */
+/** @typedef {import('../journal_publish').ResetReceiverToSnapshot} ResetReceiverToSnapshot */
+
+class ResetTargetNotFoundError extends Error {
+    /** @param {string} target */
+    constructor(target) {
+        super(`no published device is named or labelled ${JSON.stringify(target)}`);
+        this.name = 'ResetTargetNotFoundError';
+    }
+}
+
+/**
+ * @param {unknown} object
+ * @returns {object is ResetTargetNotFoundError}
+ */
+function isResetTargetNotFoundError(object) {
+    return object instanceof ResetTargetNotFoundError;
+}
+
+/**
+ * @param {import('../../../skrynia').GrantClient} client
+ * @param {import('../../../skrynia').TransportSettings} settings
+ * @param {string} target - A device name, or a device's label.
+ * @returns {Promise<import('../../../skrynia').DeviceName>}
+ */
+async function findDevice(client, settings, target) {
+    for (const device of await listPeers(client, settings)) {
+        if (device.name === target) return device;
+        const { value } = await client.get(skrynia.registrationKey(settings.root, device));
+        const label = JSON.parse(skrynia.fromUtf8(value))['label'];
+        if (label === target) return device;
+    }
+    throw new ResetTargetNotFoundError(target);
+}
+
+/**
+ * The names a reset can target: each other device's label when it is a valid
+ * hostname, else its device name (both are accepted by the reset).
+ * @param {import('./transport').TransportCapabilities} capabilities
+ * @returns {Promise<Array<string>>}
+ */
+async function listResetTargets(capabilities) {
+    const { store, settings, client } = await openJoinedTransport(capabilities);
+    try {
+        /** @type {Array<string>} */
+        const names = [];
+        for (const device of await listPeers(client, settings)) {
+            const { value } = await client.get(skrynia.registrationKey(settings.root, device));
+            const label = JSON.parse(skrynia.fromUtf8(value))['label'];
+            names.push(typeof label === 'string' && /^[0-9A-Za-z_-]+$/.test(label) ? label : device.name);
+        }
+        return [...new Set(names)].sort();
+    } finally {
+        await store.close();
+    }
+}
+
+/**
+ * @param {SkryniaCapabilities} capabilities
+ * @param {{ target: string, journalReset: ResetReceiverToSnapshot, mergeOf: import('../journal').MergeOf }} options
+ * @returns {Promise<void>}
+ */
+async function resetSkryniaNoLock(capabilities, options) {
+    const livePath = path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
+    if ((await capabilities.checker.directoryExists(livePath)) === null) {
+        throw new JournalDatabaseNotStartedError('reset');
+    }
+    const { store, settings, client } = await openJoinedTransport(capabilities);
+    let database = await getRootDatabase(capabilities);
+    const context = {
+        client, settings, store,
+        nowMillis: () => capabilities.datetime.now().toMillis(),
+        mediaReady: async () => { await uploadPendingMedia(capabilities, client, settings, store); },
+    };
+    try {
+        const receiver = database.schemaStorageForReplica(database.currentReplicaName());
+        let started = false;
+        for await (const key of receiver.journal.keys()) { started = key !== undefined; break; }
+        if (!started) throw new JournalRequiredError('a reset needs a started database that holds Journal state');
+        await publishLocalJournal(database, context);
+        const device = await findDevice(client, settings, options.target);
+        const pinned = await pinPeer(client, settings, store, device);
+        if (pinned === 'absent') throw new ResetTargetNotFoundError(options.target);
+        const reader = makePeerReader(client, settings.root, pinned);
+        const snapshot = await snapshotFromHeldRecords({
+            streams: await readAllRecords(reader, pinned.state),
+            fingerprint: pinned.state.fingerprint,
+            writerStateValue: JSON.parse(pinned.state.writerState),
+            lastNodeIndex: pinned.state.lastNodeIndex,
+            graphSchemeString: pinned.state.graphScheme,
+            databaseVersion: pinned.state.databaseVersion,
+            mergeOf: options.mergeOf,
+        });
+        const inactive = database.otherReplicaName();
+        await database.clearReplicaStorage(inactive);
+        await materializeSnapshotInto(database.schemaStorageForReplica(inactive), snapshot, options.mergeOf);
+        const changed = await options.journalReset({
+            database, capabilities, receiver: database.currentReplicaName(), source: inactive,
+        });
+        if (changed) {
+            await database.close();
+            database = await getRootDatabase(capabilities);
+        }
+        await publishLocalJournal(database, context);
+    } finally {
+        await database.close();
+        await store.close();
+    }
+}
+
+module.exports = {
+    listResetTargets,
+    isResetTargetNotFoundError,
+    resetSkryniaNoLock,
+};

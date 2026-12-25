@@ -21,7 +21,6 @@ const path = require('path');
 const {
     getRootDatabase,
     runMigrationUnsafe,
-    synchronizeNoLock,
     holidayActivity,
     migrationCallback,
     createIncrementalGraph,
@@ -29,10 +28,6 @@ const {
     makeIdentityJournalFormatCodec,
     isJournalVersionCompatibilityError,
     LIVE_DATABASE_WORKING_PATH,
-    syncJournalReceiverFromHeld,
-    syncJournalReceiverToSource,
-    isSourceSnapshotIncorporated,
-    resetJournalReceiverToSnapshot,
     runCanonicalBootstrapGate,
     refusePreJournalDatabaseBehindCheckpoint,
     isDatabaseBehindCheckpointError,
@@ -47,37 +42,13 @@ const {
     isRecoveryIndeterminate,
     makeJournalPublicationError,
     mergeOfNodeDefs,
+    skryniaSync,
 } = require("../incremental_graph");
+const { synchronizeThroughSelectedTransport } = require('./transport_selection');
 const { createDefaultGraphDefinition, defaultGraphMergeOf } = require("./default_graph");
 const { makeSynchronizeDatabaseError, makeUnresolvedCanonicalBootstrapError } = require("./errors");
 const { config, diarySummary, ontology } = require("../individual");
 const { whileReplacingGraph } = require("./graph_access");
-
-/**
- * The Journal front an operation is performed with.
- *
- * A synchronization of a receiver which retains Journal records is performed by the
- * Journal synchronization rather than by a fieldwise merge, and a reset of such a
- * receiver is performed by the Journal reset rather than by adopting the snapshot's
- * rows. The operation is given the front its mode names, so a reset which reaches a
- * Journal receiver resets it through the Journal instead of stopping at the missing
- * front. Each front runs with the running release's merge rules.
- *
- * @param {{ resetToHostname?: string } | undefined} options
- * @param {import('../incremental_graph').MergeOf} mergeOf
- * @returns {{ resetToHostname?: string, journalReset?: import('../incremental_graph/journal_publish').ResetReceiverToSnapshot, journalSync?: import('../incremental_graph/journal_publish').SyncReceiverToSource, journalSyncFromHeld?: import('../incremental_graph/journal_publish').SyncReceiverFromHeld, journalSourceIncorporated?: import('../incremental_graph/journal_publish').SourceIncorporatedCheck } | undefined}
- */
-function withJournalSync(options, mergeOf) {
-    if (options?.resetToHostname !== undefined) {
-        return { ...options, journalReset: (request) => resetJournalReceiverToSnapshot({ ...request, mergeOf }) };
-    }
-    return {
-        ...options,
-        journalSync: (request) => syncJournalReceiverToSource({ ...request, mergeOf }),
-        journalSyncFromHeld: (request) => syncJournalReceiverFromHeld({ ...request, mergeOf }),
-        journalSourceIncorporated: isSourceSnapshotIncorporated,
-    };
-}
 
 /** @param {InterfaceLifecycleAccess} interfaceInstance */
 function internalIsInitialized(interfaceInstance) {
@@ -169,7 +140,9 @@ async function internalEnsureInitializedNoLock(interfaceInstance) {
  */
 async function internalBootstrap(capabilities, liveDbPath) {
     const mergeOf = defaultGraphMergeOf(capabilities);
-    const source = gitInstallationRecoverySource(capabilities, mergeOf);
+    const source = await skryniaSync.isSkryniaTransportSelected(capabilities)
+        ? skryniaSync.skryniaInstallationRecoverySource(capabilities, mergeOf)
+        : gitInstallationRecoverySource(capabilities, mergeOf);
     if (source instanceof Error) {
         throw source;
     }
@@ -334,7 +307,9 @@ async function internalEnsureInitializedWithMigration(
  * @returns {Promise<void>}
  */
 async function internalCanonicalBootstrapGate(capabilities, database, nodeDefs) {
-    const source = gitCanonicalBootstrapSource(capabilities);
+    const source = await skryniaSync.isSkryniaTransportSelected(capabilities)
+        ? skryniaSync.skryniaCanonicalBootstrapSource()
+        : gitCanonicalBootstrapSource(capabilities);
     if (source instanceof Error) {
         throw source;
     }
@@ -419,8 +394,8 @@ async function internalSynchronizeDatabaseNoLock(interfaceInstance, options) {
     let synchronizeFailure = null;
 
     try {
-        capabilities.logger.logDebug({ options }, 'Synchronize: running synchronizeNoLock');
-        await synchronizeNoLock(capabilities, withJournalSync(options, defaultGraphMergeOf(capabilities)));
+        capabilities.logger.logDebug({ options }, 'Synchronize: running synchronization through the selected transport');
+        await synchronizeThroughSelectedTransport(capabilities, options, defaultGraphMergeOf(capabilities));
     } catch (error) {
         synchronizeFailure = error;
     }

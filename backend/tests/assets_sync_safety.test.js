@@ -204,7 +204,9 @@ describe("a damaged copy on one side", () => {
         await synchronize({
             rsync: { call: async (/** @type {string[]} */ ...args) => rsyncStandIn(unreadable, args) },
             logger: { logInfo: jest.fn() },
+            checker: { directoryExists: async () => null },
             environment: {
+                workingDirectory: () => path.join(root, device + "-working"),
                 eventLogAssetsDirectory: () => path.join(root, device),
                 eventLogAssetsRepository: () => path.join(root, "server"),
             },

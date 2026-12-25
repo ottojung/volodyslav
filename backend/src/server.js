@@ -15,6 +15,7 @@ const versionRouter = routes.version;
 const assetsRouter = routes.assets;
 const audioRecordingSessionRouter = routes.audioRecordingSession;
 const diarySummaryRouter = routes.diarySummary;
+const devicesRouter = routes.devices;
 const expressApp = require("./express_app");
 const { getVersion } = require("./version");
 const { scheduleAll, ensureDailyTasksAvailable } = require("./jobs");
@@ -38,34 +39,44 @@ const { deleteUnfinishedAssets } = require("./event_log_storage");
 /** @typedef {import('./exiter').Exiter} Exiter */
 
 /**
+ * The routers the app mounts, in order, with the paths they are mounted at. The
+ * Node server and the browser runtime's engine worker mount the same list.
  * @param {Capabilities} capabilities
- * @param {import("express").Express} app
- * @returns {Promise<void>}
- * @description Adds routes to the Express application.
+ * @returns {Promise<Array<{ path: string, router: import("express").Router }>>}
  */
-async function addRoutes(capabilities, app) {
+async function routeMounts(capabilities) {
     const basePath = await getBasePath(capabilities);
-    app.use(`${basePath}/api`, uploadRouter.makeRouter(capabilities));
-    app.use(`${basePath}/api`, rootRouter.makeRouter(capabilities));
-    app.use(`${basePath}/api`, pingRouter.makeRouter(capabilities));
-    app.use(`${basePath}/api`, transcribeRouter.makeRouter(capabilities));
-    app.use(`${basePath}/api`, transcribeAllRouter.makeRouter(capabilities));
-    app.use(`${basePath}/api`, periodicRouter.makeRouter(capabilities));
-    app.use(`${basePath}/api`, entriesRouter.makeRouter(capabilities));
-    app.use(`${basePath}/api`, configRouter.makeRouter(capabilities));
-    app.use(`${basePath}/api`, ontologyRouter.makeRouter(capabilities));
-    app.use(`${basePath}/api`, syncRouter.makeRouter(capabilities));
-    app.use(`${basePath}/api`, graphRouter.makeRouter(capabilities));
-    app.use(`${basePath}/api`, versionRouter.makeRouter(capabilities));
-    app.use(`${basePath}/api`, assetsRouter.makeRouter(capabilities));
-    app.use(`${basePath}/api`, audioRecordingSessionRouter.makeRouter(capabilities));
-    app.use(`${basePath}/api`, diarySummaryRouter.makeRouter(capabilities));
-    app.use(`${basePath}/`, staticRouter.makeRouter(capabilities));
+    const api = `${basePath}/api`;
+    return [
+        { path: api, router: uploadRouter.makeRouter(capabilities) },
+        { path: api, router: rootRouter.makeRouter(capabilities) },
+        { path: api, router: pingRouter.makeRouter(capabilities) },
+        { path: api, router: transcribeRouter.makeRouter(capabilities) },
+        { path: api, router: transcribeAllRouter.makeRouter(capabilities) },
+        { path: api, router: periodicRouter.makeRouter(capabilities) },
+        { path: api, router: entriesRouter.makeRouter(capabilities) },
+        { path: api, router: configRouter.makeRouter(capabilities) },
+        { path: api, router: ontologyRouter.makeRouter(capabilities) },
+        { path: api, router: syncRouter.makeRouter(capabilities) },
+        { path: api, router: graphRouter.makeRouter(capabilities) },
+        { path: api, router: versionRouter.makeRouter(capabilities) },
+        { path: api, router: assetsRouter.makeRouter(capabilities) },
+        { path: api, router: audioRecordingSessionRouter.makeRouter(capabilities) },
+        { path: api, router: diarySummaryRouter.makeRouter(capabilities) },
+        { path: api, router: devicesRouter.makeRouter(capabilities) },
+        { path: `${basePath}/`, router: staticRouter.makeRouter(capabilities) },
+    ];
+}
 
-    // Global error handler — catches errors passed via next(err) from any middleware
-    // (e.g. multer parse errors, unhandled route errors).  Without this, Express's
-    // default handler responds with 500 and logs nothing to the pino logger.
-    app.use(/** @param {Error & {status?: number, code?: string}} err @param {import('express').Request} req @param {import('express').Response} res @param {import('express').NextFunction} _next */ (err, req, res, _next) => {
+/**
+ * The global error handler — catches errors passed via next(err) from any middleware
+ * (e.g. multer parse errors, unhandled route errors). Without it, Express's default
+ * handler responds with 500 and logs nothing to the pino logger.
+ * @param {Capabilities} capabilities
+ * @returns {(err: Error & {status?: number, code?: string}, req: import('express').Request, res: import('express').Response, next: import('express').NextFunction) => void}
+ */
+function routeErrorHandler(capabilities) {
+    return (err, req, res, _next) => {
         capabilities.logger.logError(
             {
                 path: req.path,
@@ -79,7 +90,20 @@ async function addRoutes(capabilities, app) {
         if (!res.headersSent) {
             res.status(err.status || 500).json({ success: false, error: err.message || "Internal error" });
         }
-    });
+    };
+}
+
+/**
+ * @param {Capabilities} capabilities
+ * @param {import("express").Express} app
+ * @returns {Promise<void>}
+ * @description Adds routes to the Express application.
+ */
+async function addRoutes(capabilities, app) {
+    for (const { path, router } of await routeMounts(capabilities)) {
+        app.use(path, router);
+    }
+    app.use(routeErrorHandler(capabilities));
 }
 
 /**
@@ -160,6 +184,8 @@ function start(capabilities) {
 
 module.exports = {
     addRoutes,
+    routeErrorHandler,
+    routeMounts,
     ensureStartupDependencies,
     initialize,
     start,

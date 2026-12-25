@@ -1,0 +1,84 @@
+/**
+ * The engine host for a browser (`docs/specs/skrynia-browser-runtime.md`).
+ *
+ * It opens the virtual file system, installs it as `fs` for the engine's filesystem
+ * capabilities, sets the environment from the installation's own settings, and builds
+ * the same root capabilities Node uses, with Level databases mounted in the virtual
+ * file system. Everything else (the graph, the Journal, the Skrynia transport, the
+ * routes' logic) runs unchanged.
+ *
+ * In the browser, `openLevel` is `browser-level` (IndexedDB) and `dropLevel` its
+ * `destroy`; tests pass other Level implementations.
+ */
+
+const { Level } = require("level");
+const { fs: fsShim } = require("./shims");
+const { makeVirtualFs } = require("./virtual_fs");
+
+/** @typedef {import('../capabilities/root').Capabilities} Capabilities */
+
+/**
+ * @typedef {object} LevelLike
+ * @property {() => Promise<void>} open
+ * @property {(key: string) => Promise<unknown>} get
+ * @property {(operations: Array<{ type: 'put', key: string, value: Uint8Array } | { type: 'del', key: string }>) => Promise<void>} batch
+ * @property {(options: { gte: string, lt: string }) => AsyncIterable<[string, unknown]>} iterator
+ */
+
+/**
+ * @typedef {object} HostOptions
+ * @property {(name: string) => LevelLike} openFsLevel - The store the virtual file system keeps itself in.
+ * @property {(name: string) => string} engineLevelLocation - Where the engine's Level database of a mount lives: the IndexedDB name in a browser.
+ * @property {(name: string) => Promise<void>} dropLevel - Delete a Level database's storage.
+ * @property {Record<string, string>} environment - The `VOLODYSLAV_*` settings of this installation.
+ * @property {() => Capabilities} makeRoot - Builds the root capabilities (`capabilities/root.js` `make`).
+ * @property {() => number} nowMillis
+ */
+
+/**
+ * @param {unknown} value
+ * @returns {Uint8Array | undefined}
+ */
+function asBytes(value) {
+    return value instanceof Uint8Array ? value : undefined;
+}
+
+/**
+ * Open the engine host. Call once per worker, before any engine module touches `fs`.
+ * @param {HostOptions} options
+ * @returns {Promise<{ capabilities: Capabilities, vfs: import('./virtual_fs').VirtualFs }>}
+ */
+async function openHost(options) {
+    const store = options.openFsLevel("vy-fs");
+    await store.open();
+    const vfs = await makeVirtualFs({
+        get: async (key) => asBytes(await store.get(key)),
+        batch: (operations) => store.batch(operations),
+        metadata: async function* metadata() {
+            for await (const [key, value] of store.iterator({ gte: "m", lt: "n" })) {
+                const bytes = asBytes(value);
+                if (bytes !== undefined) yield [key, bytes];
+            }
+        },
+        dropLevel: options.dropLevel,
+    }, { now: options.nowMillis });
+    fsShim.holder.current = vfs;
+    for (const [key, value] of Object.entries(options.environment)) {
+        process.env[key] = value;
+    }
+    const capabilities = options.makeRoot();
+    /**
+     * @template K, V
+     * @param {string} databasePath
+     * @returns {Level<K, V>}
+     */
+    function initialize(databasePath) {
+        return new Level(options.engineLevelLocation(vfs.levelNameFor(databasePath)), { valueEncoding: 'json' });
+    }
+    capabilities.levelDatabase = { initialize };
+    return { capabilities, vfs };
+}
+
+module.exports = {
+    openHost,
+};

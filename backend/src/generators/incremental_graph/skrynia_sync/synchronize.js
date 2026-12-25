@@ -1,0 +1,168 @@
+/**
+ * Synchronization over the Skrynia grant store
+ * (`docs/specs/skrynia-journal-sync.md` §Publish, §Read peers and import).
+ *
+ * Publish first, then read peers, every time: this device's own records are in its
+ * folder before it imports anything (`database-lifecycle.md` §4.1). Each peer is pinned
+ * by one state read and imported through the Journal's held synchronization, which reads
+ * only the records the receiver is missing, stages on the inactive replica and moves the
+ * replica pointer. One peer's failure is recorded and the others continue.
+ *
+ * Callers hold the engine's lock for the whole call, as for every synchronization.
+ */
+
+const path = require('path');
+const {
+    getRootDatabase,
+    JournalDatabaseNotStartedError,
+    LIVE_DATABASE_WORKING_PATH,
+    SyncMergeAggregateError,
+} = require('../database');
+const { publishLocalJournal } = require('./publish');
+const { listPeers, pinPeer } = require('./peers');
+const { makePeerReader, isSegmentMissingError } = require('./peer_reader');
+const { openJoinedTransport } = require('./transport');
+const { claimRegistration } = require('./registration');
+const { JournalRequiredError, StoreIntegrityError } = require('./errors');
+const { uploadPendingMedia } = require('./media');
+const { cleanUpInvitations } = require('./invitations');
+
+/** @typedef {import('../database/synchronize').Capabilities & import('./transport').TransportCapabilities & import('./media').MediaCapabilities} SkryniaCapabilities */
+/** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
+/** @typedef {import('../journal_publish').SyncReceiverFromHeld} SyncReceiverFromHeld */
+/** @typedef {import('../journal_publish').SourceIncorporatedCheck} SourceIncorporatedCheck */
+
+/**
+ * @typedef {object} SkryniaSyncOptions
+ * @property {SyncReceiverFromHeld} journalSyncFromHeld
+ * @property {SourceIncorporatedCheck} journalSourceIncorporated
+ */
+
+/**
+ * @param {RootDatabase} rootDatabase
+ * @returns {Promise<boolean>}
+ */
+async function carriesJournal(rootDatabase) {
+    const storage = rootDatabase.schemaStorageForReplica(rootDatabase.currentReplicaName());
+    for await (const _key of storage.journal.keys()) {
+        return true;
+    }
+    return false;
+}
+
+/**
+ * Import one pinned peer. Returns whether the active replica changed.
+ * @param {SkryniaCapabilities} capabilities
+ * @param {{ rootDatabase: RootDatabase }} state
+ * @param {import('../../../skrynia').GrantClient} client
+ * @param {import('../../../skrynia').Root} root
+ * @param {import('./peer_reader').PinnedPeer} pinned
+ * @param {SkryniaSyncOptions} options
+ * @returns {Promise<boolean>}
+ */
+async function importPeer(capabilities, state, client, root, pinned, options) {
+    const reader = makePeerReader(client, root, pinned);
+    const replica = state.rootDatabase.currentReplicaName();
+    /** @type {boolean} */
+    let incorporated;
+    try {
+        incorporated = await options.journalSourceIncorporated({
+            receiverStorage: state.rootDatabase.schemaStorageForReplica(replica),
+            receiverJournal: state.rootDatabase.replicaJournalSublevel(replica),
+            receiverFingerprint: state.rootDatabase.getFingerprint(),
+            source: reader.summary(),
+        });
+    } catch (error) {
+        capabilities.logger.logDebug({ device: pinned.device.name, error }, 'Could not decide whether a peer is incorporated; importing it');
+        incorporated = false;
+    }
+    if (incorporated) {
+        capabilities.logger.logInfo({ device: pinned.device.name }, 'Peer is already incorporated; skipping import');
+        return false;
+    }
+    const result = await options.journalSyncFromHeld({
+        database: state.rootDatabase,
+        capabilities,
+        held: reader.held,
+        importBound: Number.MAX_SAFE_INTEGER,
+    });
+    if (result === undefined) {
+        throw new StoreIntegrityError(
+            `the state of ${pinned.device.name} does not hold the records its committed writer state names`);
+    }
+    capabilities.logger.logInfo(
+        { device: pinned.device.name, changed: result.changed, objectsRead: reader.requestCount() },
+        'Imported peer');
+    return result.changed;
+}
+
+/**
+ * @param {SkryniaCapabilities} capabilities
+ * @param {SkryniaSyncOptions} options
+ * @returns {Promise<void>}
+ */
+async function synchronizeSkryniaNoLock(capabilities, options) {
+    const liveDatabasePath = path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
+    if ((await capabilities.checker.directoryExists(liveDatabasePath)) === null) {
+        throw new JournalDatabaseNotStartedError('synchronization');
+    }
+    const transport = await openJoinedTransport(capabilities);
+    const { store, settings, client } = transport;
+    /** @type {{ rootDatabase: RootDatabase }} */
+    const state = { rootDatabase: await getRootDatabase(capabilities) };
+    /** @type {Array<{ hostname: string, message: string }>} */
+    const failures = [];
+    try {
+        if (!await carriesJournal(state.rootDatabase)) {
+            throw new JournalRequiredError('the local database holds no Journal state; start it before synchronizing');
+        }
+        // A new device's folder is registered at its first synchronization, once its
+        // database has the fingerprint that becomes the folder's writer.
+        await claimRegistration(client, settings, store, state.rootDatabase.getFingerprint(),
+            capabilities.datetime.now().toISOString());
+        const published = await publishLocalJournal(state.rootDatabase, {
+            client, settings, store,
+            nowMillis: () => capabilities.datetime.now().toMillis(),
+            mediaReady: async () => { await uploadPendingMedia(capabilities, client, settings, store); },
+        });
+        capabilities.logger.logInfo({ published: published.published, counter: published.counter }, 'Published to vau.place');
+        for (const device of await listPeers(client, settings)) {
+            try {
+                for (let attempt = 0; ; attempt += 1) {
+                    const pinned = await pinPeer(client, settings, store, device);
+                    if (pinned === 'absent') break;
+                    try {
+                        if (await importPeer(capabilities, state, client, settings.root, pinned, options)) {
+                            await state.rootDatabase.close();
+                            state.rootDatabase = await getRootDatabase(capabilities);
+                        }
+                    } catch (error) {
+                        // A segment replaced under a state read moments ago: read the state again, once.
+                        if (isSegmentMissingError(error) && attempt === 0) continue;
+                        throw error;
+                    }
+                    await store.writePeerSeen(device.name, { counter: pinned.state.counter, sha: pinned.sha });
+                    break;
+                }
+            } catch (error) {
+                failures.push({ hostname: device.name, message: error instanceof Error ? error.message : String(error) });
+                capabilities.logger.logInfo({ device: device.name, error }, 'Failed to import peer; continuing with the others');
+            }
+        }
+        try {
+            await cleanUpInvitations(client, settings, store, capabilities.datetime.now().toISOString());
+        } catch (error) {
+            capabilities.logger.logWarning({ error }, 'Could not delete used invitations; trying again next time');
+        }
+    } finally {
+        await state.rootDatabase.close();
+        await store.close();
+    }
+    if (failures.length > 0) {
+        throw new SyncMergeAggregateError(failures);
+    }
+}
+
+module.exports = {
+    synchronizeSkryniaNoLock,
+};

@@ -39,7 +39,9 @@ const { isAnotherHostsDatabase, moveDirectoryAside, moveLocalRepositoryAside, wi
 const { isDatabaseBehindCheckpointError, refusePreJournalDatabaseBehindCheckpoint } = require('./behind_checkpoint');
 const {
     synchronizeNoLock,
+    JournalDatabaseNotStartedError,
     isJournalDatabaseNotStartedError,
+    SyncMergeAggregateError,
     isSyncMergeAggregateError,
 } = require('./synchronize');
 const { renderToFilesystem, scanFromFilesystem, keyToRelativePath, relativePathToKey } = require('./render');
@@ -191,7 +193,9 @@ module.exports = {
     versionToString,
     stringToVersion,
     synchronizeNoLock,
+    JournalDatabaseNotStartedError,
     isJournalDatabaseNotStartedError,
+    SyncMergeAggregateError,
     isSyncMergeAggregateError,
     renderToFilesystem,
     scanFromFilesystem,

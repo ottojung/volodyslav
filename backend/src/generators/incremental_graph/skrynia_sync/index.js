@@ -1,0 +1,58 @@
+/**
+ * The Journal over the Skrynia grant store: the second implementation of the sync
+ * transport beside Git (`docs/specs/skrynia-journal-sync.md`).
+ *
+ * The Journal layer is unchanged: this folder answers the same transport-neutral seams
+ * the Git transport answers — the held snapshot reader and summary, the installation
+ * recovery source and the canonical bootstrap source — from objects in the grant store.
+ */
+
+const { synchronizeSkryniaNoLock } = require('./synchronize');
+const { listResetTargets, resetSkryniaNoLock, isResetTargetNotFoundError } = require('./reset');
+const { skryniaInstallationRecoverySource } = require('./recovery');
+const { skryniaCanonicalBootstrapSource } = require('./bootstrap');
+const { joinWithInvitationLink, isJoinError } = require('./join');
+const { cleanUpInvitations, rememberInvitation } = require('./invitations');
+const deviceAdmin = require('./device_admin');
+const { fetchMissingMedia, mediaBytes, storedEventMedia, uploadPendingMedia } = require('./media');
+const { hourPeriod, runUnderLease } = require('./jobs');
+const { measureLiveVolume, measureVolume } = require('./volume');
+const {
+    SKRYNIA_TRANSPORT_WORKING_PATH,
+    isSkryniaTransportSelected,
+    makeClient,
+    openJoinedTransport,
+    openTransportStore,
+} = require('./transport');
+const errors = require('./errors');
+
+/** @typedef {import('./synchronize').SkryniaCapabilities} SkryniaCapabilities */
+/** @typedef {import('./media').MediaLibrary} MediaLibrary */
+
+module.exports = {
+    ...errors,
+    deviceAdmin,
+    SKRYNIA_TRANSPORT_WORKING_PATH,
+    cleanUpInvitations,
+    fetchMissingMedia,
+    isJoinError,
+    isResetTargetNotFoundError,
+    isSkryniaTransportSelected,
+    joinWithInvitationLink,
+    listResetTargets,
+    makeClient,
+    mediaBytes,
+    measureLiveVolume,
+    measureVolume,
+    openJoinedTransport,
+    openTransportStore,
+    rememberInvitation,
+    resetSkryniaNoLock,
+    runUnderLease,
+    hourPeriod,
+    skryniaCanonicalBootstrapSource,
+    skryniaInstallationRecoverySource,
+    storedEventMedia,
+    synchronizeSkryniaNoLock,
+    uploadPendingMedia,
+};

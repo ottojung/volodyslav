@@ -1,5 +1,6 @@
 const express = require("express");
 const { diarySummaryExclusiveProcess, runDiarySummaryPipeline } = require("../jobs");
+const { skryniaSync } = require("../generators");
 
 /** @typedef {import('../capabilities/root').Capabilities} Capabilities */
 /** @typedef {import('../generators/incremental_graph/database/types').DiaryMostImportantInfoSummaryEntry} DiaryMostImportantInfoSummaryEntry */
@@ -61,7 +62,8 @@ function makeRouter(capabilities) {
         }
 
         const currentHostname = capabilities.environment.hostname();
-        const analyzerHostname = capabilities.environment.analyzerHostname();
+        const onSkrynia = await skryniaSync.isSkryniaTransportSelected(capabilities);
+        const analyzerHostname = onSkrynia ? currentHostname : capabilities.environment.analyzerHostname();
         if (currentHostname !== analyzerHostname) {
             res.status(503).json({
                 error: "not_analyzer",

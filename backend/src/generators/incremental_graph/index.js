@@ -68,6 +68,7 @@ const { prepareIncrementalGraphStorage } = require('./prepare_graph_storage');
 const { runCanonicalBootstrapGate } = require('./journal_bootstrap_gate');
 const { gitInstallationRecoverySource } = require('./journal_git_recovery');
 const { gitCanonicalBootstrapSource } = require('./journal_git_bootstrap');
+const skryniaSync = require('./skrynia_sync');
 const {
     compareMergeStamps,
     isCohortBootstrapSource,
@@ -191,6 +192,7 @@ module.exports = {
     runCanonicalBootstrapGate,
     gitInstallationRecoverySource,
     gitCanonicalBootstrapSource,
+    skryniaSync,
     makeCanonicalMigrationChain,
     canonicalNextJournalVersion,
     resolveCanonicalMigrationChain,
