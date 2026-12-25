@@ -196,9 +196,8 @@ async function getEntries(capabilities, pagination) {
     }
 
     // ── Lazy iteration over sorted events ─────────────────────────────────────
-    // For page 1 with no search filter the iterator serves its first
-    // SORTED_EVENTS_CACHE_SIZE results from a small cache node, avoiding a
-    // full read of the potentially-large sorted list.
+    // The iterator reads each entry only when it is asked for the next one, so a
+    // page near the start does not read the whole list.
     const entriesToSkip = (page - 1) * limit;
     let skipped = 0;
 

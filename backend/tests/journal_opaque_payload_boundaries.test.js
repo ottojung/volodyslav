@@ -37,7 +37,7 @@ const {
 const { mergeRequestOf } = require("../src/generators/incremental_graph/journal_reset/pass1_merge");
 const { readPreJournalSourceState } = require("../src/generators/incremental_graph/journal_bootstrap_source");
 const { runMigration } = require("../src/generators/incremental_graph/migration_runner");
-const { createIncrementalGraph, mergeOfNodeDefs } = require("../src/generators/incremental_graph");
+const { createIncrementalGraph } = require("../src/generators/incremental_graph");
 const { getRootDatabase } = require("../src/generators/incremental_graph/database");
 const { allEvents, deletedEntries } = require("../src/generators/individual");
 const { numberComputedValue } = require("./computed_value_fixture");
@@ -274,7 +274,7 @@ describe("bootstrap checks a pre-Journal replica's values", () => {
             operations.push(storage.values.putOp(identifier, { type: "events_count", count: "one" }));
             await storage.batch(operations);
 
-            const read = await readPreJournalSourceState(storage, mergeOfNodeDefs(defs));
+            const read = await readPreJournalSourceState(storage, defs);
             expect(isJournalVersionCompatibilityError(read)).toBe(true);
             expect(String(read)).toContain("not a node value the graph accepts");
             expect(String(read)).toContain("payload.count must be a number");

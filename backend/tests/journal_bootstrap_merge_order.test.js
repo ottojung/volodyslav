@@ -3,8 +3,8 @@
  * in another order than its merge rule's.
  *
  * Replay gives `all_events` its entries by date then id, while a pre-Journal replica
- * stores them in the order they were added, and a reader such as a stable sort may
- * depend on that order. The pre-Journal read therefore reads every direct reader of
+ * stores them in the order they were added, and a reader such as a context, which lists
+ * entries in it, may depend on that order. The pre-Journal read therefore reads every direct reader of
  * a reordered merge node as legacy-stale, so bootstrap invalidates it and its next
  * pull recomputes it.
  */
@@ -13,7 +13,7 @@ const { withReorderedReadersStale } = require("./merge_rules_helpers");
 
 const ALL_EVENTS = JSON.stringify({ head: "all_events", args: [] });
 const DELETED = JSON.stringify({ head: "deleted_entries", args: [] });
-const SORTED = JSON.stringify({ head: "sorted_events_descending", args: [] });
+const CONTEXT = JSON.stringify({ head: "basic_context", args: ["a"] });
 const CONFIG = JSON.stringify({ head: "config", args: [] });
 
 /**
@@ -32,7 +32,7 @@ function nodes(events, ids) {
     return [
         { nodeKeyString: ALL_EVENTS, payload: { type: "all_events", events }, upToDate: true, validInputs: [] },
         { nodeKeyString: DELETED, payload: { type: "deleted_entries", ids }, upToDate: true, validInputs: [] },
-        { nodeKeyString: SORTED, payload: { type: "sorted_events_descending", events: [] }, upToDate: true, validInputs: [ALL_EVENTS, DELETED] },
+        { nodeKeyString: CONTEXT, payload: { type: "basic_context", eventId: "a", events: [] }, upToDate: true, validInputs: [ALL_EVENTS, DELETED] },
         { nodeKeyString: CONFIG, payload: { type: "config", config: {} }, upToDate: true, validInputs: [] },
     ];
 }

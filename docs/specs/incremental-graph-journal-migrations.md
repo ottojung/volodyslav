@@ -44,6 +44,8 @@ Bootstrap therefore does not execute ordinary semantic migration decisions befor
 
 If reaching the proposed bootstrap target would require such a transformation, that source/target pair is unsupported and startup fails `JournalVersionCompatibilityError` before authoring bootstrap history.
 
+One thing is not carried over: a cached value the graph does not accept (`incremental-graph-journal-types.md` §Value shapes). Every release keeps the values it finds, so a supported source can hold a value which a much older release computed in the shape it had then. Bootstrap reads the source without such a node, as if it had not been materialized, and without every node which transitively takes it as an input, because a materialized node has all its inputs materialized. Nothing is lost: the graph computes these nodes again when they are asked for. This never applies to a node which holds what only the user can give, that is, one which has no inputs in the source's graph scheme and whose computor has no side effects in the running release (`all_events`, `config`, `ontology`, the diary summary). An unaccepted value of such a node makes the source unsupported, and startup fails `JournalVersionCompatibilityError` before anything is staged, published or written. Which nodes are left out depends on the persisted state alone, and startup logs them.
+
 Actual graph/schema/representation migration happens either:
 
 - before entering the supported pre-Journal source state, using software which owns that older transition; or

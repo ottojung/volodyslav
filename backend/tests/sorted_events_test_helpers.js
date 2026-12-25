@@ -1,5 +1,5 @@
 /**
- * Shared test helpers for sorted-events and cache-entry graph-node tests.
+ * Shared test helpers for tests of the entry list.
  */
 
 const eventId = require("../src/event/id");

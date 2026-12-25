@@ -4,10 +4,6 @@ const {
     ontology,
     allEvents,
     deletedEntries,
-    sortedEventsDescending,
-    sortedEventsAscending,
-    lastEntries,
-    firstEntries,
     eventsCount,
     metaEvents,
     eventContext,
@@ -58,6 +54,11 @@ const { mergeOfNodeDefs } = require("../incremental_graph");
  * that shows entries takes `deleted_entries` as an input and leaves those
  * entries out.
  *
+ * The entry list itself is no node: `all_events` holds the entries in order, so the
+ * interface reads the list from it (`domain_queries.js` `internalGetSortedEvents`).
+ * Every value a node computes is written into the Journal, which keeps it forever,
+ * so a node holding the list would store the whole list again on each view of it.
+ *
  * The `config` node is persisted directly in the incremental graph.
  * `InterfaceClass.setConfig(config)` writes the full config value via the
  * invalidate/recompute path, so recomputes never need to read config from disk.
@@ -66,10 +67,6 @@ const { mergeOfNodeDefs } = require("../incremental_graph");
  * default (`user_set_nodes.js`).
  *
  * Graph adjacency:
- *   all_events, deleted_entries -> sorted_events_descending
- *   sorted_events_descending -> sorted_events_ascending   (O(n) reverse)
- *   sorted_events_descending -> last_entries(n)            (O(1) slice, parameterised by n)
- *   sorted_events_ascending  -> first_entries(n)           (O(1) slice, parameterised by n)
  *   all_events, deleted_entries -> events_count           (O(n) filter)
  *   all_events, deleted_entries -> meta_events
  *   meta_events -> event_context
@@ -122,64 +119,11 @@ function createDefaultGraphDefinition(capabilities, configBox, diarySummaryBox, 
             hasSideEffects: false,
         },
         {
-            output: "sorted_events_descending",
-            inputs: ["all_events", "deleted_entries"],
-            /**
-             * Sorts all events by date descending (most recent first) using a
-             * Schwartzian transform: parse each date string once, sort by the
-             * parsed values, then extract the serialized events.  This avoids
-             * repeated fromISOString() calls inside the sort comparator.
-             */
-            computor: sortedEventsDescending.computor,
-            isDeterministic: true,
-            hasSideEffects: false,
-        },
-        {
-            output: "sorted_events_ascending",
-            inputs: ["sorted_events_descending"],
-            /**
-             * Derives ascending order from the already-sorted descending list
-             * with a simple O(n) reverse, avoiding a second O(n log n) sort.
-             */
-            computor: sortedEventsAscending.computor,
-            isDeterministic: true,
-            hasSideEffects: false,
-        },
-        {
-            output: "last_entries(n)",
-            inputs: ["sorted_events_descending"],
-            /**
-             * Parameterised cache node: caches the first `n` events from the
-             * descending-sorted list (i.e. the most-recent n events).  The
-             * binding value `n` is passed at pull time; the iterator always
-             * uses n = SORTED_EVENTS_CACHE_SIZE.  A small entry can be read
-             * from LevelDB very quickly, enabling the common first-page
-             * request to bypass the full sorted list entirely.
-             */
-            computor: lastEntries.computor,
-            isDeterministic: true,
-            hasSideEffects: false,
-        },
-        {
-            output: "first_entries(n)",
-            inputs: ["sorted_events_ascending"],
-            /**
-             * Parameterised cache node: caches the first `n` events from the
-             * ascending-sorted list (i.e. the oldest n events).  Mirrors
-             * last_entries(n) for the ascending-order case.
-             */
-            computor: firstEntries.computor,
-            isDeterministic: true,
-            hasSideEffects: false,
-        },
-        {
             output: "events_count",
             inputs: ["all_events", "deleted_entries"],
             /**
              * Caches the total number of events so consumers can access the
-             * count without iterating all events.  Currently used by the
-             * event iterator to perform cache boundary checks when serving
-             * paginated results.
+             * count without iterating all events.
              */
             computor: eventsCount.computor,
             isDeterministic: true,

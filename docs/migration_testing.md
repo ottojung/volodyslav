@@ -94,7 +94,7 @@ The fixture remote is seeded from the `populated` fixture and the local live dat
 
 - initialization and synchronization lifecycle,
 - core reads (`getAllEvents`, `getEvent`, `getConfig`),
-- derived nodes (`events_count`, sorted views, cached first/last entries),
+- derived nodes (`events_count`) and the sorted entry list,
 - ordering properties (ascending/descending consistency),
 - mutation flow (`update` with new events),
 - follow-up reads and contextual queries,

@@ -184,17 +184,20 @@ async function _runDiarySummaryPipelineUnlocked(capabilities, callbacks) {
 
         const eventId = event.id.identifier;
 
+        // Check if this entry has already been processed (watermark by event ID).
+        // This comes before anything is asked of the graph about the entry: after each
+        // change of the entry list the graph must check every node of the entry again
+        // and write that down in the Journal, for every diary entry on every run.
+        const lastProcessedTimestamp = processedEntries[eventId];
+        const newEntryDateISO = event.date.toISOString();
+        if (lastProcessedTimestamp !== undefined && lastProcessedTimestamp >= newEntryDateISO) {
+            continue;
+        }
+
         // Skip events whose audio has not yet been transcribed to avoid triggering
         // new AI transcription calls. Entries with no audio always pass this gate.
         const isTranscribed = await capabilities.interface.isTranscribed(eventId);
         if (!isTranscribed) {
-            continue;
-        }
-
-        // Check if this entry has already been processed (watermark by event ID).
-        const lastProcessedTimestamp = processedEntries[eventId];
-        const newEntryDateISO = event.date.toISOString();
-        if (lastProcessedTimestamp !== undefined && lastProcessedTimestamp >= newEntryDateISO) {
             continue;
         }
 

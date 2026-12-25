@@ -80,7 +80,8 @@ describe("event_log_storage deletion", () => {
         });
 
         await expect(capabilities.interface.getDeletedEntryIds()).resolves.toEqual([]);
-        await expect(listedIds(capabilities)).resolves.toEqual(["restore-1", "restore-2"].sort());
+        // Both have the same date, so the list, newest first, orders them by id.
+        await expect(listedIds(capabilities)).resolves.toEqual(["restore-2", "restore-1"]);
         await expect(listedIds(capabilities, true)).resolves.toEqual([]);
         await expect(capabilities.interface.getEventsCount()).resolves.toBe(2);
     });

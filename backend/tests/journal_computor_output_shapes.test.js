@@ -217,11 +217,18 @@ describe("the record layer accepts the live output of the meta_events computor",
         expect(record).not.toBeInstanceOf(Error);
     });
 
-    test("a meta event whose event carries an undeclared member is still rejected by the graph", () => {
+    test("a meta event which carries an undeclared member is still rejected by the graph", () => {
         const tampered = JSON.parse(JSON.stringify(metaEvents));
-        tampered.meta_events[0].event.surprise = "value";
+        tampered.meta_events[0].surprise = "value";
         expect(computedValueViolation(tampered)).toBeDefined();
         expect(valueRecordOf(NODE_META_EVENTS, tampered, "15")).not.toBeInstanceOf(Error);
+    });
+
+    test("a meta event whose entry has members of an older release is accepted by the graph", () => {
+        const old = JSON.parse(JSON.stringify(metaEvents));
+        delete old.meta_events[0].event.creator.hostname;
+        old.meta_events[0].event.modifiers = {};
+        expect(computedValueViolation(old)).toBeUndefined();
     });
 
     test("an object which imitates the live EventId is still rejected by the graph", () => {
