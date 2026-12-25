@@ -50,7 +50,6 @@ const {
     stubRandomSeed,
     ensureLiveDatabaseDirectory,
 } = require("./stubs");
-const { stubIncrementalDatabaseRemote } = require("./stub_incremental_database_remote");
 
 const CREATOR = {
     name: "tester",
@@ -70,7 +69,6 @@ function testCapabilities() {
     stubDatetime(capabilities);
     stubRandomSeed(capabilities);
     ensureLiveDatabaseDirectory(capabilities);
-    stubIncrementalDatabaseRemote(capabilities);
     return capabilities;
 }
 
