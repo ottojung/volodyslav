@@ -41,10 +41,13 @@
 /** @typedef {import('../journal/oracle/record_source').PrefixReader} PrefixReader */
 /** @typedef {import('../database/types').JournalKey} JournalKey */
 /** @typedef {import('../database/types').JournalText} JournalText */
+
 /**
- * @template T
- * @template [K=import('../database/types').DatabaseKey]
- * @typedef {import('../database/types').SimpleSublevel<T, K>} SimpleSublevel
+ * The range reads this module makes of one replica's journal sublevel, which the
+ * sublevel itself and `retained_source.js` both provide.
+ *
+ * @typedef {object} JournalRanges
+ * @property {(options: {gte: JournalKey, lte?: JournalKey, limit?: number, reverse?: boolean}) => AsyncIterable<[JournalKey, JournalText]>} iterator
  */
 
 const {
@@ -137,7 +140,7 @@ function coordinateTextOf(key) {
  * no record is decoded to discover it; every writer's length is then one
  * reverse range read.
  *
- * @param {SimpleSublevel<JournalText, JournalKey>} journalSublevel - The
+ * @param {JournalRanges} journalSublevel - The
  *   `journal` sublevel of the replica to read, which a caller reaches through
  *   `RootDatabase.replicaNamespaceSublevel(name).sublevel('journal', ...)`.
  * @returns {Promise<Map<string, JournalSequence> | JournalError>}
@@ -320,7 +323,7 @@ function retainedLengthTexts(lengths) {
  * no-holes/no-overrun rule by the same `readerOverRecordSupply` state.
  *
  * @param {string} name
- * @param {SimpleSublevel<JournalText, JournalKey>} journalSublevel
+ * @param {JournalRanges} journalSublevel
  * @param {JournalAuthor} author
  * @param {JournalKey} gte
  * @param {JournalKey} lte
@@ -330,7 +333,7 @@ function retainedLengthTexts(lengths) {
  */
 function readerOverRange(name, journalSublevel, author, gte, lte, claimed, startSequence) {
     const iterator = journalSublevel.iterator({ gte, lte })[Symbol.asyncIterator]();
-    return readerOverRecordSupply(name, async () => {
+    const reader = readerOverRecordSupply(name, async () => {
         const step = await iterator.next();
         if (step.done === true) {
             return undefined;
@@ -353,6 +356,12 @@ function readerOverRange(name, journalSublevel, author, gte, lte, claimed, start
         }
         return record;
     }, claimed, startSequence);
+    return {
+        ...reader,
+        async close() {
+            await iterator.return?.();
+        },
+    };
 }
 
 /**
@@ -369,7 +378,7 @@ function readerOverRange(name, journalSublevel, author, gte, lte, claimed, start
  * missing suffix without reading the retained prefix before it.
  *
  * @param {Map<string, JournalSequence>} lengths
- * @param {SimpleSublevel<JournalText, JournalKey>} journalSublevel
+ * @param {JournalRanges} journalSublevel
  * @returns {JournalSource}
  */
 function makeStreamingJournalSource(lengths, journalSublevel) {
@@ -440,7 +449,7 @@ function makeStreamingJournalSource(lengths, journalSublevel) {
  * writer's records only through `prefixReaderOf`, and each call is an independent
  * traversal, because the oracle makes several passes.
  *
- * @param {SimpleSublevel<JournalText, JournalKey>} journalSublevel - The `journal` sublevel
+ * @param {JournalRanges} journalSublevel - The `journal` sublevel
  *   of the replica to read, which a caller reaches through
  *   `RootDatabase.replicaJournalSublevel(name)`.
  * @param {CommittedWriterState | undefined} [committed] - The replica's committed-pair
@@ -503,19 +512,23 @@ async function readJournalSource(journalSublevel, committed) {
 async function forEachRetainedRecord(source, visit) {
     for (const author of source.writers()) {
         const reader = source.prefixReaderOf(author);
-        for (;;) {
-            const record = await reader.nextRecord();
-            if (record === undefined) {
-                break;
+        try {
+            for (;;) {
+                const record = await reader.nextRecord();
+                if (record === undefined) {
+                    break;
+                }
+                const failure = await visit(record);
+                if (failure !== undefined) {
+                    return failure;
+                }
             }
-            const failure = await visit(record);
+            const failure = reader.failure();
             if (failure !== undefined) {
                 return failure;
             }
-        }
-        const failure = reader.failure();
-        if (failure !== undefined) {
-            return failure;
+        } finally {
+            await reader.close?.();
         }
     }
     return undefined;

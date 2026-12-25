@@ -45,6 +45,8 @@ const {
     retainedLengthTexts,
 } = require("./sublevel_source");
 
+const { readRetainedJournalSource, readRetainedRecord } = require("./retained_source");
+
 const { decodeRecordCoordinate } = require("./record_coordinate_key");
 
 const { makeJournalOccurrenceKeyOfCanonical } = require("./occurrence_index");
@@ -89,8 +91,10 @@ module.exports = {
     readCurrentOccurrence,
     readJournalSource,
     readRetainedJournal,
+    readRetainedJournalSource,
     retainedRecords,
     readRetainedLengths,
+    readRetainedRecord,
     readRetainedReplayState,
     reconcileCommittedFrontier,
     reconcileRetainedWriterHead,
