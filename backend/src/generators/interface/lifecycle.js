@@ -34,6 +34,7 @@ const {
     isSourceSnapshotIncorporated,
     resetJournalReceiverToSnapshot,
     runCanonicalBootstrapGate,
+    refusePreJournalDatabaseBehindCheckpoint,
     gitInstallationRecoverySource,
     gitCanonicalBootstrapSource,
     queryInstallationRecovery,
@@ -333,6 +334,7 @@ async function internalCanonicalBootstrapGate(capabilities, database, nodeDefs) 
         nodeDefs,
         source,
         logger: capabilities.logger,
+        refuseOlderCopy: () => refusePreJournalDatabaseBehindCheckpoint(capabilities, database),
     });
     if (outcome.status === 'unresolved-canonical-bootstrap') {
         throw makeUnresolvedCanonicalBootstrapError(outcome.detail);

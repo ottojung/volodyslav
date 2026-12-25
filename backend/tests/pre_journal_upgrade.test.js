@@ -13,7 +13,8 @@ const path = require("path");
 const { makeInterface } = require("../src/generators/interface");
 const { getRootDatabase } = require("../src/generators/incremental_graph");
 const {
-    SHARED, addEntry, checkpointRepository, liveDatabase, makeRemote, preJournalDevice, publishOldCheckpoint, shownOn, start, stop, sync,
+    SHARED, addEntry, checkpointRepository, liveDatabase, makeRemote, preJournalDevice, publishLiveDatabase, publishOldCheckpoint,
+    resetByOldRelease, shownOn, start, stop, sync,
 } = require("./pre_journal_upgrade_helpers");
 
 jest.setTimeout(120000);
@@ -143,6 +144,98 @@ describe("upgrading databases of the deployed pre-Journal release", () => {
         } finally {
             fs.rmSync(old, { recursive: true, force: true });
         }
+    });
+
+    /**
+     * Change a stopped device's pre-Journal database.
+     * @param {*} device
+     * @param {(storage: *, identifierOf: (head: string) => *, database: *) => Promise<void>} change
+     */
+    async function changeOldDatabase(device, change) {
+        const database = await getRootDatabase(device);
+        const identifiers = [...database.getActiveIdentifierLookup().keyToId];
+        await change(
+            database.getSchemaStorage(),
+            (head) => identifiers.find(([key]) => key.includes(`"${head}"`))[1],
+            database
+        );
+        await database.close();
+    }
+
+    /** The old release changes a node, as it does with the entry list when an entry is added. */
+    const modify = (/** @type {string} */ head) => async (/** @type {*} */ storage, /** @type {*} */ identifierOf) => {
+        const timestamps = await storage.timestamps.get(identifierOf(head));
+        await storage.timestamps.put(identifierOf(head), { ...timestamps, modifiedAt: "2026-12-31T00:00:00.000Z" });
+    };
+
+    test.each([
+        ["an entry was added since", modify("all_events")],
+        ["a node was made since", async (/** @type {*} */ storage) => {
+            await storage.global.put("last_node_index", await storage.global.get("last_node_index") + 1);
+        }],
+    ])("an older copy of a database which was never upgraded is refused when %s", async (_label, change) => {
+        const remote = await makeRemote();
+        const phone = await preJournalDevice("phone", remote);
+        const old = fs.mkdtempSync(path.join(os.tmpdir(), "old-database-"));
+        try {
+            fs.cpSync(liveDatabase(phone), old, { recursive: true });
+            await changeOldDatabase(phone, change);
+            await publishLiveDatabase(phone);
+            const saved = await branchOf(phone, remote);
+            fs.renameSync(liveDatabase(phone), liveDatabase(phone) + ".newer");
+            fs.cpSync(old, liveDatabase(phone), { recursive: true });
+
+            await expect(start(phone)).rejects.toThrow(/older copy than the one this host already saved.*previous release again/);
+            expect(await branchOf(phone, remote)).toBe(saved);
+            const { stdout } = await phone.git.call("ls-remote", "--heads", remote);
+            expect(stdout).not.toContain("journal-canonical-bootstrap");
+
+            // The saved one starts.
+            fs.rmSync(liveDatabase(phone), { recursive: true });
+            await start(phone);
+            await stop(phone);
+        } finally {
+            fs.rmSync(old, { recursive: true, force: true });
+        }
+    });
+
+    test.each([
+        ["which used it further", modify("all_events")],
+        // A synchronization of the old release deletes nodes with several inputs when their
+        // inputs disagree, whatever their time is. The checkpoint before it still holds them.
+        ["whose last synchronization deleted a node with inputs", async (/** @type {*} */ _storage, /** @type {*} */ identifierOf, /** @type {*} */ database) => {
+            const identifier = identifierOf("last_entries");
+            const replica = database.currentReplicaName();
+            const kept = (await database.getSchemaStorage().global.get("identifiers_keys_map"))
+                .filter((/** @type {[string, string]} */ [id]) => id !== identifier);
+            await database.getSchemaStorage().global.put("identifiers_keys_map", kept);
+            await database._rawDeleteKeys(["values", "timestamps", "freshness"].map((name) => `!${replica}!!${name}!${identifier}`));
+            const { valid } = database.getSchemaStorage();
+            for await (const input of valid.keys()) {
+                const dependents = await valid.get(input);
+                await valid.put(input, dependents.filter((/** @type {string} */ id) => id !== identifier));
+            }
+        }],
+    ])("a device %s after its last checkpoint upgrades", async (_label, change) => {
+        const remote = await makeRemote();
+        const phone = await preJournalDevice("phone", remote);
+        await changeOldDatabase(phone, change);
+        await start(phone);
+        expect(await shownOn(phone)).toEqual(["text only on the phone", ...SHARED].sort());
+        await stop(phone);
+    });
+
+    test("a device whose last reset to an upgraded one did not reach its database upgrades, although its branch ends with the other's database", async () => {
+        const remote = await makeRemote();
+        const phone = await preJournalDevice("phone", remote);
+        const laptop = await preJournalDevice("laptop", remote);
+        await start(laptop);
+        await expect(sync(laptop)).rejects.toThrow(/phone/);
+        await stop(laptop);
+        await resetByOldRelease(phone, "laptop");
+        await start(phone);
+        expect(await shownOn(phone)).toContain("text only on the phone");
+        await stop(phone);
     });
 
     test("a reset requested before startup opened the old database upgrades it first and keeps its identity", async () => {

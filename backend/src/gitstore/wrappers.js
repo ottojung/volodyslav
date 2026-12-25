@@ -2,7 +2,7 @@ const { isCommandUnavailable } = require("../subprocess");
 const { git } = require("../executables");
 const defaultBranch = require("./default_branch");
 const { ensureCurrentBranch } = require("./branch_setup");
-const { pull, isDivergedBranchError, isExitCodeOneError } = require("./pull");
+const { pull, isDivergedBranchError, isExitCodeOneError, isSnapshotRefusedError } = require("./pull");
 const { mergeRemoteHostBranches, MergeHostBranchesError, isMergeHostBranchesError } = require("./merge_host_branches");
 
 /** @typedef {import('../subprocess/command').Command} Command */
@@ -242,6 +242,7 @@ module.exports = {
     makePushable,
     clone,
     pull,
+    isSnapshotRefusedError,
     mergeRemoteHostBranches,
     push,
     init,

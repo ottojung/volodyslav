@@ -41,6 +41,7 @@ const {
 const { makeDbToDbAdapter, unifyStores } = require('./unification');
 const { readHeldSourceSummary } = require('./held_source_summary');
 const { mergeHeldHostFromCommit } = require('./held_host_merge');
+const { describeHostFailure } = require('./host_failure');
 
 /** @typedef {import('../../../filesystem/checker').FileChecker} FileChecker */
 /** @typedef {import('../../../filesystem/mover').FileMover} FileMover */
@@ -262,7 +263,7 @@ async function mergeRemoteHostBranches(capabilities, state) {
         } catch (err) {
             recordHostFailure(
                 hostname,
-                err instanceof Error ? err.message : String(err),
+                describeHostFailure(capabilities, err),
                 false
             );
             capabilities.logger.logInfo(

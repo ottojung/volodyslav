@@ -13,6 +13,7 @@
  */
 const path = require('path');
 const { getVersion } = require('../../version');
+const { defaultBranch } = require('../../gitstore');
 const {
     makeJournalAuthor,
     makeJournalReplica,
@@ -30,13 +31,16 @@ const {
 } = require('./journal');
 const { deserializeWriterState, decodeRecordCoordinate } = require('./journal_store');
 const { gitCanonicalBootstrapSource } = require('./journal_git_bootstrap');
+const { namesAnotherWriter } = require('./journal_foreign_writer');
 const { isUnfinishedUpgrade } = require('./journal_unfinished_upgrade');
 const { makeContinuationSafeSnapshot, makeInstallationRecoverySource, makePreJournalSnapshot } =
     require('./journal_recovery_source');
 const {
     CHECKPOINT_WORKING_PATH,
     DATABASE_SUBPATH,
+    isAnotherHostsDatabase,
     makeRenderedSource,
+    moveLocalRepositoryAside,
     withOwnLatestCheckpoint,
     deriveCurrentInputKeys,
     nodeKeyStringToString,
@@ -51,6 +55,7 @@ const {
  * @property {import('../../logger').Logger} logger
  * @property {import('../../filesystem/creator').FileCreator} creator
  * @property {import('../../filesystem/deleter').FileDeleter} deleter
+ * @property {import('../../filesystem/mover').FileMover} mover
  * @property {import('../../filesystem/reader').FileReader} reader
  * @property {import('../../filesystem/writer').FileWriter} writer
  * @property {import('../../filesystem/checker').FileChecker} checker
@@ -278,6 +283,50 @@ async function snapshotFromRenderedReplica(capabilities, replicaPath, mergeOf) {
 }
 
 /**
+ * Whether a checkpoint with a Journal holds the one of another device, which this device
+ * must not continue: the Journal names another writer than the database's fingerprint, or
+ * the whole checkpoint is the other device's (`journal_foreign_writer.js`).
+ *
+ * @param {RecoveryCapabilities} capabilities
+ * @param {string} checkpoint
+ * @param {string} replicaPath
+ * @returns {Promise<boolean>}
+ */
+async function holdsJournalOfAnotherDevice(capabilities, checkpoint, replicaPath) {
+    return namesAnotherWriter(
+        await readJson(capabilities, path.join(replicaPath, 'journal', 'state')),
+        await readJson(capabilities, path.join(replicaPath, 'global', 'fingerprint'))
+    ) || await isAnotherHostsDatabase(capabilities, checkpoint, defaultBranch(capabilities));
+}
+
+/**
+ * Read what a checkpoint restores, or `null` when it restores nothing because it holds
+ * another device's Journal. The device then starts as a new one, whose first
+ * synchronization publishes on top of the checkpoint.
+ *
+ * @param {RecoveryCapabilities} capabilities
+ * @param {string} checkpoint - A clone without a checked out work tree.
+ * @param {import('./journal').MergeOf} mergeOf
+ */
+async function readCheckpoint(capabilities, checkpoint, mergeOf) {
+    await capabilities.git.call('-c', 'safe.directory=*', '-C', checkpoint, 'reset', '--quiet', '--hard');
+    const replicaPath = path.join(checkpoint, DATABASE_SUBPATH, 'r');
+    if (await isPreJournalCheckpoint(capabilities, replicaPath)) {
+        return await preJournalSnapshotFromRenderedReplica(capabilities, replicaPath);
+    }
+    if (await holdsJournalOfAnotherDevice(capabilities, checkpoint, replicaPath)) {
+        capabilities.logger.logWarning(
+            {},
+            "This host's latest checkpoint holds the Journal of another device, so it is not " +
+                "restored; this host starts as a new device, and the next synchronization brings " +
+                "it what the other devices hold. The checkpoint stays in the Git history of its branch"
+        );
+        return null;
+    }
+    return await snapshotFromRenderedReplica(capabilities, replicaPath, mergeOf);
+}
+
+/**
  * Construct a source from existing infrastructure, not by adding a capability.
  * @param {RecoveryCapabilities} capabilities
  * @param {import('./journal').MergeOf} mergeOf - The running release's merge rule per node.
@@ -288,15 +337,17 @@ function gitInstallationRecoverySource(capabilities, mergeOf) {
             const localRepository = path.join(
                 capabilities.environment.workingDirectory(), CHECKPOINT_WORKING_PATH
             );
-            return await withOwnLatestCheckpoint(capabilities, localRepository, async (checkpoint) => {
+            return await withOwnLatestCheckpoint(capabilities, localRepository, async (checkpoint, fromRemote) => {
                 if (checkpoint === null) {
                     return null;
                 }
-                await capabilities.git.call('-c', 'safe.directory=*', '-C', checkpoint, 'reset', '--quiet', '--hard');
-                const replicaPath = path.join(checkpoint, DATABASE_SUBPATH, 'r');
-                return await isPreJournalCheckpoint(capabilities, replicaPath)
-                    ? await preJournalSnapshotFromRenderedReplica(capabilities, replicaPath)
-                    : await snapshotFromRenderedReplica(capabilities, replicaPath, mergeOf);
+                const restored = await readCheckpoint(capabilities, checkpoint, mergeOf);
+                if (fromRemote) {
+                    // Before the restored database appears, so that an interruption in
+                    // between only makes the next startup ask again.
+                    await moveLocalRepositoryAside(capabilities, localRepository);
+                }
+                return restored;
             });
         },
     });

@@ -574,6 +574,9 @@ async function runMigrationEdgeUnsafe(capabilities, rootDatabase, nodeDefs, edge
     );
 
     await rootDatabase.setCurrentReplicaPointer(toReplica);
+    // The pointer is on disk before the checkpoint of the migrated database is committed, so a
+    // power cut cannot leave a checkpoint which is ahead of the database.
+    await rootDatabase._rawSync();
 }
 
 module.exports = {

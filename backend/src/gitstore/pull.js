@@ -64,6 +64,26 @@ function isDivergedBranchError(object) {
 }
 
 /**
+ * The caller refused to place its snapshot on top of the remote branch, with `cause`.
+ */
+class SnapshotRefusedError extends Error {
+    /** @param {unknown} cause */
+    constructor(cause) {
+        super(String(cause));
+        this.name = "SnapshotRefusedError";
+        this.cause = cause;
+    }
+}
+
+/**
+ * @param {unknown} object
+ * @returns {object is SnapshotRefusedError}
+ */
+function isSnapshotRefusedError(object) {
+    return object instanceof SnapshotRefusedError;
+}
+
+/**
  * Whether the checked out branch and `ref` have a common ancestor.
  * @param {Capabilities} capabilities
  * @param {string} workDirectory
@@ -154,9 +174,13 @@ async function headHoldsFiles(capabilities, workDirectory) {
  *
  * @param {Capabilities} capabilities - The capabilities object containing the git command.
  * @param {string} workDirectory - The repository directory to pull from
+ * @param {(ref: string) => Promise<void>} [checkSnapshot] - Called with the remote branch
+ *   before the local snapshot is placed on top of it. It throws when the snapshot must not
+ *   replace what the branch holds, and then nothing is changed.
  * @returns {Promise<void>}
+ * @throws {SnapshotRefusedError} With what `checkSnapshot` threw as its cause.
  */
-async function pull(capabilities, workDirectory) {
+async function pull(capabilities, workDirectory, checkSnapshot) {
     const branch = defaultBranch(capabilities);
     await configureRemoteForAllBranches(capabilities, workDirectory);
     await capabilities.git.call(
@@ -185,6 +209,11 @@ async function pull(capabilities, workDirectory) {
                 "checkout", "--quiet", "-B", branch, `origin/${branch}`
             );
             return;
+        }
+        if (checkSnapshot !== undefined) {
+            await checkSnapshot(`origin/${branch}`).catch((error) => {
+                throw new SnapshotRefusedError(error);
+            });
         }
         await capabilities.git.call(
             "-C",
@@ -230,5 +259,6 @@ async function pull(capabilities, workDirectory) {
 module.exports = {
     isDivergedBranchError,
     isExitCodeOneError,
+    isSnapshotRefusedError,
     pull,
 };

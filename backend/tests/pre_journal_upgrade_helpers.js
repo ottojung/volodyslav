@@ -146,7 +146,8 @@ async function commitCheckpoint(device) {
 /**
  * Let the pre-Journal release work on a stopped device whose upgrade did not finish: it
  * replaces the graph and its version, and leaves the fingerprint and the Journal, which
- * it does not know, as they are. The graph it writes is the one of `snapshotHostname`.
+ * it does not know, as they are. The graph it writes is the one of `snapshotHostname`,
+ * modified now, with no fewer node numbers given out than before.
  * @param {*} device
  * @param {string} snapshotHostname
  */
@@ -156,9 +157,18 @@ async function useOldReleaseOnUnfinishedUpgrade(device, snapshotHostname) {
     const snapshot = makeRenderedSource(
         device, path.join(__dirname, "mock-pre-journal-snapshots", snapshotHostname, "r"), replica
     );
+    const modifiedAt = device.datetime.now().toISOString();
+    const numbersGivenOut = await database.getSchemaStorage().global.get("last_node_index");
     const rows = [];
     for await (const key of snapshot.listSourceKeys()) {
-        rows.push({ key, value: await snapshot.readSource(key) });
+        const value = await snapshot.readSource(key);
+        if (key.startsWith(`!${replica}!!timestamps!`)) {
+            rows.push({ key, value: { ...value, modifiedAt } });
+        } else if (key === `!${replica}!!global!last_node_index`) {
+            rows.push({ key, value: Math.max(value, numbersGivenOut) });
+        } else {
+            rows.push({ key, value });
+        }
     }
     const written = new Set(rows.map((row) => row.key));
     const kept = `!${replica}!!global!fingerprint`;
@@ -184,6 +194,21 @@ async function publishLiveDatabase(device) {
     );
     await database.close();
     await commitCheckpoint(device);
+}
+
+/**
+ * What a reset by the pre-Journal release does to the device's branch: a commit which
+ * holds the other host's database, pushed before the live database is replaced.
+ * @param {*} device
+ * @param {string} hostname
+ */
+async function resetByOldRelease(device, hostname) {
+    const git = (/** @type {string[]} */ ...args) =>
+        device.git.call("-C", checkpointRepository(device), "-c", "user.name=v", "-c", "user.email=v", ...args);
+    await git("fetch", "--quiet", "origin", `+refs/heads/${hostname}-main:refs/remotes/origin/${hostname}-main`);
+    await git("read-tree", "--quiet", "--reset", "-u", `origin/${hostname}-main`);
+    await git("commit", "--quiet", "-m", `Merge-like reset to origin/${hostname}-main`);
+    await git("push", "--quiet", "origin", device.environment.hostname() + "-main");
 }
 
 /**
@@ -258,6 +283,7 @@ module.exports = {
     preJournalDevice,
     publishLiveDatabase,
     publishOldCheckpoint,
+    resetByOldRelease,
     runRelease,
     shownOn,
     start,

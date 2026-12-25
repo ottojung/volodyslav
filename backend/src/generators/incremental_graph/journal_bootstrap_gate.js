@@ -23,6 +23,9 @@
  * - `canonical-bootstrapped` — the resolved cut was installed and the replica pointer
  *   moved.
  *
+ * A database which holds another device's Journal is refused by name
+ * (`journal_foreign_writer.js`), because nothing after this gate can use it.
+ *
  * A `JournalError` from reading the source, from the arbitration, or from either
  * consumer is thrown: those are compatibility and fork conditions which startup must
  * fail on by name, not outcomes to be retried.
@@ -49,6 +52,9 @@
  * @property {CohortBootstrapSource | undefined} source - The configured cohort bootstrap source.
  *   Absent when the deployment configures none, which is a fail-closed condition for a
  *   supported pre-Journal replica and is not a condition at all for any other replica.
+ * @property {() => Promise<void>} [refuseOlderCopy] - Called before a pre-Journal database
+ *   is bootstrapped; it throws when the database is an older copy of the one this
+ *   installation already saved, so that nothing is authored from such a copy.
  */
 
 const { makeJournalAuthor, isJournalError, makeJournalVersionCompatibilityError } = require("./journal");
@@ -62,6 +68,7 @@ const {
 } = require("./journal_bootstrap_startup");
 const { installCanonicalBootstrap } = require("./journal_bootstrap_install");
 const { isUnfinishedUpgrade } = require("./journal_unfinished_upgrade");
+const { refuseJournalOfAnotherDevice } = require("./journal_foreign_writer");
 const { retainedRecords } = require("./journal_store");
 const { parseGraphScheme, versionToString } = require("./database");
 
@@ -79,7 +86,7 @@ const { parseGraphScheme, versionToString } = require("./database");
  * @returns {Promise<CanonicalBootstrapGateOutcome>}
  */
 async function runCanonicalBootstrapGate(request) {
-    const { rootDatabase, nodeDefs, source, logger } = request;
+    const { rootDatabase, nodeDefs, source, logger, refuseOlderCopy } = request;
     const storage = rootDatabase.getSchemaStorage();
     const storedVersion = await rootDatabase.getGlobalVersion();
     if (storedVersion === undefined) {
@@ -103,6 +110,7 @@ async function runCanonicalBootstrapGate(request) {
             return unresolvedOutcome(unfinished.message, logger);
         }
         if (!unfinished) {
+            await refuseJournalOfAnotherDevice(storage, rootDatabase.getFingerprint());
             return { status: "no-pre-journal-state" };
         }
         if (logger !== undefined) {
@@ -116,6 +124,9 @@ async function runCanonicalBootstrapGate(request) {
     }
     if (read.materializedNodes === 0 || read.legacyState === undefined) {
         return { status: "no-pre-journal-state" };
+    }
+    if (refuseOlderCopy !== undefined) {
+        await refuseOlderCopy();
     }
     // Every bootstrap authors under a new writer identity. A pre-Journal database can be
     // bootstrapped more than once: a copy of it is put back after an upgrade, used, and

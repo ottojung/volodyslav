@@ -248,7 +248,12 @@ async function installCanonicalBootstrap(rootDatabase, resolution, mergeOf) {
     operations.push(storage.global.putOp("version", resolution.databaseVersion));
     operations.push(storage.global.putOp("fingerprint", journalAuthorToString(resolution.localWriter)));
     await storage.batch(operations);
+    // On disk before the pointer, and the pointer on disk before anything is made from the
+    // new replica: the next step commits a checkpoint of it, and a power cut must not leave a
+    // checkpoint of a database which is not there.
+    await rootDatabase._rawSync();
     await rootDatabase.setCurrentReplicaPointer(target);
+    await rootDatabase._rawSync();
     return target;
 }
 

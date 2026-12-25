@@ -144,4 +144,42 @@ describe("a device which lost its live database", () => {
         await spoil(repositoryOf(phone), phone.git);
         expect(await entriesOf(phone)).toEqual(["e1"]);
     });
+
+    test("continues from the remote branch when its local repository is older, and synchronizes again", async () => {
+        const remote = await makeRemote();
+        const phone = makeDevice(remote);
+        await addEntry(phone, "e1");
+        await sync(phone);
+        const older = repositoryOf(phone) + ".copy";
+        fs.cpSync(repositoryOf(phone), older, { recursive: true });
+        await addEntry(phone, "e2");
+        await sync(phone);
+
+        for (const attempt of [1, 2]) {
+            await loseDatabase(phone);
+            fs.rmSync(repositoryOf(phone), { recursive: true });
+            fs.cpSync(older, repositoryOf(phone), { recursive: true });
+            // Something in it which was never pushed.
+            await phone.git.call("-C", repositoryOf(phone), "-c", "user.name=v", "-c", "user.email=v",
+                "commit", "--quiet", "--allow-empty", "-m", "only here " + attempt);
+
+            // The power goes out after the repository was moved and before the database appears.
+            const { moveDirectory } = phone.mover;
+            phone.mover.moveDirectory = async (/** @type {string} */ from, /** @type {string} */ to) => {
+                if (to.endsWith(LIVE_DATABASE_WORKING_PATH)) {
+                    throw new Error("the power went out");
+                }
+                await moveDirectory(from, to);
+            };
+            await expect(phone.interface.ensureInitialized()).rejects.toThrow("the power went out");
+            phone.mover.moveDirectory = moveDirectory;
+
+            const added = ["e1", "e2", "later-1", "later-2"].slice(0, attempt + 1);
+            expect(await entriesOf(phone)).toEqual(added);
+            await addEntry(phone, "later-" + attempt);
+            await sync(phone);
+            const kept = await phone.git.call("-C", `${repositoryOf(phone)}-old-${attempt}`, "log", "-1", "--format=%s");
+            expect(kept.stdout.trim()).toBe("only here " + attempt);
+        }
+    });
 });

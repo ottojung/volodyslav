@@ -324,7 +324,9 @@ async function resetAndCleanRepository(capabilities, workingPath) {
  * @param {Capabilities} capabilities
  * @param {string} workingPath - The path to the working directory.
  * @param {RemoteLocation} origin - Remote location or local location to sync with.
- * @param {{ mergeHostBranches?: boolean }} [options] - Optional sync options.
+ * @param {{ mergeHostBranches?: boolean, checkSnapshot?: (ref: string) => Promise<void> }} [options] -
+ *   Optional sync options. `checkSnapshot` is described at `pull` (`./pull.js`); what it
+ *   throws is thrown as it is, without a retry.
  * @returns {Promise<void>}
  * @throws {WorkingRepositoryError} If synchronization of the working repository fails.
  * @throws {MergeHostBranchesError} If merging host branches during synchronization fails.
@@ -354,7 +356,7 @@ async function synchronize(capabilities, workingPath, origin, options) {
         try {
             if (existedBefore) {
                 await ensureOriginRemote(capabilities, workDir, remotePath);
-                await gitmethod.pull(capabilities, workDir);
+                await gitmethod.pull(capabilities, workDir, options?.checkSnapshot);
                 await gitmethod.push(capabilities, workDir);
             } else if (await capabilities.checker.fileExists(headFile)) {
                 await ensureOriginRemote(capabilities, workDir, remotePath);
@@ -373,7 +375,7 @@ async function synchronize(capabilities, workingPath, origin, options) {
             }
         } catch (error) {
             capabilities.logger.logInfo({ repository: remotePath, error }, "Failed to synchronize repository");
-            if (gitmethod.isMergeHostBranchesError(error) || gitmethod.isDivergedBranchError(error)) {
+            if (gitmethod.isSnapshotRefusedError(error) || gitmethod.isMergeHostBranchesError(error) || gitmethod.isDivergedBranchError(error)) {
                 throw error;
             }
             if (attempt < 100) {
@@ -389,6 +391,9 @@ async function synchronize(capabilities, workingPath, origin, options) {
         capabilities.logger.logInfo({ repository: remotePath }, "Synchronizing repository");
         await withRetry(capabilities, "synchronize", synchronizeRetry);
     } catch (err) {
+        if (gitmethod.isSnapshotRefusedError(err)) {
+            throw err.cause;
+        }
         if (gitmethod.isMergeHostBranchesError(err)) {
             throw err;
         }

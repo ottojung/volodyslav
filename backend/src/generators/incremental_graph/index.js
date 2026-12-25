@@ -32,7 +32,13 @@ const {
     makeMissingTimestampError,
     isMissingTimestamp,
 } = require('./errors');
-const { makeRootDatabase, getRootDatabase, LIVE_DATABASE_WORKING_PATH, CHECKPOINT_WORKING_PATH } = require('./database');
+const {
+    makeRootDatabase,
+    getRootDatabase,
+    LIVE_DATABASE_WORKING_PATH,
+    CHECKPOINT_WORKING_PATH,
+    refusePreJournalDatabaseBehindCheckpoint,
+} = require('./database');
 const { makeMigrationStorage, isMigrationStorage } = require('./migration_storage');
 const { runMigration, runMigrationUnsafe } = require('./migration_runner');
 const { rebuildProjection, isProjectionRebuildError } = require('./journal_rebuild');
@@ -118,6 +124,7 @@ module.exports = {
     getRootDatabase,
     LIVE_DATABASE_WORKING_PATH,
     CHECKPOINT_WORKING_PATH,
+    refusePreJournalDatabaseBehindCheckpoint,
     createIncrementalGraph,
     isIncrementalGraph,
     makeUnchanged,

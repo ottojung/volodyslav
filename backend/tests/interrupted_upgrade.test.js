@@ -68,6 +68,31 @@ async function databaseOf(device) {
     return { fingerprint, records };
 }
 
+/**
+ * @param {Promise<unknown>} operation
+ * @returns {Promise<string>} What it failed with; empty when it did not fail.
+ */
+async function failureOf(operation) {
+    return await operation.then(() => "", (error) => String(error.message));
+}
+
+/**
+ * Start a device while the remote is away, use it, and synchronize it twice after the
+ * remote is back.
+ * @param {*} device
+ * @param {string} remote
+ * @returns {Promise<Array<string>>} What each synchronization failed with.
+ */
+async function startOfflineAndSyncTwice(device, remote) {
+    fs.renameSync(remote, remote + ".away");
+    await start(device);
+    await addEntry(device, "on the copy");
+    fs.renameSync(remote + ".away", remote);
+    const failures = [await failureOf(sync(device)), await failureOf(sync(device))];
+    await stop(device);
+    return failures;
+}
+
 describe("an upgrade which stopped halfway, after which the old release was used", () => {
     test.each([
         ["before its migration began", BOTH, interruptBeforeMigration],
@@ -119,6 +144,44 @@ describe("an upgrade which stopped halfway, after which the old release was used
         await start(phone);
         expect(await shownOn(phone)).toEqual(PHONE);
         await stop(phone);
+    });
+});
+
+describe("a power cut during an upgrade", () => {
+    test("cannot leave a checkpoint of a database which is not on the disk", async () => {
+        const remote = await makeRemote();
+        const phone = await preJournalDevice("phone", remote);
+        /** @type {string[]} */
+        const steps = [];
+        const { initialize } = phone.levelDatabase;
+        phone.levelDatabase = { ...phone.levelDatabase, initialize: (/** @type {string} */ location) => {
+            const level = initialize(location);
+            const batch = level._batch.bind(level);
+            level._batch = async (/** @type {*} */ operations, /** @type {*} */ options) => {
+                await batch(operations, options);
+                const isPointer = operations.some((/** @type {*} */ { key }) => String(key).includes("current_replica"));
+                steps.push(options.sync === true ? "flush" : isPointer ? "pointer" : "write");
+            };
+            return level;
+        } };
+        const { git } = phone;
+        phone.git = Object.create(git);
+        phone.git.call = async (/** @type {string[]} */ ...args) => {
+            if (args.includes("commit") && args.some((arg) => arg.includes("migration"))) {
+                steps.push("checkpoint");
+            }
+            return await git.call(...args);
+        };
+        await start(phone);
+        await stop(phone);
+
+        expect(steps.filter((step) => step === "pointer")).toHaveLength(2);
+        expect(steps.filter((step) => step === "checkpoint")).toHaveLength(2);
+        steps.forEach((step, index) => {
+            const before = steps.slice(0, index);
+            const last = before.reverse().find((earlier) => earlier !== "write" || step === "checkpoint");
+            expect(step === "pointer" || step === "checkpoint" ? last : "flush").toBe("flush");
+        });
     });
 });
 
@@ -181,26 +244,69 @@ describe("a database which finished its upgrade", () => {
         await stop(phone);
     });
 
-    test("is refused by the next release's migration when it is an older copy put back", async () => {
+    // Without its repository, only the device's branch on the remote shows that the copy is
+    // older. When the remote cannot be asked, the first synchronization finds out.
+    test.each([
+        ["with its repository", true, true],
+        ["without its repository", false, true],
+        ["without its repository and offline", false, false],
+    ])("is refused by the next release when it is an older copy put back %s", async (_label, hasRepository, isOnline) => {
         const remote = await makeRemote();
         const phone = await preJournalDevice("phone", remote);
         await start(phone);
         await addEntry(phone, "before the copy");
         await stop(phone);
-        fs.renameSync(liveDatabase(phone), liveDatabase(phone) + ".copy");
-        fs.cpSync(liveDatabase(phone) + ".copy", liveDatabase(phone), { recursive: true });
+        fs.cpSync(liveDatabase(phone), liveDatabase(phone) + ".copy", { recursive: true });
         await start(phone);
         await addEntry(phone, "after the copy");
         await sync(phone);
         await stop(phone);
+        const { stdout: saved } = await phone.git.call("-C", remote, "rev-parse", "phone-main");
 
         fs.rmSync(liveDatabase(phone), { recursive: true });
         fs.renameSync(liveDatabase(phone) + ".copy", liveDatabase(phone));
+        if (!hasRepository) {
+            fs.rmSync(checkpointRepository(phone), { recursive: true });
+        }
         runRelease(phone, "v0.1.0-9001-gnext");
-        await expect(start(phone)).rejects.toThrow(/older copy than the one this host already saved/);
+        const refusals = isOnline
+            ? [await failureOf(start(phone))]
+            : await startOfflineAndSyncTwice(phone, remote);
+        for (const refusal of refusals) {
+            expect(refusal).toMatch(/older copy than the one this host already saved/);
+        }
+        expect((await phone.git.call("-C", remote, "rev-parse", "phone-main")).stdout).toBe(saved);
+
         fs.rmSync(liveDatabase(phone), { recursive: true });
         await start(phone);
         expect(await shownOn(phone)).toEqual(["after the copy", "before the copy", ...PHONE]);
+        await addEntry(phone, "and later");
+        await sync(phone);
+        await sync(phone);
+        await stop(phone);
+    });
+
+    test("migrates offline without its repository, and publishes on top of its branch later", async () => {
+        const remote = await makeRemote();
+        const phone = await preJournalDevice("phone", remote);
+        await start(phone);
+        await addEntry(phone, "synchronized");
+        await sync(phone);
+        await addEntry(phone, "not synchronized");
+        await stop(phone);
+        fs.rmSync(checkpointRepository(phone), { recursive: true });
+        const { stdout: saved } = await phone.git.call("-C", remote, "rev-parse", "phone-main");
+
+        runRelease(phone, "v0.1.0-9001-gnext");
+        fs.renameSync(remote, remote + ".away");
+        await start(phone);
+        fs.renameSync(remote + ".away", remote);
+        await sync(phone);
+        await phone.git.call("-C", remote, "merge-base", "--is-ancestor", saved.trim(), "phone-main");
+        await stop(phone);
+        fs.rmSync(liveDatabase(phone), { recursive: true });
+        await start(phone);
+        expect(await shownOn(phone)).toEqual(["not synchronized", ...PHONE, "synchronized"].sort());
         await stop(phone);
     });
 

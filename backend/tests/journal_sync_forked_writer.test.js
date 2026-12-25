@@ -183,7 +183,7 @@ async function addNewEntries(device, count) {
     }
 }
 
-const FORKED = /history forked|ahead of the source/;
+const FORKED = /history forked|the database is an older copy/;
 const ALL_LATER = ["base", "later-1", "later-2", "later-3"];
 
 // The device writes again under its own writer identity, at record ids the other device
@@ -219,7 +219,7 @@ describe("a device put back to an older state", () => {
         }
     });
 
-    test.each([1, 6])("reports the fork on both devices when its Git branch was put back too, after %i new entries", async (added) => {
+    test.each([1, 6])("reports the fork on both devices when its Git branch was put back too, and says how to go on, after %i new entries", async (added) => {
         let older = "";
         const { a, b, remote } = await devicesAfterLaterEntries(async (device, origin) => {
             older = (await device.git.call("-C", origin, "rev-parse", "refs/heads/host-a-main")).stdout.trim();
@@ -236,6 +236,35 @@ describe("a device put back to an older state", () => {
             await expect(sync(b)).rejects.toThrow(FORKED);
         }
         expect(await entriesOf(b)).toEqual(ALL_LATER);
+
+        await expect(sync(a)).rejects.toThrow(/start as a new one|starts empty, as a new one/);
+        await whileStopped(a, async (directory) => {
+            for (const name of [LIVE_DATABASE_WORKING_PATH, "generators-database"]) {
+                fs.renameSync(path.join(directory, name), path.join(directory, name + ".moved"));
+            }
+            await a.git.call("-C", remote, "branch", "-m", "host-a-main", "host-a-before");
+        });
+        await addEntry(a, "after");
+        for (const device of [a, b, a]) {
+            await sync(device);
+        }
+        expect(await entriesOf(a)).toEqual(["after", ...ALL_LATER]);
+        expect(await entriesOf(b)).toEqual(["after", ...ALL_LATER]);
+    });
+
+    test("says that it is the older one when its Git branch was put back too and it wrote nothing since", async () => {
+        let older = "";
+        const { a, remote } = await devicesAfterLaterEntries(async (device, origin) => {
+            older = (await device.git.call("-C", origin, "rev-parse", "refs/heads/host-a-main")).stdout.trim();
+        });
+        await whileStopped(a, async (directory) => {
+            await a.git.call("-C", remote, "update-ref", "refs/heads/host-a-main", older);
+            fs.rmSync(path.join(directory, LIVE_DATABASE_WORKING_PATH), { recursive: true });
+            fs.rmSync(path.join(directory, "generators-database"), { recursive: true });
+        });
+        await expect(sync(a)).rejects.toThrow(
+            /only up to (\d+), but that writer's records up to (\d+) exist.*rename the branch host-a-main/
+        );
     });
 });
 

@@ -5,8 +5,10 @@
  * every push is an ordinary one, so it can only add to the branch.
  */
 
+const path = require('path');
 const { workingRepository } = require('../../../gitstore');
 const { checkpointDatabase, CHECKPOINT_WORKING_PATH } = require('./gitstore');
+const { refuseDatabaseBehindCheckpoint } = require('./behind_checkpoint');
 const { SyncMergeAggregateError } = require('./sync_merge');
 
 /** @typedef {import('./synchronize').Capabilities} Capabilities */
@@ -19,6 +21,10 @@ const { SyncMergeAggregateError } = require('./sync_merge');
  * Without a change since the last published checkpoint there is no commit and nothing to
  * push.
  *
+ * A checkpoint repository which a migration began while the remote could not be reached
+ * joins this host's branch here for the first time. The database is compared with that
+ * branch before, because joining it puts the database in place of what it holds.
+ *
  * @param {Capabilities} capabilities
  * @param {string} message - The git commit message.
  * @param {RootDatabase} rootDatabase - Open live database to render.
@@ -26,10 +32,14 @@ const { SyncMergeAggregateError } = require('./sync_merge');
  * @returns {Promise<void>}
  * @throws {import('../../../gitstore/working_repository').WorkingRepositoryError} When the
  *   branch cannot be pushed.
+ * @throws {import('./behind_checkpoint').DatabaseBehindCheckpointError}
  */
 async function publishDatabase(capabilities, message, rootDatabase, remoteLocation) {
     await checkpointDatabase(capabilities, message, rootDatabase, remoteLocation);
-    await workingRepository.synchronize(capabilities, CHECKPOINT_WORKING_PATH, remoteLocation);
+    const workDir = path.join(capabilities.environment.workingDirectory(), CHECKPOINT_WORKING_PATH);
+    await workingRepository.synchronize(capabilities, CHECKPOINT_WORKING_PATH, remoteLocation, {
+        checkSnapshot: (ref) => refuseDatabaseBehindCheckpoint(capabilities, rootDatabase, workDir, ref),
+    });
 }
 
 /**
