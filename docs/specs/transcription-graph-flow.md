@@ -68,6 +68,8 @@ event(e), transcription(a) -> event_transcription(e, a)
   calls the AI transcription module.
 - It is standalone: it does not depend on events and can be pulled independently.
 - Its result is cached; a second pull with the same `a` returns the cached value.
+- When the audio file is not on this device, or the AI fails, the pull throws. The
+  node keeps the transcription it has, if any, and the next pull tries again.
 
 ### `event_transcription(e, a)`
 
