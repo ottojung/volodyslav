@@ -15,6 +15,12 @@
  * - `legacyState`, the validated source, absent exactly when the replica materializes
  *   nothing at all.
  *
+ * A stored value may be older than the release which stored it: every release keeps the
+ * values it finds, so one a node computed long ago is there until something asks for the
+ * node again. A value the graph does not accept is therefore taken without, wherever the
+ * graph can compute it again (`withoutUnacceptedValues`), and refuses the source only
+ * when it is one nobody can compute again: the user's.
+ *
  * It reads the graph alone. Whether a replica which holds Journal records is a
  * pre-Journal source at all is the gate's to decide first.
  */
@@ -24,9 +30,14 @@
 /** @typedef {import('./database/types').NodeKeyString} NodeKeyString */
 /** @typedef {import('./database/root_database').SchemaStorage} SchemaStorage */
 /** @typedef {import('./journal').LegacyBootstrapState} LegacyBootstrapState */
+/** @typedef {import('./database/graph_scheme').GraphScheme} GraphScheme */
+/** @typedef {import('./types').NodeDef} NodeDef */
+/** @typedef {import('./types').NodeName} NodeName */
+/** @typedef {import('./types').CompiledNode} CompiledNode */
 
 const {
     computedValueViolation,
+    deriveCurrentInputKeys,
     deserializeNodeKey,
     GRAPH_SCHEME_KEY,
     IDENTIFIERS_KEY,
@@ -34,8 +45,10 @@ const {
     nodeIdentifierFromString,
     nodeIdentifierToString,
     nodeKeyStringToString,
+    parseGraphScheme,
     stringToNodeKeyString,
 } = require("./database");
+const { compileValidatedGraphSchema, mergeOfHeadIndex } = require("./graph_schema");
 const { isJournalError, makeJournalPublicationError, makeJournalVersionCompatibilityError } = require("./journal");
 const { readLegacyBootstrapState, restatedValue } = require("./journal");
 
@@ -44,6 +57,19 @@ const { readLegacyBootstrapState, restatedValue } = require("./journal");
  * @property {number} materializedNodes - How many nodes the replica persists.
  * @property {LegacyBootstrapState | undefined} legacyState - The validated supported
  *   pre-Journal source, absent when the replica materializes no node.
+ * @property {ReadonlyArray<string>} leftOut - The nodes the replica persists and the
+ *   source leaves out, to be computed again (`withoutUnacceptedValues`).
+ */
+
+/**
+ * @typedef {object} ObservedNode
+ * @property {string} nodeKeyString
+ * @property {NodeIdentifier} nodeIdentifier
+ * @property {import('./database/types').ComputedValue} payload
+ * @property {string} createdAt
+ * @property {string} modifiedAt
+ * @property {boolean} upToDate
+ * @property {Array<string>} validInputs
  */
 
 /**
@@ -57,10 +83,11 @@ const { readLegacyBootstrapState, restatedValue } = require("./journal");
  * boundary check rather than by a second rule here.
  *
  * @param {SchemaStorage} storage - The active replica's storage.
- * @param {import('./journal').MergeOf} mergeOf - The current graph schema's merge rule per node.
+ * @param {Array<NodeDef>} nodeDefs - The running release's node definitions.
  * @returns {Promise<ReadPreJournalResult | JournalError>}
  */
-async function readPreJournalSourceState(storage, mergeOf) {
+async function readPreJournalSourceState(storage, nodeDefs) {
+    const { headIndex } = compileValidatedGraphSchema(nodeDefs);
     const graphSchemeString = await storage.global.get(GRAPH_SCHEME_KEY);
     const lastNodeIndex = await storage.global.get(LAST_NODE_INDEX_KEY);
     const serializedLookup = await storage.global.get(IDENTIFIERS_KEY);
@@ -71,7 +98,7 @@ async function readPreJournalSourceState(storage, mergeOf) {
         );
     }
     if (entries.length === 0) {
-        return { materializedNodes: 0, legacyState: undefined };
+        return { materializedNodes: 0, legacyState: undefined, leftOut: [] };
     }
     /** @type {Map<string, string>} */
     const keyByIdentifier = new Map();
@@ -91,8 +118,13 @@ async function readPreJournalSourceState(storage, mergeOf) {
             inputs.add(nodeIdentifierToString(identifier));
         }
     }
+    /** @type {Array<ObservedNode>} */
     const observedNodes = [];
-    for (const [identifier] of entries) {
+    // The Journal holds node values as opaque JSON, so the graph checks each legacy
+    // value here, before bootstrap restates or records it.
+    /** @type {Map<string, string>} */
+    const violations = new Map();
+    for (const [identifier, key] of entries) {
         const identifierText = nodeIdentifierToString(identifier);
         const payload = await storage.values.get(identifier);
         const timestamps = await storage.timestamps.get(identifier);
@@ -104,20 +136,13 @@ async function readPreJournalSourceState(storage, mergeOf) {
                     " without a value, timestamps or a freshness flag, so it is not a supported source"
             );
         }
-        // The Journal holds node values as opaque JSON, so the graph checks each legacy
-        // value here, before bootstrap restates or records it.
+        const nodeKeyString = nodeKeyStringToString(key);
         const violation = computedValueViolation(payload);
         if (violation !== undefined) {
-            return makeJournalVersionCompatibilityError(
-                "the pre-Journal source persists a value for the identifier " +
-                    identifierText +
-                    " which is not a node value the graph accepts (" + violation + "), so it is not a supported source",
-                "a supported pre-Journal source",
-                "a replica outside the supported pre-Journal source boundary"
-            );
+            violations.set(nodeKeyString, violation);
         }
         observedNodes.push({
-            nodeKeyString: keyByIdentifier.get(identifierText),
+            nodeKeyString,
             nodeIdentifier: identifier,
             payload,
             createdAt: timestamps.createdAt,
@@ -126,18 +151,100 @@ async function readPreJournalSourceState(storage, mergeOf) {
             validInputs: directInputKeysOf(identifierText, inputIdentifiersByDependent, keyByIdentifier),
         });
     }
+    const accepted = violations.size === 0
+        ? observedNodes
+        : withoutUnacceptedValues(observedNodes, violations, graphSchemeString, headIndex);
+    if (isJournalError(accepted)) {
+        return accepted;
+    }
     const legacyState = readLegacyBootstrapState({
         graphSchemeString,
         lastNodeIndex,
-        nodes: withReorderedReadersStale(observedNodes, mergeOf),
+        nodes: withReorderedReadersStale(accepted, mergeOfHeadIndex(headIndex)),
     });
     if (isJournalError(legacyState)) {
         return legacyState;
     }
+    const kept = new Set(accepted.map((node) => node.nodeKeyString));
     return {
         materializedNodes: entries.length,
         legacyState,
+        leftOut: observedNodes.map((node) => node.nodeKeyString).filter((key) => !kept.has(key)),
     };
+}
+
+/**
+ * The observed nodes without those whose stored value the graph does not accept.
+ *
+ * Such a value was computed by an older release, in the shape it had then. Its node is
+ * left out, so the graph does not have it, as if nothing had asked for it yet, and
+ * computes it when something does. A node which reads one that is left out is left out
+ * too, because a node the graph has must have all its inputs.
+ *
+ * A node holds what only the user can give when it has no inputs and computing it does
+ * no work outside the graph: its computor can then only give back what was set
+ * (`all_events`, `config`, `ontology`). A value of such a node must not be left out, so
+ * it makes the whole source unsupported, before anything is written or published.
+ *
+ * @param {Array<ObservedNode>} observedNodes
+ * @param {ReadonlyMap<string, string>} violations - Why a node's value is not accepted, by node key.
+ * @param {unknown} graphSchemeString - The graph scheme the replica persists.
+ * @param {Map<NodeName, CompiledNode>} headIndex - The running release's nodes.
+ * @returns {Array<ObservedNode> | JournalError}
+ */
+function withoutUnacceptedValues(observedNodes, violations, graphSchemeString, headIndex) {
+    const graphScheme = parseSourceGraphScheme(graphSchemeString);
+    if (isJournalError(graphScheme)) {
+        return graphScheme;
+    }
+    /** @type {Map<string, Array<string>>} */
+    const dependentsByInput = new Map();
+    for (const { nodeKeyString, nodeIdentifier } of observedNodes) {
+        const nodeKey = stringToNodeKeyString(nodeKeyString);
+        const inputs = deriveCurrentInputKeys(graphScheme, nodeKey).map(nodeKeyStringToString);
+        const violation = violations.get(nodeKeyString);
+        const { head } = deserializeNodeKey(nodeKey);
+        if (violation !== undefined && inputs.length === 0 && headIndex.get(head)?.source.hasSideEffects !== true) {
+            return makeJournalVersionCompatibilityError(
+                "the pre-Journal source persists a value for the identifier " +
+                    nodeIdentifierToString(nodeIdentifier) +
+                    " which is not a node value the graph accepts (" + violation + "), so it is not a supported source",
+                "a supported pre-Journal source",
+                "a replica outside the supported pre-Journal source boundary"
+            );
+        }
+        for (const input of inputs) {
+            dependentsByInput.set(input, [...(dependentsByInput.get(input) ?? []), nodeKeyString]);
+        }
+    }
+    const leftOut = new Set(violations.keys());
+    // A set is iterated in insertion order, with what is added on the way.
+    for (const nodeKeyString of leftOut) {
+        for (const dependent of dependentsByInput.get(nodeKeyString) ?? []) {
+            leftOut.add(dependent);
+        }
+    }
+    return observedNodes.filter((node) => !leftOut.has(node.nodeKeyString));
+}
+
+/**
+ * The graph scheme a pre-Journal source persists.
+ *
+ * @param {unknown} graphSchemeString
+ * @returns {GraphScheme | JournalError} An error when the source persists a scheme this
+ *   release cannot read, so startup fails before any candidate is staged or published.
+ */
+function parseSourceGraphScheme(graphSchemeString) {
+    try {
+        return parseGraphScheme(JSON.parse(String(graphSchemeString)));
+    } catch (error) {
+        return makeJournalVersionCompatibilityError(
+            "the pre-Journal source persists a graph scheme this release cannot read (" +
+                String(error) + "), so it is not a supported source",
+            "a readable graph scheme",
+            String(graphSchemeString)
+        );
+    }
 }
 
 /**
@@ -261,6 +368,7 @@ async function journalRecordsRetained(storage) {
 
 module.exports = {
     journalRecordsRetained,
+    parseSourceGraphScheme,
     readPreJournalSourceState,
     withReorderedReadersStale,
 };

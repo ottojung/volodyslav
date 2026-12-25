@@ -57,9 +57,9 @@
  *   installation already saved, so that nothing is authored from such a copy.
  */
 
-const { makeJournalAuthor, isJournalError, makeJournalVersionCompatibilityError } = require("./journal");
+const { makeJournalAuthor, isJournalError } = require("./journal");
 const { mergeOfNodeDefs } = require("./graph_schema");
-const { journalRecordsRetained, readPreJournalSourceState } = require("./journal_bootstrap_source");
+const { journalRecordsRetained, parseSourceGraphScheme, readPreJournalSourceState } = require("./journal_bootstrap_source");
 const {
     isStartupCanonicalBootstrap,
     isUnresolvedStartupCanonicalBootstrap,
@@ -70,7 +70,7 @@ const { installCanonicalBootstrap } = require("./journal_bootstrap_install");
 const { isUnfinishedUpgrade } = require("./journal_unfinished_upgrade");
 const { refuseJournalOfAnotherDevice } = require("./journal_foreign_writer");
 const { retainedRecords } = require("./journal_store");
-const { parseGraphScheme, versionToString } = require("./database");
+const { versionToString } = require("./database");
 
 /**
  * @typedef {{status: "no-pre-journal-state"}} NoPreJournalState
@@ -117,8 +117,7 @@ async function runCanonicalBootstrapGate(request) {
             logger.logInfo({ storedVersion }, "An earlier upgrade was interrupted; bootstrapping its graph again");
         }
     }
-    const mergeOf = mergeOfNodeDefs(nodeDefs);
-    const read = await readPreJournalSourceState(storage, mergeOf);
+    const read = await readPreJournalSourceState(storage, nodeDefs);
     if (isJournalError(read)) {
         throw read;
     }
@@ -127,6 +126,12 @@ async function runCanonicalBootstrapGate(request) {
     }
     if (refuseOlderCopy !== undefined) {
         await refuseOlderCopy();
+    }
+    if (read.leftOut.length > 0 && logger !== undefined) {
+        logger.logWarning(
+            { leftOut: read.leftOut },
+            `The upgrade leaves out ${read.leftOut.length} computed values an older release stored in another shape; they are computed again when needed`
+        );
     }
     // Every bootstrap authors under a new writer identity. A pre-Journal database can be
     // bootstrapped more than once: a copy of it is put back after an upgrade, used, and
@@ -145,6 +150,10 @@ async function runCanonicalBootstrapGate(request) {
         graphSchemeString: read.legacyState.graphSchemeString,
     };
     const graphScheme = parseSourceGraphScheme(target.graphSchemeString);
+    if (isJournalError(graphScheme)) {
+        throw graphScheme;
+    }
+    const mergeOf = mergeOfNodeDefs(nodeDefs);
     const resolution = await resolveCanonicalBootstrapForStartup({
         legacyState: read.legacyState,
         localWriter,
@@ -182,27 +191,6 @@ function unresolvedOutcome(detail, logger) {
         logger.logInfo({}, "Canonical bootstrap unresolved: " + detail);
     }
     return { status: "unresolved-canonical-bootstrap", detail };
-}
-
-/**
- * The graph scheme a pre-Journal source persists.
- *
- * @param {string} graphSchemeString
- * @returns {import('./database/graph_scheme').GraphScheme}
- * @throws {JournalError} When the source persists a scheme this release cannot read, so
- *   startup fails before any candidate is staged or published.
- */
-function parseSourceGraphScheme(graphSchemeString) {
-    try {
-        return parseGraphScheme(JSON.parse(graphSchemeString));
-    } catch (error) {
-        throw makeJournalVersionCompatibilityError(
-            "the pre-Journal source persists a graph scheme this release cannot read (" +
-                String(error) + "), so it is not a supported source",
-            "a readable graph scheme",
-            graphSchemeString
-        );
-    }
 }
 
 module.exports = {

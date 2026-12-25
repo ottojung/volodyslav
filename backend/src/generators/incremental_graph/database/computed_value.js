@@ -41,6 +41,7 @@ const {
     nullableShape,
     numberShape,
     oneOfShape,
+    openObjectShape,
     stringOrUndefinedShape,
     stringRecordShape,
     stringShape,
@@ -70,19 +71,20 @@ function luxonDateTimeShape(value, path) {
     return DateTime.isDateTime(value) ? undefined : `${path} must be a Luxon date and time`;
 }
 
-const CREATOR = closedObjectShape({
-    name: stringShape,
-    uuid: stringShape,
-    version: stringShape,
-    hostname: stringShape,
-});
-
-const SERIALIZED_EVENT = closedObjectShape({
+/**
+ * An entry as it is stored. It must have what listing and merging the entries need,
+ * a text id and a text date, and whatever else it has is kept as it is.
+ *
+ * Entries are the user's data and are as old as the application: earlier releases
+ * wrote creators without a `hostname`, and entries with the members `type`,
+ * `description` and `modifiers`, and every release reads the entries it holds without
+ * checking them. So an entry is checked in full only when it is added
+ * (`event/serialization.js` `tryValidateEvent`), and an older one never makes the
+ * graph refuse the list which holds it, or a value computed from it.
+ */
+const SERIALIZED_EVENT = openObjectShape({
     id: stringShape,
     date: stringShape,
-    original: stringShape,
-    input: stringShape,
-    creator: CREATOR,
 });
 
 /**
@@ -128,13 +130,11 @@ const DATE_TIME = oneOfShape([
  * declares, so a computor which returns a deserialized event is inside its
  * rights, and the persisted form of the same event is accepted beside it because
  * the graph checks that form too when a projection lowers a persisted payload.
+ * Like `SERIALIZED_EVENT`, it keeps whatever else the entry has.
  */
-const EVENT = closedObjectShape({
+const EVENT = openObjectShape({
     id: EVENT_ID,
     date: DATE_TIME,
-    original: stringShape,
-    input: stringShape,
-    creator: CREATOR,
 });
 
 const META_EVENT = closedObjectShape({
@@ -157,15 +157,13 @@ const CONTEXT_ENTRY = closedObjectShape({
     context: arrayOfShape(EVENT),
 });
 
-const TRANSCRIBER = closedObjectShape({
-    name: stringShape,
-    creator: stringShape,
-});
-
-const TRANSCRIPTION = closedObjectShape({
+/**
+ * A transcription must have its text. Who made it is kept as it is, because a
+ * transcription is an expensive AI result, and the first ones (March 2026) name a
+ * creator without a `hostname`.
+ */
+const TRANSCRIPTION = openObjectShape({
     text: stringShape,
-    transcriber: TRANSCRIBER,
-    creator: CREATOR,
 });
 
 const TRANSCRIPTION_ERROR = closedObjectShape({
@@ -249,6 +247,9 @@ const COMPUTED_VALUE_MEMBER_SHAPES = new Map([
         event: EVENT,
         transcription: TRANSCRIPTION_RESULT,
     })],
+    // The graph has no nodes of the next four types any more: the entry list is read
+    // from `all_events`. A database or a checkpoint of a release which had them still
+    // holds their values, and is read before the migration deletes them.
     ["sorted_events_descending", closedObjectShape({
         type: constantShape("sorted_events_descending"),
         events: arrayOfShape(SERIALIZED_EVENT),
@@ -284,10 +285,15 @@ const COMPUTED_VALUE_MEMBER_SHAPES = new Map([
         type: constantShape("diary_most_important_info_summary"),
         markdown: stringShape,
         summaryDate: stringShape,
-        processedEntries: stringRecordShape(stringShape),
         updatedAt: stringShape,
         model: stringShape,
         version: stringShape,
+    }, {
+        processedEntries: stringRecordShape(stringShape),
+        // What the first release with diary summaries (March 2026) had in place of
+        // `processedEntries`. A summary which has it counts no entry as processed, so
+        // the next run folds the entries in again.
+        processedTranscriptions: stringRecordShape(stringShape),
     })],
     ["ontology", closedObjectShape({
         type: constantShape("ontology"),

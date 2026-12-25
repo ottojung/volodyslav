@@ -109,6 +109,8 @@ Both entry nodes are **keyed sets** (`backend/src/generators/individual/keyed_se
 
 **The entry list.** The list the user sees is read from `all_events` and `deleted_entries` each time it is asked for (`getSortedEvents` in `backend/src/generators/interface/domain_queries.js`), and no node stores it. The Journal keeps every value a node computes, so a node holding the list would add a copy of the whole list to the Journal each time the list changed and was shown. The same goes for any other value which grows with the number of entries: a change should add to the Journal about what changed. The list is ordered by the text of the entry dates, that is by the clock time each entry shows in the time zone it was made in, then as `all_events` holds the entries, so entries of one second are ordered by id. The two orders differ only for entries made in different time zones within hours of each other.
 
+**Entries of older releases.** An entry is checked in full when it is added (`tryValidateEvent`). A stored entry needs only a text `id` and a text `date`, and whatever else it has is kept as it is: the releases of March 2026 wrote creators without a `hostname`, and entries with `type`, `description` and `modifiers`.
+
 A change as a merge record carries it is canonical: it names at least one key, `put` is ordered by key, `remove` ascending, and no key appears twice across both, so one change has one persisted spelling. A whole list written before merges existed may hold one key twice; restating it keeps the later of the two elements.
 
 **Retrieval Interface**  
