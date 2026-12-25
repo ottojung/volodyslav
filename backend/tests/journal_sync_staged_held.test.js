@@ -407,8 +407,9 @@ describe("held staged synchronization", () => {
             expect(l[0].keysRead).toBe(s[0].keysRead);
             expect(l[0].stats.importedRecords).toBe(s[0].stats.importedRecords);
             // Each new record is read from Git once, however many passes read it, and
-            // the check for a record past the peer's head reads one key more.
-            expect(l[0].keysRead).toBe(4 + l[0].stats.importedRecords + 1);
+            // the check for a record past the peer's head reads one key more, as does the
+            // comparison of the last record both already hold.
+            expect(l[0].keysRead).toBe(4 + l[0].stats.importedRecords + 2);
             expect(l[0].stats.changedNodes).toBe(s[0].stats.changedNodes);
             expect(l[0].stats.stagedOperations).toBe(s[0].stats.stagedOperations);
             // Six new nodes (three leaves, three wraps).
