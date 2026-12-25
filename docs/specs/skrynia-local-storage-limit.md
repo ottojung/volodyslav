@@ -1,7 +1,8 @@
 # 12. A storage limit for the browser, with vau.place behind it
 
 Status: proposal, 2026-12-25. Not built. Written for branch
-`next-waterfall-skrynia` after master a39fbcb2 was merged into it. Picks are
+`next-waterfall-skrynia` after master 6fd92509 (streaming migrations, #1750)
+was merged into it. Picks are
 listed in [skrynia-README.md](skrynia-README.md).
 
 This follows Lemko's request of Dec 25: a setting in the interface caps how
@@ -33,7 +34,7 @@ A memory (RAM) limit can be offered only as a cap on Volodyslav's own
 caches. Browsers give a page no way to hold itself under a hard memory
 ceiling, and one value, the entry list, is always loaded whole.
 
-## What the code holds today (from master a39fbcb2 and the branch)
+## What the code holds today (from master 6fd92509 and the branch)
 
 These facts change the first reading of the request, so they come first.
 
@@ -188,12 +189,15 @@ shows both numbers, and the first build measures how far apart they get.
 
 Each of these reads every value or every record:
 
-- **A version migration** reads every source value and checks every target
-  value. With stubs it streams: fetch a segment, process its records, write
-  the results, let the cache drop what it no longer needs. It can't run
-  offline when records are dropped, so it waits until the browser is
-  online. This depends on the streaming-migrations work, which is a
-  separate task on master.
+- **A version migration** already streams the retained history since #1750:
+  it reads it one record at a time, as often as it needs to, and writes the
+  target in bounded batches (`incremental-graph-journal-migrations.md`
+  §22). With stubs, each pass over a dropped record is a fetch. A migration
+  therefore fetches whole segments, keeps them in the cache while there is
+  room, and accepts that a small limit makes it fetch the history once per
+  pass. It can't run offline when records are dropped, so it waits until
+  the browser is online. It still checks every target value, so the values
+  it writes count against the limit like any others.
 - **rebuild-database** rebuilds values from record payloads. It streams in
   the same way.
 - **Restore and reset** read another device's records from vau.place
@@ -228,8 +232,17 @@ the retained-state cache, how many segments a batch keeps open, and how many
 fetched values are kept in memory. It can't limit what one operation needs.
 That floor is set by the largest value loaded whole (`all_events`, about
 4 MB on the real data, held a few times during a pull and its encoding), plus
-the whole identifier map, plus the worker's own code. The Node upgrade of
-the real data needed a 512 MB heap, and a phone browser tab may get less.
+the whole identifier map, plus the worker's own code.
+
+Migrations got a bounded history in #1750: they no longer hold the
+retained records, only one write batch and the record at hand (peak at
+40,000 records went from 134 to 57 MB). They still hold the target graph,
+the identifier map and the retained replay state, which keeps every
+certificate and the live merge records of each merge node, so a
+migration's memory still grows with history (§22 of the migrations spec).
+The rehearsal on the real data, before #1750, needed a 512 MB heap. A phone
+browser tab may get less, so this is the number to measure first in a
+browser.
 
 So I suggest no memory setting at first. The Settings screen would instead
 show an estimate of the memory Volodyslav needs, and the cache sizes would
