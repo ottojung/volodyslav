@@ -69,13 +69,16 @@ const { RetainedReplayStateClass } = require("./retained");
  * missing: initializing it is not a scan of retained history and is the one state a
  * publication can start from without one.
  *
+ * It holds an empty map of head records, which is every head record of a state with
+ * no heads, so records staged into it keep theirs and it can be fully projected.
+ *
  * @param {JournalAuthor} localWriter
  * @param {CurrentInputKeysOfNode} currentInputKeysOfNode
  * @param {import('../journal').MergeOf} mergeOf
  * @returns {RetainedReplayState}
  */
 function makeEmptyRetainedReplayState(localWriter, currentInputKeysOfNode, mergeOf) {
-    return new RetainedReplayStateClass(
+    const state = new RetainedReplayStateClass(
         new Map(),
         new ProofSummaryClass(new Map(), currentInputKeysOfNode, mergeOf, new Map(), new Map(), new Map(), new Map()),
         new Map(),
@@ -87,6 +90,8 @@ function makeEmptyRetainedReplayState(localWriter, currentInputKeysOfNode, merge
         localWriter,
         currentInputKeysOfNode
     );
+    state.headRecords = new Map();
+    return state;
 }
 
 /**

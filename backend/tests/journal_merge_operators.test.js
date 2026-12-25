@@ -50,6 +50,7 @@ const {
 } = require("../src/generators/incremental_graph/journal");
 const { defaultMergeOf, buildRetainedReplayStateFromRecords, deserializeRetainedReplayState, makeEmptyRetainedReplayState, projectRetainedJournal } = require("./merge_rules_helpers");
 const {
+    loadRetainedHeadRecords,
     projectRetainedReplay,
     serializeRetainedReplayState,
     stageRetainedRecords,
@@ -440,6 +441,8 @@ async function retainedSummaries(records, random, mergeOf = defaultMergeOf) {
     const reread = made(deserializeRetainedReplayState(serializeRetainedReplayState(state), {
         localWriter: made(makeJournalAuthor(A)), currentInputKeysOfNode: inputsOf, mergeOf,
     }));
+    const loaded = await loadRetainedHeadRecords(reread, makeReplicaSource(replicaOf(records)));
+    if (loaded !== undefined) throw loaded;
     const rereadCut = projectRetainedReplay(reread);
     if ("error" in rereadCut) throw rereadCut.error;
     return { whole: summaryOf(whole), staged: summaryOf(staged), reread: summaryOf(rereadCut) };

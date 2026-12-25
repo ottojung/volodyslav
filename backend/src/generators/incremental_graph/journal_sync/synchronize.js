@@ -72,6 +72,7 @@ const {
     commitRetainedReplayState,
     forkRetainedReplayState,
     isRetainedReplayState,
+    loadRetainedHeadRecords,
     projectRetainedReplay,
     refuseStaleRetainedState,
     selectedHeadsOf,
@@ -239,6 +240,15 @@ async function synchronizeRetainedJournal(request) {
     // (`incremental-graph-journal-sync.md` §Atomic publication).
     const staged = forkRetainedReplayState(retainedState);
 
+    // The retained state holds head headers only. This operation projects the whole
+    // graph and reads payloads, so the fork holds every current head record, read
+    // back from the receiver and checked against its header, for the operation's
+    // duration; the commit below drops them again.
+    const headRecordsFailure = await loadRetainedHeadRecords(staged, receiver);
+    if (headRecordsFailure !== undefined) {
+        return { error: headRecordsFailure };
+    }
+
     const incompatible = assertCompatibleIdentity(receiverIdentity, sourceIdentity);
     if (incompatible !== undefined) {
         return { error: incompatible };
@@ -280,8 +290,10 @@ async function synchronizeRetainedJournal(request) {
     // dependency-closed, and Phase 1 is what repairs that. The head view is the
     // retained one with the imported records folded in, so no retained Value/Delete
     // record is visited again.
-    /** @type {Map<string, HeadSelection>} */
     const rawHeads = selectedHeadsOf(staged);
+    if (rawHeads instanceof Error) {
+        return { error: rawHeads };
+    }
     const closure = planDependencyClosureRemoval({
         selections: rawHeads,
         currentInputKeysOfNode,

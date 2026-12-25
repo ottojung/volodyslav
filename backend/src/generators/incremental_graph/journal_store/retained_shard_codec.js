@@ -8,7 +8,6 @@
 
 const { createHash } = require("node:crypto");
 const {
-    encodeJournalRecord,
     journalAuthorToString,
     journalRecordIdToString,
     journalSequenceToString,
@@ -66,12 +65,13 @@ function encodeNodeShard(state, node) {
         onlyNode(proofs.valueScoped, node), onlyNode(proofs.proofScoped, node)
     );
     summary.folds = onlyNode(proofs.folds, node);
+    // The header carries the hash of its record's canonical text, so writing a shard
+    // reads no head record and no payload.
     const head = selected?.winner;
     return JSON.stringify({
         node,
         headId: head === undefined ? null : journalRecordIdToString(head.id),
-        headHash: head === undefined ? null : createHash("sha256")
-            .update(encodeJournalRecord(head), "utf8").digest("hex"),
+        headHash: head === undefined ? null : head.recordHash,
         selected: encodeSelected(onlyNode(state.selected, node)),
         certificates: encodeCertificates(onlyNode(state.certificates, node)),
         proofs: encodeProofs(summary),

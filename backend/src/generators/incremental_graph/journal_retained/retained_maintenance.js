@@ -16,7 +16,9 @@
 /** @typedef {import('../journal/records').JournalRecord} JournalRecord */
 /** @typedef {import('../journal/types').JournalAuthor} JournalAuthor */
 /** @typedef {import('../journal/types').JournalSequence} JournalSequence */
-/** @typedef {import('../journal/oracle/heads').HeadSelection} HeadSelection */
+/** @typedef {import('../journal/records').DeleteEvent} DeleteEvent */
+/** @typedef {import('../journal/records').ValueEvent} ValueEvent */
+/** @typedef {import('./head_header').RetainedHead} RetainedHead */
 /** @typedef {import('../journal/oracle/record_source').JournalSource} JournalSource */
 /** @typedef {import('./proof_summary').CurrentInputKeysOfNode} CurrentInputKeysOfNode */
 /** @typedef {import('./retained').RetainedReplayState} RetainedReplayState */
@@ -46,6 +48,11 @@ const {
  * of the same admitted records, every retained writer, and the local writer's
  * allocator watermark, followed by the resolution of the first cut.
  *
+ * The built state holds its head records (`headRecords`), because the first cut is a
+ * full projection and because migration repair projects the built state again. A
+ * state that goes into the process-wide registry or is committed into another state
+ * loses them there (`retained_registry.js`, `commitRetainedReplayState`).
+ *
  * @param {object} request
  * @param {JournalSource} request.source - The receiver's retained journal.
  * @param {JournalAuthor} request.localWriter
@@ -55,8 +62,10 @@ const {
  */
 async function buildRetainedReplayState(request) {
     const { source, localWriter, currentInputKeysOfNode, mergeOf } = request;
-    /** @type {Map<string, HeadSelection>} */
+    /** @type {Map<string, RetainedHead>} */
     const heads = new Map();
+    /** @type {Map<string, ValueEvent | DeleteEvent>} */
+    const headRecords = new Map();
     /** @type {Map<string, JournalAuthor>} */
     const writers = new Map();
     /** @type {Map<string, JournalSequence>} */
@@ -73,7 +82,7 @@ async function buildRetainedReplayState(request) {
             }
             return undefined;
         }
-        admitRetainedHead(heads, record);
+        admitRetainedHead(heads, headRecords, record);
         return undefined;
     });
     if (failure !== undefined) {
@@ -100,6 +109,7 @@ async function buildRetainedReplayState(request) {
         localWriter,
         currentInputKeysOfNode
     );
+    state.headRecords = headRecords;
     const projected = projectRetainedReplay(state);
     if ("error" in projected) {
         return projected;

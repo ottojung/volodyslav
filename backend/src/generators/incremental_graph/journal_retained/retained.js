@@ -57,6 +57,7 @@
 /** @typedef {import('../journal/oracle/record_source').JournalSource} JournalSource */
 /** @typedef {import('./proof_summary').CurrentInputKeysOfNode} CurrentInputKeysOfNode */
 /** @typedef {import('./proof_summary').ProofSummary} ProofSummary */
+/** @typedef {import('./head_header').RetainedHead} RetainedHead */
 
 const {
     authorityCompare,
@@ -65,7 +66,6 @@ const {
     coversValueInvalidations,
     deriveFreshness,
     effectiveInputsOf,
-    HeadSelectionClass,
     isDeleteEvent,
     isEligibleCertificate,
     isValueEvent,
@@ -83,6 +83,12 @@ const {
 } = require("../journal");
 const { affectedClosure } = require("./affected_closure");
 const {
+    fullHeadsOf,
+    headHeaderOf,
+    isValueHeadHeader,
+    makeRetainedHead,
+} = require("./head_header");
+const {
     invalidationViewOf,
     selectOccurrences,
     stageAdmittedRecords,
@@ -98,9 +104,13 @@ function authorOf(state) {
 
 /**
  * The properties that this class carries are:
- * - `heads` holds, per semantic node, the greatest `ValueEvent` or `DeleteEvent`
- *   over every admitted record for that node, which is the specification's
- *   `selectedHeads` view of the admitted state;
+ * - `heads` holds, per semantic node, the header (`head_header.js`) of the greatest
+ *   `ValueEvent` or `DeleteEvent` over every admitted record for that node, which
+ *   is the specification's `selectedHeads` view of the admitted state without the
+ *   payloads;
+ * - `headRecords`, when it is not `undefined`, holds the head record of every
+ *   entry of `heads` by record id, so a step which reads payloads can rebuild the
+ *   full view (`fullHeadsOf`); the ordinary commit path leaves it `undefined`;
  * - `proofs` holds the counted proof summary of the admitted state, so every
  *   admitted validation and the invalidation coordinate maxima are reachable
  *   without a record;
@@ -122,7 +132,8 @@ function authorOf(state) {
  * The proof of those properties is guaranteed by:
  * - `buildRetainedReplayState(request)`: it visits every retained record once,
  *   replacing a node's stored head candidate exactly when the arriving candidate
- *   is greater under `authorityCompare`, which makes each stored candidate the
+ *   is greater under `authorityCompare` and holding that candidate's record in
+ *   `headRecords`, which makes each stored candidate the
  *   maximum of the set `incremental-graph-journal-replay.md` §Semantic value/
  *   absence head defines, and it admits every retained validation and invalidation
  *   into the counted proof summary by the same traversal, recording each record's
@@ -134,7 +145,12 @@ function authorOf(state) {
  *   head candidates, the proof summary and `touched`, or is an own-writer
  *   `WriterStateRecord` which raises `lastNodeIndex`, and every record's author
  *   enters `writers` and its coordinate raises `admittedLengths` for that author,
- *   so the statements hold over the extended admitted state.
+ *   so the statements hold over the extended admitted state; a record which becomes
+ *   a head also enters `headRecords` when the state holds them; and
+ * - `loadRetainedHeadRecords(state, source)`: it sets `headRecords` only after
+ *   reading and hash-checking the record of every entry of `heads`; and
+ * - `makeEmptyRetainedReplayState(...)`: it has no heads and an empty
+ *   `headRecords`, which holds every head record of such a state.
  *
  * `incremental-graph-journal-storage.md` §Change-bounded proof summary requires a
  * missing or stale summary to be rebuilt or maintained rather than consumed, so the
@@ -142,7 +158,7 @@ function authorOf(state) {
  * `admittedLengths` names. `correspondence.js` decides that comparison, and it is
  * what refuses a state which does not describe the journal it is asked about.
  *
- * @param {Map<string, HeadSelection>} heads
+ * @param {Map<string, RetainedHead>} heads
  * @param {ProofSummary} proofs
  * @param {Map<string, SelectedCertificate>} certificates
  * @param {Map<string, JournalRecordId>} selected
@@ -155,7 +171,7 @@ function authorOf(state) {
  */
 class RetainedReplayStateClass {
     /**
-     * @param {Map<string, HeadSelection>} heads
+     * @param {Map<string, RetainedHead>} heads
      * @param {ProofSummary} proofs
      * @param {Map<string, SelectedCertificate>} certificates
      * @param {Map<string, JournalRecordId>} selected
@@ -188,6 +204,8 @@ class RetainedReplayStateClass {
         this.lastNodeIndex = lastNodeIndex;
         this.localWriter = localWriter;
         this.currentInputKeysOfNode = currentInputKeysOfNode;
+        /** @type {Map<string, ValueEvent | DeleteEvent> | undefined} */
+        this.headRecords = undefined;
         /** @type {Map<string, string> | undefined} */
         this.shardDigests = undefined;
         /** @type {string | undefined} */
@@ -223,13 +241,16 @@ function authorLookupOf(state) {
 }
 
 /**
- * The `selectedHeads` view of the admitted state.
+ * The `selectedHeads` view of the admitted state, with each head's record.
+ *
+ * It needs the head records (`loadRetainedHeadRecords`), and is an error without
+ * them rather than a view with missing payloads.
  *
  * @param {RetainedReplayState} state
- * @returns {Map<string, HeadSelection>}
+ * @returns {Map<string, HeadSelection> | JournalError}
  */
 function selectedHeadsOf(state) {
-    return state.heads;
+    return fullHeadsOf(state.heads, state.headRecords);
 }
 
 /**
@@ -243,7 +264,7 @@ function selectedOccurrencesOf(state) {
     const selected = new Map();
     for (const [nodeKeyString, selection] of state.heads) {
         const winner = selection.winner;
-        if (winner === undefined || !isValueEvent(winner)) {
+        if (!isValueHeadHeader(winner)) {
             continue;
         }
         selected.set(nodeKeyString, { node: selection.nodeKey, valueId: winner.id });
@@ -268,7 +289,7 @@ function invalidationSummaryOf(state, nodeKeyString, valueId) {
 }
 
 /**
- * @param {Map<string, HeadSelection>} heads
+ * @param {ReadonlyMap<string, RetainedHead>} heads
  * @param {string} nodeKeyString
  * @returns {JournalRecordId | undefined}
  */
@@ -278,31 +299,37 @@ function selectedValueIdOf(heads, nodeKeyString) {
         return undefined;
     }
     const winner = selection.winner;
-    return winner === undefined || !isValueEvent(winner) ? undefined : winner.id;
+    return isValueHeadHeader(winner) ? winner.id : undefined;
 }
 
 /**
  * Offer one record to the retained head candidates.
  *
  * A losing candidate stays history and is never consulted again, because the stored
- * candidate is a running maximum under `authorityCompare`.
+ * candidate is a running maximum under `authorityCompare`. Only the winner's header
+ * is kept in `heads`; its record is kept in `headRecords` when the caller holds
+ * them, and the record it replaced is dropped from there.
  *
- * @param {Map<string, HeadSelection>} heads
+ * @param {Map<string, RetainedHead>} heads
+ * @param {Map<string, ValueEvent | DeleteEvent> | undefined} headRecords
  * @param {JournalRecord} record
  */
-function admitRetainedHead(heads, record) {
+function admitRetainedHead(heads, headRecords, record) {
     if (!isValueEvent(record) && !isDeleteEvent(record)) {
         return;
     }
     const nodeKeyString = nodeKeyToCanonicalString(record.node);
     const existing = heads.get(nodeKeyString);
-    if (existing === undefined) {
-        heads.set(nodeKeyString, new HeadSelectionClass(record.node, record));
+    if (existing !== undefined && authorityCompare(record, existing.winner) <= 0) {
         return;
     }
-    const incumbent = existing.winner;
-    if (incumbent === undefined || authorityCompare(record, incumbent) > 0) {
-        heads.set(nodeKeyString, new HeadSelectionClass(existing.nodeKey, record));
+    const nodeKey = existing === undefined ? record.node : existing.nodeKey;
+    heads.set(nodeKeyString, makeRetainedHead(nodeKey, headHeaderOf(record)));
+    if (headRecords !== undefined) {
+        if (existing !== undefined) {
+            headRecords.delete(journalRecordIdToString(existing.winner.id));
+        }
+        headRecords.set(journalRecordIdToString(record.id), record);
     }
 }
 
@@ -343,7 +370,7 @@ function stageRetainedRecords(state, records) {
             continue;
         }
         state.touched.add(nodeKeyToCanonicalString(record.node));
-        admitRetainedHead(state.heads, record);
+        admitRetainedHead(state.heads, state.headRecords, record);
     }
     stageAdmittedRecords({ summary: state.proofs, records });
 }
@@ -403,12 +430,20 @@ function resolveCertificate(state, nodeKeyString, selected) {
  * input occurrences as at the previous cut, so its certificate resolves to the one
  * that cut stored.
  *
+ * The projection carries every present node's payload, so the state must hold its
+ * head records (`loadRetainedHeadRecords`); without them the projection is refused
+ * before anything is resolved.
+ *
  * @param {RetainedReplayState} state - The staged state, resolved in place.
  * @returns {Projection | {error: JournalError}}
  */
 function projectRetainedReplay(state) {
+    const heads = fullHeadsOf(state.heads, state.headRecords);
+    if (heads instanceof Error) {
+        return { error: heads };
+    }
     const inputsOf = state.currentInputKeysOfNode;
-    const nodeKeyStrings = [...state.heads.keys()].sort();
+    const nodeKeyStrings = [...heads.keys()].sort();
     /** @type {Map<string, JournalRecordId>} */
     const selected = new Map();
     for (const nodeKeyString of nodeKeyStrings) {
@@ -427,16 +462,16 @@ function projectRetainedReplay(state) {
             state.certificates.set(nodeKeyString, certificate);
         }
     }
-    const closure = validateDependencyClosure(state.heads, inputsOf);
+    const closure = validateDependencyClosure(heads, inputsOf);
     if (closure !== undefined) {
         return { error: closure };
     }
-    const identifiers = validateNodeIdentifierDistinctness(state.heads);
+    const identifiers = validateNodeIdentifierDistinctness(heads);
     if (identifiers !== undefined) {
         return { error: identifiers };
     }
     const freshness = deriveFreshness({
-        selections: state.heads,
+        selections: heads,
         certificates: state.certificates,
         nodeKeyStrings,
         currentInputKeysOfNode: inputsOf,
@@ -447,7 +482,7 @@ function projectRetainedReplay(state) {
     /** @type {ProjectedOccurrence[]} */
     const projected = [];
     for (const nodeKeyString of nodeKeyStrings) {
-        const selection = state.heads.get(nodeKeyString);
+        const selection = heads.get(nodeKeyString);
         const nodeFreshness = freshness.freshness.get(nodeKeyString);
         if (selection === undefined || nodeFreshness === undefined) {
             continue;
@@ -467,7 +502,7 @@ function projectRetainedReplay(state) {
     const selfProofReadyNodes = new Set();
     const unmarkedPropagatedStaleness = new Set();
     for (const nodeKeyString of nodeKeyStrings) {
-        if (!selfProofReady(nodeKeyString, state.heads, state.certificates, inputsOf)) {
+        if (!selfProofReady(nodeKeyString, heads, state.certificates, inputsOf)) {
             continue;
         }
         selfProofReadyNodes.add(nodeKeyString);

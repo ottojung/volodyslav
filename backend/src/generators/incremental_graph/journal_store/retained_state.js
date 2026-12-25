@@ -184,6 +184,9 @@ async function maintainedRetainedState(journalDatabase, fingerprint, currentInpu
     // A loaded persisted cut is already materialized and checksum-validated.
     // Index it once on reopening, then resolve only this publication's closure.
     // Full projection is reserved for the genuinely empty initial cut.
+    // The local projection reads head headers only. The empty initial cut's full
+    // projection needs the head records, which are this publication's own records:
+    // the empty state holds them, and they are dropped before the state is returned.
     if (persisted !== undefined) ensureIndex(state);
     stageRetainedRecords(state, records);
     if (persisted !== undefined) {
@@ -191,6 +194,7 @@ async function maintainedRetainedState(journalDatabase, fingerprint, currentInpu
         if (failure !== undefined) throw failure;
     } else {
         const projected = projectRetainedReplay(state);
+        state.headRecords = undefined;
         if ("error" in projected) throw projected.error;
     }
     state.persistAffected = state.lastAffected;

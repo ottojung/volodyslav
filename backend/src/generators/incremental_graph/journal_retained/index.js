@@ -20,6 +20,8 @@
 /** @typedef {import('./proof_summary').CurrentInputKeysOfNode} CurrentInputKeysOfNode */
 /** @typedef {import('./proof_summary').ProofSummary} ProofSummary */
 /** @typedef {import('./retained').RetainedReplayState} RetainedReplayState */
+/** @typedef {import('./head_header').HeadHeader} HeadHeader */
+/** @typedef {import('./head_header').RetainedHead} RetainedHead */
 
 const {
     ProofSummaryClass,
@@ -52,6 +54,13 @@ const {
     serializeRetainedReplayState,
 } = require("./state_codec");
 const { RETAINED_STATE_FORMAT, RETAINED_STATE_VERSION } = require("./state_codec_records");
+const {
+    headHeaderWithHash,
+    isDeleteHeadHeader,
+    isValueHeadHeader,
+    makeRetainedHead,
+} = require("./head_header");
+const { loadRetainedHeadRecords } = require("./head_records");
 const { encodeCertificates, encodeSelected } = require("./state_codec_records");
 const { encodeProofs } = require("./state_codec_scopes");
 
@@ -77,6 +86,11 @@ module.exports = {
     countEligibleProofEdges,
     eligibleProofEdgeUnion,
     ensureIndex,
+    headHeaderWithHash,
+    isDeleteHeadHeader,
+    isValueHeadHeader,
+    loadRetainedHeadRecords,
+    makeRetainedHead,
     projectLocalRetainedReplay,
     invalidationSummaryOf,
     invalidationViewOf,

@@ -136,6 +136,9 @@ async function persistedShardIntegrity(journalDatabase) {
  * @returns {void}
  */
 function keepRetainedState(fingerprint, replica, scope, committedText, retained) {
+    // The registry keeps head headers and never a payload: a step that loaded head
+    // records held them for its own duration only.
+    retained.headRecords = undefined;
     entries.delete(fingerprint);
     entries.set(fingerprint, { replica, scope, committedText, retained });
     while (entries.size > MAXIMUM_ENTRIES) {

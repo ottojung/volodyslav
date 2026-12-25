@@ -47,6 +47,7 @@ const {
 const {
     eligibleProofEdgeUnion,
     forkRetainedReplayState,
+    loadRetainedHeadRecords,
     projectRetainedReplay,
     selectedOccurrencesOf,
     serializeRetainedReplayState,
@@ -309,7 +310,8 @@ function countingJournal() {
 
 describe("the retained replay state codec", () => {
     test("round-trips a state with certificates and all three invalidation scopes", async () => {
-        const state = await buildOf(richReceiver());
+        const records = richReceiver();
+        const state = await buildOf(records);
         expect(state.proofs.certificates.size).toBeGreaterThan(0);
         expect(state.proofs.nodeScoped.size).toBeGreaterThan(0);
         expect(state.proofs.valueScoped.size).toBeGreaterThan(0);
@@ -322,6 +324,11 @@ describe("the retained replay state codec", () => {
         if (decoded instanceof Error) {
             throw decoded;
         }
+        // The decoded state holds head headers only; its payloads are read back from
+        // the journal it describes.
+        expect(projectRetainedReplay(decoded)).toHaveProperty("error");
+        const loaded = await loadRetainedHeadRecords(decoded, makeReplicaSource(replicaOf(records)));
+        expect(loaded).toBeUndefined();
 
         expect(resolutionOf(decoded)).toEqual(resolutionOf(state));
         expect(proofUnionOf(decoded)).toEqual(proofUnionOf(state));
@@ -396,9 +403,11 @@ describe("the persisted summary is acquired from bounded node shards", () => {
             currentInputKeysOfNode: chainInputs,
         });
         if (decoded instanceof Error || decoded === undefined) throw decoded;
+        expect(counter.gets.every(key => !key.startsWith("record|"))).toBe(true);
+        const loaded = await loadRetainedHeadRecords(decoded, makeReplicaSource(replicaOf(records)));
+        expect(loaded).toBeUndefined();
         expect(resolutionOf(decoded)).toEqual(resolutionOf(state));
         expect(proofUnionOf(decoded)).toEqual(proofUnionOf(state));
-        expect(counter.gets.every(key => !key.startsWith("record|"))).toBe(true);
     });
 
     test("an absent summary reads as undefined without iteration", async () => {
@@ -500,6 +509,8 @@ describe("an ordinary publication maintains the persisted summary", () => {
             if ("error" in rebuilt) {
                 throw rebuilt.error;
             }
+            const loaded = await loadRetainedHeadRecords(persisted, makeReplicaSource(replica));
+            expect(loaded).toBeUndefined();
 
             expect(resolutionOf(persisted)).toEqual(resolutionOf(rebuilt.state));
             expect(proofUnionOf(persisted)).toEqual(proofUnionOf(rebuilt.state));
