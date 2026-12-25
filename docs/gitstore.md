@@ -94,7 +94,7 @@ await checkpointSession(capabilities, workingPath, initial_state, async ({ workD
 
 **Before invoking the callback**, `checkpointSession` always performs these steps automatically:
 
-1. **Reset and clean**: aborts any in-progress `merge`/`rebase`/`cherry-pick`/`revert`, then makes the repository clean. On a repository that already has commits, this includes `git reset --hard HEAD` and `git clean -fd`. On an unborn repository (no commits yet), gitstore still runs this cleanup path and may first create an `"Initial empty commit"` so the work tree can be reset into a deterministic clean state. This **discards all uncommitted changes and untracked files** in the work tree.
+1. **Reset and clean**: deletes lock files (`index.lock` and the like) which a killed git process left more than five minutes ago, aborts any in-progress `merge`/`rebase`/`cherry-pick`/`revert`, then makes the repository clean. On a repository that already has commits, this includes `git reset --hard HEAD` and `git clean -fd`. On an unborn repository (no commits yet), gitstore still runs this cleanup path and may first create an `"Initial empty commit"` so the work tree can be reset into a deterministic clean state. This **discards all uncommitted changes and untracked files** in the work tree.
 2. **Ensure hostname branch**: checks out the `<hostname>-main` branch with `git checkout -B`, creating or resetting that branch as needed, including after unborn-repository initialization.
 
 Do not call `checkpointSession` if the working copy may contain uncommitted state you want to preserve. Use the lower-level gitstore APIs directly in that case.
