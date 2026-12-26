@@ -743,8 +743,10 @@ when:
   as many values as it tries. The access table is read in the same locked
   step as the values.
 - **Order** (`order.js`): the score above; candidates fetched back in the
-  last 24 hours are left out, newest first, while their bytes fit in a
-  quarter of the limit (so the oldest protections lapse first); a pinned
+  last 24 hours are left out, newest first, each while it still fits in a
+  quarter of the limit (so the oldest protections lapse first, and one too
+  large for what is left lapses alone, without ending the protection of
+  older ones that still fit); a pinned
   value is skipped when its turn comes, and a pinned file's contents are
   refused by `dropMediaContents`. Ties go by item name, so the order is the
   same every time.

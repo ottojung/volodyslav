@@ -118,4 +118,18 @@ describe("the order of a drop pass", () => {
         expect(protectedBytes).toBe(20 * MB);
         expect(new Set(order)).toEqual(new Set([oldest, middle]));
     });
+
+    test("one recent fetch too large to protect does not end the protection of older ones", () => {
+        const limit = 100 * MB;
+        const older = media("2026-01/01/e1/a.jpg", 10 * MB);
+        const huge = media("2026-01/02/e2/b.jpg", 30 * MB);
+        const times = freshTimes();
+        times.noteFetched(older.item, NOW - 2 * 60 * 60 * 1000);
+        times.noteFetched(huge.item, NOW - 60 * 60 * 1000);
+        const { order, protectedBytes } = orderCandidates({
+            candidates: [older, huge], stored: stored([]), times, nowMillis: NOW, limitBytes: limit,
+        });
+        expect(protectedBytes).toBe(10 * MB);
+        expect(order).toEqual([huge]);
+    });
 });

@@ -62,8 +62,9 @@ function protectedItems(candidates, fetchedAt, nowMillis, limitBytes) {
     const kept = new Set();
     let bytes = 0;
     for (const { candidate } of recent) {
-        // Older protections lapse first: keep the newest while they fit.
-        if (bytes + candidate.bytes > limitBytes / 4) break;
+        // Older protections lapse first: keep the newest that fit. One that does not fit
+        // lapses alone, and older ones that still fit stay protected.
+        if (bytes + candidate.bytes > limitBytes / 4) continue;
         bytes += candidate.bytes;
         kept.add(candidate.item);
     }
