@@ -1686,8 +1686,9 @@ working directory and applied when the engine opens and when it is saved.
 It is shared out among the caches that exist:
 
 - the copy of the retained replay state kept between commits
-  (`journal_store/retained_registry.js`): kept only at 32 MB or more; without
-  it each commit reads the summary from its shards again;
+  (`journal_store/retained_registry.js`): four copies at 32 MB or more, and
+  one below, never none, because without a copy every entry save would read
+  the whole summary from its shards again;
 - decoded segments one sync keeps while it reads a peer
   (`skrynia_sync/peer_reader.js`): half the cap at about 1 MB a segment, 4 to
   64;

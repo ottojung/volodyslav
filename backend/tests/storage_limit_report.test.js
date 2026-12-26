@@ -185,7 +185,7 @@ describe("the memory setting", () => {
         });
     });
 
-    test("set low, caps the node cache, a synchronization's segments, and keeps no retained-state copy", () => {
+    test("set low, caps the node cache, a synchronization's segments, and keeps one retained-state copy", () => {
         const fake = { shardDigests: new Map(), shardAccumulator: "acc" };
         const integrity = JSON.stringify([0, "acc"]);
         registry.keepRetainedState("db", "x", "scope", "cut", fake);
@@ -193,12 +193,16 @@ describe("the memory setting", () => {
 
         const caps = memoryCaps.applyMemoryCap(memoryCaps.MINIMUM_MEMORY_CAP_BYTES);
         expect(caps).toEqual({
-            capBytes: 16000000, retainedCopies: 0, segmentCache: 8, nodeCacheEntries: 4000, fetchedRangeBytes: 4000000,
+            capBytes: 16000000, retainedCopies: 1, segmentCache: 8, nodeCacheEntries: 4000, fetchedRangeBytes: 4000000,
         });
         const cache = makeConcreteNodeCache();
         for (let i = 0; i < 5000; i += 1) cache.set(String(i), { output: String(i), inputs: [], computor: async () => undefined });
         expect(cache.size()).toBe(4000);
         registry.keepRetainedState("db", "x", "scope", "cut", fake);
+        expect(registry.peekRetainedState("db", "x", "scope", "cut", integrity)).toBe(fake);
+        // A second state takes the one place: the first is let go.
+        registry.keepRetainedState("db2", "x", "scope", "cut", fake);
+        expect(registry.peekRetainedState("db2", "x", "scope", "cut", integrity)).toBe(fake);
         expect(registry.peekRetainedState("db", "x", "scope", "cut", integrity)).toBeUndefined();
     });
 

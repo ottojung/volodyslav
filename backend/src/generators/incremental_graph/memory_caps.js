@@ -6,9 +6,10 @@
  *
  * The number is shared out among four caches, each at a rough size per item:
  * - **the copy of the retained replay state** kept between commits
- *   (`journal_store/retained_registry.js`): kept only when the cap is at least
- *   `RETAINED_COPY_BYTES`, because it holds a summary of the whole graph (tens of MB for
- *   a long history); without it, each commit reads the summary from storage again;
+ *   (`journal_store/retained_registry.js`): four copies when the cap is at least
+ *   `RETAINED_COPY_BYTES`, and one below, because each holds a summary of the whole
+ *   graph (tens of MB for a long history); there is always one, because without it
+ *   every entry save would read the whole summary from storage again;
  * - **decoded published segments** one synchronization keeps while it reads a peer
  *   (`skrynia_sync/peer_reader.js`): up to half the cap, at about 1 MB a segment, between 4
  *   and 64 segments;
@@ -64,7 +65,7 @@ function clamp(value, lowest, highest) {
 function memoryCapsOf(capBytes) {
     return {
         capBytes,
-        retainedCopies: capBytes >= RETAINED_COPY_BYTES ? 4 : 0,
+        retainedCopies: capBytes >= RETAINED_COPY_BYTES ? 4 : 1,
         segmentCache: clamp(Math.floor(capBytes / 2 / SEGMENT_BYTES), 4, 64),
         nodeCacheEntries: clamp(Math.floor(capBytes / 4 / NODE_BYTES), 1000, 10000),
         fetchedRangeBytes: clamp(Math.floor(capBytes / 4), MIN_FETCHED_RANGE_BYTES, MAX_FETCHED_RANGE_BYTES),
