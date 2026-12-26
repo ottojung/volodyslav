@@ -43,6 +43,9 @@ function environment() {
  * @property {string} [error]
  * @property {boolean} [joined]
  * @property {{ status: number, headers: Record<string, string>, body: Uint8Array }} [response]
+ * @property {unknown} [storage]
+ * @property {unknown} [memory]
+ * @property {number} [limitBytes]
  */
 
 /**
@@ -126,6 +129,21 @@ function answerServiceWorker(call, apiPrefix) {
 }
 
 /**
+ * The engine's message channel once it runs in this tab, for screens that ask the
+ * engine itself rather than its `/api` routes, such as Settings' storage section.
+ * @type {((message: Record<string, unknown>) => Promise<EngineAnswer>) | undefined}
+ */
+let runningCall = undefined;
+
+/**
+ * @returns {((message: Record<string, unknown>) => Promise<EngineAnswer>) | undefined} - `undefined`
+ *   when the engine does not run in this tab.
+ */
+function engineCall() {
+    return runningCall;
+}
+
+/**
  * Start the engine in this tab, or report that another tab runs it.
  * @returns {Promise<{ status: 'running', joined: boolean, call: (message: Record<string, unknown>) => Promise<EngineAnswer> } | { status: 'elsewhere' }>}
  */
@@ -144,6 +162,7 @@ async function startEngine() {
     globalThis.navigator?.storage?.persist?.();
     const worker = new Worker(__BASE_PATH__ + "engine-worker.js", { type: "module" });
     const call = makeCaller(worker);
+    runningCall = call;
     const opened = await call({ type: "open", environment: environment() });
     const apiPrefix = new URL(API_BASE_URL + "/", globalThis.location.href).pathname;
     const nativeFetch = globalThis.fetch.bind(globalThis);
@@ -164,4 +183,4 @@ async function startEngine() {
     return { status: "running", joined: opened.joined === true, call };
 }
 
-export { startEngine };
+export { engineCall, startEngine };

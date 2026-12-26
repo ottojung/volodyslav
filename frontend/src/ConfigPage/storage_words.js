@@ -1,0 +1,116 @@
+/**
+ * The plain words Settings' storage section uses (`docs/specs/skrynia-local-storage-limit.md`,
+ * "Over the limit, and a warning", "When things go wrong", "Memory").
+ */
+
+/** @typedef {import('./storage_api.js').LastPass} LastPass */
+
+const MEGABYTE = 1000 * 1000;
+
+/** The interface text of the memory setting, as the spec gives it. */
+export const MEMORY_TEXT = "This caps what Volodyslav keeps in memory to go faster. " +
+    "One large operation, such as an update of the app's data format, can need more for a while.";
+
+/** What Settings says of items that could not come back from vau.place. */
+export const LOST_TEXT = "Some older data kept on vau.place for this browser can't be read back. " +
+    "Your entries are safe on vau.place. Reset this browser to load them again.";
+
+/** How to reset this browser today. */
+export const RESET_HOW = "To reset it, open the Devices page on an owner device, make a restore link " +
+    "for this browser, and open that link here.";
+
+/**
+ * A size in plain words: "850 KB", "4.2 MB", "180 MB".
+ * @param {number} bytes
+ * @returns {string}
+ */
+export function sizeText(bytes) {
+    if (bytes < MEGABYTE) return String(Math.max(0, Math.round(bytes / 1000))) + " KB";
+    const megabytes = bytes / MEGABYTE;
+    return (megabytes < 10 ? megabytes.toFixed(1) : String(Math.round(megabytes))) + " MB";
+}
+
+/**
+ * A whole number of megabytes typed by the person, or `undefined`.
+ * @param {string} text
+ * @returns {number | undefined}
+ */
+export function parseMegabytes(text) {
+    const trimmed = text.trim();
+    if (!/^\d+$/.test(trimmed)) return undefined;
+    const megabytes = Number(trimmed);
+    return Number.isSafeInteger(megabytes * MEGABYTE) && megabytes > 0 ? megabytes * MEGABYTE : undefined;
+}
+
+/**
+ * @param {number} bytes
+ * @returns {string}
+ */
+export function megabytesOf(bytes) {
+    return String(Math.round(bytes / MEGABYTE));
+}
+
+/** @type {Record<string, string>} */
+const OVER_REASONS = {
+    "offline": "This browser is offline, so nothing can be moved to vau.place until it is back online.",
+    "not-joined": "This browser is not connected to vau.place yet, so nothing can be moved there.",
+    "no-cache-folder": "This browser has no space of its own on vau.place yet. An owner device gives it one on the Devices page.",
+    "cache-unreachable": "vau.place did not answer when Volodyslav tried to move data there. It tries again in a few minutes.",
+    "cache-full": "The space this browser may use on vau.place is full. Raise it from an owner device on the Devices page.",
+    "nothing-left": "Everything that can be moved to vau.place has been moved. What is left was used recently or must stay on this device.",
+    "unsent": "Some data is not on vau.place yet. It stays on this device until a sync sends it.",
+    "floor": "What must stay on this device is more than the limit leaves room for. Raise the limit.",
+    "pending": "Volodyslav moves older data to vau.place within a few minutes.",
+};
+
+/**
+ * Why the total is over the limit, in one sentence.
+ * @param {string} reason
+ * @returns {string}
+ */
+export function overReasonText(reason) {
+    return OVER_REASONS[reason] ?? "Volodyslav could not move enough data to vau.place.";
+}
+
+/**
+ * How long ago something happened, in plain words.
+ * @param {number} millis
+ * @returns {string}
+ */
+function agoText(millis) {
+    const minutes = Math.round(millis / 60000);
+    if (minutes < 1) return "just now";
+    if (minutes === 1) return "a minute ago";
+    if (minutes < 60) return String(minutes) + " minutes ago";
+    const hours = Math.round(minutes / 60);
+    return hours === 1 ? "an hour ago" : String(hours) + " hours ago";
+}
+
+/**
+ * What the last drop pass did, in plain words.
+ * @param {LastPass | undefined} lastPass
+ * @param {number} nowMillis
+ * @returns {string}
+ */
+export function lastPassText(lastPass, nowMillis) {
+    if (lastPass === undefined) {
+        return "Volodyslav has not needed to move anything to vau.place since the app was opened.";
+    }
+    const when = agoText(nowMillis - lastPass.atMillis);
+    const moved = lastPass.droppedCount === 0
+        ? "it moved nothing to vau.place"
+        : "it moved " + String(lastPass.droppedCount) + (lastPass.droppedCount === 1 ? " item" : " items") +
+            " (" + sizeText(lastPass.droppedBytes) + ") to vau.place";
+    const sentence = "Volodyslav last made room " + when + ": " + moved + ", and what it stores went from " +
+        sizeText(lastPass.before) + " to " + sizeText(lastPass.after) + ".";
+    if (lastPass.stopped === undefined || lastPass.stopped === "nothing-left") return sentence;
+    return sentence + " " + overReasonText(lastPass.stopped);
+}
+
+/**
+ * @param {number} count
+ * @returns {string}
+ */
+export function lostCountText(count) {
+    return count === 1 ? "1 item can't be read back." : String(count) + " items can't be read back.";
+}

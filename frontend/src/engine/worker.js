@@ -7,7 +7,7 @@
  * synchronizes while the app is open, and keeps what the browser stores under its
  * storage limit (`docs/specs/skrynia-local-storage-limit.md`): drop passes after each
  * synchronization and on a regular tick, the cache cleanup, and the write-out of
- * access times.
+ * access times. It answers Settings' storage section and applies its memory setting.
  */
 
 import "./worker_globals.js";
@@ -57,6 +57,10 @@ async function open(environment) {
     }
     app.use(server.routeErrorHandler(capabilities));
     const schedule = generators.makeDefaultStorageLimitSchedule(capabilities, entry.ENTRY_SAVE_READS);
+    // The memory setting caps the engine's caches from its start (`memory_caps.js`).
+    await schedule.applyMemoryCap().catch((error) => {
+        capabilities.logger.logError({ error }, "Could not apply the memory setting");
+    });
     return { app, capabilities, schedule };
 }
 
@@ -90,18 +94,18 @@ async function storageTick(capabilities, schedule) {
 }
 
 /**
- * What this browser stores: its storage limit, Volodyslav's own count of what it
- * stores, and what the browser reports for the whole site
- * (`docs/specs/skrynia-local-storage-limit.md`, "Counting bytes").
- * @param {Capabilities} capabilities
+ * What Settings shows of what this browser stores: its storage limit and the smallest
+ * one accepted, Volodyslav's own count of what it stores and of what may go to
+ * vau.place, the last drop pass and why the total is over the limit, lost items, and
+ * what the browser reports for the whole site
+ * (`docs/specs/skrynia-local-storage-limit.md`, "Counting bytes", "The floor").
  * @param {StorageLimitSchedule} schedule
  */
-async function storageReport(capabilities, schedule) {
-    const counted = await generators.browserStorage.storedBytesUsage(capabilities);
+async function storageReport(schedule) {
+    const report = await schedule.report();
     const estimate = await globalThis.navigator?.storage?.estimate?.().catch(() => undefined);
     return {
-        limitBytes: await schedule.readLimit(),
-        counted: counted ?? null,
+        ...report,
         browser: estimate === undefined ? null : { usage: estimate.usage ?? null, quota: estimate.quota ?? null },
     };
 }
@@ -139,11 +143,18 @@ async function onMessage(event) {
             return;
         }
         if (type === "storage") {
-            self.postMessage({ id, ok: true, storage: await storageReport(capabilities, schedule) });
+            self.postMessage({ id, ok: true, storage: await storageReport(schedule) });
+            return;
+        }
+        if (type === "memory") {
+            // Sets the memory setting when the message carries one, and answers it.
+            if (event.data.capBytes !== undefined) await schedule.setMemoryCap(event.data.capBytes);
+            self.postMessage({ id, ok: true, memory: await schedule.memory() });
             return;
         }
         if (type === "storage-limit") {
-            // Sets the limit when the message carries one, and answers the limit set.
+            // Sets the limit when the message carries one, and answers the limit set; a
+            // limit below the smallest accepted is refused with the reason.
             const limitBytes = event.data.limitBytes === undefined
                 ? await schedule.readLimit()
                 : await schedule.setLimit(event.data.limitBytes);
