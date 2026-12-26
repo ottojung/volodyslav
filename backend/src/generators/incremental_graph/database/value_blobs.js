@@ -18,6 +18,7 @@
  * `type`, and a stub has exactly the keys `stub`, `sha256` and `bytes`.
  */
 
+const { MissingDataError, isMissingDataError, makeMissingDataError } = require('../../../missing_data');
 const { makeTypedDatabase } = require('./typed_database');
 const { SYNC_STAGING_SUBLEVEL_NAME, declaredValueEncodingForSublevelName } = require('./sublevel_encoding');
 
@@ -130,51 +131,6 @@ function valueStubOfText(text) {
     } catch {
         return undefined;
     }
-}
-
-/**
- * What a missing item is: the blob of a value row (`value`), fetched back into the
- * `blobs` table, or a dropped Journal range (`journal`), which only a maintenance pass
- * fetches.
- * @typedef {'value' | 'journal'} MissingItemKind
- */
-
-/**
- * Thrown when a row is a stub and the bytes it names are not stored locally: a value
- * row whose blob is dropped, or a Journal row in a dropped range read where nothing may
- * fetch it (`docs/specs/skrynia-local-storage-limit.md`, "Where the seam is").
- */
-class MissingDataError extends Error {
-    /**
-     * @param {string} key - The row's key: a value row, or a Journal range stub.
-     * @param {string} sha256 - The hash the stub names.
-     * @param {MissingItemKind} item - What the stub stands for.
-     */
-    constructor(key, sha256, item) {
-        super(`The data stored at '${key}' is kept as item ${sha256}, which is not stored locally`);
-        this.name = 'MissingDataError';
-        this.key = key;
-        this.sha256 = sha256;
-        this.item = item;
-    }
-}
-
-/**
- * @param {unknown} object
- * @returns {object is MissingDataError}
- */
-function isMissingDataError(object) {
-    return object instanceof MissingDataError;
-}
-
-/**
- * @param {string} key - The row's key.
- * @param {string} sha256 - The hash its stub names.
- * @param {MissingItemKind} item - What the stub stands for.
- * @returns {MissingDataError}
- */
-function makeMissingDataError(key, sha256, item) {
-    return new MissingDataError(key, sha256, item);
 }
 
 /**

@@ -7,13 +7,17 @@
  *
  * Design Principles:
  *   • Single Responsibility - Only handles file reading, not existence or type checking.
- *   • Error Categorization - Throws ReaderError for read failures.
+ *   • Error Categorization - Throws ReaderError for read failures. A file whose
+ *     contents are kept on vau.place only (a browser's dropped media) throws
+ *     MissingDataError as it is, so the graph can fetch them and start again
+ *     (`docs/specs/skrynia-local-storage-limit.md`, "Media").
  *   • Promise-Based API - Uses async/await for clear asynchronous flows.
  *   • Factory Pattern - Exposes a make() function for DI/mocking.
  */
 
 const fs = require("fs").promises;
 const nativeFs = require("fs");
+const { isMissingDataError } = require("../missing_data");
 
 /**
  * Error thrown when file reading fails.
@@ -48,6 +52,7 @@ async function readFileAsText(filePath) {
     try {
         return await fs.readFile(filePath, "utf8");
     } catch (err) {
+        if (isMissingDataError(err)) throw err;
         throw new ReaderError(
             `Failed to read file as text: ${filePath}`,
             filePath
@@ -64,6 +69,7 @@ async function readFileAsBuffer(filePath) {
     try {
         return await fs.readFile(filePath);
     } catch (err) {
+        if (isMissingDataError(err)) throw err;
         throw new ReaderError(
             `Failed to read file as buffer: ${filePath}`,
             filePath
