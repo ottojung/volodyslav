@@ -512,8 +512,15 @@ any one record, so a lost cache object could not be rebuilt from a record
 node definitions, skips rows of nodes with a merge rule. They stay local and
 are part of the floor. The entry list is a few MB for ten thousand entries,
 about 300 bytes per entry. Each entry save writes the entry list under a new
-hash, so the copy it replaces stays as garbage until the next cleanup, which
-runs after every synchronization.
+hash, so the copy it replaces stays as garbage until the next cleanup. Since
+the end-to-end drive of Dec 26 (where garbage reached 161 MB between
+synchronizations) that cleanup runs on the engine's tick, and before every drop
+pass and every storage report, not only after a synchronization (section
+"Cleaning up"). Keeping merge-node values inline instead would leave no garbage
+behind, but each replica would then hold its own copy of the entry list, and the
+write hook would have to know which node a row belongs to; the blob keeps one
+copy for both replicas, so they stay blobs. Node installs keep every value
+inline either way.
 
 ## Head records by reference (built, stages 1 and 1b)
 
@@ -593,6 +600,24 @@ all of these hold:
     fact recovery rests on (fact 1 of "Why losing the cache folder loses
     nothing") instead of trusting the test that keeps it true. A blob no row
     names is refused: it is garbage for the local cleanup.
+  - **A value whose record is dropped** (built after the drive of Dec 26,
+    `value_cache/dropped_record.js`). The pass drops old Journal ranges too,
+    so a value's record is often dropped first, as a header stub inside a
+    range. Until then such a value was refused ("holds no current value
+    record"), so large values stayed local for good (about 12 MB in the
+    drive) and passes stopped with `nothing-left`. Such a value is as
+    recoverable as one whose record is stored: recovery reads the range back
+    from the cache folder or the published segments and lowers the record
+    (stage 6b). So it may be dropped, after the same check done without the
+    range: the header stub keeps the record without its payload and the hash
+    of its stored text, so the record is rebuilt from the header and the
+    blob's own bytes; it must hash to the header stub's hash (which the
+    range's drop checked against the stored text), and its lowered payload
+    to the blob's hash. A dropped record with no header stub, or a header
+    stub no range covers, keeps the value local. A test drops every Journal
+    run first, then every value, reads all back, and reads them back again
+    with the values' own cache objects gone, so recovery rebuilds them from
+    the records in dropped ranges (`storage_limit_dropped_records.test.js`).
   - a file's contents, once its manifest is on vau.place (`media-done`,
     spec 05).
 - **It is at least 4 KiB**, or it is a range of small rows.
@@ -1096,6 +1121,21 @@ own pass:
   1 MiB) or one large row at a time, so #1750's streaming of migrations
   stays as it is. Fetching "before the lock" and pinning, as this spec said
   before, would have held the whole dropped Journal in memory.
+- **Each range once per pass** (built after the drive of Dec 26,
+  `journal_store/fetched_ranges.js`). Some readers look records up one at a
+  time by coordinate instead of streaming (a migration's record lookups,
+  `readRetainedRecord`; the publish's `holdsText`). Each such lookup fetched
+  the whole range again: the first start of an updated build fetched about
+  3,500 objects, about 145 MB, for a cache folder of about 12 MB, and
+  answered nothing for about 37 s. Now the rows of every range a pass
+  fetched are kept for that pass, keyed by its fetcher, so they go when the
+  pass ends. They are bounded by a share of the memory setting (a quarter,
+  1 to 32 MB, section "Memory"), the least recently used range first out,
+  and a range larger than that is not kept. That keeps memory bounded, which
+  restoring the ranges locally and dropping them again would not (it would
+  write them back past the limit and upload nothing new). A failed fetch is
+  not kept. A test counts the gets of a migration over many dropped ranges:
+  each range at most once (`storage_limit_migration.test.js`).
 - **Equality by hash.** Where a pass only needs to know whether two rows
   are equal (the unifier's `equals` on the target's value,
   `db_to_db.js:213`; the catch-up's comparison at the frontier;
@@ -1170,6 +1210,35 @@ range, the rows in this device's published tail segments (at most about
 1 MiB per author) and the row at each author's published end, plus inline
 rows under 4 KiB and unsynced data.
 
+**What the count holds (built after the drive of Dec 26).** The floor
+Settings shows is the counted total less what a pass may drop now and what is
+not on vau.place yet, so it is only as right as those two:
+
+- **Garbage** is not counted: the blobs no value names any more are deleted
+  before the report counts and before a pass counts (section "Cleaning up").
+  Before, they made the floor and the smallest limit jump with every entry
+  save, and a pass ran for room that garbage took.
+- **Both replicas' Journal rows are candidates.** A run both replicas hold
+  alike is one candidate whose bytes are both copies, since one drop frees
+  both; a run only one replica holds as rows is a candidate of its own; a
+  replica at another version than the published one proposes nothing, since
+  it may drop nothing (`journal_cache/candidates.js`). Before, only the
+  active replica's runs were proposed, at one copy's bytes, so the floor
+  counted the other copy as staying. The catch-up rules are unchanged: each
+  replica drops only what `eligibility.js` lets it drop, below its own last
+  kept row and committed frontier.
+- **After a version migration** a browser clears the replica the migration
+  left (`cutOverMigration`, `migration_checkpoint.js`): it stays at the old version, so no drop may
+  free its rows, and the next staged synchronization replaces it whole
+  anyway (`replica_catch_up.js`). In the drive it held a second copy of
+  everything, about 7 MB, and the smallest limit rose above the person's
+  limit with only `floor` as the reason. A Node database keeps it.
+
+When the floor is above 90% of the limit, Settings says in plain words what
+must stay (the newest part of the history, the bookkeeping, what the app
+needs offline), that none of it can be moved to vau.place, and the smallest
+limit to set.
+
 For roughly ten thousand entries it is a few tens of MB, counting the small
 rows in both replicas. It grows by about a kilobyte per entry: about 300
 bytes for the entry in the entry list, a few hundred bytes in the entry
@@ -1235,8 +1304,11 @@ Settings shows the floor next to the limit and refuses a limit below it.
     allocator witness scan and the merge folds (`migration_journal.js`,
     `migration_merge.js`), the repair (`migration_repair.js`) and the
     verification (`migration_verification.js`). Each reads a dropped range
-    from the cache folder when it reaches it, one range at a time, so a
-    migration after drops fetches the dropped Journal once per scan. (This
+    from the cache folder when it reaches it, one range at a time; the pass
+    keeps the ranges it fetched up to its memory share (section "Fetching
+    ...", "Each range once per pass"), so a migration after drops fetches
+    each dropped range about once, more only when the dropped Journal is
+    larger than that share. (This
     spec said before that an identity migration fetches nothing; it is true of
     the carry only.)
   - **Offline.** A migration of a database with no dropped Journal rows
@@ -1284,8 +1356,20 @@ cleared. Cleanup runs under the exclusive ("holiday") lock, from the browser
 runtime after every synchronization: it scans the stubs of both replicas and
 of the sync staging namespace (`sublevel_encoding.js:64`) and the rows pinned
 in memory (none until fetching exists), then deletes the blobs nobody names
-(`stored_bytes_open.js:104-132`). The scan reads only `values` rows, which
+(`stored_bytes_open.js`). The scan reads only `values` rows, which
 are all small once large ones are stubs, and the keys of `blobs`.
+
+Since the drive of Dec 26 it also runs on the engine's tick (every minute),
+at the start of every drop pass and before every storage report, each time
+under the exclusive lock, and only when some `values` row or a replica's
+`global` row was written since it last ran (`collectUnusedBlobsIfWritten`,
+the write hook's value-index count), so a quiet engine scans nothing. Each
+entry save writes the entry list under a new hash, so garbage grew by a copy
+of the entry list per save until the next synchronization (161 MB in the
+drive), and the pass, the floor and the smallest limit counted it. Now
+garbage lasts at most a minute and is never in a total that a pass, the
+floor or Settings uses. Deciding by a threshold of garbage bytes instead
+would need that same scan to know the garbage, so the write count decides.
 
 **Cache objects (built for value stubs, stage 3a, `value_cache/cleanup.js`;
 run by the engine since stage 6a, after a successful synchronization at most
@@ -1592,7 +1676,11 @@ It is shared out among the caches that exist:
   64;
 - the graph's cache of node instantiations (`lru_cache.js`): a quarter of
   the cap at about 1 KB a node, 1,000 to 10,000; a graph made after the
-  change uses it.
+  change uses it;
+- the dropped Journal ranges one maintenance pass fetched
+  (`journal_store/fetched_ranges.js`, since the drive of Dec 26): a quarter
+  of the cap in bytes as stored, 1 to 32 MB, least recently used first out,
+  let go of when the pass ends.
 
 The default gives each cache what it had before. The sizes per item are
 estimates, not measurements. Fetched items that an operation pins are only
