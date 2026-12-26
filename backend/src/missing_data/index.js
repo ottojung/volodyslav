@@ -3,7 +3,8 @@
  * (`docs/specs/skrynia-local-storage-limit.md`, "Where the seam is").
  *
  * It lives in a module of its own, with no dependencies, because three layers throw or
- * pass it: the database (a value row or a Journal row whose bytes are dropped), the
+ * pass it, and so does `NeedsVauPlaceError`, which a fetch of such an item throws when
+ * vau.place cannot be reached: the database (a value row or a Journal row whose bytes are dropped), the
  * browser's virtual file system (a file whose contents are dropped), and the file
  * system capabilities between them and the graph, which wrap every other error.
  */
@@ -54,8 +55,56 @@ function makeMissingDataError(key, sha256, item) {
     return new MissingDataError(key, sha256, item);
 }
 
+/** Thrown when an operation needs data that only vau.place holds now, and vau.place cannot be reached. */
+class NeedsVauPlaceError extends Error {
+    /**
+     * @param {MissingDataError} missing - What the operation needed.
+     * @param {unknown} [cause] - The failed fetch, when there was one.
+     */
+    constructor(missing, cause) {
+        super(`This needs vau.place: the data stored at '${missing.key}' is kept there, and vau.place cannot be reached now`);
+        this.name = 'NeedsVauPlaceError';
+        this.status = 503;
+        this.missing = missing;
+        this.cause = cause;
+    }
+}
+
+/**
+ * @param {unknown} object
+ * @returns {object is NeedsVauPlaceError}
+ */
+function isNeedsVauPlaceError(object) {
+    return object instanceof NeedsVauPlaceError;
+}
+
+/**
+ * @param {MissingDataError} missing - What the operation needed.
+ * @param {unknown} [cause] - The failed fetch, when there was one.
+ * @returns {NeedsVauPlaceError}
+ */
+function makeNeedsVauPlaceError(missing, cause) {
+    return new NeedsVauPlaceError(missing, cause);
+}
+
+/**
+ * Whether code that wraps the errors it meets lets `error` through as it is: an item
+ * that is not stored locally, and a fetch of one that failed for want of vau.place, say
+ * what they are only unwrapped, so the operation that started the code can fetch the
+ * item or report that it waits for vau.place.
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function passesUnwrapped(error) {
+    return isMissingDataError(error) || isNeedsVauPlaceError(error);
+}
+
 module.exports = {
     MissingDataError,
+    NeedsVauPlaceError,
     isMissingDataError,
+    isNeedsVauPlaceError,
     makeMissingDataError,
+    makeNeedsVauPlaceError,
+    passesUnwrapped,
 };

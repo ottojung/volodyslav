@@ -24,6 +24,7 @@
  */
 
 const { isMissingDataError } = require("./database");
+const { isNeedsVauPlaceError, makeNeedsVauPlaceError } = require("../../missing_data");
 
 /** @typedef {import('./database/value_blobs').MissingDataError} MissingDataError */
 
@@ -41,29 +42,6 @@ const MISSING_DATA_RESTART_CAP = 50;
  * @property {(error: unknown) => boolean} isUnreachable - Whether a failed fetch failed for want of a connection.
  * @property {(sha256: string) => () => void} pin - Keep an item from being dropped until the returned function is called.
  */
-
-/** Thrown when an operation needs a value that only vau.place holds now, and vau.place cannot be reached. */
-class NeedsVauPlaceError extends Error {
-    /**
-     * @param {MissingDataError} missing - What the operation needed.
-     * @param {unknown} [cause] - The failed fetch, when there was one.
-     */
-    constructor(missing, cause) {
-        super(`This needs vau.place: the data stored at '${missing.key}' is kept there, and vau.place cannot be reached now`);
-        this.name = "NeedsVauPlaceError";
-        this.status = 503;
-        this.missing = missing;
-        this.cause = cause;
-    }
-}
-
-/**
- * @param {unknown} object
- * @returns {object is NeedsVauPlaceError}
- */
-function isNeedsVauPlaceError(object) {
-    return object instanceof NeedsVauPlaceError;
-}
 
 /** Thrown when an operation keeps meeting dropped values after it fetched them. */
 class MissingDataRestartsError extends Error {
@@ -117,7 +95,7 @@ async function fetchFor(source, fetches, missing) {
         if (missing.item === "media") await source.fetchMedia(missing.key);
         else await source.fetchValue(missing.sha256);
     } catch (error) {
-        if (source.isUnreachable(error)) throw new NeedsVauPlaceError(missing, error);
+        if (source.isUnreachable(error)) throw makeNeedsVauPlaceError(missing, error);
         throw error;
     }
 }
@@ -148,7 +126,7 @@ async function withMissingDataRestarts(source, procedure, prefetch) {
                 return await procedure();
             } catch (error) {
                 if (!isMissingDataError(error) || !fetchedHere(error)) throw error;
-                if (!source.reachable()) throw new NeedsVauPlaceError(error);
+                if (!source.reachable()) throw makeNeedsVauPlaceError(error);
                 if (fetches.fetched.has(error.sha256) || restarts >= MISSING_DATA_RESTART_CAP) {
                     throw new MissingDataRestartsError(error, restarts);
                 }
@@ -164,5 +142,6 @@ module.exports = {
     MISSING_DATA_RESTART_CAP,
     isMissingDataRestartsError,
     isNeedsVauPlaceError,
+    makeNeedsVauPlaceError,
     withMissingDataRestarts,
 };
