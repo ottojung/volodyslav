@@ -14,11 +14,12 @@ const skrynia = require('../../../skrynia');
 const { journalKeyToString, journalTextToString, stringToJournalKey } = require('../database');
 const { looksLikeStub, recordKeyText, sequenceOfRecordKey } = require('../journal_store');
 const { openJoinedTransport } = require('../skrynia_sync');
-const { withLiveBrowserDatabase } = require('../browser_storage');
+const { liveDatabaseAccess } = require('../browser_storage');
 const { LARGE_ROW_BYTES, lastKept, publishedCover } = require('./eligibility');
 
 /** @typedef {import('./drop').JournalCacheCapabilities} JournalCacheCapabilities */
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
+/** @typedef {import('../browser_storage').ExclusiveDatabase} ExclusiveDatabase */
 
 /** A run is cut once its packed rows reach this many bytes. */
 const RANGE_BYTES = 1024 * 1024;
@@ -72,9 +73,10 @@ async function runsOf(db, author, limit) {
 /**
  * Every run of Journal rows of the live browser database that may be dropped now.
  * @param {JournalCacheCapabilities} capabilities
+ * @param {ExclusiveDatabase} [access] - How the database is reached; by default the live one is opened.
  * @returns {Promise<Array<JournalDropCandidate>>}
  */
-async function journalDropCandidates(capabilities) {
+async function journalDropCandidates(capabilities, access = liveDatabaseAccess(capabilities)) {
     if (capabilities.levelDatabase.databaseKind !== 'browser') return [];
     const { store } = await openJoinedTransport(capabilities);
     /** @type {import('./eligibility').PublishedCover | undefined} */
@@ -86,7 +88,7 @@ async function journalDropCandidates(capabilities) {
     }
     if (cover === undefined) return [];
     const authors = cover.authors;
-    const found = await withLiveBrowserDatabase(capabilities, async (db) => {
+    const found = await access(async (db) => {
         /** @type {Array<JournalDropCandidate>} */
         const all = [];
         for (const [author, covered] of authors) {

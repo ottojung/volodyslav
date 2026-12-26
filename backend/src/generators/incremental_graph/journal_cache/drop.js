@@ -20,13 +20,14 @@
 
 const skrynia = require('../../../skrynia');
 const { openJoinedTransport } = require('../skrynia_sync');
-const { withLiveBrowserDatabase } = require('../browser_storage');
+const { liveDatabaseAccess } = require('../browser_storage');
 const { pinCacheItem } = require('../value_cache');
 const { journalStubText, packJournalRows, rangeStubKey, rangeStubOf } = require('../journal_store');
 const { REPLICAS, headerStubs, heldRows, publishedCover, replicaRefusal } = require('./eligibility');
 
 /** @typedef {import('../value_cache').ValueCacheCapabilities} JournalCacheCapabilities */
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
+/** @typedef {import('../browser_storage').ExclusiveDatabase} ExclusiveDatabase */
 /** @typedef {import('../database/journal_rows_raw').JournalRowChange} JournalRowChange */
 /** @typedef {import('./eligibility').PublishedCover} PublishedCover */
 /** @typedef {'x' | 'y'} Replica */
@@ -106,9 +107,10 @@ async function planDrop(db, author, from, to, cover) {
  * @param {string} author
  * @param {bigint} from
  * @param {bigint} to
+ * @param {ExclusiveDatabase} [access] - How the database is reached; by default the live one is opened at each step.
  * @returns {Promise<JournalDropOutcome>}
  */
-async function dropJournalRange(capabilities, author, from, to) {
+async function dropJournalRange(capabilities, author, from, to, access = liveDatabaseAccess(capabilities)) {
     if (capabilities.levelDatabase.databaseKind !== 'browser') return refused('this is not a browser database');
     const { store, settings, client } = await openJoinedTransport(capabilities);
     try {
@@ -116,14 +118,14 @@ async function dropJournalRange(capabilities, author, from, to) {
         if (cache === undefined) return refused('this browser has no cache folder yet');
         const cover = publishedCover(await store.readPublished());
         if (cover === undefined) return refused('this device has published nothing yet');
-        const picked = await withLiveBrowserDatabase(capabilities, (db) => planDrop(db, author, from, to, cover));
+        const picked = await access((db) => planDrop(db, author, from, to, cover));
         if (picked === undefined) return refused('there is no live browser database');
         if ('refusal' in picked) return refused(picked.refusal);
         const release = pinCacheItem(picked.sha256);
         try {
             const folder = skrynia.makeCacheFolder(client, { root: settings.root, device: settings.device, token: cache.token });
             await folder.put(skrynia.utf8(picked.packed));
-            const outcome = await withLiveBrowserDatabase(capabilities, async (db) => {
+            const outcome = await access(async (db) => {
                 const again = await planDrop(db, author, from, to, cover);
                 if ('refusal' in again) return refused('it changed while it was uploaded: ' + again.refusal);
                 if (again.sha256 !== picked.sha256) return refused('it changed while it was uploaded');

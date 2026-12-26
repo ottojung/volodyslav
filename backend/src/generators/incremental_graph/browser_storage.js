@@ -52,6 +52,34 @@ async function withLiveBrowserDatabase(capabilities, procedure) {
 }
 
 /**
+ * Run a procedure on a browser database under the exclusive ("holiday") lock, or answer
+ * `undefined` when there is no such database.
+ * @typedef {<T>(procedure: (database: RootDatabase) => Promise<T>) => Promise<T | undefined>} ExclusiveDatabase
+ */
+
+/**
+ * Each step opens the live browser database, and closes it again.
+ * @param {BrowserStorageCapabilities} capabilities
+ * @returns {ExclusiveDatabase}
+ */
+function liveDatabaseAccess(capabilities) {
+    return (procedure) => withLiveBrowserDatabase(capabilities, procedure);
+}
+
+/**
+ * Each step uses `database`, a browser database that is already open, such as the one a
+ * graph runs on; a Node database answers `undefined`.
+ * @param {BrowserStorageCapabilities} capabilities
+ * @param {RootDatabase} database
+ * @returns {ExclusiveDatabase}
+ */
+function openDatabaseAccess(capabilities, database) {
+    return async (procedure) => database.browserStorage() === undefined
+        ? undefined
+        : await holidayActivity(capabilities.sleeper, () => procedure(database));
+}
+
+/**
  * Delete the blobs of the live browser database that no stub names.
  * @param {BrowserStorageCapabilities} capabilities
  * @returns {Promise<{ removedBlobs: number }>}
@@ -65,10 +93,11 @@ async function collectUnusedBlobs(capabilities) {
  * How many bytes this browser stores, or `undefined` when nothing is counted (a Node
  * installation, or a browser with no database yet).
  * @param {BrowserStorageCapabilities & { mediaLibrary: import('../../media_library').MediaLibrary }} capabilities
+ * @param {ExclusiveDatabase} [access] - How the database is reached; by default the live one is opened.
  * @returns {Promise<BrowserStoredBytes | undefined>}
  */
-async function storedBytesUsage(capabilities) {
-    const database = await withLiveBrowserDatabase(capabilities, async (db) => db.storedBytesUsage());
+async function storedBytesUsage(capabilities, access = liveDatabaseAccess(capabilities)) {
+    const database = await access(async (db) => db.storedBytesUsage());
     if (database === undefined) return undefined;
     const fileBytes = capabilities.mediaLibrary.storedFileBytes?.() ?? 0;
     return { ...database, storedBytes: database.storedBytes + fileBytes, databaseBytes: database.storedBytes, fileBytes };
@@ -76,6 +105,8 @@ async function storedBytesUsage(capabilities) {
 
 module.exports = {
     collectUnusedBlobs,
+    liveDatabaseAccess,
+    openDatabaseAccess,
     storedBytesUsage,
     withLiveBrowserDatabase,
 };

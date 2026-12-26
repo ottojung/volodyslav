@@ -18,13 +18,14 @@
 
 const skrynia = require('../../../skrynia');
 const { openJoinedTransport } = require('../skrynia_sync');
-const { withLiveBrowserDatabase } = require('../browser_storage');
-const { holidayActivity } = require('../lock');
+const { liveDatabaseAccess, openDatabaseAccess } = require('../browser_storage');
+const { accessTimes } = require('../database');
 const { blobDropRefusal } = require('./synced');
 const { pinCacheItem } = require('./pins');
 const { CacheItemLostError, forgetLostItem, rebuildBlobFromRecords, rememberLostItem } = require('./recovery');
 
-/** @typedef {import('../browser_storage').BrowserStorageCapabilities & import('../skrynia_sync/transport').TransportCapabilities} ValueCacheCapabilities */
+/** @typedef {import('../browser_storage').BrowserStorageCapabilities & import('../skrynia_sync/transport').TransportCapabilities & { datetime: import('../../../datetime').Datetime }} ValueCacheCapabilities */
+/** @typedef {import('../browser_storage').ExclusiveDatabase} ExclusiveDatabase */
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
 /** @typedef {import('../database/stored_bytes_open').BrowserStorage} BrowserStorage */
 /** @typedef {import('./synced').KeptLocal} KeptLocal */
@@ -59,13 +60,17 @@ function refused(reason) {
 const DROPPED = Object.freeze({ status: 'dropped' });
 
 /**
- * @template T
- * @param {ValueCacheCapabilities} capabilities
- * @param {(db: RootDatabase, storage: BrowserStorage) => Promise<T>} procedure
- * @returns {Promise<T | undefined>} - `undefined` when there is no live browser database.
+ * Run a procedure on a browser database and its storage under the exclusive ("holiday")
+ * lock, or answer `undefined` when there is no such database.
+ * @typedef {<T>(procedure: (db: RootDatabase, storage: BrowserStorage) => Promise<T>) => Promise<T | undefined>} ExclusiveAccess
  */
-async function underExclusiveLock(capabilities, procedure) {
-    return await withLiveBrowserDatabase(capabilities, async (db) => {
+
+/**
+ * @param {ExclusiveDatabase} access
+ * @returns {ExclusiveAccess}
+ */
+function withStorage(access) {
+    return async (procedure) => await access(async (db) => {
         const storage = db.browserStorage();
         return storage === undefined ? undefined : await procedure(db, storage);
     });
@@ -98,9 +103,11 @@ async function checkDroppable(db, storage, sha256, published, keptLocal) {
  * @param {string} sha256
  * @param {KeptLocal} keptLocal - Which values stay on this device: those of merge nodes, and
  *   those an entry save reads (`keptLocalOf`).
+ * @param {ExclusiveDatabase} [access] - How the database is reached; by default the live one is opened at each step.
  * @returns {Promise<DropOutcome>}
  */
-async function dropBlob(capabilities, sha256, keptLocal) {
+async function dropBlob(capabilities, sha256, keptLocal, access = liveDatabaseAccess(capabilities)) {
+    const exclusive = withStorage(access);
     if (capabilities.levelDatabase.databaseKind !== 'browser') return refused('this is not a browser database');
     const { store, settings, client } = await openJoinedTransport(capabilities);
     try {
@@ -108,14 +115,14 @@ async function dropBlob(capabilities, sha256, keptLocal) {
         if (cache === undefined) return refused('this browser has no cache folder yet');
         const record = await store.readPublished();
         const published = record === undefined ? undefined : skrynia.parseDeviceState(skrynia.utf8(record.stateText));
-        const picked = await underExclusiveLock(capabilities, (db, storage) => checkDroppable(db, storage, sha256, published, keptLocal));
+        const picked = await exclusive((db, storage) => checkDroppable(db, storage, sha256, published, keptLocal));
         if (picked === undefined) return refused('there is no live browser database');
         if ('refusal' in picked) return refused(picked.refusal);
         const release = pinCacheItem(sha256);
         try {
             const folder = skrynia.makeCacheFolder(client, { root: settings.root, device: settings.device, token: cache.token });
             await folder.put(skrynia.utf8(picked.text));
-            const outcome = await underExclusiveLock(capabilities, async (db, storage) => {
+            const outcome = await exclusive(async (db, storage) => {
                 const again = await checkDroppable(db, storage, sha256, published, keptLocal);
                 if ('refusal' in again) return refused('it changed while it was uploaded: ' + again.refusal);
                 if (again.text !== picked.text) return refused('it changed while it was uploaded');
@@ -132,12 +139,6 @@ async function dropBlob(capabilities, sha256, keptLocal) {
 }
 
 /**
- * Run a procedure on a browser database under the exclusive ("holiday") lock, or answer
- * `undefined` when there is no such database.
- * @typedef {<T>(procedure: (db: RootDatabase, storage: BrowserStorage) => Promise<T>) => Promise<T | undefined>} ExclusiveAccess
- */
-
-/**
  * Bring the value blob of hash `sha256` back: read it from this browser's cache folder,
  * check it against its hash and size, and write its blob row back. A missing or damaged
  * object is rebuilt from the local value record; when that fails too, the item is
@@ -148,7 +149,7 @@ async function dropBlob(capabilities, sha256, keptLocal) {
  * @returns {Promise<FetchOutcome>}
  */
 async function fetchBlob(capabilities, sha256) {
-    return await fetchBlobWith(capabilities, sha256, (procedure) => underExclusiveLock(capabilities, procedure));
+    return await fetchBlobWith(capabilities, sha256, withStorage(liveDatabaseAccess(capabilities)));
 }
 
 /**
@@ -160,10 +161,7 @@ async function fetchBlob(capabilities, sha256) {
  * @returns {Promise<FetchOutcome>}
  */
 async function fetchBlobInto(capabilities, database, sha256) {
-    return await fetchBlobWith(capabilities, sha256, (procedure) => holidayActivity(capabilities.sleeper, async () => {
-        const storage = database.browserStorage();
-        return storage === undefined ? undefined : await procedure(database, storage);
-    }));
+    return await fetchBlobWith(capabilities, sha256, withStorage(openDatabaseAccess(capabilities, database)));
 }
 
 /**
@@ -205,6 +203,8 @@ async function fetchBlobWith(capabilities, sha256, exclusive) {
             throw new CacheItemLostError(sha256);
         }
         await forgetLostItem(store, sha256);
+        // A value fetched back is protected from the next drop passes for a while.
+        accessTimes.accessTimesOf(capabilities).noteFetched(accessTimes.valueItemName(sha256), capabilities.datetime.now().toMillis());
         return outcome;
     } finally {
         await store.close();

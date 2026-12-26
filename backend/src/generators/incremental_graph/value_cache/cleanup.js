@@ -14,11 +14,12 @@
 
 const skrynia = require('../../../skrynia');
 const { openJoinedTransport } = require('../skrynia_sync');
-const { withLiveBrowserDatabase } = require('../browser_storage');
+const { liveDatabaseAccess } = require('../browser_storage');
 const { isCacheItemPinned, pinnedCacheItems } = require('./pins');
 const { isRangeStub, parseJournalStub } = require('../journal_store');
 
 /** @typedef {import('./drop_fetch').ValueCacheCapabilities} ValueCacheCapabilities */
+/** @typedef {import('../browser_storage').ExclusiveDatabase} ExclusiveDatabase */
 
 /**
  * @typedef {object} CacheCleanup
@@ -31,9 +32,10 @@ const { isRangeStub, parseJournalStub } = require('../journal_store');
  * Delete the objects of this browser's cache folder that no stub names and no pin holds.
  * A browser with no cache folder, or a Node database, deletes nothing.
  * @param {ValueCacheCapabilities} capabilities
+ * @param {ExclusiveDatabase} [access] - How the database is reached; by default the live one is opened.
  * @returns {Promise<CacheCleanup>}
  */
-async function cleanUpCacheFolder(capabilities) {
+async function cleanUpCacheFolder(capabilities, access = liveDatabaseAccess(capabilities)) {
     /** @type {CacheCleanup} */
     const result = { kept: 0, deleted: 0, changed: 0 };
     if (capabilities.levelDatabase.databaseKind !== 'browser') return result;
@@ -42,7 +44,7 @@ async function cleanUpCacheFolder(capabilities) {
         if (settings.cache === undefined) return result;
         /** @type {Map<string, number>} */
         const none = new Map();
-        const named = await withLiveBrowserDatabase(capabilities, async (db) => {
+        const named = await access(async (db) => {
             const storage = db.browserStorage();
             if (storage === undefined) return none;
             const items = await storage.namedValueBlobs();
