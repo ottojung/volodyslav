@@ -24,7 +24,7 @@ The specifications refer to one another by number ("spec 04").
 | 09 | [skrynia-testing.md](skrynia-testing.md) | how it is tested |
 | 10 | [skrynia-volume.md](skrynia-volume.md) | Journal growth per event |
 | 11 | [skrynia-remote-journal.md](skrynia-remote-journal.md) | the full Journal on vau.place, the recent Journal in the browser (later stage) |
-| 12 | [skrynia-local-storage-limit.md](skrynia-local-storage-limit.md) | a storage limit for the browser, with vau.place behind it (proposal) |
+| 12 | [skrynia-local-storage-limit.md](skrynia-local-storage-limit.md) | a storage limit for the browser, with a cache folder of its own on vau.place behind it (proposal, partly built) |
 
 ## Settled by @ottojung
 
