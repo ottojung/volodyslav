@@ -27,6 +27,22 @@ function isUnreachable(error) {
 }
 
 /**
+ * Call `release` once the response is sent or abandoned: the browser's express answers
+ * `onFinish`, Node's emits `finish` or `close`.
+ * @param {express.Response} res
+ * @param {() => void} release
+ */
+function releaseWhenSent(res, release) {
+    const onFinish = Reflect.get(res, "onFinish");
+    if (typeof onFinish === "function") {
+        Reflect.apply(onFinish, res, [release]);
+        return;
+    }
+    res.once("finish", release);
+    res.once("close", release);
+}
+
+/**
  * Creates a router that serves the event log assets directory as static files.
  * @param {Capabilities} capabilities
  * @returns {express.Router}
@@ -40,7 +56,11 @@ function makeRouter(capabilities) {
         let dropped = false;
         try {
             if (item !== undefined && await skryniaSync.isSkryniaTransportSelected(capabilities)) {
-                dropped = await capabilities.mediaLibrary.droppedContents?.(item) !== undefined;
+                const contents = await capabilities.mediaLibrary.droppedContents?.(item);
+                dropped = contents !== undefined;
+                // Pinned until the response is sent, so no drop pass drops the contents
+                // again between their fetch and the read that serves them.
+                if (contents !== undefined) releaseWhenSent(res, valueCache.pinCacheItem(contents.sha256));
                 if (dropped && capabilities.grantTransport.reachable?.() === false) {
                     res.status(503).json({ error: NEEDS_VAU_PLACE_MESSAGE, needsVauPlace: true });
                     return;
