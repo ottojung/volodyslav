@@ -17,10 +17,14 @@ const { accessTimes } = require('../database');
 const { liveDatabaseAccess, storedBytesUsage, withLiveBrowserDatabase } = require('../browser_storage');
 const { readStorageLimit, writeStorageLimit } = require('./limit_setting');
 const { runCacheCleanup, runDropPass } = require('./drop_pass');
+const { storageReport } = require('./report');
+const { applyStoredMemoryCap, readMemoryCap, writeMemoryCap } = require('./memory_setting');
+const { MINIMUM_MEMORY_CAP_BYTES, memoryCaps } = require('../memory_caps');
 
 /** @typedef {import('./candidates').StorageLimitCapabilities & import('./limit_setting').LimitSettingCapabilities} ScheduleCapabilities */
 /** @typedef {import('../value_cache').KeptLocal} KeptLocal */
 /** @typedef {import('./drop_pass').DropPassResult} DropPassResult */
+/** @typedef {import('./report').StorageReport} StorageReport */
 
 /** The shortest time between two drop passes. */
 const DROP_PASS_INTERVAL_MILLIS = 5 * 60 * 1000;
@@ -41,6 +45,8 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
     let lastCleanupAt = undefined;
     /** @type {number | undefined} */
     let pendingSince = undefined;
+    /** @type {{ atMillis: number, result: DropPassResult } | undefined} */
+    let lastPass = undefined;
     const now = () => capabilities.datetime.now().toMillis();
 
     /** @returns {Promise<void>} */
@@ -62,7 +68,10 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
         if (usage === undefined || usage.storedBytes <= limitBytes) return undefined;
         lastPassAt = started;
         const result = await runDropPass(capabilities, { limitBytes, keptLocal });
-        if (result !== undefined) capabilities.logger.logInfo({ result }, 'Storage limit drop pass');
+        if (result !== undefined) {
+            lastPass = { atMillis: started, result };
+            capabilities.logger.logInfo({ result }, 'Storage limit drop pass');
+        }
         return result;
     }
 
@@ -97,10 +106,37 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
         /** @returns {Promise<number>} */
         readLimit: () => readStorageLimit(capabilities),
         /**
+         * Set the limit, refusing one below the smallest that what must stay on this
+         * device leaves (`report.js`).
          * @param {unknown} limitBytes
          * @returns {Promise<number>}
          */
-        setLimit: (limitBytes) => writeStorageLimit(capabilities, limitBytes),
+        async setLimit(limitBytes) {
+            const report = await storageReport(capabilities, keptLocal, await readStorageLimit(capabilities), lastPass);
+            return await writeStorageLimit(capabilities, limitBytes, report.minimumLimitBytes);
+        },
+        /**
+         * What Settings shows: the limit, the counts, the last pass and why the total is
+         * over the limit.
+         * @returns {Promise<StorageReport>}
+         */
+        async report() {
+            return await storageReport(capabilities, keptLocal, await readStorageLimit(capabilities), lastPass);
+        },
+        /**
+         * The memory setting, the smallest accepted and what each cache may keep under it.
+         * @returns {Promise<{ capBytes: number, minimumBytes: number, caps: import('../memory_caps').MemoryCaps }>}
+         */
+        async memory() {
+            return { capBytes: await readMemoryCap(capabilities), minimumBytes: MINIMUM_MEMORY_CAP_BYTES, caps: memoryCaps() };
+        },
+        /**
+         * Set the memory setting and apply it.
+         * @param {unknown} capBytes
+         */
+        setMemoryCap: (capBytes) => writeMemoryCap(capabilities, capBytes),
+        /** Apply the memory setting stored, as the engine does when it opens. */
+        applyMemoryCap: () => applyStoredMemoryCap(capabilities),
     };
 }
 

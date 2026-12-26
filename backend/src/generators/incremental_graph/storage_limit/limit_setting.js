@@ -46,6 +46,29 @@ function isInvalidStorageLimitError(object) {
     return object instanceof InvalidStorageLimitError;
 }
 
+/** Thrown when a limit below the smallest one Settings accepts is set. */
+class StorageLimitBelowFloorError extends Error {
+    /**
+     * @param {number} limitBytes
+     * @param {number} minimumBytes
+     */
+    constructor(limitBytes, minimumBytes) {
+        super(`A storage limit of ${String(limitBytes)} bytes is below what this browser must keep, ` +
+            `${String(minimumBytes)} bytes with room to grow`);
+        this.name = 'StorageLimitBelowFloorError';
+        this.limitBytes = limitBytes;
+        this.minimumBytes = minimumBytes;
+    }
+}
+
+/**
+ * @param {unknown} object
+ * @returns {object is StorageLimitBelowFloorError}
+ */
+function isStorageLimitBelowFloorError(object) {
+    return object instanceof StorageLimitBelowFloorError;
+}
+
 /**
  * @param {unknown} value
  * @returns {value is number}
@@ -78,10 +101,12 @@ async function readStorageLimit(capabilities) {
  * Set the limit.
  * @param {LimitSettingCapabilities} capabilities
  * @param {unknown} limitBytes
+ * @param {number} [minimumBytes] - The smallest limit accepted; a smaller one is refused.
  * @returns {Promise<number>} - The limit now set.
  */
-async function writeStorageLimit(capabilities, limitBytes) {
+async function writeStorageLimit(capabilities, limitBytes, minimumBytes = 1) {
     if (!isLimit(limitBytes)) throw new InvalidStorageLimitError(limitBytes);
+    if (limitBytes < minimumBytes) throw new StorageLimitBelowFloorError(limitBytes, minimumBytes);
     const target = limitPath(capabilities);
     const file = await capabilities.checker.fileExists(target) === null
         ? await capabilities.creator.createFile(target)
@@ -93,6 +118,7 @@ async function writeStorageLimit(capabilities, limitBytes) {
 module.exports = {
     DEFAULT_LIMIT_BYTES,
     isInvalidStorageLimitError,
+    isStorageLimitBelowFloorError,
     readStorageLimit,
     writeStorageLimit,
 };

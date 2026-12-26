@@ -4,6 +4,7 @@
  */
 
 const { LRUCache } = require('lru-cache');
+const { memoryCaps } = require('./memory_caps');
 
 /** @typedef {import('./types').ConcreteNode} ConcreteNode */
 /** @typedef {import('./types').NodeKeyString} NodeKeyString */
@@ -35,9 +36,10 @@ class ConcreteNodeCacheClass {
     cache;
 
     /**
-     * @param {number} maxSize - Maximum number of entries to cache
+     * @param {number} maxSize - Maximum number of entries to cache; by default what the
+     *   memory setting allows (`memory_caps.js`), `DEFAULT_MAX_SIZE` unless it is lowered.
      */
-    constructor(maxSize = DEFAULT_MAX_SIZE) {
+    constructor(maxSize = memoryCaps().nodeCacheEntries) {
         this.cache = new LRUCache({
             max: maxSize,
         });
@@ -79,7 +81,7 @@ class ConcreteNodeCacheClass {
 
 /**
  * Factory function to create a concrete node cache.
- * @param {number} [maxSize] - Maximum number of entries to cache (default: 10000)
+ * @param {number} [maxSize] - Maximum number of entries to cache (default: what the memory setting allows)
  * @returns {ConcreteNodeCache}
  */
 function makeConcreteNodeCache(maxSize) {

@@ -36,9 +36,13 @@
 
 const { journalTextToString } = require('../database');
 const { META_KEY } = require('./retained_shard_writer');
+const { memoryCaps } = require('../memory_caps');
 
-/** A process holds one database; tests hold a few at a time. */
-const MAXIMUM_ENTRIES = 4;
+/*
+ * A process holds one database; tests hold a few at a time. The memory setting keeps
+ * up to four copies, or none when it is set low (`memory_caps.js`): a missing copy costs
+ * one read of the shards.
+ */
 
 /** @type {Map<string, {replica: string, scope: string, committedText: string, retained: RetainedReplayState}>} */
 const entries = new Map();
@@ -141,7 +145,7 @@ function keepRetainedState(fingerprint, replica, scope, committedText, retained)
     retained.headRecords = undefined;
     entries.delete(fingerprint);
     entries.set(fingerprint, { replica, scope, committedText, retained });
-    while (entries.size > MAXIMUM_ENTRIES) {
+    while (entries.size > memoryCaps().retainedCopies) {
         const oldest = entries.keys().next();
         if (oldest.done === true) break;
         entries.delete(oldest.value);

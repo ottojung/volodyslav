@@ -10,6 +10,7 @@
 const { dropJournalRange } = require('./drop');
 const { journalDropCandidates } = require('./candidates');
 const { fetchJournalRange, isJournalRestoreError } = require('./restore');
+const { unsentJournalBytes } = require('./unsent');
 
 /** @typedef {import('./drop').JournalDropOutcome} JournalDropOutcome */
 /** @typedef {import('./drop').JournalCacheCapabilities} JournalCacheCapabilities */
@@ -20,4 +21,5 @@ module.exports = {
     fetchJournalRange,
     isJournalRestoreError,
     journalDropCandidates,
+    unsentJournalBytes,
 };

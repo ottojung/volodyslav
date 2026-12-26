@@ -74,6 +74,7 @@ const skryniaSync = require('./skrynia_sync');
 const browserStorage = require('./browser_storage');
 const valueCache = require('./value_cache');
 const storageLimit = require('./storage_limit');
+const memoryCaps = require('./memory_caps');
 const journalCache = require('./journal_cache');
 const {
     compareMergeStamps,
@@ -205,6 +206,7 @@ module.exports = {
     browserStorage,
     valueCache,
     storageLimit,
+    memoryCaps,
     journalCache,
     makeCanonicalMigrationChain,
     canonicalNextJournalVersion,

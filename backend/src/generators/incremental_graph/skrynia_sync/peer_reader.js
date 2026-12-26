@@ -17,6 +17,7 @@ const {
 } = require('../database');
 const { decodeRecordCoordinate } = require('../journal_store');
 const { StoreIntegrityError } = require('./errors');
+const { memoryCaps } = require('../memory_caps');
 
 /** @typedef {import('../../../skrynia').GrantClient} GrantClient */
 /** @typedef {import('../../../skrynia').DeviceState} DeviceState */
@@ -25,9 +26,6 @@ const { StoreIntegrityError } = require('./errors');
 /** @typedef {import('../../../skrynia').SegmentRef} SegmentRef */
 /** @typedef {import('../journal_publish/held_sync_source').HeldKeyReader} HeldKeyReader */
 /** @typedef {import('../journal_publish').HeldSourceSummary} HeldSourceSummary */
-
-/** How many decoded segments one reader keeps; a segment holds at most 1 MiB. */
-const SEGMENT_CACHE = 64;
 
 /**
  * A segment the state names is not in the store. The synchronizer re-pins the peer
@@ -113,7 +111,8 @@ function makePeerReader(client, root, pinned) {
         } catch (error) {
             throw new StoreIntegrityError(error instanceof Error ? error.message : String(error));
         }
-        if (segments.size >= SEGMENT_CACHE) {
+        // How many decoded segments one reader keeps, of at most 1 MiB each (`memory_caps.js`).
+        if (segments.size >= memoryCaps().segmentCache) {
             const oldest = segments.keys().next();
             if (!oldest.done) segments.delete(oldest.value);
         }
