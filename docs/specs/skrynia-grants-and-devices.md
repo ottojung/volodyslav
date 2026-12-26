@@ -1,15 +1,17 @@
 # 03. Grants, devices, joining and leaving
 
 Status: normative for branch `next-waterfall-skrynia`, 2026-12-23; the
-cache folder grant (`G_cache`) added 2026-12-26 for spec 12, not built yet. Picks used are listed in [skrynia-README.md](skrynia-README.md).
+cache folder grant (`G_cache`) added 2026-12-26 for spec 12 and revised
+after its second review the same day, not built yet (section "What the code
+must change"). Picks used are listed in [skrynia-README.md](skrynia-README.md).
 
 ## Plain summary
 
 You make one Volodyslav grant once, with the setup command, and open an
 owner link on your first device. Each further device joins through a
 one-time link made on a device you trust. Each device can write only its
-own folder and its own cache folder, can add photos and audio, and can read
-everything. Revoking a
+own folder (and, for a browser, its own cache folder), can add photos and
+audio, and can read everything. Revoking a
 lost device stops it writing, but not reading: anything that has the secret
 root can keep reading until the root is changed.
 
@@ -35,7 +37,7 @@ root (operator)
 │       ├── G_reg    R/dev/<dev>  create
 │       ├── G_media  R/a/*        create
 │       ├── G_jobs   R/jobs/*     create modify
-│       ├── G_cache  R/c/<dev>/*  create delete list    (spec 12)
+│       ├── G_cache  R/c/<dev>/*  create delete list    (browsers only, spec 12)
 │       └── G_read   R/*          list
 └── G_invite   vy-join/*         create delete         (owner devices only)
 ```
@@ -43,13 +45,17 @@ root (operator)
 (`G_invite` sits beside `G_app`, not under it, because invitations live
 outside `R`; see "Invitation objects".)
 
-Why six small grants per device instead of one: a grant has one scope, and
+Why small grants per device instead of one: a grant has one scope, and
 this way the server itself enforces "only this device writes its own
 folder". With Git that was only a convention (each host pushes only its own
 branch). A bug that writes into another device's folder fails with
-`location_not_authorized` instead of silently corrupting a peer. Cost:
-6 × 2048 bytes of quota per device. (Decision D4, which had five; the sixth,
-`G_cache`, came with spec 12.)
+`location_not_authorized` instead of silently corrupting a peer. Every
+device has the five of decision D4; a browser has a sixth, `G_cache`, which
+came with spec 12. A Node install has none, because a Node database stores
+everything locally (spec 12, "Only browser databases do this"). Cost: 2048
+bytes of quota per grant, plus 128 bytes for every user token of a grant
+after its first (`skrynia/memory_store_model.js:216`), so each grant gets
+exactly one user token.
 
 `G_cache` is the device's **cache folder**: the browser uploads the exact
 bytes of a Journal row or value there, named by their SHA-256, before it
@@ -65,9 +71,9 @@ anywhere under `R`, so:
 
 - it is kept only on devices you mark as owner devices (decision D5);
 - the engine never publishes or uploads with it, even on an owner device.
-  An owner device is also an ordinary device with its own six grants, and
-  only device management uses the owner token (deleting a removed device's
-  cache folder is device management);
+  An owner device is also an ordinary device with its own grants, and only
+  device management uses the owner token (emptying a removed device's cache
+  folder is device management);
 - re-issuing or removing an owner device also rotates the owner token
   (`revokeToken` the old one, `issueToken` a new one).
 
@@ -80,10 +86,15 @@ device. So:
 - `G_app`'s own issuer token stays with you, outside any browser, in a
   private file next to the grant operator key, written by the setup
   command.
-- Each device's six issuer tokens are written by the inviting owner
-  device into `R/admin/<dev>` (create-once, through the owner token; the
-  cache folder adds one planned change, see "Browsers that joined before
-  the cache folder"). Any
+- Each device's issuer tokens are written by the inviting owner device
+  into `R/admin/<dev>` (created once, through the owner token). Spec 12
+  adds three planned changes to it, each a `modify` with `ifSha256`, so two
+  owner devices can't overwrite each other: adding the `cache` entry,
+  replacing it when the cap is raised, and marking the device `removed`
+  (see "Limits", "Browsers that joined before the cache folder" and
+  "Removing a device"). The `cache` entry differs from the others: it holds
+  the grant id, the issuer token and the cap (`maxBytes`, `maxObjects`), and
+  no user id, because the owner issues no user token for it (below). Any
   owner device can then manage any device. This object is readable by
   anything that holds `R`; that is consistent with D1, where `R` already
   means full read access, and the per-device grants exist to stop
@@ -102,8 +113,8 @@ measurements (spec 10):
 ```
 bytes   ≈ devices × journal bytes × 1.2   (republication + garbage margin)
         + media bytes × 1.05              (chunk overhead)
-        + Σ cache maxBytes                (one per device, below)
-        + devices × 6 × 2048              (the device grants themselves)
+        + Σ cache maxBytes                (one per browser, below)
+        + grants × 2048                   (the device grants themselves)
 objects ≈ devices × (journal bytes / 1 MiB + segments in flight)
         + media files × (1 + chunks)
         + Σ cache maxObjects
@@ -120,23 +131,69 @@ device's folder for 7 days after a migration that changes record bytes
 **`G_cache` gets limits of its own**, the cache cap, so that a browser's
 cache can fill up without touching what publishing needs. Every cache
 object is also charged to `G_app`, because `G_app`'s scope `R/*` matches it,
-which is why `G_app`'s limits gain the sum of every device's cache cap
+which is why `G_app`'s limits gain the sum of every browser's cache cap
 above: a full cache then stops only that browser's drops (spec 12, "When
-things go wrong"), never a publish. Default cache cap per device:
+things go wrong"), never a publish. Default cache cap per browser:
 
 | Limit | Default | Why |
 | --- | --- | --- |
 | `maxBytes` | 1 GiB | five times the default local limit of 200 MB. For roughly ten thousand entries a browser drops tens of MB of Journal rows and values (photos and audio never go to the cache), so this leaves room for years of growth and for the garbage a migration leaves until the next cleanup |
 | `maxObjects` | 100,000 | every cache object is at least 4 KiB or a range of up to about 1 MiB, so 1 GiB holds at most about 230,000 of the smallest; values that size are a minority |
 
-An owner device can raise one device's cap from the Devices page by
-delegating a new `G_cache` with the larger limits and revoking the old one
-(the grant operations can't change a grant's limits) and replacing the
-`cache` issuer in `R/admin/<dev>` as in "Browsers that joined before the
-cache folder". When the device's old cache token is refused, it reads
-`R/admin/<dev>` again and issues itself a token from the new issuer. Its
-objects stay, because they belong to the folder, not to the grant. `G_app`
-must have room for the new cap first.
+**`G_app` must have room for every cap at once.** The grant service doesn't
+stop a parent from delegating more than it holds: `delegate` checks only that
+the parent has room for the child grant itself
+(`skrynia/memory_store.js:195`), and every write is checked against every
+ancestor (`memory_store_model.js:227-235`). So `G_app` can be overcommitted,
+and then a full set of cache folders would make publishing fail. Before an
+owner device delegates a `G_cache` or raises a cap, it checks, and refuses
+with a message naming the numbers when the check fails:
+
+```
+G_app's current use (inspect, owner token; this already counts every
+                     object in every cache folder, removed devices'
+                     not-yet-emptied folders included)
++ Σ the cap of every live cache grant (from each R/admin/<dev> not marked
+                     removed, the new or raised cap in place of the old)
++ one extra full copy of the largest device folder (the margin above)
+≤ G_app's maxBytes, and the same for objects
+```
+
+This counts what is already in live cache folders twice (once in the use,
+once in the cap), which errs toward refusing; a precise count would need a
+`head` of every cache key, because `list` returns keys only
+(`skrynia/client.js:189-201`). A removed device's folder stays in the use
+until it is emptied ("Removing a device"). Two owner devices acting at the
+same moment could still overcommit; the Devices page runs the same sum each
+time it opens and warns when it doesn't fit, naming which caps to lower.
+
+**`G_app`'s own limits are fixed.** They are set once by `skrynia-setup`
+(`setupInstallation`, `skrynia/devices.js:231`), and a grant's limits can't
+be changed. An installation set up before the cache term was in the sizing
+above needs a new `G_app` with larger limits, delegated from the root token,
+and then every device re-issued under it (the cost decision D4 names). No
+such installation exists on the real vau.place for this branch, which hasn't
+been released; test installations are simply set up again.
+
+**Raising one browser's cap**, from the Devices page on an owner device (the
+grant operations can't change a grant's limits):
+
+1. Run the room check with the new cap in place of the old one.
+2. `delegate` a new `G_cache` for that device with the larger limits. Issue
+   no user token for it.
+3. `modify` `R/admin/<dev>` (with `ifSha256`) so that its `cache` entry
+   names the new grant, with `replaces` naming the old grant id and issuer.
+4. `revokeGrant` the old grant, then `modify` `R/admin/<dev>` again to drop
+   `replaces`. An owner device that finds a `replaces` left by an
+   interrupted raise finishes step 4 (`grant_not_found` counts as done).
+
+The device's token for the old grant is then refused. It reads
+`R/admin/<dev>`, finds a `cache` entry whose grant id differs from the one
+it holds, and issues itself one token from that issuer (once per grant id,
+so the quota pays for no spare tokens). If the entry names the same grant
+id it holds, or the device is marked `removed`, it issues nothing and stops
+dropping: its grant was revoked on purpose. Its objects stay, because they
+belong to the folder, not to the grant.
 
 ## First installation (once)
 
@@ -171,7 +228,7 @@ cryptography in the design (decision D18). Decrypted content (JSON):
 
 ```json
 {"format":1,"root":"vy/<64 hex>","device":"<16 letters>","label":"Laptop",
- "tokens":{"own":"...","reg":"...","media":"...","jobs":"...","cache":"...","read":"..."},
+ "tokens":{"own":"...","reg":"...","media":"...","jobs":"...","read":"..."},
  "owner":null,
  "restoreFrom":null,
  "expires":"2027-01-06T10:00:00Z"}
@@ -179,16 +236,23 @@ cryptography in the design (decision D18). Decrypted content (JSON):
 
 `owner` holds the owner token (and its grant id and the invite token) only
 in an owner link. `restoreFrom` (optional) names an old device folder to
-continue (see "Restoring").
+continue (see "Restoring"). The invitation carries no cache token: a
+browser issues its own from `R/admin/<dev>` (step 2 below and "Browsers that
+joined before the cache folder").
 
 ## Joining a device
 
 On an owner device, "Add a device":
 
-1. Pick a fresh `<dev>` (16 random letters; retry if `R/dev/<dev>` exists).
-2. `delegate` the six device grants from the owner token (`G_cache` with
-   the cache cap, the others with `G_app`'s limits); `issueToken` on each;
-   write the six issuer tokens to `R/admin/<dev>`.
+1. Ask whether the new installation is a browser (the default) or a
+   computer running Node (`volodyslav join`), and pick a fresh `<dev>` (16
+   random letters; retry if `R/dev/<dev>` exists).
+2. `delegate` the five device grants from the owner token with `G_app`'s
+   limits, and `issueToken` on each. For a browser, also run the room check
+   ("Limits") and `delegate` `G_cache` with the cache cap, issuing no user
+   token. Write the issuer tokens, and for a browser the `cache` entry, to
+   `R/admin/<dev>`. If the room check fails, the browser joins without a
+   cache folder and the Devices page says why.
 3. `create` the invitation object and show the link (and a QR code).
 
 On the new installation, opening the link:
@@ -203,7 +267,10 @@ On the new installation, opening the link:
 5. At the first synchronization, `create R/dev/<dev>` with its fingerprint
    as `writer` and its nonce as `installation`. If it fails with
    `object_exists`: read it; if either differs, this link was already used
-   by another installation, so stop and say so.
+   by another installation, so stop and say so. A browser then reads
+   `R/admin/<dev>`; if it has a `cache` entry, the browser calls
+   `issueToken` on it once and keeps the grant id and the user token in its
+   transport settings. A Node install skips this.
 6. The invitation is deleted by an owner device once it sees `R/dev/<dev>`
    registered, or once it has expired. The new device holds no invite
    token, so it can't delete it itself. Only the device that wrote the
@@ -233,7 +300,12 @@ Restore, done from an owner device ("Restore device"):
 
 1. Revoke every user token of the old device's grants (issuer tokens
    from `R/admin/<old>`). The old installation, if it is still alive
-   anywhere, can no longer write. Its folder is now frozen.
+   anywhere, can no longer write. Its folder is now frozen. Its `G_cache`
+   is revoked whole (`revokeGrant`), not only its token: the issuer token
+   is in `R/admin/<old>`, which the old installation can read, and a
+   browser re-issues itself a cache token when its own is refused
+   ("Limits"), so a revoked token alone would not stop it. Before that,
+   `R/admin/<old>` is marked `removed` (`modify` with `ifSha256`).
 2. Make a **new** device `<new>` exactly as in "Joining", with
    `restoreFrom: <old>` in the invitation.
 3. The new installation reads `R/d/<old>/state`. If absent (the old device
@@ -244,8 +316,11 @@ Restore, done from an owner device ("Restore device"):
    writer.
 4. The winner restores from the old folder (spec 04, "Absent restore") and
    publishes from then on in `R/d/<new>/`. It starts with an empty cache
-   folder `R/c/<new>/`. The old cache folder `R/c/<old>/` is named by no
-   stub anywhere, so the owner device deletes it, as in "Removing a device".
+   folder `R/c/<new>/`. It restores from the old folder's published
+   records, never from `R/c/<old>/`, so the old cache folder is named by no
+   stub anywhere; the owner device empties it right after making the link,
+   as in "Removing a device", including what happens when that is
+   interrupted.
 
 This is continuation-safe in the sense of `docs/specs/database-lifecycle.md`
 §4.1: the old folder's state never moved backwards, it is frozen, and the
@@ -253,16 +328,25 @@ writer continues in exactly one place.
 
 ## Removing a device
 
-`revokeGrant` on its grants (owner device). Its folder stays, so its
-records remain available to every device.
+On an owner device:
 
-Its cache folder stays too, because `revokeGrant` never deletes objects
-(`skrynia/devices.js:183-191`). It holds only data that is also in the
-published Journal, so the owner device then deletes it with the owner
-token: `list R/c/<dev>/*`, then `delete` each key with `ifSha256`. If that
-stops halfway (closed tab, offline), the Devices page shows the device as
-"removed, cache not yet emptied" and finishes the next time it is open on an
-owner device. Nothing is lost if it never finishes; it only costs quota.
+1. `modify` `R/admin/<dev>` (with `ifSha256`) to mark it `removed`.
+2. `revokeGrant` on each of its grants, `G_cache` included. Its folder
+   stays, so its records remain available to every device.
+3. Empty its cache folder, which stays too, because `revokeGrant` never
+   deletes objects (`skrynia/devices.js:183-191`). It holds only data that
+   is also in the published Journal, so the owner device deletes it with
+   the owner token: `list R/c/<dev>/*`, then for each key `head` it and
+   `delete` it with `ifSha256` set to the hash `head` reported (a damaged
+   object doesn't hash to its name; spec 12, "Cleaning up").
+
+If this stops after step 1 (closed tab, offline), any owner device's Devices
+page sees the `removed` mark, shows the device as "removed, cache not yet
+emptied", and finishes steps 2 and 3 the next time it is open
+(`grant_not_found` and `object_not_found` count as done). Nothing is lost if
+it never finishes; the folder only costs quota, and the room check for new
+caps counts it ("Limits"). Because the mark comes first, no interruption
+leaves a revoked device that no owner device knows about.
 
 Revoking stops writes only. `get` is public by key, so a removed
 installation that still has `R` can keep reading every state, segment and
@@ -280,23 +364,66 @@ anything, so past the limit they go over it and Settings says why ("this
 browser has no space on vau.place yet; an owner device can add it on the
 Devices page"). Transport settings without a `cache` token stay valid.
 
-On an owner device, the Devices page lists such devices with **Add cache
-folder**. For each one it:
+On an owner device, the Devices page lists every device whose
+`R/admin/<dev>` has no `cache` entry and is not marked `removed`, with
+**Add cache folder**. The page can't tell a browser from a Node install
+(neither the registration nor `R/admin/<dev>` says), so the owner picks the
+browsers by their labels; a Node install given one never uses it, which
+costs the grant's 2048 bytes and its cap in the room check, and the page
+offers to remove it again. For each one it:
 
-1. `delegate`s `G_cache` for that device from the owner token, with the
-   cache cap; `issueToken` on it;
-2. adds the new issuer token to `R/admin/<dev>` with `modify` and `ifSha256`
-   (the object was created once; this is its one planned change, and the
-   hash check stops two owner devices from overwriting each other). If
-   `R/admin/<dev>` already names a `cache` issuer, it stops and uses that
-   one.
+1. runs the room check ("Limits") with the new cap, and stops with its
+   message if it fails;
+2. `delegate`s `G_cache` for that device from the owner token, with the
+   cache cap, and issues **no** user token (an owner-issued token would
+   never reach the device, and every token after a grant's first costs
+   128 bytes of quota);
+3. adds the `cache` entry (grant id, issuer token, cap) to `R/admin/<dev>`
+   with `modify` and `ifSha256`. If `R/admin/<dev>` has meanwhile gained a
+   `cache` entry (another owner device was quicker), it revokes the grant
+   it just made and uses that one.
+
+If this stops between steps 2 and 3, a grant exists that nothing names; it
+costs 2048 bytes and its cap is not counted by the room check. The page
+keeps the grant ids it delegated in its local store until step 3 is done,
+and revokes any it finds left over the next time it opens.
 
 The device itself, at its next synchronization, reads `R/admin/<dev>` (any
 holder of `R` can, see "Where issuer tokens live"), finds the `cache`
-issuer, calls `issueToken` on it, and keeps the user token in its transport
-settings. No new link is needed. The owner device does the same for its own
-folder. A device that never synchronizes again never gets one, which costs
-only the unused grant.
+entry, calls `issueToken` on it once, and keeps the grant id and the user
+token in its transport settings. No new link is needed. The owner device
+does the same for its own folder. A device that never synchronizes again
+never gets one, which costs only the unused grant.
+
+## What the code must change
+
+Stage 3 of spec 12 builds this. Today's code (`skrynia/devices.js`,
+`skrynia/settings.js`) knows five grants only:
+
+- `readDeviceIssuers` (`devices.js:151-160`) returns exactly the five roles
+  and throws when one is missing, and ignores anything else in
+  `R/admin/<dev>`. It must also return the optional `cache` entry (its
+  shape differs: no user id, a cap) and the `removed` mark and any
+  `replaces`, and keep accepting objects without them.
+- `freezeDevice` and `removeDevice` (`devices.js:168-191`) walk the five
+  issued roles, so they would skip `G_cache`. Both must `revokeGrant` the
+  cache grant (freezing its token is not enough, see "Restoring"), and the
+  owner-side steps above (mark, revoke, empty) wrap them.
+- `delegateWithToken` (`devices.js:83-90`) always issues a user token. The
+  cache grant needs a delegate without one.
+- `issueDevice` (`devices.js:113-143`) gives every grant `G_app`'s limits.
+  It takes whether the device is a browser, delegates `G_cache` with the
+  cache cap only then, after the room check, and writes the `cache` entry.
+- `DeviceTokens` (`settings.js:15-22`) gains an optional `cache` with its
+  grant id; transport settings without it stay valid, and a Node install
+  never has one.
+- The engine's sync issues the browser's own cache token when
+  `R/admin/<dev>` names a cache grant it doesn't hold, and never when the
+  device is marked `removed`.
+- `skrynia-setup` sizes `G_app` with the cache term ("Limits"), and
+  `skrynia/layout.js` gains the cache keys (`R/c/<dev>/...`).
+- The header comment of `devices.js` ("Five narrow grants") stays true and
+  gains a line for `G_cache`.
 
 ## Node installs (bridge period, spec 07)
 
@@ -307,9 +434,9 @@ presence of that database selects the Skrynia transport for synchronize
 and reset; without it the installation stays on Git. The first Node device
 can instead be set up directly by `volodyslav skrynia-setup`.
 
-A Node install gets the same six grants and never uses `G_cache`: a Node
-database stores everything locally (spec 12, "Only browser databases do
-this").
+A Node install gets the five grants and no `G_cache`: a Node database
+stores everything locally (spec 12, "Only browser databases do this"), so
+"Add a device" makes a computer's link without one.
 
 ## Identity summary
 

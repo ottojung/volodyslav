@@ -57,7 +57,11 @@ Manifest (JSON):
 ## Upload (the device that captured it)
 
 1. The capture's bytes are written durably on the device with the entry.
-   This is the original; it is never treated as cache.
+   This is the original, and the only copy until step 2 has stored its
+   manifest; until then it is never treated as cache. Once the manifest is
+   on vau.place, the asset objects are a copy, and a browser under its
+   storage limit may drop the file's local contents like any other device
+   (spec 12, "Media"); it fetches them back as in "Download and cache".
 2. The uploader, before every publish:
    1. `create` each chunk `c<i>`. On `object_exists`: `head`; same
       SHA-256 → already done; different → `StoreIntegrityError`

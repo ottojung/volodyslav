@@ -49,7 +49,7 @@ noted.
 | D1 | Privacy of stored data | Secret 256-bit root, plaintext on vau.place | High: moving to encryption means a new root and a full republish. A revoked device can still read. |
 | D2 | Reset to another device | Rebuild the target from its records | Low |
 | D3 | Pre-Journal databases | Not supported by this transport; update through Git first | Low |
-| D4 | Device write limits | Five narrow grants per device | Medium: re-issuing every device |
+| D4 | Device write limits | Five narrow grants per device, and a sixth for a browser's cache folder (`G_cache`, spec 12; spec 03) | Medium: re-issuing every device |
 | D5 | Who can add devices | Only owner devices hold the delegating token | Low |
 | D6 | An installation that lost its data | Restore its old writer into a new folder when the old folder has published | Low |
 | D7 | AI keys | Entered on each device, kept only there | Low |

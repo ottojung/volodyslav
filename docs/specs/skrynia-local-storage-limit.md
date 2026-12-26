@@ -1,6 +1,7 @@
 # 12. A storage limit for the browser, with vau.place behind it
 
-Status: proposal, revised 2026-12-26 (section "What changed on Dec 26").
+Status: proposal, revised 2026-12-26 (section "What changed on Dec 26",
+and its list "Changed after the second review").
 Partly built, on branch `next-waterfall-skrynia`: head records by reference
 and the narrowed sync reads (stages 1 and 1b), the shared `blobs` table, the
 byte count and the local blob cleanup (stage 2). Nothing is dropped yet, and
@@ -22,9 +23,12 @@ vau.place and fetching them back when they are needed.
 - **What can be dropped:** old Journal records (in ranges of small records,
   or one by one when a record is 4 KiB or more), node values of at least
   4 KiB, and the contents of photos and audio. Each one only once it is
-  synced: its meaning is also in the Journal on vau.place, or, for media, the
-  file itself is already stored there. So losing the whole cache folder
-  never loses data; at worst this browser has to be reset from vau.place.
+  synced: for a Journal row, a sealed segment or page that this device
+  published covers it; for a value, the record that explains it is
+  published; for media, the file itself is already stored there. So losing
+  the whole cache folder never loses data; at worst this browser has to be
+  reset from vau.place. This rests on a few facts that tests keep true
+  (section "Why losing the cache folder loses nothing").
 - **Media is never uploaded twice.** A dropped photo or recording is fetched
   from the asset objects it was already uploaded to (spec 05). Only Journal
   rows and values go to the cache folder.
@@ -40,10 +44,12 @@ vau.place and fetching them back when they are needed.
 - **Where the seam is:** the database layer. A stored row is either its bytes
   or a stub. Code above the database never sees a stub, only an error,
   `MissingDataError`, that says something must be fetched. A pull that meets
-  one lets go of the graph lock, fetches, and starts again.
+  one lets go of the graph lock, fetches, and starts again. Maintenance work
+  (sync, migrations, reset, rebuild) already holds the exclusive lock while
+  it talks to vau.place, and fetches inside its own pass, one item at a time.
 - **What is new:** the stub (for a value, a Journal range, a large Journal
   row, a file's contents), the shared `blobs` table, an access-time table,
-  `MissingDataError`, the cache folder with one more grant per device
+  `MissingDataError`, the cache folder with one more grant per browser
   (`G_cache`, spec 03), and a cleanup that deletes cache objects no stub
   names any more.
 
@@ -62,6 +68,36 @@ and is used only when a cache object is lost or damaged. Section "Why not the
 synced Journal" says what the old design needed. The rest (one limit, the
 score, the lock, access times, the floor, the `blobs` table, fetching outside
 the graph lock) is unchanged.
+
+**Changed after the second review** (a fresh reviewer read the Dec 26
+version against the code the same day):
+
+- A Journal row counts as synced only when a **sealed segment or page** this
+  device published covers it, never a tail segment, and never the row at an
+  author's published end, because the publish reads those rows again
+  (fact 10). The publish's readers are now in the readers table, and they
+  refuse a stub instead of publishing its text as a record.
+- Migrations, reset and the first publish after a migration **fetch inside
+  their own pass**, streaming, without pinning, under the exclusive lock
+  they already hold; equality is checked by hash. An identity migration
+  carries stubs as they are and fetches nothing. What an updated browser
+  does offline is stated (it waits, and only when its migration must fetch).
+- `G_app` can't be overcommitted: an owner device checks its room before it
+  gives or raises a cache cap. Node installs get no `G_cache`. Removal and
+  restore revoke `G_cache` and empty the old cache folder, and say what
+  happens when that is interrupted (spec 03).
+- **Every head has a row or a header stub**, kept by every step that admits
+  a head, with a fallback fetch at a cold start.
+- The synced test uses the version of **the replica holding the row**, and
+  recovery checks published bytes against a known hash before trusting them.
+- An item with no access time counts as **first seen at the drop pass**
+  instead of reading a time the stub never stored.
+- Cache cleanup deletes with the hash `head` reports, so a damaged object
+  can be deleted.
+- Spec 03's procedures for the cache grant were made consistent with the
+  code (five roles today, a token nobody used, credentials that cost quota).
+- The claim that losing the cache folder loses nothing now names the facts
+  it rests on and the end-to-end test that must pass.
 
 ## What Lemko decided
 
@@ -139,7 +175,35 @@ everything else, not from the synced Journal.
    every read error in `UnificationReadError`
    (`database/unification/core.js:255-294`), and reads both sides' values
    through the stub-resolving `get` (`database/unification/db_to_db.js:193`,
-   `:205`).
+   `:205`), the target's only to compare it (`equals`, `:213`).
+10. **Publishing rereads old local records.** A publish reads this device's
+    records through `localRecordTexts` and `localRecordText`
+    (`skrynia_sync/local_cut.js:121-146`). Besides the new records, it
+    rereads (a) the record at each author's last published end, to check
+    nothing was rolled back (`publish.js:160`); (b) every record of the
+    author's tail segments whenever the tail reaches 32 segments or 1 MiB,
+    because the tail is then cut again into sealed segments
+    (`skrynia/plan.js:152-157`, `segments.js:18-21`); and (c) after a
+    migration, every record of every author, because every segment and page
+    is encoded again (`plan.js:171`, `publish.js:209-213`). Sealed segments
+    and pages are never reread otherwise: paging only lists them
+    (`plan.js:115-126`). `localRecordTexts` yields any string
+    (`database/types.js:548`, `isJournalText`), and it counts records instead
+    of checking their keys, so a hole shows only as the final "not all held
+    locally" (`plan.js:102`).
+11. **Sync and migrations already run with the database closed.** A
+    synchronization closes the graph and its database, then publishes and
+    imports while holding the exclusive lock (`interface/lifecycle.js:342`,
+    `:376-398`, `skrynia_sync/synchronize.js:104`), so it already talks to
+    vau.place with no entry save running. A version migration runs inside the
+    first graph access after the engine starts, before any graph exists, under
+    the same exclusive lock (`interface/lifecycle.js:78`, `:201-262`, called
+    lazily through `ensureInitialized`); until it finishes, the engine answers
+    no request, and if it fails, the next request tries again. The service
+    worker takes over with a new build as soon as it is downloaded
+    (`frontend/src/sw.js:21-29`), so the first start of a new build can happen
+    offline. Every migration in the release lineage today uses the identity
+    codec (`interface/lifecycle.js:250`).
 
 **Orders of magnitude** for one replica of an upgraded database with a
 history of roughly ten thousand entries:
@@ -179,13 +243,19 @@ R/c/<dev>/<sha256>.<i>      chunk i (0, 1, 2, ...) of a dropped item over 4 MiB
   out every name from the stubs alone. A chunk is checked through the hash
   of the whole item.
 - **Its own limits.** `G_cache` has its own `maxBytes` and `maxObjects`
-  (default 1 GiB and 100,000 objects, spec 03), so a full cache folder can
-  stop only drops, never publishing.
+  (default 1 GiB and 100,000 objects, spec 03). Every cache object is also
+  charged to `G_app`, so a full cache folder stops only drops, never
+  publishing, only while `G_app` has room for every cache cap at once; the
+  owner device checks that before it gives or raises a cap, and refuses
+  otherwise (spec 03, "Limits").
+- **Only browsers have one.** A Node install stores everything locally and
+  gets no `G_cache` (spec 03).
 - **Key length:** `vy/` 3 + 64 + `/c/` 3 + 16 + `/` 1 + 64 + `.99` 3 = 154
   bytes, under the limit of 255.
 
 The cache folder holds only synced data (section "What may be dropped"), so
-it is a cache in the strict sense: deleting all of it loses nothing.
+it is a cache in the strict sense: deleting all of it loses nothing, for the
+reasons and under the tests in "Why losing the cache folder loses nothing".
 
 ## The stub
 
@@ -246,16 +316,60 @@ payload, exactly as the retained state keeps it, fact 6):
 The record's hash is the stub's `sha256`, because the row's text is the
 record's text. So `readHeadHeader` checks the stub's hash against the
 shard's hash and takes the header from the stub, and a cold start needs no
-fetch. A small head inside a dropped range keeps a header stub of its own at
-its key, with no object of its own: its bytes are in the range, and a stub
-under 4 KiB means "look in the range stub that covers this coordinate". When
-a node gets a new head, the old head's header stub is simply stale: readers
-of the range read the range, and only `readHeadHeader` reads header stubs.
-Header stubs are part of the floor, a few hundred bytes for each head in a
-dropped range.
+fetch. (Today it hashes whatever string is at the key,
+`retained_shard_reader.js:63-67`, so it must recognize a stub first.) A
+small head inside a dropped range keeps a header stub of its own at its key,
+with no object of its own: its bytes are in the range, and a stub under
+4 KiB means "look in the range stub that covers this coordinate". When a node
+gets a new head, the old head's header stub is simply stale: readers of the
+range read the range, and only `readHeadHeader` reads header stubs. Header
+stubs are part of the floor, a few hundred bytes for each head in a dropped
+range.
+
+**Every head has a row or a header stub.** The rule: in either replica, the
+record each node's retained state names as its head is at its key either as
+the full row or as a header stub. Header stubs written at drop time are not
+enough, because a later step can make an older, already dropped record a
+node's head:
+
+- a reset keeps the identity of the records it preserves
+  (`journal_reset/equivalence.js:13`), so the head it settles on can be an
+  old record of another author;
+- a migration carries dropped rows as their stubs (section "Migrations,
+  rebuild and reset"), heads included;
+- the commit and sync's import normally admit records they have just
+  written as full rows, which meet the rule by themselves; they check it
+  anyway, so that a later change to how heads are chosen can't break the
+  rule without a test failing.
+
+So **every step that admits a head** (the commit, sync's import, reset, the
+migration, the x/y catch-up) checks whether the new head's row is a stub or
+inside a range stub, and if so writes the header stub in the same batch as the
+retained-state change. It needs the record's header for that: the commit and
+the import already hold the record; reset and the migration hold the exclusive
+lock and fetch the range first, inside their pass. The x/y catch-up copies
+header stubs with the rows. A test drops every range, then runs each of these
+steps so that it picks an old head, and checks the invariant in both replicas.
+
+**And a fallback.** If `readHeadHeader` still finds no row and no header
+stub at a head's key (`retained_shard_reader.js:59-61` today returns "names
+a missing head record"), it looks for a range stub covering the coordinate,
+fetches that range from the cache folder, takes the record from it, checks
+the hash, and writes the header stub back. So a cold start needs a
+connection only in that case, which the rule above should make never happen;
+the fallback logs it as a bug. It runs only where fetching is allowed: at the
+engine's start and in maintenance passes, which hold the exclusive lock. A
+commit never fetches ("Head records by reference"), so a commit whose cold
+read meets this fails with an error naming the head, and the engine runs the
+same repair under the exclusive lock before the next commit (offline, the
+next commit waits for a connection; the rule makes this a bug, not a path).
 
 **A Journal row is never confused with a stub.** A record always has `id`
-and `kind` at its top level; a stub has neither.
+and `kind` at its top level; a stub has neither. But both are strings to
+every reader that only asks whether a row is text (`isJournalText`,
+`database/types.js:548`), so each reader in the table below tells them apart
+explicitly, and a stub is never published, copied to a peer or hashed as if it
+were a record.
 
 **Each writer's last range stays**, in both replicas, large rows included.
 So every reader that looks only at a writer's end (its length, its head, its
@@ -271,8 +385,9 @@ a cache object is lost or damaged ("When things go wrong"). The test stays,
 because that recovery checks the hash and would fail without it.
 
 **Readers of local Journal rows** must know range and row stubs. The review
-of Dec 25 found these, and they are unchanged by Dec 26 except that a stub's
-bytes now come from the cache folder:
+of Dec 25 found the first six; the second review of Dec 26 found the
+publish's readers (fact 10), which the first list missed. A stub's bytes now
+come from the cache folder:
 
 | Reader | Where | With a dropped range or row |
 | --- | --- | --- |
@@ -281,7 +396,12 @@ bytes now come from the cache folder:
 | prefix and suffix readers, which refuse holes | `sublevel_source.js:218-235` | read a range stub as its rows and a row stub as its row: fetch them by key, or throw `MissingDataError` |
 | x/y catch-up, which compares the text at the inactive replica's frontier | `journal_publish/journal_suffix_keys.js:209-216` | compares the stub rows; copies a stub row as a row; never falls back to a whole-replica copy because of a stub |
 | `holdsSameRecords` | `journal_publish/incorporated_source.js:202` | compares hashes where either side holds a stub |
-| a cold start's head reads | `retained_shard_reader.js:45-79` | reads the header from a head stub, with no fetch |
+| a cold start's head reads | `retained_shard_reader.js:45-79` | reads the header from a head stub, with no fetch; falls back to fetching the covering range when a head has no row and no header stub (above) |
+| the publish's record reader, one author's records in order | `skrynia_sync/local_cut.js:121-133` (`localRecordTexts`) | checks that each row's key is the coordinate it expects (today it only counts); refuses a row stub, a header stub and a hole with `MissingDataError`, never yields a stub's text as a record; and, only when its caller asks for it (after a migration, below), fetches a range or row stub from the cache folder and yields its rows, one range in memory at a time |
+| the publish's single-record reader | `local_cut.js:142-146` (`localRecordText`) | refuses a stub with `MissingDataError` instead of returning its text; never answers `undefined` for a dropped row, because `undefined` means "rolled back" to its callers (`publish.js:160`, `:218`) |
+| the rollback check at each author's last published end | `skrynia_sync/publish.js:160` | the row at a published end is never dropped (section "What may be dropped"), so it reads a full row |
+| the tail merge, at 32 tail segments or 1 MiB | `skrynia/plan.js:152-157` | reads only rows in tail segments, which are never dropped |
+| the re-encoding after a migration | `plan.js:171-196`, called at `publish.js:209-213` | after a migration that carried stubs, fetches the dropped ranges from the cache folder in one streaming pass inside the publish (section "Migrations, rebuild and reset") |
 
 Each replica keeps its own Journal stubs; the drop pass drops a range in each
 replica whose rows pack to the same bytes, and both stubs name one cache
@@ -367,18 +487,37 @@ row, or the contents of a photo or recording. It may be dropped only when
 all of these hold:
 
 - **It is synced**, so that losing the cache folder loses nothing:
-  - a Journal row, once this device's own published state covers it at the
-    database's current version: `authors[A].end` is at or past the row's
-    coordinate, and the state's `databaseVersion` is the local one. This
-    covers other devices' records too, because a device republishes every
-    record it holds (spec 02, "Duplication across devices"). So the test is
-    the same for every author, and recovery never depends on another
+  - a Journal row of author A, once a **sealed segment or a page** of A in
+    this device's own last confirmed layout (the layouts kept with the
+    published state, `publish.js:194`) covers its coordinate, and that
+    state's `databaseVersion` equals the database version of **the replica
+    that holds the row** (`x` and `y` can differ for a while after a
+    migration). A tail segment never counts: the publish cuts the tail again
+    whenever it grows (fact 10), so its rows are read again. The row at A's
+    published end never counts either, because the next publish reads it to
+    check for a rollback (`publish.js:160`); that is one row per author.
+    This covers other devices' records too, because a device republishes
+    every record it holds (spec 02, "Duplication across devices"). So the
+    test is the same for every author, and recovery never depends on another
     device's folder. (Another device's record could also count as synced as
     soon as it was read from vau.place; this one test waits at most one
     publish longer. Coordinator's pick, marked as such.)
+  - Why the version matters: within one database version, the bytes of the
+    record at a coordinate never change, so a sealed segment published at
+    that version holds exactly the row's bytes. A migration may change them,
+    and then the published copy at the old version is no copy of the new
+    row. (An identity migration doesn't change them, which is why it may
+    carry stubs into the new version's replica; see "Migrations, rebuild and
+    reset".) The recovery path does not rely on this alone: it trusts
+    published bytes only after they hash to the stub's hash ("When things go
+    wrong").
   - a value, once every row naming its blob qualifies: the row belongs to a
     replica, not the staging namespace; its node has no merge rule; and the
-    node's head record in that replica is synced as above. The drop pass
+    node's head record in that replica is published: the confirmed state's
+    `authors[A].end` is at or past it, at that replica's database version.
+    Here a tail segment counts, because a value is never reread by the
+    publish; only its recovery reads the record, through whatever layout is
+    published then. The drop pass
     finds the rows by the same scan as cleanup (every `values` row is small
     once large ones are stubs).
   - a file's contents, once its manifest is on vau.place (`media-done`,
@@ -499,10 +638,9 @@ Reading the contents of a dropped file throws `MissingDataError`, never "not
 found", and the fetch is spec 05's download (`skryniaSync.fetchMissingMedia`,
 `skrynia_sync/media.js:100`), which checks each chunk and the whole file.
 
-This changes one line of spec 05 once the limit is built: "This is the
-original; it is never treated as cache" holds only until the file is
-uploaded. After that, the device that captured a file may drop it like any
-other device.
+Spec 05 says so too: a captured file is the only copy until its manifest is
+on vau.place, and never dropped before; after that, the device that captured
+it may drop its contents like any other device.
 
 ## Access times
 
@@ -512,11 +650,22 @@ other device.
   batch that happens anyway (an entry save, a sync), or after five idle
   minutes, and on `pagehide` as a best effort. A write batch already in the
   database layer carries them; no extra round trip.
-- **After a crash.** Times not yet written are lost. A missing time is read
-  as the time the item was written or fetched, which is stored with the item
-  when it is created, so it costs nothing. An item used just before a crash
-  can look older than it is, and may be dropped and fetched once more. Items
-  used since startup are protected by the in-memory map.
+- **An item with no time.** Nothing stored with an item holds a time: a
+  value stub has exactly three keys (`value_blobs.js:95`), a blob holds only
+  the row's text, and range and row stubs hold only a hash and a size. So
+  when the drop pass meets a candidate with no row in the access table (it
+  is new since the last write-out, or the table is new), it writes "first
+  seen now" for it into the table, in the access-time write-out, and scores
+  it as used now. Coordinator's pick, marked as such: it works the same for
+  all four kinds of item without reading any content (Lemko's "generic"
+  rule), changes no stored format, and errs toward keeping an item one more
+  pass rather than dropping something just used. The other times at hand
+  were worse: a head header's `modifiedAt` exists only for values and says
+  when the value changed, not when it was read; a record's own time exists
+  only for Journal rows and needs the record read.
+- **After a crash.** Times not yet written are lost, so an item used just
+  before a crash keeps its older time and may be dropped and fetched once
+  more. Items used since startup are protected by the in-memory map.
 - **Why this is enough.** In the simulation, losing every access time (only
   creation times kept) changed the bytes fetched by about 2% under the
   size-aware score, against four times as much under pure least recently
@@ -572,9 +721,9 @@ dropped file's contents come from its asset objects instead (spec 05). A
 value that was fetched is written back as its `blobs` row, in a small batch
 of its own taken under the same lock mode a pull uses, so it never meets a
 drop pass or a cleanup; adding a blob only makes a stub readable again. A
-fetched Journal range or row stays in memory, pinned, for the operation that
-asked for it, and is not written back: the operations that read old records
-(sync far back, migrations, rebuild) read each once per pass.
+fetched Journal range or row is not written back. A pull or a screen keeps
+what it fetched in memory, pinned, until it is done; a maintenance pass
+(below) keeps only the range it is reading.
 
 A pull never waits for the network while it holds the lock.
 
@@ -603,8 +752,8 @@ A pull never waits for the network while it holds the lock.
    (`event_audios_list/compute.js:68-86`). Otherwise a dropped file would
    commit a wrong value, and the Journal would publish it to every device.
    Code that wraps errors, such as the unifier's `UnificationReadError`
-   (fact 9), either lets it through unwrapped or is only used by batches
-   that fetch first (below); a test for each.
+   (fact 9), lets it through unwrapped, so that a maintenance pass that
+   meets one sees it as what it is; a test for each.
 5. **Side effects run once.** A restart repeats everything after the last
    committed nested pull. A node marked `hasSideEffects` (calories,
    transcription, `event_audios_list`) must read every input before its
@@ -628,9 +777,31 @@ catches it, fetches outside the lock, and asks again; a screen offline says
 it needs vau.place. A read inside a pull, such as `getOntologyDuringPull`,
 lets the error reach the pull loop.
 
-**Batches that know their keys ahead** (sync, the replica catch-up,
-migrations, rebuild-database, reset) fetch what they need before taking the
-lock: every stub in the rows they will read whose bytes are not local.
+**Maintenance passes fetch inside the pass.** Sync (with its publish),
+the replica catch-up, migrations, rebuild-database and reset already run
+under the exclusive lock with the graph closed, and sync already talks to
+vau.place there (fact 11). The rule "no network under the lock" is for
+pulls, whose lock entry saves and screens also need; it does not apply to
+these, which keep entry saves waiting today already.
+So a maintenance pass fetches what it meets, when it meets it, inside its
+own pass:
+
+- **Streaming.** It reads old rows in key order. When it reaches a range or
+  row stub, it fetches that one item, uses its rows, and lets go of them
+  before the next. It pins nothing and holds at most one range (about
+  1 MiB) or one large row at a time, so #1750's streaming of migrations
+  stays as it is. Fetching "before the lock" and pinning, as this spec said
+  before, would have held the whole dropped Journal in memory.
+- **Equality by hash.** Where a pass only needs to know whether two rows
+  are equal (the unifier's `equals` on the target's value,
+  `db_to_db.js:213`; the catch-up's comparison at the frontier;
+  `holdsSameRecords`), it compares the stub's hash with the hash of the
+  other row's stored text, and fetches nothing. The unifier's adapter reads
+  the target side raw for this, not through the resolving `get`.
+- **Offline.** A pass that meets a stub with no connection fails with
+  `MissingDataError` and changes nothing: each of them already stages its
+  work and commits it at the end (the inactive replica and a pointer switch,
+  or one batch). The next start or sync tries again.
 
 ## Saving an entry never needs a dropped value
 
@@ -656,7 +827,9 @@ the entry save declares it reads (today config), the graph's bookkeeping
 (`freshness`, `valid`, `timestamps`, `global` including the identifier map,
 Journal `state`, occurrence and retained-state rows, transport settings),
 the stubs themselves (headers of dropped heads included), each writer's last
-range, plus inline rows under 4 KiB and unsynced data.
+range, the rows in this device's published tail segments (at most about
+1 MiB per author) and the row at each author's published end, plus inline
+rows under 4 KiB and unsynced data.
 
 For roughly ten thousand entries it is a few tens of MB, counting the small
 rows in both replicas. It grows by about a kilobyte per entry: about 300
@@ -669,23 +842,70 @@ Settings shows the floor next to the limit and refuses a limit below it.
 
 ## Migrations, rebuild and reset
 
-- **A version migration** streams the retained history since #1750, and
-  reads kept values through the unifier (fact 9). It reads dropped rows and
-  values by key from the cache folder before each pass, without pinning them
-  across passes, so a small limit makes it fetch the history once per pass.
-  It writes the rewritten rows locally like any other write. The old cache
-  objects become garbage for the next cleanup once no replica's stubs name
-  them; the next drop pass uploads the new rows under their new hashes.
-  So a migration costs, on top of its fetches, an upload of about what is
-  dropped again afterwards. In the simulation a migration fetched about 30 to
-  70 MB at limits of 200 and 500 MB, and about 150 to 175 MB at 50 MB. It
-  waits until the browser is online.
+- **A version migration** builds its target in the inactive replica, under
+  the exclusive lock, and switches the replica pointer at the end (fact 11).
+  It streams the retained history since #1750, and reads kept values
+  through the unifier (fact 9). With dropped data it works like this:
+  - **History, identity codec.** Every migration in the release lineage
+    today uses the identity codec (`interface/lifecycle.js:250`), which
+    leaves every record's text as it was. The carry then copies a range
+    stub, a row stub or a header stub as it is, with no fetch: the bytes it
+    stands for are unchanged, so the same cache object still holds them,
+    and no new upload is needed. A test checks, for the identity codec, that
+    a carried row's text equals its source row's text, which is what makes
+    copying the stub correct.
+  - **History, any other codec.** The carry fetches each dropped range or
+    row inside its pass, one at a time, rewrites its records and writes them
+    as full rows. They are new bytes, not yet published at the new version,
+    so they stay local until the first publish at that version confirms
+    them; the store may go over the limit until then, and Settings says why.
+    The old cache objects become garbage once no replica's stubs name them.
+  - **Values.** A value the migration keeps is carried as its stub, so a
+    dropped one stays dropped and is not fetched. The unifier compares the
+    target's value by hash (section "Fetching ...", maintenance passes). A
+    value the migration's callback reads to transform is fetched inside the
+    pass. Today's callback only keeps, invalidates or deletes ordinary nodes,
+    and reads only the merge nodes' values, which are never dropped
+    (`incremental_graph/migration.js:158-198`), so it fetches no value.
+  - **Heads.** A carried head that is a stub gets its header stub in the
+    target too (the invariant in "The stub").
+  - **The first publish after it** re-encodes every segment and page
+    (fact 10). Where the migration carried stubs, the publish's record
+    reader fetches each dropped range from the cache folder, yields its rows
+    and lets go of them, one range at a time, inside the publish, which runs
+    in a sync, under the exclusive lock, online. Nothing is written back.
+    That costs one fetch of the dropped Journal per migration, about what
+    the simulation counted as a migration's fetches. If a fetch fails, the
+    publish fails before it changes anything, and the next sync tries
+    again; until then nothing new is dropped, because nothing is synced at
+    the new version yet.
+  - **Offline.** With the identity codec and today's callback a migration
+    fetches nothing, so it runs offline exactly as today. A migration that
+    does need a fetch and has no connection fails with `MissingDataError`
+    before its cutover, so the old replica is untouched. But the engine
+    serves nothing meanwhile: the new build can't open the old version's
+    graph, the migration runs inside the first graph access, and every
+    request retries it (fact 11). So reads and entry saves wait until the
+    browser is online, and the page says "This update needs vau.place once.
+    Your data is safe." Coordinator's pick, marked as such: keeping the old
+    database in use until then would mean holding a downloaded build back
+    from starting, which the service worker doesn't do today
+    (`frontend/src/sw.js:21-29`). It only matters for a future migration
+    whose codec changes record bytes or whose callback reads values.
+
+  In the simulation (before Dec 26, when every migration rewrote the
+  history) a migration fetched about 30 to 70 MB at limits of 200 and
+  500 MB, and about 150 to 175 MB at 50 MB; with the identity codec that is
+  now the first publish's fetch, and the migration itself fetches nothing.
 - **rebuild-database** rebuilds values from record payloads and streams the
   same way, fetching dropped ranges by key.
 - **Reset** (to another device's state) reads every current value of the
   receiving database today: stage 1b narrowed only sync's reads, not
-  reset's. So a reset fetches every dropped current value from the cache
-  folder before it takes the lock, then writes the target's rows as usual.
+  reset's. So a reset reads them one at a time inside its pass, under the
+  exclusive lock: it compares by hash where it only needs equality, and
+  fetches a dropped value where it needs the value itself, then writes the
+  target's rows as usual. A head it settles on gets its header stub (the
+  invariant in "The stub").
   Narrowing reset like sync is possible later and is not planned.
 - **Restore** from an old device folder reads that folder's records from
   vau.place, as today; the restored browser starts with an empty cache
@@ -716,12 +936,18 @@ once a day, and when the cache folder is full:
    every item pinned in memory and every item in the current drop pass's
    upload set. Release the lock. The set stays a superset of the names
    in use until the next drop pass, because only a drop pass writes stubs
-   that name cache objects, and the queue runs no drop pass until this
-   cleanup ends.
+   that name new cache objects (a migration's carry and the x/y catch-up
+   only copy stubs whose names are already in use), and the queue runs no
+   drop pass until this cleanup ends.
 2. `list R/c/<dev>/*` with the `G_cache` token, page by page (`listAll`).
-3. For every key not in the set, `delete` it with `ifSha256`: the hash in its
-   name, or for a chunk the hash `head` reports. A key that is already gone
-   is success.
+3. For every key not in the set, `head` it and `delete` it with `ifSha256`
+   set to the hash `head` reported, for every key alike. The hash in the
+   name would not do: a damaged object's bytes don't hash to its name, so a
+   delete conditioned on the name would be refused and the damaged object
+   would stay forever. A key that is already gone (at `head` or at
+   `delete`) is success; a delete refused because the hash no longer
+   matches means the object changed between the two calls, which only this
+   device can do, and is left for the next cleanup.
 
 A cleanup that stops halfway leaves garbage for the next one, never a
 missing object, because it deletes only names outside the set. Header stubs
@@ -746,7 +972,19 @@ itself, with no question to the user:
   device does when it writes its own value, and check the hash against the
   stub. This is what the value-row test guarantees.
 - a range or a large row: read the records from the segments this device's
-  published state names for that author (spec 02), and check the hash.
+  current published state names for that author (spec 02), find each one by
+  its coordinate, and check the hash.
+
+Published bytes are trusted only after a check, never because of where they
+were found. A record read from a segment must hash to what the local side
+already knows of it: for a large row, the row stub's `sha256`; for a head,
+the retained shard's hash; for the record at an author's published end, the
+state's `endSha`. A range is trusted when the rows read pack to bytes that
+hash to the range stub's `sha256`. A value is trusted when the lowered payload
+hashes to the value stub's `sha256`. A published state at another database
+version than the replica holding the stub may hold other bytes at the same
+coordinates (section "What may be dropped"); the check then fails, and the
+item counts as lost, below.
 
 The rebuilt bytes are written back locally (the item is then not dropped),
 and the damaged object is replaced at the next drop of that item
@@ -775,9 +1013,12 @@ uploaded in this pass), and retry that one `create` once. If it is refused
 again, stop dropping, keep everything local, go over the local limit, and
 warn: "The space this browser may use on vau.place is full." The same code
 would come back if `G_app` itself were full, because every ancestor is
-checked; spec 03 sizes `G_app` so that the cache caps fit, so the usual
-cause is the cache's own cap, and the warning names the cache. The cap is
-raised from an owner device (spec 03, "Limits").
+checked; an owner device gives or raises a cache cap only when `G_app` has
+room for every cap at once (spec 03, "Limits"), so the usual cause is the
+cache's own cap, and the warning names the cache. The cap is raised from an
+owner device. (If `G_app` were overcommitted anyway, for example by two
+owner devices raising caps at the same moment, a publish would meet the
+same refusal; spec 03 says how the Devices page notices.)
 
 **A second tab.** The Web Lock lets only one engine run in a browser; the
 other tab offers "Use here" (decision D14). So one cache folder has one
@@ -794,11 +1035,16 @@ they held only synced data.
 folder. The old device's cache folder is cleaned as for a removed device.
 
 **A revoked or lost device.** `revokeGrant` never deletes objects, so its
-cache folder stays. It holds only synced data, so it is garbage: the owner
-device that removes or restores the device deletes it with the owner token
-(list, then delete), as part of device management (spec 03). Until then it
-only costs quota. A lost device that still holds `R` can read it, but that
-tells it nothing `R` didn't already give it.
+cache folder stays, and stays charged to `G_app`. It holds only synced data,
+so it is garbage: the owner device that removes or restores the device
+empties it with the owner token (list, then `head` and delete each key), as
+the last step of the removal or restore (spec 03). If that is interrupted
+(the tab closed, the connection lost), the device is marked removed in
+`R/admin/<dev>` before the emptying starts, so any owner device's Devices
+page shows it as "removed, cache not yet emptied" and finishes it the next
+time it is open; meanwhile the folder only costs quota, which the room check
+for new caps counts. A lost device that still holds `R` can read it, but
+that tells it nothing `R` didn't already give it.
 
 **Unsynced data past the limit.** Nothing to upload yet: the browser goes
 over the limit and warns until a sync confirms the data.
@@ -814,11 +1060,53 @@ over the limit and warns until a sync confirms the data.
 | a drop pass meeting a write | can't happen: the batch holds the exclusive lock | |
 | a fetch | the stub, no local bytes | the next read fetches again |
 | writing back a fetched value | the blob row, or not | either way the stub is readable or fetchable |
-| writing access times | some times missing | they read as the item's creation time |
+| writing access times | some times missing | the item keeps its older time, or, with no time at all, counts as first seen at the next drop pass |
 | local blob cleanup | some garbage left | the next cleanup removes it |
 | cache cleanup | some garbage left on vau.place | the next cleanup removes it; it never deletes a name in use |
-| a migration rewriting dropped rows | the migration's own stages (inactive replica, then a pointer switch) | old cache objects stay named while either replica still has the old stubs, and are garbage after that |
+| a migration carrying or rewriting dropped rows | the migration's own stages (inactive replica, then a pointer switch) | carried stubs keep naming the same objects; with another codec, old cache objects stay named while either replica still has the old stubs, and are garbage after that |
+| a step that admits a head whose row is dropped | the head and its header stub together, or neither | one batch: nothing to repair |
 | a publish | the record is not yet marked as published | it can't be dropped until the next publish confirms it |
+| the first publish after a migration, while it fetches dropped ranges | nothing written yet: the fetched rows are only in memory | the next sync starts the publish again |
+| an owner device emptying a removed device's cache folder | some keys deleted; the device is already marked removed | any owner device finishes it later; until then it only costs quota |
+
+## Why losing the cache folder loses nothing
+
+The claim rests on the recovery path above, so on the same facts the design
+before Dec 26 rested on. Each is kept true by a test, and if one of them
+stops holding, the claim stops holding with it:
+
+1. **A value row is its record's lowered payload.** For a node without a
+   merge rule, the row a device writes for its own value holds exactly the
+   bytes of its head record's payload as `JSON.stringify` writes it
+   (`backend/tests/skrynia_value_row_matches_record.test.js`). Without this,
+   a lost value could not be rebuilt and checked. Merge-node values are
+   never dropped, because this fact doesn't hold for them (fact 4).
+2. **A dropped Journal row is in a segment the current published layout
+   names.** A row is dropped only when a sealed segment or page of this
+   device's confirmed layout covers it, at the version of the replica that
+   holds it, or it was carried as a stub by an identity migration from such
+   a row, which leaves its bytes as they were; within a version its bytes
+   never change; a later publish keeps covering it (the layout only grows,
+   and a migration's re-encoding covers the same coordinates); so the
+   recovery finds it through whatever state is published then. Old
+   segments are deleted only after a newer published state stops naming
+   them (spec 04, garbage collection), never while one still does.
+3. **Nothing unsynced is dropped,** and the drop pass checks each item again
+   under the exclusive lock before its batch.
+
+If a fact fails for one item, that item comes back through "Reset this
+browser from vau.place", which rebuilds from the same published state, and
+still loses nothing this device had published.
+
+**The test that has to pass:** an end-to-end test in a browser database,
+with a small limit, drops as much as it can (values, ranges, large rows,
+heads in dropped ranges), then deletes every object in the cache folder,
+then reads every node's value, runs a cold start, a pull of every node, a
+sync with a peer and the first publish after a migration, and checks that
+every value and every record equals what it was before the drop. A second
+run damages every object instead of deleting it. The stage that first drops
+anything (stage 4) is not done until this passes, and stage 5 extends it to
+Journal ranges.
 
 ## Why not the synced Journal
 
@@ -914,22 +1202,28 @@ and drops so the numbers can be checked.
 - **Speed:** a dropped value costs one `get` of its own bytes, probably 0.1
   to 1 second, outside the lock. A dropped old record costs one `get` of its
   range, at most about 1 MiB. Dropping itself costs uploads, also outside
-  the lock; saving an entry waits only for the local drop batch.
+  the lock; saving an entry waits only for the local drop batch. The first
+  publish after a migration fetches the dropped Journal once, inside a sync,
+  so that sync keeps entry saves waiting longer than usual.
 - **Offline:** anything dropped is unavailable offline, and nothing is
-  dropped offline. Saving entries keeps working, past the limit if it must.
+  dropped offline. Saving entries keeps working, past the limit if it must,
+  with one exception: after an update whose migration has to fetch, the
+  engine waits for vau.place before it serves anything (no migration today
+  needs that).
 - **Upload:** new. What is dropped is uploaded once (Journal rows and values,
   never media), and again after a migration changes it.
 - **Space on vau.place:** dropped Journal rows and values are stored twice
   there, once in the published Journal and once in the cache folder, up to
   the cache cap. `G_app`'s limits grow by the sum of the cache caps (spec
-  03). One more grant per device.
+  03). One more grant per browser, none for a Node install.
 - **Concepts:** the stub in its shapes (a value, a Journal range, a large
   Journal row, with a header for a head), the `blobs` table, the
   access-time table, `MissingDataError`, the cache folder and its cleanup.
   The Journal and the graph's rules don't change, and the grant service
   gains nothing: the cache folder uses `create`, `get`, `head`, `delete`
   and `list` as they are.
-- **Losing things:** losing the cache folder loses nothing; it costs fetches
+- **Losing things:** losing the cache folder loses nothing, as long as the
+  facts in "Why losing the cache folder loses nothing" hold; it costs fetches
   from the published Journal or, at worst, a reset of this browser. Losing
   vau.place's asset objects loses the photos and recordings that every
   device has dropped, as it would have before Dec 26.
@@ -943,9 +1237,9 @@ and drops so the numbers can be checked.
 | 1 | head headers in the retained replay state; a cold start keeps headers only | built (`6e127a14`, tests `cd1305d3`) |
 | 1b | a staged sync reads only the head rows it publishes | built (`0baf1022`) |
 | 2 | the `blobs` table, the byte count, the local blob cleanup after each sync, the `storage` message | built (`533965da`, `febcd6ae`) |
-| 3 | `G_cache` for new and already-joined browsers (spec 03); cache keys in `skrynia/layout.js` | not built |
-| 4 | the access-time table; the drop pass and the fetch for values; the cache cleanup; the pull loop and its rethrows | not built |
-| 5 | range, row and header stubs for the Journal, with every reader in the table above | not built |
+| 3 | `G_cache` for new and already-joined browsers, the room check, removal and restore that revoke it and empty its folder (spec 03, "What the code must change"); cache keys in `skrynia/layout.js` | not built |
+| 4 | the access-time table; the drop pass and the fetch for values; the cache cleanup; the pull loop and its rethrows; carrying value stubs through migrations and comparing by hash in the unifier; the end-to-end test that empties the cache folder | not built |
+| 5 | range, row and header stubs for the Journal, with every reader in the table above (the publish's included); the head invariant and its fallback; carrying Journal stubs through an identity migration and fetching them in the first publish after it | not built |
 | 6 | dropping the contents of uploaded media | not built |
 | 7 | Settings: the limit, the floor, the memory setting and the warnings | not built |
 
@@ -986,6 +1280,11 @@ Dec 26; its note says how):
 - The default cache cap (spec 03 proposes 1 GiB and 100,000 objects per
   browser), and whether removing a device should delete its cache folder at
   once (proposed) or leave it for him to delete.
+- Whether a future update whose migration must fetch dropped data may keep
+  the app waiting for vau.place when it first starts offline (proposed, and
+  no migration today needs it), or whether such an update should wait to
+  start until the browser is online, which needs a change to how the app
+  takes up a new build.
 - Whether to make the entry list's retained proof shard stop growing with
   every merged change. It is more than half of the floor's
   growth. This is a Journal change in the area of #1607, which he left
