@@ -13,16 +13,18 @@
  * deletes under the exclusive lock in one batch after checking again, so the blob row
  * is deleted only once its exact bytes are confirmed in the cache folder. `fetchBlob`
  * reads the item from the cache folder by its hash, checks it, and writes the blob row
- * back; a missing or damaged object is rebuilt from the local value record instead.
+ * back; a missing or damaged object is rebuilt from the value's record instead.
  */
 
 const skrynia = require('../../../skrynia');
-const { openJoinedTransport } = require('../skrynia_sync');
+const { heldStore, makeCacheItemFetcher, openJoinedTransport } = require('../skrynia_sync');
 const { liveDatabaseAccess, openDatabaseAccess } = require('../browser_storage');
 const { accessTimes } = require('../database');
 const { blobDropRefusal } = require('./synced');
 const { pinCacheItem } = require('./pins');
-const { CacheItemLostError, forgetLostItem, rebuildBlobFromRecords, rememberLostItem } = require('./recovery');
+const {
+    CacheItemLostError, forgetLostItem, isCacheItemLostError, rebuildBlobFromSources, recordSourcesOf, rememberLostItem,
+} = require('./recovery');
 
 /** @typedef {import('../browser_storage').BrowserStorageCapabilities & import('../skrynia_sync/transport').TransportCapabilities & { datetime: import('../../../datetime').Datetime }} ValueCacheCapabilities */
 /** @typedef {import('../browser_storage').ExclusiveDatabase} ExclusiveDatabase */
@@ -43,7 +45,7 @@ const { CacheItemLostError, forgetLostItem, rebuildBlobFromRecords, rememberLost
  * - `present`: the blob row was stored already;
  * - `fetched`: read from the cache folder and written back;
  * - `rebuilt`: its cache object was missing or damaged, and it was rebuilt from the
- *   local value record and written back;
+ *   value's record and written back;
  * - `unnamed`: no stub of the live browser database names it, so nothing is brought back.
  * @typedef {'present' | 'fetched' | 'rebuilt' | 'unnamed'} FetchOutcome
  */
@@ -141,8 +143,9 @@ async function dropBlob(capabilities, sha256, keptLocal, access = liveDatabaseAc
 /**
  * Bring the value blob of hash `sha256` back: read it from this browser's cache folder,
  * check it against its hash and size, and write its blob row back. A missing or damaged
- * object is rebuilt from the local value record; when that fails too, the item is
- * remembered as lost and `CacheItemLostError` says so. A read error of the cache folder
+ * object is rebuilt from the value's record, read locally or, when its row is dropped
+ * too, from its range; when that fails too, the item is remembered as lost and
+ * `CacheItemLostError` says so. A read error of the cache folder
  * itself (offline) passes through.
  * @param {ValueCacheCapabilities} capabilities
  * @param {string} sha256
@@ -189,13 +192,19 @@ async function fetchBlobWith(capabilities, sha256, exclusive) {
             text = skrynia.fromUtf8(await skrynia.readCacheItem(client, settings.root, settings.device, sha256, local.size));
         } catch (error) {
             if (!skrynia.isCacheObjectMissingError(error) && !skrynia.isCacheObjectDamagedError(error)) throw error;
-            capabilities.logger.logWarning({ sha256, error }, 'A cache object is missing or damaged; rebuilding it from the local record');
+            capabilities.logger.logWarning({ sha256, error }, 'A cache object is missing or damaged; rebuilding it from its record');
             outcome = 'rebuilt';
+            const sources = await exclusive(async (db, storage) => await recordSourcesOf(db, await storage.valueRowsNamingBlob(sha256)));
+            // A record inside a dropped range is read from the cache folder or the published Journal.
+            const fetcher = makeCacheItemFetcher(capabilities, client, settings, heldStore(store));
+            text = await rebuildBlobFromSources(sources ?? [], fetcher).catch((lost) => {
+                if (isCacheItemLostError(lost)) return undefined;
+                throw lost;
+            });
         }
-        const written = await exclusive(async (db, storage) => {
-            const bytes = text ?? await rebuildBlobFromRecords(db, await storage.valueRowsNamingBlob(sha256));
-            if (bytes === undefined) return false;
-            await storage.restoreLocalBlob(sha256, bytes);
+        const rebuilt = text;
+        const written = rebuilt === undefined ? false : await exclusive(async (_db, storage) => {
+            await storage.restoreLocalBlob(sha256, rebuilt);
             return true;
         });
         if (written !== true) {

@@ -26,6 +26,7 @@ const { decodeJournalOccurrenceText, looksLikeStub, makeJournalOccurrenceKeyOfCa
 const { isJournalError, journalAuthorToString, journalSequenceToString, parseJournalRecordId } = require('../journal');
 
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
+/** @typedef {import('../database/root_database').JournalDatabase} JournalDatabase */
 /** @typedef {import('../database/value_blob_rows').BlobNamingRow} BlobNamingRow */
 /** @typedef {import('../../../skrynia').DeviceState} DeviceState */
 /** @typedef {import('../journal').MergeOf} MergeOf */
@@ -94,6 +95,23 @@ async function currentValueRecord(db, replica, nodeKey) {
         sequence: BigInt(journalSequenceToString(id.sequence)),
         text: journalTextToString(text),
     };
+}
+
+/**
+ * The coordinates of the record a replica's Journal names as the current value of the
+ * node `nodeKey`, whether its row is stored or dropped, or `undefined` when it names none.
+ * @param {JournalDatabase} journal
+ * @param {string} nodeKey - The node's canonical key text.
+ * @returns {Promise<{ author: string, sequence: bigint } | undefined>}
+ */
+async function currentValueRecordId(journal, nodeKey) {
+    const occurrenceText = await journal.get(makeJournalOccurrenceKeyOfCanonical(nodeKey));
+    if (occurrenceText === undefined) return undefined;
+    const occurrence = decodeJournalOccurrenceText(occurrenceText);
+    if (isJournalError(occurrence) || occurrence.node !== nodeKey) return undefined;
+    const id = parseJournalRecordId(occurrence.valueId);
+    if (isJournalError(id)) return undefined;
+    return { author: journalAuthorToString(id.author), sequence: BigInt(journalSequenceToString(id.sequence)) };
 }
 
 /**
@@ -176,6 +194,7 @@ module.exports = {
     blobDropRefusal,
     keptLocalOf,
     currentValueRecord,
+    currentValueRecordId,
     loweredPayloadText,
     sha256OfText,
 };

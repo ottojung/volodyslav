@@ -1,7 +1,7 @@
 /**
  * Reading items of this browser's cache folder inside a maintenance pass
  * (`docs/specs/skrynia-local-storage-limit.md`, "Maintenance passes fetch inside the
- * pass").
+ * pass", "When things go wrong").
  *
  * A maintenance pass (a synchronization, a reset, the engine's start with its
  * migrations) runs inside `withMaintenanceFetching`, so a reader of local Journal rows
@@ -9,31 +9,88 @@
  * (`journal_store/journal_item_fetcher.js`). The transport is opened only when the
  * first such range is met, so a pass that meets none costs nothing more. A Node
  * database has no cache folder and installs nothing.
+ *
+ * When the cache object is missing or damaged, the run is rebuilt from this device's
+ * published segments and checked against the stub's hash (`published_records.js`).
+ * When that fails too, the item is remembered as lost and `CacheItemLostError` says so.
  */
 
 const skrynia = require('../../../skrynia');
 const { withJournalItemFetcher } = require('../journal_store');
 const { openJoinedTransport } = require('./transport');
+const { rangeFromPublished } = require('./published_records');
+const { CacheItemLostError, forgetLostItem, rememberLostItem } = require('./lost_items');
 
-/** @typedef {import('./transport').TransportCapabilities} TransportCapabilities */
+/** @typedef {import('./transport').TransportCapabilities & { logger: import('../../../logger').Logger }} CacheItemCapabilities */
 /** @typedef {import('../../../skrynia').GrantClient} GrantClient */
+/** @typedef {import('../../../skrynia').LocalStore} LocalStore */
 /** @typedef {import('../../../skrynia').TransportSettings} TransportSettings */
 /** @typedef {import('../journal_store').JournalItemFetcher} JournalItemFetcher */
 
 /**
- * A fetcher that reads items of the cache folder `settings` names.
+ * Run a procedure on this installation's transport store.
+ * @typedef {<T>(procedure: (store: LocalStore) => Promise<T>) => Promise<T>} WithTransportStore
+ */
+
+/**
+ * The transport store a holder keeps open.
+ * @param {LocalStore} store
+ * @returns {WithTransportStore}
+ */
+function heldStore(store) {
+    return async (procedure) => await procedure(store);
+}
+
+/**
+ * The transport store, opened for each use and closed again: for a fetcher whose
+ * caller does not hold the store.
+ * @param {CacheItemCapabilities} capabilities
+ * @returns {WithTransportStore}
+ */
+function storeOpenedEachTime(capabilities) {
+    return async (procedure) => {
+        const { store } = await openJoinedTransport(capabilities);
+        try {
+            return await procedure(store);
+        } finally {
+            await store.close();
+        }
+    };
+}
+
+/**
+ * A fetcher that reads items of the cache folder `settings` names, and rebuilds a
+ * missing or damaged one from this device's published segments.
+ * @param {CacheItemCapabilities} capabilities
  * @param {GrantClient} client
  * @param {TransportSettings} settings
+ * @param {WithTransportStore} withStore
  * @returns {JournalItemFetcher}
  */
-function makeCacheItemFetcher(client, settings) {
-    return async (sha256, bytes) =>
-        skrynia.fromUtf8(await skrynia.readCacheItem(client, settings.root, settings.device, sha256, bytes));
+function makeCacheItemFetcher(capabilities, client, settings, withStore) {
+    return async (sha256, bytes, range) => {
+        try {
+            return skrynia.fromUtf8(await skrynia.readCacheItem(client, settings.root, settings.device, sha256, bytes));
+        } catch (error) {
+            if (!skrynia.isCacheObjectMissingError(error) && !skrynia.isCacheObjectDamagedError(error)) throw error;
+            capabilities.logger.logWarning(
+                { sha256, author: range.author, from: String(range.from), to: String(range.to), error },
+                'A cache object is missing or damaged; rebuilding it from the published Journal');
+        }
+        const record = await withStore((store) => store.readPublished());
+        const rebuilt = await rangeFromPublished(client, settings, record, range, sha256);
+        if (rebuilt === undefined) {
+            await withStore((store) => rememberLostItem(store, sha256, bytes));
+            throw new CacheItemLostError(sha256);
+        }
+        await withStore((store) => forgetLostItem(store, sha256));
+        return rebuilt;
+    };
 }
 
 /**
  * A fetcher that opens this installation's transport the first time it is asked.
- * @param {TransportCapabilities} capabilities
+ * @param {CacheItemCapabilities} capabilities
  * @returns {JournalItemFetcher}
  */
 function lazyCacheItemFetcher(capabilities) {
@@ -42,14 +99,14 @@ function lazyCacheItemFetcher(capabilities) {
     const open = async () => {
         const { store, settings, client } = await openJoinedTransport(capabilities);
         await store.close();
-        return makeCacheItemFetcher(client, settings);
+        return makeCacheItemFetcher(capabilities, client, settings, storeOpenedEachTime(capabilities));
     };
-    return async (sha256, bytes) => {
+    return async (sha256, bytes, range) => {
         if (opened === undefined) {
             opened = open();
             opened.catch(() => { opened = undefined; });
         }
-        return await (await opened)(sha256, bytes);
+        return await (await opened)(sha256, bytes, range);
     };
 }
 
@@ -57,7 +114,7 @@ function lazyCacheItemFetcher(capabilities) {
  * Run a maintenance pass with the cache folder's fetcher installed, in a browser
  * database. The caller holds the exclusive lock.
  * @template T
- * @param {TransportCapabilities} capabilities
+ * @param {CacheItemCapabilities} capabilities
  * @param {() => Promise<T>} procedure
  * @returns {Promise<T>}
  */
@@ -72,17 +129,19 @@ async function withMaintenanceFetching(capabilities, procedure) {
  * by one holder at a time, so a pass that holds it must not leave the fetcher to open
  * it again.
  * @template T
- * @param {TransportCapabilities} capabilities
- * @param {{ client: GrantClient, settings: TransportSettings }} transport
+ * @param {CacheItemCapabilities} capabilities
+ * @param {{ store: LocalStore, client: GrantClient, settings: TransportSettings }} transport
  * @param {() => Promise<T>} procedure
  * @returns {Promise<T>}
  */
 async function withCacheFetching(capabilities, transport, procedure) {
     if (capabilities.levelDatabase.databaseKind !== 'browser') return await procedure();
-    return await withJournalItemFetcher(makeCacheItemFetcher(transport.client, transport.settings), procedure);
+    const fetcher = makeCacheItemFetcher(capabilities, transport.client, transport.settings, heldStore(transport.store));
+    return await withJournalItemFetcher(fetcher, procedure);
 }
 
 module.exports = {
+    heldStore,
     makeCacheItemFetcher,
     withCacheFetching,
     withMaintenanceFetching,

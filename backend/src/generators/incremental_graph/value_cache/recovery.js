@@ -6,95 +6,75 @@
  * current value record's payload hashes to the blob (`synced.js`). So the value is
  * rebuilt from that record, read from the replica that names it, lowered into a row as
  * the device writes its own value, and trusted only when it hashes to the stub's hash.
- * When no replica holds such a record, the item counts as lost: `CacheItemLostError`
- * says so in the words Settings shows, and the transport store remembers the item so
- * the interface can show the state later.
+ * The record's own row may be dropped too, inside a range: the range is then read like
+ * any dropped range, from the cache folder or, when its object is gone as well, from
+ * this device's published segments (`skrynia_sync/cache_items.js`).
+ *
+ * Where the record is is read under the exclusive lock; the range is fetched with no
+ * lock held. When no record rebuilds the value, the item counts as lost:
+ * `CacheItemLostError` says so in the words Settings shows, and the transport store
+ * remembers the item so the interface can show the state later.
  */
 
-const { currentValueRecord, loweredPayloadText, sha256OfText } = require('./synced');
+const { fetchRangeRows, rangesOfJournal, recordRowAt } = require('../journal_store');
+const {
+    CacheItemLostError, LOST_ITEM_MESSAGE, forgetLostItem, isCacheItemLostError, lostItems, rememberLostItem,
+} = require('../skrynia_sync');
+const { currentValueRecordId, loweredPayloadText, sha256OfText } = require('./synced');
 
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
 /** @typedef {import('../database/value_blob_rows').BlobNamingRow} BlobNamingRow */
-/** @typedef {import('../../../skrynia').LocalStore} LocalStore */
-
-/** The message the interface shows for an item that cannot come back. */
-const LOST_ITEM_MESSAGE = 'Some older data kept on vau.place for this browser can\'t be read back. ' +
-    'Your entries are safe on vau.place. Reset this browser to load them again.';
-
-/** Where the transport store remembers items that could not come back. */
-const LOST_ITEM_PREFIX = 'cache-lost/';
+/** @typedef {import('../journal_store').StoredRange} StoredRange */
+/** @typedef {import('../journal_store').JournalItemFetcher} JournalItemFetcher */
 
 /**
- * A dropped value whose cache object is missing or damaged, and that no local record
- * rebuilds.
+ * Where the current value record of one row naming a blob is: its stored text, or the
+ * dropped range that holds it.
+ * @typedef {{ sha256: string, text: string } | { sha256: string, range: StoredRange, sequence: bigint }} RecordSource
  */
-class CacheItemLostError extends Error {
-    /** @param {string} sha256 */
-    constructor(sha256) {
-        super(LOST_ITEM_MESSAGE);
-        this.name = 'CacheItemLostError';
-        this.sha256 = sha256;
-    }
-}
 
 /**
- * @param {unknown} object
- * @returns {object is CacheItemLostError}
- */
-function isCacheItemLostError(object) {
-    return object instanceof CacheItemLostError;
-}
-
-/**
- * The stored text of the blob of hash `sha256`, rebuilt from the current value record
- * of a row that names it, or `undefined` when no replica's record rebuilds it.
+ * Where the current value records of the rows naming a blob are. The caller holds the
+ * exclusive lock.
  * @param {RootDatabase} db
  * @param {Array<BlobNamingRow>} rows - The rows naming the blob.
- * @returns {Promise<string | undefined>}
+ * @returns {Promise<Array<RecordSource>>}
  */
-async function rebuildBlobFromRecords(db, rows) {
+async function recordSourcesOf(db, rows) {
+    /** @type {Array<RecordSource>} */
+    const sources = [];
     for (const row of rows) {
         if (row.namespace === 'sync_staging') continue;
         const nodeKey = (await db.loadIdentifierLookupForReplica(row.namespace)).idToKey.get(row.identifier);
         if (nodeKey === undefined) continue;
-        const record = await currentValueRecord(db, row.namespace, String(nodeKey));
-        if (record === undefined) continue;
-        const lowered = loweredPayloadText(record.text);
-        if (lowered !== undefined && sha256OfText(lowered) === row.stub.sha256) return lowered;
+        const journal = db.schemaStorageForReplica(row.namespace).journal;
+        const id = await currentValueRecordId(journal, String(nodeKey));
+        if (id === undefined) continue;
+        const found = await recordRowAt(rangesOfJournal(journal), id.author, id.sequence);
+        if (found.status === 'record') {
+            sources.push({ sha256: row.stub.sha256, text: found.text });
+        } else if (found.status !== 'absent' && found.range !== undefined) {
+            sources.push({ sha256: row.stub.sha256, range: found.range, sequence: id.sequence });
+        }
+    }
+    return sources;
+}
+
+/**
+ * The stored text of the blob, rebuilt from the first record that lowers to bytes of
+ * its hash, or `undefined` when none does. A dropped range is read with `fetcher`,
+ * with no lock held.
+ * @param {ReadonlyArray<RecordSource>} sources
+ * @param {JournalItemFetcher} fetcher
+ * @returns {Promise<string | undefined>}
+ */
+async function rebuildBlobFromSources(sources, fetcher) {
+    for (const source of sources) {
+        const text = 'text' in source ? source.text : (await fetchRangeRows(source.range, fetcher)).get(source.sequence);
+        const lowered = text === undefined ? undefined : loweredPayloadText(text);
+        if (lowered !== undefined && sha256OfText(lowered) === source.sha256) return lowered;
     }
     return undefined;
-}
-
-/**
- * Remember that the item of hash `sha256` could not come back.
- * @param {LocalStore} store
- * @param {string} sha256
- * @param {number} bytes
- * @returns {Promise<void>}
- */
-async function rememberLostItem(store, sha256, bytes) {
-    await store.writeValue(LOST_ITEM_PREFIX + sha256, { sha256, bytes });
-}
-
-/**
- * Forget an item that came back after all.
- * @param {LocalStore} store
- * @param {string} sha256
- * @returns {Promise<void>}
- */
-async function forgetLostItem(store, sha256) {
-    if (await store.readValue(LOST_ITEM_PREFIX + sha256) !== undefined) {
-        await store.deleteValue(LOST_ITEM_PREFIX + sha256);
-    }
-}
-
-/**
- * The items that could not come back, for the interface.
- * @param {LocalStore} store
- * @returns {Promise<Array<string>>} - Their hashes.
- */
-async function lostItems(store) {
-    return (await store.listValues(LOST_ITEM_PREFIX)).map(([name]) => name.slice(LOST_ITEM_PREFIX.length));
 }
 
 module.exports = {
@@ -103,6 +83,7 @@ module.exports = {
     forgetLostItem,
     isCacheItemLostError,
     lostItems,
-    rebuildBlobFromRecords,
+    rebuildBlobFromSources,
+    recordSourcesOf,
     rememberLostItem,
 };

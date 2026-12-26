@@ -11,9 +11,8 @@
  * again.
  */
 
-const skrynia = require('../../../skrynia');
 const { journalTextToString, stringToJournalKey } = require('../database');
-const { openJoinedTransport } = require('../skrynia_sync');
+const { heldStore, makeCacheItemFetcher, openJoinedTransport } = require('../skrynia_sync');
 const { withLiveBrowserDatabase } = require('../browser_storage');
 const {
     isRangeStub, looksLikeStub, parseJournalStub, rangeStubKey, recordKeyText, rowsOfPacked,
@@ -64,7 +63,8 @@ async function stubsAt(db, key) {
 /**
  * Bring `author`'s dropped rows `from..to` back into every replica whose range stub
  * names them. `unnamed` when no replica holds that range stub. A missing or damaged
- * cache object throws the cache folder's error, and nothing local changes.
+ * cache object is rebuilt from this device's published segments; when that fails too,
+ * `CacheItemLostError` says so, and nothing local changes.
  * @param {JournalCacheCapabilities} capabilities
  * @param {string} author
  * @param {bigint} from
@@ -78,9 +78,10 @@ async function fetchJournalRange(capabilities, author, from, to) {
         const named = await withLiveBrowserDatabase(capabilities, (db) => stubsAt(db, key));
         const first = named?.[0];
         if (first === undefined) return 'unnamed';
-        const bytes = await skrynia.readCacheItem(client, settings.root, settings.device, first.stub.sha256, first.stub.bytes);
+        // A missing or damaged cache object is rebuilt from the published Journal.
+        const fetch = makeCacheItemFetcher(capabilities, client, settings, heldStore(store));
         const range = { key, author, from, to, stub: first.stub };
-        const rows = rowsOfPacked(range, skrynia.fromUtf8(bytes));
+        const rows = rowsOfPacked(range, await fetch(first.stub.sha256, first.stub.bytes, { author, from, to }));
         const written = await withLiveBrowserDatabase(capabilities, async (db) => {
             /** @type {Array<JournalRowChange>} */
             const changes = [];

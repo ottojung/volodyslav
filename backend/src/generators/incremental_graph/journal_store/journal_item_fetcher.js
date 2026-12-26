@@ -17,8 +17,14 @@
  */
 
 /**
+ * The rows a dropped Journal item stands for: one writer's coordinates `from..to`. A
+ * fetcher whose cache object is missing or damaged rebuilds the item from them.
+ * @typedef {{ author: string, from: bigint, to: bigint }} JournalItemRange
+ */
+
+/**
  * Read one cache item by its hash and size, checked against both, as text.
- * @typedef {(sha256: string, bytes: number) => Promise<string>} JournalItemFetcher
+ * @typedef {(sha256: string, bytes: number, range: JournalItemRange) => Promise<string>} JournalItemFetcher
  */
 
 /** @type {JournalItemFetcher | undefined} */

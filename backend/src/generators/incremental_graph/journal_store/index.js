@@ -75,6 +75,7 @@ const { reconcileCommittedFrontier, reconcileRetainedWriterHead } = require("./w
 
 
 /** @typedef {import('./journal_item_fetcher').JournalItemFetcher} JournalItemFetcher */
+/** @typedef {import('./journal_item_fetcher').JournalItemRange} JournalItemRange */
 /** @typedef {import('./journal_stub').RangeStub} RangeStub */
 /** @typedef {import('./journal_stub').HeaderStub} HeaderStub */
 /** @typedef {import('./journal_stub').PackedRow} PackedRow */

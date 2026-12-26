@@ -167,7 +167,7 @@ async function fetchRangeRows(range, fetcher) {
     if (fetcher === undefined) {
         throw makeMissingDataError('journal ' + range.key, range.stub.sha256, 'journal');
     }
-    const packed = await fetcher(range.stub.sha256, range.stub.bytes);
+    const packed = await fetcher(range.stub.sha256, range.stub.bytes, { author: range.author, from: range.from, to: range.to });
     if (createHash('sha256').update(packed, 'utf8').digest('hex') !== range.stub.sha256) {
         throw new DroppedRangeError('the fetched range ' + range.key + ' does not hash to its stub');
     }

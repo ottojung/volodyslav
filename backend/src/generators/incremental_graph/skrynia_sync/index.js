@@ -36,18 +36,21 @@ const {
 } = require('./transport');
 const errors = require('./errors');
 const { takeUpCacheFolder } = require('./cache_token');
-const { makeCacheItemFetcher, withMaintenanceFetching } = require('./cache_items');
+const { heldStore, makeCacheItemFetcher, withMaintenanceFetching } = require('./cache_items');
+const lostItemsModule = require('./lost_items');
 
 /** @typedef {import('./synchronize').SkryniaCapabilities} SkryniaCapabilities */
 /** @typedef {import('./media').MediaLibrary} MediaLibrary */
 
 module.exports = {
     ...errors,
+    ...lostItemsModule,
     deviceAdmin,
     SKRYNIA_TRANSPORT_WORKING_PATH,
     cleanUpInvitations,
     downloadDroppedMedia,
     fetchMissingMedia,
+    heldStore,
     isDroppedMediaMismatchError,
     isJoinError,
     isResetTargetNotFoundError,
