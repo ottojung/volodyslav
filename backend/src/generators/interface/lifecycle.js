@@ -50,6 +50,7 @@ const { createDefaultGraphDefinition, defaultGraphMergeOf } = require("./default
 const { makeSynchronizeDatabaseError, makeUnresolvedCanonicalBootstrapError } = require("./errors");
 const { config, diarySummary, ontology } = require("../individual");
 const { whileReplacingGraph } = require("./graph_access");
+const { withUpdateWording } = require("./update_wording");
 
 /** @param {InterfaceLifecycleAccess} interfaceInstance */
 function internalIsInitialized(interfaceInstance) {
@@ -261,14 +262,14 @@ async function internalEnsureInitializedWithMigration(
         // A value the migration needs whole whose bytes are dropped is fetched inside
         // this pass (`skrynia-local-storage-limit.md`, "Migrations, rebuild and reset").
         const migrating = database;
-        database = await valueCache.withMaintenanceValueFetching(capabilities, migrating, async () => await runMigrationProcedure(
+        database = await withUpdateWording(() => valueCache.withMaintenanceValueFetching(capabilities, migrating, async () => await runMigrationProcedure(
             capabilities,
             migrating,
             nodeDefs,
             migrationCallback(capabilities, mergeOfNodeDefs(nodeDefs)),
             undefined,
             canonicalChain,
-        ));
+        )));
         capabilities.logger.logDebug({}, 'Initialization: migration gate completed, constructing incremental graph');
         const incrementalGraph = await createIncrementalGraph(
             capabilities,

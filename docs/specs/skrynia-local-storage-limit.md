@@ -1329,6 +1329,12 @@ Settings shows the floor next to the limit and refuses a limit below it.
     so they stay local until the first publish at that version confirms
     them; the store may go over the limit until then, and Settings says why.
     The old cache objects become garbage once no replica's stubs name them.
+    So an update with such a codec needs vau.place once: offline it can't
+    start (the fetch fails before the cutover and leaves the old replica as
+    it was), and the page says "This update needs vau.place once, which
+    cannot be reached now. It starts again once this browser is online."
+    (`interface/update_wording.js`, a `NeedsVauPlaceError` with those words). It
+    starts at the next open that is online.
   - **Values.** (Built, `migration_source.js`.) Under a codec that keeps
     every record's text (`preservesRecordText`), a value the migration keeps
     or invalidates, on a node with no merge rule, is carried as its stub,

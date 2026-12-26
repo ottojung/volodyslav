@@ -63,9 +63,10 @@ class NeedsVauPlaceError extends Error {
     /**
      * @param {MissingDataError} missing - What the operation needed.
      * @param {unknown} [cause] - The failed fetch, when there was one.
+     * @param {string} [message] - What the page shows, when the operation has words of its own.
      */
-    constructor(missing, cause) {
-        super(`This needs vau.place: the data stored at '${missing.key}' is kept there, and vau.place cannot be reached now`);
+    constructor(missing, cause, message) {
+        super(message ?? `This needs vau.place: the data stored at '${missing.key}' is kept there, and vau.place cannot be reached now`);
         this.name = 'NeedsVauPlaceError';
         this.status = 503;
         this.missing = missing;
@@ -84,10 +85,11 @@ function isNeedsVauPlaceError(object) {
 /**
  * @param {MissingDataError} missing - What the operation needed.
  * @param {unknown} [cause] - The failed fetch, when there was one.
+ * @param {string} [message] - What the page shows, when the operation has words of its own.
  * @returns {NeedsVauPlaceError}
  */
-function makeNeedsVauPlaceError(missing, cause) {
-    return new NeedsVauPlaceError(missing, cause);
+function makeNeedsVauPlaceError(missing, cause, message) {
+    return new NeedsVauPlaceError(missing, cause, message);
 }
 
 /**
