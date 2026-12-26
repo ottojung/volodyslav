@@ -316,6 +316,28 @@ describe("Journal rows dropped to the cache folder", () => {
         expect(lastRow.status).toBe("refused");
     });
 
+    test("a replica at another version than the active one drops nothing, as after an interrupted cut-over", async () => {
+        const { host } = await sealedHost();
+        const [first] = await journalCache.journalDropCandidates(host.capabilities);
+        expect(first).toBeDefined();
+        // The replica a cut-over leaves holds the old data, at the old version.
+        const inactiveRows = await withDb(host, async (db) => {
+            await db.copyWholeReplica(db.currentReplicaName(), db.otherReplicaName());
+            const keys = [];
+            for await (const [key] of db.schemaStorageForReplica(db.otherReplicaName()).journal.entries()) keys.push(key);
+            return keys.length;
+        });
+        expect(inactiveRows).toBeGreaterThan(0);
+        // The active replica moved to a new version that is not published yet; the
+        // inactive one is still at the published version, left behind by the cut-over.
+        await withDb(host, async (db) => { await db.getSchemaStorage().global.put("version", "a-new-version"); });
+        expect(await journalCache.journalDropCandidates(host.capabilities)).toEqual([]);
+        const refused = await journalCache.dropJournalRange(host.capabilities, first.author, first.from, first.to);
+        expect(refused.status).toBe("refused");
+        await withDb(host, async (db) => { await db.getSchemaStorage().global.put("version", db.getVersion()); });
+        expect((await journalCache.dropJournalRange(host.capabilities, first.author, first.from, first.to)).status).toBe("dropped");
+    });
+
     test("readers refuse a dropped row outside a maintenance pass and read it inside one", async () => {
         const { host } = await sealedHost();
         const dropped = (await dropAll(host)).filter(({ outcome }) => outcome.status === "dropped");

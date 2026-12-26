@@ -18,7 +18,7 @@ const { journalKeyToString, journalTextToString, stringToJournalKey } = require(
 const { looksLikeStub, recordKeyText, sequenceOfRecordKey } = require('../journal_store');
 const { withJoinedTransport } = require('../skrynia_sync');
 const { liveDatabaseAccess } = require('../browser_storage');
-const { LARGE_ROW_BYTES, lastKept, publishedCover } = require('./eligibility');
+const { LARGE_ROW_BYTES, activeVersion, lastKept, publishedCover } = require('./eligibility');
 
 /** @typedef {import('./drop').JournalCacheCapabilities} JournalCacheCapabilities */
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
@@ -113,9 +113,12 @@ async function journalDropCandidates(capabilities, access = liveDatabaseAccess(c
                 const kept = await lastKept(db, replica, author);
                 if (kept !== undefined && kept - BigInt(1) < limit) limit = kept - BigInt(1);
             }
+            const active = await activeVersion(db);
             for (const replica of replicas) {
-                // A replica at another version than the published one may drop nothing (`eligibility.js`).
-                if (await db.schemaStorageForReplica(replica).global.get('version') !== cover.databaseVersion) continue;
+                // A replica at another version than the published one, or than the active
+                // replica (left behind by an interrupted cut-over), may drop nothing (`eligibility.js`).
+                const version = await db.schemaStorageForReplica(replica).global.get('version');
+                if (version !== cover.databaseVersion || version !== active) continue;
                 all.push(...await runsOf(db, replica, author, limit));
             }
         }

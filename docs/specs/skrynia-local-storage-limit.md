@@ -1242,7 +1242,12 @@ not on vau.place yet, so it is only as right as those two:
   free its rows, and the next staged synchronization replaces it whole
   anyway (`replica_catch_up.js`). In the drive it held a second copy of
   everything, about 7 MB, and the smallest limit rose above the person's
-  limit with only `floor` as the reason. A Node database keeps it.
+  limit with only `floor` as the reason. A Node database keeps it. If the
+  cut-over stops after the pointer moved and before the old replica is
+  cleared, that replica stays at the old version, which until the next
+  publish is still the published one; a replica at another version than
+  the active replica therefore proposes and drops nothing either
+  (`eligibility.js`, `candidates.js`).
 
 When the floor is above 90% of the limit, Settings says in plain words what
 must stay (the newest part of the history, the bookkeeping, what the app

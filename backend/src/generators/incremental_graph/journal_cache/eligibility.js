@@ -104,6 +104,15 @@ async function lastKept(db, replica, author) {
 }
 
 /**
+ * The database version the active replica is at.
+ * @param {RootDatabase} db
+ * @returns {Promise<unknown>}
+ */
+async function activeVersion(db) {
+    return await db.schemaStorageForReplica(db.currentReplicaName()).global.get('version');
+}
+
+/**
  * Why replica `replica` may not drop `author`'s rows `from..to`, or `undefined`.
  * @param {RootDatabase} db
  * @param {Replica} replica
@@ -117,6 +126,8 @@ async function replicaRefusal(db, replica, author, from, to, cover) {
     if (from < BigInt(1) || to < from) return 'the range is empty';
     const version = await db.schemaStorageForReplica(replica).global.get('version');
     if (version !== cover.databaseVersion) return `replica ${replica} is not at the published database version`;
+    // A replica left at the old version by an interrupted cut-over is replaced whole.
+    if (version !== await activeVersion(db)) return `replica ${replica} is at another database version than the active replica`;
     const covered = cover.authors.get(author);
     if (covered === undefined || to > covered.sealedEnd) {
         return 'no sealed segment or page this device published covers it';
@@ -237,6 +248,7 @@ function headIdOf(shardText) {
 module.exports = {
     LARGE_ROW_BYTES,
     REPLICAS,
+    activeVersion,
     headerStubs,
     heldRows,
     lastKept,
