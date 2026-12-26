@@ -9,9 +9,12 @@
  *   the run is in a segment the publish never reads again (a tail segment never counts);
  * - `to` is below A's published end, whose row the next publish reads to check for a
  *   rollback;
- * - `to` is below A's last row in r and below r's committed frontier for A, so every
+ * - `to` is below A's last row and below the committed frontier for A in r, so every
  *   reader that looks only at a writer's end (its length, its head, its frontier, the
- *   catch-up's comparison) reads a full row;
+ *   catch-up's comparison) reads a full row, and below them in the other replica too,
+ *   unless that one is the inactive replica and the next catch-up copies it whole, so
+ *   that the catch-up, which reads and copies only records past the inactive replica's
+ *   frontier, never copies a dropped row of the run (`keptLimit`);
  * - r holds every row of the run as a record, none of them dropped already, and a run
  *   of more than one row holds only rows under 4 KiB (a larger row is dropped alone).
  *
@@ -24,9 +27,8 @@ const { createHash } = require('node:crypto');
 const skrynia = require('../../../skrynia');
 const { journalKeyToString, journalTextToString, stringToJournalKey } = require('../database');
 const {
-    RANGE_STUB_KEY_PREFIX, coveringRange, encodeRecordCoordinate, headerStubOf, journalStubText, looksLikeStub,
-    rangesOfJournal, readCommittedWriterState, readRetainedLengths, recordKeyText, retainedShardKeyText,
-    sequenceOfRecordKey,
+    headerStubOf, journalStubText, looksLikeStub, overlapsDroppedRange, rangesOfJournal, readCommittedWriterState,
+    readRetainedLengths, recordKeyText, retainedShardKeyText, sequenceOfRecordKey,
 } = require('../journal_store');
 const { encodeHeadHeader, headHeaderOf } = require('../journal_retained');
 const {
@@ -104,6 +106,29 @@ async function lastKept(db, replica, author) {
 }
 
 /**
+ * The greatest coordinate of `author` that replica `replica` may drop up to, 0 when none:
+ * below its own last kept row, and below the other replica's (0 when the other holds no
+ * row of `author`), so that the replica catch-up, which copies only records past the
+ * inactive replica's frontier, never copies a dropped row. The other replica sets no
+ * bound when it is the inactive one and is not faithful
+ * (`RootDatabase.inactiveReplicaIsFaithful`): the next catch-up copies it whole, stubs
+ * included.
+ * @param {RootDatabase} db
+ * @param {Replica} replica
+ * @param {string} author
+ * @returns {Promise<bigint>}
+ */
+async function keptLimit(db, replica, author) {
+    const own = await lastKept(db, replica, author);
+    if (own === undefined) return BigInt(0);
+    const other = replica === 'x' ? 'y' : 'x';
+    if (other === db.otherReplicaName() && !await db.inactiveReplicaIsFaithful()) return own - BigInt(1);
+    const kept = await lastKept(db, other, author);
+    if (kept === undefined) return BigInt(0);
+    return kept < own ? kept - BigInt(1) : own - BigInt(1);
+}
+
+/**
  * The database version the active replica is at.
  * @param {RootDatabase} db
  * @returns {Promise<unknown>}
@@ -133,28 +158,8 @@ async function replicaRefusal(db, replica, author, from, to, cover) {
         return 'no sealed segment or page this device published covers it';
     }
     if (to >= covered.end) return 'it holds the row at the published end';
-    const kept = await lastKept(db, replica, author);
-    if (kept === undefined || to >= kept) return `it is in the writer's last range in replica ${replica}`;
+    if (to > await keptLimit(db, replica, author)) return `it is not below the writer's last kept row in both replicas`;
     return undefined;
-}
-
-/**
- * Whether some range stub of `author` overlaps `from..to`.
- * @param {import('../journal_store/sublevel_source').JournalRanges} ranges
- * @param {string} author
- * @param {bigint} from
- * @param {bigint} to
- * @returns {Promise<boolean>}
- */
-async function overlapsDropped(ranges, author, from, to) {
-    if (await coveringRange(ranges, author, from) !== undefined) return true;
-    const prefix = RANGE_STUB_KEY_PREFIX + author + '|';
-    const lower = prefix + encodeRecordCoordinate(from.toString());
-    const upper = prefix + encodeRecordCoordinate(to.toString()) + '|\uFFFF';
-    for await (const _key of ranges.iterator({ gte: stringToJournalKey(lower), lte: stringToJournalKey(upper), limit: 1 })) {
-        return true;
-    }
-    return false;
 }
 
 /**
@@ -169,7 +174,7 @@ async function overlapsDropped(ranges, author, from, to) {
  */
 async function heldRows(db, replica, author, from, to) {
     const ranges = rangesOfJournal(db.schemaStorageForReplica(replica).journal);
-    if (await overlapsDropped(ranges, author, from, to)) return { refusal: 'part of it is dropped already' };
+    if (await overlapsDroppedRange(ranges, author, from, to)) return { refusal: 'part of it is dropped already' };
     /** @type {Array<PackedRow>} */
     const rows = [];
     let expected = from;
@@ -251,7 +256,7 @@ module.exports = {
     activeVersion,
     headerStubs,
     heldRows,
-    lastKept,
+    keptLimit,
     publishedCover,
     replicaRefusal,
 };

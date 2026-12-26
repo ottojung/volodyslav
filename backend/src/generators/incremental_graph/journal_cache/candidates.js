@@ -4,12 +4,13 @@
  *
  * For each writer this device's last confirmed published state covers, each replica's
  * rows from the first coordinate up to the last one that may be dropped (the end of its
- * sealed segments and pages, below the published end and below each replica's last kept
- * row) are cut into runs: consecutive rows under 4 KiB, of at most about 1 MiB packed,
- * and every larger row alone. Rows already dropped end a run. The inactive replica's
- * rows are proposed too: a run both replicas hold alike is one candidate whose bytes are
- * both copies, since one drop frees both, and a run only one of them holds as rows is a
- * candidate of its own. `dropJournalRange` checks each run again, in each replica
+ * sealed segments and pages, below the published end and below the last kept rows
+ * `keptLimit` names) are cut into runs: consecutive rows under 4 KiB, of at most about
+ * 1 MiB packed, and every larger row alone. Rows already dropped end a run. The
+ * inactive replica's rows are proposed too: a run both replicas hold alike is one
+ * candidate whose bytes are both copies, since one drop frees both, and a run only one
+ * of them holds as rows is a candidate of its own. `dropJournalRange` checks each run
+ * again, in each replica
  * (`eligibility.js`); this only proposes them.
  */
 
@@ -18,7 +19,7 @@ const { journalKeyToString, journalTextToString, stringToJournalKey } = require(
 const { looksLikeStub, recordKeyText, sequenceOfRecordKey } = require('../journal_store');
 const { withJoinedTransport } = require('../skrynia_sync');
 const { liveDatabaseAccess } = require('../browser_storage');
-const { LARGE_ROW_BYTES, activeVersion, lastKept, publishedCover } = require('./eligibility');
+const { LARGE_ROW_BYTES, activeVersion, keptLimit, publishedCover } = require('./eligibility');
 
 /** @typedef {import('./drop').JournalCacheCapabilities} JournalCacheCapabilities */
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
@@ -107,19 +108,15 @@ async function journalDropCandidates(capabilities, access = liveDatabaseAccess(c
         /** @type {Array<JournalDropCandidate>} */
         const all = [];
         for (const [author, covered] of authors) {
-            let limit = covered.sealedEnd < covered.end - BigInt(1) ? covered.sealedEnd : covered.end - BigInt(1);
-            const replicas = [db.currentReplicaName(), db.otherReplicaName()];
-            for (const replica of replicas) {
-                const kept = await lastKept(db, replica, author);
-                if (kept !== undefined && kept - BigInt(1) < limit) limit = kept - BigInt(1);
-            }
+            const published = covered.sealedEnd < covered.end - BigInt(1) ? covered.sealedEnd : covered.end - BigInt(1);
             const active = await activeVersion(db);
-            for (const replica of replicas) {
+            for (const replica of [db.currentReplicaName(), db.otherReplicaName()]) {
                 // A replica at another version than the published one, or than the active
                 // replica (left behind by an interrupted cut-over), may drop nothing (`eligibility.js`).
                 const version = await db.schemaStorageForReplica(replica).global.get('version');
                 if (version !== cover.databaseVersion || version !== active) continue;
-                all.push(...await runsOf(db, replica, author, limit));
+                const kept = await keptLimit(db, replica, author);
+                all.push(...await runsOf(db, replica, author, kept < published ? kept : published));
             }
         }
         return mergedRuns(all);

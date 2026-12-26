@@ -408,11 +408,17 @@ were a record.
 
 **Each writer's last range stays**, in both replicas, large rows included.
 Exactly (stage 3b): a run of writer A's rows may be dropped from a replica
-only when it ends below A's last row in that replica and below that
-replica's committed frontier for A (for the local writer, the greater of its
-writer head and its frontier). So every reader that looks only at a writer's
-end (its length, its head, its committed frontier, the catch-up's comparison
-at the inactive replica's frontier) never meets a stub.
+only when it ends below A's last row and below the committed frontier for A
+(for the local writer, the greater of its writer head and its frontier) in
+both replicas; while one replica holds no row of A, no row of A is dropped
+from either. The inactive replica sets no such bound when it is not faithful
+(`inactiveReplicaIsFaithful`, the pointer never left it or something wrote
+it since), because the next catch-up then copies it whole, stubs included
+(`keptLimit`, `journal_cache/eligibility.js`); so a browser whose inactive
+replica is still empty, because it never imported a peer, still drops. So every reader that looks only at a writer's end (its
+length, its head, its committed frontier, the catch-up's comparison at the
+inactive replica's frontier) never meets a stub, whichever replica becomes
+active.
 
 **The value row is the record's payload.** For a node without a merge rule,
 the row a device writes for its own value holds exactly the bytes of the
@@ -433,7 +439,7 @@ come from the cache folder:
 | writer lengths from the last record key | `journal_store/sublevel_source.js:148-200` | unaffected, because the last range is never dropped |
 | writer head and committed frontier checks | `writer_head.js:40-87`, `retained_source.js:50-58` | unaffected, for the same reason |
 | prefix and suffix readers, which refuse holes | `sublevel_source.js:218-235` | read a range stub as its rows and a row stub as its row: fetch them by key, or throw `MissingDataError` |
-| x/y catch-up, which compares the text at the inactive replica's frontier | `journal_publish/journal_suffix_keys.js:209-216` | compares the stub rows; copies a stub row as a row; never falls back to a whole-replica copy because of a stub |
+| x/y catch-up, which compares the text at the inactive replica's frontier | `journal_publish/journal_suffix_keys.js:209-216` | compares the stub rows; copies a stub row as a row, with the range stub covering it (`catch_up_stubs.js`); falls back to a whole-replica copy only for a range it cannot carry, which no drop makes (below) |
 | `holdsSameRecords` | `journal_publish/incorporated_source.js:202` | compares hashes where either side holds a stub |
 | a cold start's head reads | `retained_shard_reader.js:45-79` | reads the header from a head stub, with no fetch; falls back to fetching the covering range when a head has no row and no header stub (above) |
 | the publish's record reader, one author's records in order | `skrynia_sync/local_cut.js:121-133` (`localRecordTexts`) | checks that each row's key is the coordinate it expects (today it only counts); refuses a row stub, a header stub and a hole with `MissingDataError`, never yields a stub's text as a record; and, only when its caller asks for it (after a migration, below), fetches a range or row stub from the cache folder and yields its rows, one range in memory at a time |
@@ -448,11 +454,20 @@ object. Rows are packed only when unpacking gives back exactly the same rows
 (`packJournalRowsChecked`): a key or text with a newline, or a key with a
 tab, which canonical records never hold, is refused rather than dropped. A replica that holds other rows, or not all of them, or is at another
 database version, keeps its rows. That is what the x/y catch-up needs: it
-reads no row below the inactive replica's frontier, and a replica that holds
-a run as rows stands for the same records as one that holds it as a stub. A
-drop's batch keeps the inactive replica's `mirror` marker (it changes neither
-the Journal it stands for nor its projection), so the next catch-up stays a
-catch-up and does not copy the whole replica.
+reads and copies no row below the inactive replica's frontier, every dropped
+run ends below that frontier (above), and a replica that holds a run as rows
+stands for the same records as one that holds it as a stub. A sync that
+imports a peer's history for the first time stages it into one replica, so
+the other holds none of that writer's rows until the next catch-up; nothing
+of that writer is dropped until then. The catch-up also carries every range
+stub of the active replica that covers a record key it copies, and keeps a
+full row the inactive replica holds where the active one holds the same
+record only inside a range (`journal_publish/catch_up_stubs.js`); a range
+that would overlap another range of the inactive replica, or a header stub
+no range covers, makes it copy the whole replica instead. A drop's batch
+keeps the inactive replica's `mirror` marker (it changes neither the Journal
+it stands for nor its projection), so the next catch-up stays a catch-up and
+does not copy the whole replica.
 
 **As built (stage 3b).** Every local reader reads dropped rows through one
 module, `journal_store/dropped_rows.js`: the prefix and suffix readers

@@ -67,7 +67,7 @@ const {
     packJournalRows, packJournalRowsChecked, parseJournalStub, parseRangeStubKey, rangeStubKey, rangeStubOf, unpackJournalRows,
 } = require("./journal_stub");
 const {
-    coveringRange, fetchRangeRows, isDroppedRangeError, rangesOfJournal, recordKeyText, recordRowAt,
+    coveringRange, fetchRangeRows, isDroppedRangeError, overlapsDroppedRange, rangesOfJournal, recordKeyText, recordRowAt,
     resolvedRecordRows, resolvedRecordText, rowsOfPacked, sequenceOfRecordKey, storedRanges,
 } = require("./dropped_rows");
 const { currentJournalItemFetcher, withJournalItemFetcher } = require("./journal_item_fetcher");
@@ -92,6 +92,7 @@ module.exports = {
     isRangeStub,
     journalStubText,
     looksLikeStub,
+    overlapsDroppedRange,
     packJournalRows,
     packJournalRowsChecked,
     parseJournalStub,

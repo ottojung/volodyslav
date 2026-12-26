@@ -117,6 +117,25 @@ async function coveringRange(ranges, author, sequence) {
 }
 
 /**
+ * Whether some range stub of `author` overlaps the coordinates `from..to`.
+ * @param {JournalRanges} ranges
+ * @param {string} author
+ * @param {bigint} from
+ * @param {bigint} to
+ * @returns {Promise<boolean>}
+ */
+async function overlapsDroppedRange(ranges, author, from, to) {
+    if (await coveringRange(ranges, author, from) !== undefined) return true;
+    const prefix = RANGE_STUB_KEY_PREFIX + author + '|';
+    const lower = prefix + encodeRecordCoordinate(from.toString());
+    const upper = prefix + encodeRecordCoordinate(to.toString()) + '|' + UPPER;
+    for await (const _key of ranges.iterator({ gte: stringToJournalKey(lower), lte: stringToJournalKey(upper), limit: 1 })) {
+        return true;
+    }
+    return false;
+}
+
+/**
  * Every range stub of a replica's Journal, in key order.
  * @param {JournalRanges} ranges
  * @returns {AsyncGenerator<StoredRange>}
@@ -313,6 +332,7 @@ module.exports = {
     coveringRange,
     fetchRangeRows,
     isDroppedRangeError,
+    overlapsDroppedRange,
     rangesOfJournal,
     recordKeyText,
     recordRowAt,

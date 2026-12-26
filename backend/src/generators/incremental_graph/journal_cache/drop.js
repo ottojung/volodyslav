@@ -12,10 +12,12 @@
  * the stubs, never neither.
  *
  * Each replica keeps its own stubs. Both replicas usually hold the same old rows, so
- * one item and one stub key serve both; a replica that holds other rows, or none, or
- * is at another database version, keeps its rows, which is also what the replica
- * catch-up needs: it never reads rows below the inactive replica's frontier, and those
- * stand for the same records whether a replica holds them as rows or as a stub.
+ * one item and one stub key serve both; a replica that holds other rows, or is at
+ * another database version, keeps its rows. A run is dropped only below the last kept
+ * row of both replicas (of the active one alone when the next catch-up copies the
+ * inactive one whole), so the replica catch-up, which reads and copies only records
+ * past the inactive replica's frontier, never meets a row of it: those rows stand for
+ * the same records whether a replica holds them as rows or as a stub.
  */
 
 const skrynia = require('../../../skrynia');
