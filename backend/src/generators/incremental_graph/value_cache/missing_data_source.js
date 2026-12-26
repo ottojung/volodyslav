@@ -39,8 +39,8 @@ function makeMissingDataSource(capabilities, database) {
     if (capabilities.levelDatabase.databaseKind !== 'browser') return undefined;
     return {
         reachable: () => capabilities.grantTransport.reachable?.() !== false,
-        fetchValue: async (sha256) => {
-            await capabilities.sleeper.withMutex(FETCH_KEY, () => fetchBlobInto(capabilities, database, sha256));
+        fetchValue: async (sha256, bytes) => {
+            await capabilities.sleeper.withMutex(FETCH_KEY, () => fetchBlobInto(capabilities, database, sha256, bytes));
         },
         fetchMedia: async (filePath) => {
             await capabilities.sleeper.withMutex(FETCH_KEY, () => fetchMediaContents(capabilities, filePath));

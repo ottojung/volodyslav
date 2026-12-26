@@ -188,7 +188,7 @@ function makeBlobBackedValuesDatabase(valuesSublevel, blobs, accessTimes) {
         }
         const fetcher = currentValueItemFetcher();
         if (fetcher === undefined) {
-            throw new MissingDataError(String(key), stub.sha256, 'value');
+            throw new MissingDataError(String(key), stub.sha256, 'value', stub.bytes);
         }
         // Inside a maintenance pass the dropped bytes are read from the cache folder,
         // used, and let go of; they are not written back.

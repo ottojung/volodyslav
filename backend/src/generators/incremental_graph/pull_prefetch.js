@@ -45,7 +45,7 @@ const { internalGetOrCreateConcreteNode } = require("./instantiation");
  */
 async function droppedRow(graph, identifier) {
     const stub = await graph.storage.values.droppedStub(identifier);
-    return stub === undefined ? undefined : makeMissingDataError(nodeIdentifierToString(identifier), stub.sha256, "value");
+    return stub === undefined ? undefined : makeMissingDataError(nodeIdentifierToString(identifier), stub.sha256, "value", stub.bytes);
 }
 
 /**

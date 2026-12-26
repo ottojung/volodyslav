@@ -27,13 +27,15 @@ class MissingDataError extends Error {
      * @param {string} key - The row's key (a value row, or a Journal range stub), or the file's path.
      * @param {string} sha256 - The hash of the missing bytes.
      * @param {MissingItemKind} item - What is missing.
+     * @param {number} [bytes] - The size of the missing bytes, when the stub that names them says it.
      */
-    constructor(key, sha256, item) {
+    constructor(key, sha256, item, bytes = undefined) {
         super(`The data stored at '${key}' is kept as item ${sha256}, which is not stored locally`);
         this.name = 'MissingDataError';
         this.key = key;
         this.sha256 = sha256;
         this.item = item;
+        this.bytes = bytes;
     }
 }
 
@@ -49,10 +51,11 @@ function isMissingDataError(object) {
  * @param {string} key - The row's key, or the file's path.
  * @param {string} sha256 - The hash of the missing bytes.
  * @param {MissingItemKind} item - What is missing.
+ * @param {number} [bytes] - The size of the missing bytes, when known.
  * @returns {MissingDataError}
  */
-function makeMissingDataError(key, sha256, item) {
-    return new MissingDataError(key, sha256, item);
+function makeMissingDataError(key, sha256, item, bytes = undefined) {
+    return new MissingDataError(key, sha256, item, bytes);
 }
 
 /** Thrown when an operation needs data that only vau.place holds now, and vau.place cannot be reached. */

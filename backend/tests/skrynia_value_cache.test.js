@@ -12,6 +12,7 @@
 const { getRootDatabase, isMissingDataError } = require("../src/generators/incremental_graph/database");
 const { createIncrementalGraph, skryniaSync, valueCache } = require("../src/generators/incremental_graph");
 const { makeJournalOccurrenceKeyOfCanonical } = require("../src/generators/incremental_graph/journal_store");
+const valueBlobRows = require("../src/generators/incremental_graph/database/value_blob_rows");
 const skrynia = require("../src/skrynia");
 const { fromMinutes } = require("../src/datetime/duration");
 const { getMockedRootCapabilities } = require("./spies");
@@ -166,6 +167,23 @@ describe("the cache folder of a browser", () => {
         expect(await valueCache.fetchBlob(host.capabilities, sha)).toBe("present");
         // Dropping it again reuses the object already in the cache folder.
         expect(await valueCache.dropBlob(host.capabilities, sha, NO_MERGE_RULES)).toEqual({ status: "dropped" });
+    });
+
+    test("a dropped value's error carries its size, and a fetch given it scans no value rows", async () => {
+        const { host, sha } = await syncedBrowser();
+        const text = await withDb(host, async (db) => await db.browserStorage().readLocalBlob(sha));
+        expect(await valueCache.dropBlob(host.capabilities, sha, NO_MERGE_RULES)).toEqual({ status: "dropped" });
+        const [error] = await readRows(host, sha);
+        expect(isMissingDataError(error)).toBe(true);
+        expect(error.bytes).toBe(Buffer.byteLength(text));
+        const scans = jest.spyOn(valueBlobRows, "valueRowsNamingBlob");
+        try {
+            expect(await withDb(host, (db) => valueCache.fetchBlobInto(host.capabilities, db, sha, error.bytes))).toBe("fetched");
+            expect(scans).not.toHaveBeenCalled();
+        } finally {
+            scans.mockRestore();
+        }
+        for (const value of await readRows(host, sha)) expect(value).toEqual(bigValue(10, "a"));
     });
 
     test("a value not yet published, or named by a staged row, is refused for dropping", async () => {

@@ -174,23 +174,26 @@ async function fetchBlob(capabilities, sha256) {
  * @param {ValueCacheCapabilities} capabilities
  * @param {RootDatabase} database
  * @param {string} sha256
+ * @param {number} [bytes] - The blob's size, as the stub that named it said; without it every value row is scanned for one.
  * @returns {Promise<FetchOutcome>}
  */
-async function fetchBlobInto(capabilities, database, sha256) {
-    return await fetchBlobWith(capabilities, sha256, withStorage(openDatabaseAccess(capabilities, database)));
+async function fetchBlobInto(capabilities, database, sha256, bytes = undefined) {
+    return await fetchBlobWith(capabilities, sha256, withStorage(openDatabaseAccess(capabilities, database)), bytes);
 }
 
 /**
  * @param {ValueCacheCapabilities} capabilities
  * @param {string} sha256
  * @param {ExclusiveAccess} exclusive
+ * @param {number} [bytes] - The blob's size when known; else the rows naming it are scanned for it.
  * @returns {Promise<FetchOutcome>}
  */
-async function fetchBlobWith(capabilities, sha256, exclusive) {
+async function fetchBlobWith(capabilities, sha256, exclusive, bytes = undefined) {
     const { store, settings, client } = await openJoinedTransport(capabilities);
     try {
         const local = await exclusive(async (_db, storage) => {
             if (await storage.readLocalBlob(sha256) !== undefined) return { present: true, size: 0 };
+            if (bytes !== undefined) return { present: false, size: bytes };
             const rows = await storage.valueRowsNamingBlob(sha256);
             const size = rows[0]?.stub.bytes;
             return size === undefined ? undefined : { present: false, size };

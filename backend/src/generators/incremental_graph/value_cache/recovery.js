@@ -43,9 +43,16 @@ const { currentValueRecordId, loweredPayloadText, sha256OfText } = require('./sy
 async function recordSourcesOf(db, rows) {
     /** @type {Array<RecordSource>} */
     const sources = [];
+    /**
+     * Each replica's identifier map, loaded once for all the rows.
+     * @type {Map<string, Awaited<ReturnType<RootDatabase['loadIdentifierLookupForReplica']>>['idToKey']>}
+     */
+    const maps = new Map();
     for (const row of rows) {
         if (row.namespace === 'sync_staging') continue;
-        const nodeKey = (await db.loadIdentifierLookupForReplica(row.namespace)).idToKey.get(row.identifier);
+        const map = maps.get(row.namespace) ?? (await db.loadIdentifierLookupForReplica(row.namespace)).idToKey;
+        maps.set(row.namespace, map);
+        const nodeKey = map.get(row.identifier);
         if (nodeKey === undefined) continue;
         const journal = db.schemaStorageForReplica(row.namespace).journal;
         const id = await currentValueRecordId(journal, String(nodeKey));

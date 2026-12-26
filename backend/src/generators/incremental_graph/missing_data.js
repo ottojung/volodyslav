@@ -35,8 +35,9 @@ const MISSING_DATA_RESTART_CAP = 50;
  * Where the graph brings dropped values back from. Only a browser database has one.
  * @typedef {object} MissingDataSource
  * @property {() => boolean} reachable - False when the network is known to be down.
- * @property {(sha256: string) => Promise<void>} fetchValue - Bring the blob of a value row back into the
- *   database, outside every graph lock. Throws when it cannot.
+ * @property {(sha256: string, bytes: number | undefined) => Promise<void>} fetchValue - Bring the blob of a
+ *   value row back into the database, outside every graph lock, given its size when the stub said it.
+ *   Throws when it cannot.
  * @property {(filePath: string) => Promise<void>} fetchMedia - Bring the dropped contents of the
  *   media file at `filePath` back, outside every graph lock. Throws when it cannot.
  * @property {(error: unknown) => boolean} isUnreachable - Whether a failed fetch failed for want of a connection.
@@ -93,7 +94,7 @@ async function fetchFor(source, fetches, missing) {
     fetches.fetched.add(missing.sha256);
     try {
         if (missing.item === "media") await source.fetchMedia(missing.key);
-        else await source.fetchValue(missing.sha256);
+        else await source.fetchValue(missing.sha256, missing.bytes);
     } catch (error) {
         if (source.isUnreachable(error)) throw makeNeedsVauPlaceError(missing, error);
         throw error;
