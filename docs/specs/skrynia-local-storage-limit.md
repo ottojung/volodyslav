@@ -867,7 +867,13 @@ definition, so it may be dropped and fetched back like a captured file.
   request of a media file as a use; offline, or when
   vau.place doesn't answer, it answers 503 with `needsVauPlace`, and the
   entry page shows "Needs vau.place" in place of the photo or player and
-  loads it again when the browser comes back online
+  loads it again when the browser comes back online, when the page is shown
+  again, and on a timer (5 seconds, then twice as long each time, up to 5
+  minutes), because vau.place can be unreachable while the browser counts
+  itself online (`frontend/src/online_retry.js`, also used by the entry page
+  and Search for an entry list that needs vau.place). The page asks the URL
+  once more only to learn why the element failed; when it answers now, the
+  body is not read and the element loads again, once, by itself
   (`frontend/src/EntryDetail/AssetMedia.jsx`). Another failure of a dropped
   file's fetch answers 502.
 - **A publish** skips a dropped file in its upload of pending media: only a

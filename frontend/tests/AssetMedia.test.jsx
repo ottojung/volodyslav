@@ -2,7 +2,8 @@ import React from "react";
 import { screen, fireEvent, waitFor, act } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { renderWithProviders } from "./renderWithProviders.jsx";
-import { AssetAudio, AssetImage, NEEDS_VAU_PLACE_TEXT, needsVauPlace } from "../src/EntryDetail/AssetMedia.jsx";
+import { AssetAudio, AssetImage, NEEDS_VAU_PLACE_TEXT, needsVauPlace, probeAsset } from "../src/EntryDetail/AssetMedia.jsx";
+import { FIRST_RETRY_MS } from "../src/online_retry.js";
 
 /** @param {number} status @param {unknown} body */
 function answer(status, body) {
@@ -41,9 +42,37 @@ describe("a photo or recording kept on vau.place only", () => {
         global.fetch = jest.fn().mockResolvedValue(answer(404, { error: "not found" }));
         renderWithProviders(<AssetImage url="/api/assets/x.jpg" alt="x.jpg" />);
         fireEvent.error(screen.getByAltText("x.jpg"));
-        await waitFor(() => expect(global.fetch).toHaveBeenCalledWith("/api/assets/x.jpg"));
+        await waitFor(() => expect(global.fetch).toHaveBeenCalledWith("/api/assets/x.jpg", expect.anything()));
         expect(screen.getByAltText("x.jpg")).toBeInTheDocument();
         expect(screen.queryByText(NEEDS_VAU_PLACE_TEXT)).not.toBeInTheDocument();
+    });
+
+    it("loads the photo again, once, when its URL answers after the element failed", async () => {
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+        renderWithProviders(<AssetImage url="/api/assets/y.jpg" alt="y.jpg" />);
+        const first = screen.getByAltText("y.jpg");
+        fireEvent.error(first);
+        await waitFor(() => expect(screen.getByAltText("y.jpg")).not.toBe(first));
+        const second = screen.getByAltText("y.jpg");
+        fireEvent.error(second);
+        await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2));
+        expect(screen.getByAltText("y.jpg")).toBe(second);
+        expect(await probeAsset("/api/assets/y.jpg")).toBe("ok");
+    });
+
+    it("asks again on a timer while vau.place does not answer, though the browser is online", async () => {
+        jest.useFakeTimers();
+        global.fetch = jest.fn().mockResolvedValue(answer(503, { needsVauPlace: true }));
+        const { unmount } = renderWithProviders(<AssetImage url="/api/assets/z.jpg" alt="z.jpg" />);
+        try {
+            fireEvent.error(screen.getByAltText("z.jpg"));
+            expect(await screen.findByText(NEEDS_VAU_PLACE_TEXT)).toBeInTheDocument();
+            act(() => { jest.advanceTimersByTime(FIRST_RETRY_MS); });
+            expect(screen.getByAltText("z.jpg")).toHaveAttribute("src", "/api/assets/z.jpg");
+        } finally {
+            unmount();
+            jest.useRealTimers();
+        }
     });
 
     it("shows a placeholder in place of the recording offline", async () => {

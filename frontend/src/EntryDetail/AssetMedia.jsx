@@ -1,50 +1,78 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Box, Image, Text } from "@chakra-ui/react";
+import { useOnlineRetry } from "../online_retry.js";
 
 /** What the page shows in place of a photo or recording that only vau.place holds now. */
 export const NEEDS_VAU_PLACE_TEXT = "Needs vau.place";
 
 /**
- * Whether a photo or recording that failed to load failed because it is kept on
- * vau.place only and vau.place cannot be reached: the engine answers its URL with 503
- * and `needsVauPlace` (`docs/specs/skrynia-local-storage-limit.md`, "Media").
+ * Why a photo or recording failed to load, asked of its URL once more: `needs` when it
+ * is kept on vau.place only and vau.place cannot be reached (the engine answers 503 and
+ * `needsVauPlace`, `docs/specs/skrynia-local-storage-limit.md`, "Media"), `ok` when the
+ * URL answers now, and `other` for any other failure. On `ok` the body is not read, so
+ * the bytes are not downloaded twice: the engine has them back by then, and the element
+ * loads them itself.
  * @param {string} url
- * @returns {Promise<boolean>}
+ * @returns {Promise<'needs' | 'ok' | 'other'>}
  */
-export async function needsVauPlace(url) {
+export async function probeAsset(url) {
+    const controller = new AbortController();
     try {
-        const response = await fetch(url);
-        if (response.status !== 503) return false;
+        const response = await fetch(url, { signal: controller.signal });
+        if (response.ok) {
+            controller.abort();
+            return "ok";
+        }
+        if (response.status !== 503) return "other";
         const body = await response.json();
-        return body !== null && typeof body === "object" && body.needsVauPlace === true;
+        return body !== null && typeof body === "object" && body.needsVauPlace === true ? "needs" : "other";
     } catch {
-        return false;
+        return "other";
     }
 }
 
 /**
- * The state of one photo or recording: whether it waits for vau.place, a handler for
- * the element's `error` event, and a count that changes each time the browser comes
- * back online while it waits, to load the element again.
+ * Whether a photo or recording that failed to load failed because it is kept on
+ * vau.place only and vau.place cannot be reached.
  * @param {string} url
- * @returns {{ waiting: boolean, onError: () => void, attempt: number }}
+ * @returns {Promise<boolean>}
+ */
+export async function needsVauPlace(url) {
+    return (await probeAsset(url)) === "needs";
+}
+
+/**
+ * The state of one photo or recording: whether it waits for vau.place, handlers for the
+ * element's `error` and load events, and a count that changes each time the element is
+ * to load again: when vau.place may be back (`useOnlineRetry`), or once when its URL
+ * answers after the element failed, as when vau.place did not answer in time.
+ * @param {string} url
+ * @returns {{ waiting: boolean, onError: () => void, onLoad: () => void, attempt: number }}
  */
 function useNeedsVauPlace(url) {
     const [waiting, setWaiting] = useState(false);
-    const [attempt, setAttempt] = useState(0);
+    const [loaded, setLoaded] = useState(false);
+    const [reloads, setReloads] = useState(0);
+    const reloadedSinceLoad = useRef(false);
+    const retries = useOnlineRetry(waiting, loaded);
     useEffect(() => {
-        if (!waiting) return undefined;
-        const retry = () => {
-            setWaiting(false);
-            setAttempt((count) => count + 1);
-        };
-        window.addEventListener("online", retry);
-        return () => window.removeEventListener("online", retry);
-    }, [waiting]);
+        if (retries > 0) setWaiting(false);
+    }, [retries]);
     const onError = () => {
-        needsVauPlace(url).then((needs) => { if (needs) setWaiting(true); });
+        setLoaded(false);
+        probeAsset(url).then((outcome) => {
+            if (outcome === "needs") setWaiting(true);
+            if (outcome === "ok" && !reloadedSinceLoad.current) {
+                reloadedSinceLoad.current = true;
+                setReloads((count) => count + 1);
+            }
+        });
     };
-    return { waiting, onError, attempt };
+    const onLoad = () => {
+        reloadedSinceLoad.current = false;
+        setLoaded(true);
+    };
+    return { waiting, onError, onLoad, attempt: retries * 1000 + reloads };
 }
 
 /**
@@ -76,10 +104,10 @@ function NeedsVauPlacePlaceholder({ height }) {
  * @returns {React.JSX.Element}
  */
 export function AssetImage({ url, alt }) {
-    const { waiting, onError, attempt } = useNeedsVauPlace(url);
+    const { waiting, onError, onLoad, attempt } = useNeedsVauPlace(url);
     if (waiting) return <NeedsVauPlacePlaceholder height="120px" />;
     return (
-        <Image key={attempt} src={url} alt={alt} objectFit="cover" borderRadius="md" w="100%" h="120px" onError={onError} />
+        <Image key={attempt} src={url} alt={alt} objectFit="cover" borderRadius="md" w="100%" h="120px" onError={onError} onLoad={onLoad} />
     );
 }
 
@@ -90,7 +118,7 @@ export function AssetImage({ url, alt }) {
  * @returns {React.JSX.Element}
  */
 export function AssetAudio({ url }) {
-    const { waiting, onError, attempt } = useNeedsVauPlace(url);
+    const { waiting, onError, onLoad, attempt } = useNeedsVauPlace(url);
     if (waiting) return <NeedsVauPlacePlaceholder height="40px" />;
-    return <audio key={attempt} controls style={{ width: "100%" }} src={url} onError={onError} />;
+    return <audio key={attempt} controls style={{ width: "100%" }} src={url} onError={onError} onLoadedMetadata={onLoad} />;
 }
