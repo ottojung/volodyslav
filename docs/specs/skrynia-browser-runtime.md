@@ -153,7 +153,15 @@ build. The Node server build is unchanged.
 - **Worker** (`frontend/src/engine/worker.js`, built as
   `engine-worker.js`): opens the host, mounts the same routers as the
   server (`server.routeMounts`) on the express shim, and synchronizes
-  every 60 seconds.
+  every 60 seconds, deleting blobs no stub names after each
+  synchronization. It answers a `storage` message with what the database
+  stores and what `navigator.storage.estimate()` reports
+  ([skrynia-local-storage-limit.md](skrynia-local-storage-limit.md),
+  "Counting bytes").
+- **Databases**: the host's Level capability opens `browser` databases,
+  which keep value rows of 4 KiB or more in a shared `blobs` table and
+  count their stored bytes; Node's opens `node` databases, which do
+  neither.
 - **Page** (`frontend/src/engine/bridge.js`): takes the Web Lock
   `volodyslav-engine`, starts the worker and wraps `fetch` so calls under
   `/api/` go to the worker. A second tab is told the engine runs in

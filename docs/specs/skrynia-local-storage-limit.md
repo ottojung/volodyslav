@@ -1,7 +1,9 @@
 # 12. A storage limit for the browser, with vau.place behind it
 
 Status: proposal, revised 2026-12-25 after a review (section "What the
-review changed"). Not built. Written for branch
+review changed"). Partly built: the shared `blobs` table, the byte count and
+the cleanup ("Where the bytes live locally", "Counting bytes", "Cleaning
+up"); nothing is dropped yet. Written for branch
 `next-waterfall-skrynia` after master 6fd92509 (streaming migrations, #1750)
 was merged into it. Picks are listed in [skrynia-README.md](skrynia-README.md).
 
@@ -109,6 +111,11 @@ sublevel, holds either its bytes, as now, or a stub.
 `record` names the Journal record whose payload the value is: the occurrence
 index already maps each node to it (`journal/occurrence|<sha256(node)>`).
 
+The first build writes stubs without `record`, because the stub is written by
+the database layer inside the batch that writes the row, where the occurrence
+isn't at hand. A stub without `record` is never dropped. The step that starts
+dropping values adds `record` to the stubs it may drop.
+
 **The hash check is settled.** For a node without a merge rule, the row a
 device writes for its own value holds exactly the bytes of the record's
 payload as `JSON.stringify` writes it. The test
@@ -175,9 +182,35 @@ value is deleting one `blobs` row. Rows under 4 KiB stay inline, because
 their stub would save little. The simulation found 1 KiB and 4 KiB nearly
 the same; 4 KiB keeps fewer stubs.
 
-**Merge-node values** (`all_events`, `deleted_entries`) are never stubs.
-They stay local and are part of the floor: the entry list is a few MB for
-ten thousand entries, about 300 bytes per entry.
+**Only browser databases do this.** The Level capability that opens the
+databases says which kind it opens, `node` or `browser`, and only the
+browser host's says `browser`. A Node database, on a computer or on a phone
+in Termux, stores exactly what it stored before: no stubs, no `blobs`, no
+count.
+
+**How a row becomes a stub.** One prewrite hook on the root database sees
+every write, whichever sublevel or raw helper makes it, inside the batch it
+belongs to. A put to a `values` row of either replica or of the sync staging
+namespace whose stored bytes are 4 KiB or more is turned into its stub, and a
+put of the row's bytes to `blobs[sha256]` is added to the same batch. So a
+stub is never on disk without its blob, and a crash leaves at worst a blob
+nothing names. A copy between replicas (the catch-up, a whole-replica copy)
+copies the stub as a row and shares the blob. A blob holds the row's stored
+JSON text, so every read of `values` answers a stub with exactly the value
+the row held, and code above the database never sees a stub. A stub whose
+blob is missing reads as `MissingDataError`. A stub has exactly the keys
+`stub`, `sha256` and `bytes` (and later `record`), and every computed value
+has a `type`, so the two can't be confused.
+
+**Merge-node values** (`all_events`, `deleted_entries`) are written like any
+other row: one of 4 KiB or more is a stub, so the two replicas share one copy
+of the entry list. The database layer doesn't know which node a row belongs
+to, and doesn't need to. Their stubs never carry `record`, because their
+current value is not the payload of any one record, so they are never
+dropped: they stay local and are part of the floor. The entry list is a few
+MB for ten thousand entries, about 300 bytes per entry. Each entry save
+writes the entry list under a new hash, so the copy it replaces stays as
+garbage until the next cleanup, which runs after every synchronization.
 
 ## First step: head records by reference
 
@@ -278,12 +311,43 @@ the limit.
 
 ## Counting bytes
 
-Volodyslav counts what it stores itself: the bytes of each row it writes,
-kept as a running total in `global` and corrected by a full count at
-startup. The limit applies to that number. `navigator.storage.estimate()`
-reports what the browser charges the whole site, including IndexedDB
-overhead and space not yet reclaimed, so Settings shows both, and the first
-build measures how far apart they get.
+Volodyslav counts what it stores itself: for every row, the key's bytes plus
+the value's bytes as stored. A blob counts once, however many stubs name it.
+Two small root sublevels are left out: `_meta` (the replica pointer and the
+mirror marker) and `storage`, the count's own bookkeeping. The limit applies
+to that number.
+
+- **Where it lives.** In a root sublevel `storage`, not in a replica's
+  `global`: the count covers both replicas, the staging namespace and
+  `blobs`, and must not move with the replica pointer or vanish when a
+  replica is cleared. `storage/total` holds the total, the bytes in `blobs`,
+  and a drift bound.
+- **Same batch, no extra read.** The write hook adds the new total as the
+  last write of every batch, so the total changes together with the rows it
+  counts.
+- **Overwrites.** The hook can't see what a put replaces without reading it.
+  For rows of 1 KiB or more (blobs, large Journal rows, the identifier map)
+  the size is recorded in `storage` in the same batch, so replacing or
+  deleting one subtracts exactly what it held. Replacing or deleting a
+  smaller row subtracts nothing, and the drift bound grows by that key's
+  bytes plus 1 KiB. So the total is never below what is stored, and never
+  more than the drift bound above it. The real gap is the size of the small
+  rows replaced, a few hundred bytes for each node a save touches.
+- **Clears.** The hook doesn't see a range clear, so a clear counts its
+  range first, with a recount marker set until the total is written again.
+- **Recounts.** A full count reads every row. It runs when a database opens
+  with no total, with the marker left (a crash in a clear, or a failed
+  batch), or with the drift bound past 16 MB or a twentieth of the total;
+  and after a cleanup that finds the bound past that. Otherwise an open
+  reads the total and the recorded sizes, a few thousand rows.
+- **Where it shows.** The engine worker answers a `storage` message with the
+  count (stored bytes, bytes in `blobs`, and for now the bytes outside
+  `blobs` as the floor) and with `navigator.storage.estimate()`, which
+  reports what the browser charges the whole site, including IndexedDB
+  overhead and space not yet reclaimed. Settings will show both; the first
+  build measures how far apart they get. The floor reported for now leaves
+  out merge-node values, which are part of the real floor, and includes old
+  Journal ranges, which can later be dropped.
 
 ## Fetching without holding the graph lock
 
@@ -397,11 +461,14 @@ Settings shows the floor next to the limit and refuses a limit below it.
 
 A `blobs` row that no stub refers to any more is garbage: a value was
 replaced, a node was deleted, or a replica was cleared. Cleanup runs under
-the exclusive ("holiday") lock: it scans the stubs of both replicas and of
-the sync staging namespace (`sublevel_encoding.js:64`) and the rows pinned
-in memory, then deletes the blobs nobody names. Rows and their blobs are
-written in one batch, so a crash leaves at worst garbage, never a stub
-without bytes and without a published copy.
+the exclusive ("holiday") lock, from the browser runtime after every
+synchronization: it scans the stubs of both replicas and of the sync staging
+namespace (`sublevel_encoding.js:64`) and the rows pinned in memory (none
+until fetching exists), then deletes the blobs nobody names. The scan reads
+only `values` rows, which are all small once large ones are stubs, and the
+keys of `blobs`. Rows and their blobs are written in one batch, so a crash
+leaves at worst garbage, never a stub without bytes and without a published
+copy.
 
 ## Crash points
 
