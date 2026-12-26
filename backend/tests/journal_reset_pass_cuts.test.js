@@ -12,7 +12,7 @@
  */
 
 const RETAINED_MODULE =
-    "../src/generators/incremental_graph/journal_retained/retained";
+    "../src/generators/incremental_graph/journal_retained/retained_projection";
 
 let mockProjectionCount = 0;
 

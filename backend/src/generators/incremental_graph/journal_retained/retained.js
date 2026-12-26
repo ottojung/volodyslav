@@ -51,10 +51,6 @@
 /** @typedef {import('../journal/oracle/certificates').SelectedCertificate} SelectedCertificate */
 /** @typedef {import('../journal/oracle/heads').HeadSelection} HeadSelection */
 /** @typedef {import('../journal/oracle/invalidations').InvalidationSummary} InvalidationSummary */
-/** @typedef {import('../journal/oracle/projection').NodeFreshness} NodeFreshness */
-/** @typedef {import('../journal/oracle/projection').ProjectedOccurrence} ProjectedOccurrence */
-/** @typedef {import('../journal/oracle/projection').Projection} Projection */
-/** @typedef {import('../journal/oracle/record_source').JournalSource} JournalSource */
 /** @typedef {import('./proof_summary').CurrentInputKeysOfNode} CurrentInputKeysOfNode */
 /** @typedef {import('./proof_summary').ProofSummary} ProofSummary */
 /** @typedef {import('./head_header').RetainedHead} RetainedHead */
@@ -64,7 +60,6 @@ const {
     compareCertificates,
     compareJournalSequence,
     coversValueInvalidations,
-    deriveFreshness,
     effectiveInputsOf,
     isDeleteEvent,
     isEligibleCertificate,
@@ -73,15 +68,8 @@ const {
     journalAuthorToString,
     journalRecordIdToString,
     nodeKeyToCanonicalString,
-    occurrenceOf,
-    projectedMergeOccurrence,
-    ProjectionClass,
-    selfProofReady,
     SelectedCertificateClass,
-    validateDependencyClosure,
-    validateNodeIdentifierDistinctness,
 } = require("../journal");
-const { affectedClosure } = require("./affected_closure");
 const {
     fullHeadsOf,
     headHeaderOf,
@@ -90,7 +78,6 @@ const {
 } = require("./head_header");
 const {
     invalidationViewOf,
-    selectOccurrences,
     stageAdmittedRecords,
 } = require("./proof_summary");
 
@@ -421,112 +408,6 @@ function resolveCertificate(state, nodeKeyString, selected) {
     return winner;
 }
 
-/**
- * Project the admitted state as a delta over the affected closure.
- *
- * The result is the projection of the whole admitted state, so a pass may read any
- * node of it, but only the affected closure is resolved: a node outside the
- * closure has the same occurrence, the same admitted invalidations and the same
- * input occurrences as at the previous cut, so its certificate resolves to the one
- * that cut stored.
- *
- * The projection carries every present node's payload, so the state must hold its
- * head records (`loadRetainedHeadRecords`); without them the projection is refused
- * before anything is resolved.
- *
- * @param {RetainedReplayState} state - The staged state, resolved in place.
- * @returns {Projection | {error: JournalError}}
- */
-function projectRetainedReplay(state) {
-    const heads = fullHeadsOf(state.heads, state.headRecords);
-    if (heads instanceof Error) {
-        return { error: heads };
-    }
-    const inputsOf = state.currentInputKeysOfNode;
-    const nodeKeyStrings = [...heads.keys()].sort();
-    /** @type {Map<string, JournalRecordId>} */
-    const selected = new Map();
-    for (const nodeKeyString of nodeKeyStrings) {
-        const valueId = selectedValueIdOf(state.heads, nodeKeyString);
-        if (valueId !== undefined) {
-            selected.set(nodeKeyString, valueId);
-        }
-    }
-    const affected = affectedClosure(state, selected, nodeKeyStrings);
-    state.lastAffected = affected;
-    for (const nodeKeyString of affected) {
-        const certificate = resolveCertificate(state, nodeKeyString, selected);
-        if (certificate === undefined) {
-            state.certificates.delete(nodeKeyString);
-        } else {
-            state.certificates.set(nodeKeyString, certificate);
-        }
-    }
-    const closure = validateDependencyClosure(heads, inputsOf);
-    if (closure !== undefined) {
-        return { error: closure };
-    }
-    const identifiers = validateNodeIdentifierDistinctness(heads);
-    if (identifiers !== undefined) {
-        return { error: identifiers };
-    }
-    const freshness = deriveFreshness({
-        selections: heads,
-        certificates: state.certificates,
-        nodeKeyStrings,
-        currentInputKeysOfNode: inputsOf,
-    });
-    if ("error" in freshness) {
-        return { error: freshness.error };
-    }
-    /** @type {ProjectedOccurrence[]} */
-    const projected = [];
-    for (const nodeKeyString of nodeKeyStrings) {
-        const selection = heads.get(nodeKeyString);
-        const nodeFreshness = freshness.freshness.get(nodeKeyString);
-        if (selection === undefined || nodeFreshness === undefined) {
-            continue;
-        }
-        const winner = selection.winner;
-        if (winner === undefined || !isValueEvent(winner)) {
-            continue;
-        }
-        const merged = projectedMergeOccurrence(
-            winner, state.proofs.folds.get(nodeKeyString), state.proofs.mergeOf, nodeKeyString
-        );
-        if (merged instanceof Error) {
-            return { error: merged };
-        }
-        projected.push(occurrenceOf(winner, nodeKeyString, nodeFreshness, merged));
-    }
-    const selfProofReadyNodes = new Set();
-    const unmarkedPropagatedStaleness = new Set();
-    for (const nodeKeyString of nodeKeyStrings) {
-        if (!selfProofReady(nodeKeyString, heads, state.certificates, inputsOf)) {
-            continue;
-        }
-        selfProofReadyNodes.add(nodeKeyString);
-        const nodeFreshness = freshness.freshness.get(nodeKeyString);
-        if (nodeFreshness !== undefined && !nodeFreshness.fresh) {
-            unmarkedPropagatedStaleness.add(nodeKeyString);
-        }
-    }
-    state.selected = selected;
-    state.touched.clear();
-    selectOccurrences({
-        summary: state.proofs,
-        occurrences: selectedOccurrencesOf(state),
-    });
-    return new ProjectionClass(
-        projected,
-        freshness.freshness,
-        state.lastNodeIndex,
-        state.localWriter,
-        selfProofReadyNodes,
-        unmarkedPropagatedStaleness
-    );
-}
-
 module.exports = {
     RetainedReplayStateClass,
     admitRetainedHead,
@@ -534,7 +415,6 @@ module.exports = {
     authorLookupOf,
     invalidationSummaryOf,
     isRetainedReplayState,
-    projectRetainedReplay,
     resolveCertificate,
     selectedValueIdOf,
     selectedHeadsOf,

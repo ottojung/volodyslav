@@ -36,9 +36,9 @@ const { buildProofSummary } = require("./proof_summary");
 const {
     RetainedReplayStateClass,
     admitRetainedHead,
-    projectRetainedReplay,
     raiseAdmittedLength,
 } = require("./retained");
+const { projectRetainedReplay } = require("./retained_projection");
 
 /**
  * Build the retained replay state of a retained journal.

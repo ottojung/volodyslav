@@ -39,11 +39,11 @@ const {
     authorLookupOf,
     invalidationSummaryOf,
     isRetainedReplayState,
-    projectRetainedReplay,
     selectedHeadsOf,
     selectedOccurrencesOf,
     stageRetainedRecords,
 } = require("./retained");
+const { projectRetainedReplay } = require("./retained_projection");
 const { buildRetainedReplayState, buildRetainedReplayStateFromRecords } = require("./retained_maintenance");
 const { refuseStaleRetainedState } = require("./correspondence");
 const { commitRetainedReplayState, forkRetainedReplayState } = require("./transaction");

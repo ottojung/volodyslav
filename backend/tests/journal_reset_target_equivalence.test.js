@@ -16,7 +16,7 @@
  */
 
 const RETAINED_MODULE =
-    "../src/generators/incremental_graph/journal_retained/retained";
+    "../src/generators/incremental_graph/journal_retained/retained_projection";
 
 /**
  * @type {(occurrence: import("../src/generators/incremental_graph/journal").ProjectedOccurrence) => import("../src/generators/incremental_graph/journal").ProjectedOccurrence}
