@@ -127,6 +127,16 @@ describe("the storage report", () => {
         expect(online.counted.droppableBytes).toBe(0);
     });
 
+    test("runs one pass when the tick and a synchronization's end ask at once, and shows what it did", async () => {
+        const { a, schedule } = await syncedEngine();
+        await storageLimit.writeStorageLimit(a.capabilities, 1);
+        switchTo(a);
+        const [ticked, synced] = await Promise.all([schedule.tick(), schedule.afterSync(false)]);
+        expect([ticked, synced].filter((result) => result !== undefined)).toHaveLength(1);
+        const report = await schedule.report();
+        expect(report.lastPass.result.dropped.media.count).toBe(1);
+    });
+
     test("counts the items lost from the cache folder", async () => {
         const { a, schedule } = await syncedEngine();
         const { store } = await skryniaSync.openJoinedTransport(a.capabilities);

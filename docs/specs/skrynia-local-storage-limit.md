@@ -781,7 +781,11 @@ when:
 
 **Scheduling** (`schedule.js`, wired in `frontend/src/engine/worker.js`): a
 pass runs after every synchronization and on a tick every minute, only when
-the total is over the limit, and at most once every five minutes. Its steps
+the total is over the limit, and at most once every five minutes. A pass asked
+for while one runs is that pass (built after the drive of Dec 26): before, the
+tick and a synchronization's end could both start one, and the second, finding
+nothing left to do, replaced the first in what Settings showed ("moved
+nothing" right after a pass that moved 139 items). Its steps
 take the exclusive lock, so a pass never runs inside an entry save or a pull,
 and an entry save that comes while a step holds the lock waits for it. The
 limit is a file `storage-limit` in the working directory (default 200 MB);

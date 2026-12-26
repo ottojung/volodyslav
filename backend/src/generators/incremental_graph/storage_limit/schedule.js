@@ -59,11 +59,28 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
         await withLiveBrowserDatabase(capabilities, async (db) => { await db.browserStorage()?.writeAccessRows([]); });
     }
 
+    /** @type {Promise<DropPassResult | undefined> | undefined} */
+    let running = undefined;
+
     /**
      * Run a pass when the total is over the limit and the last pass was long enough ago.
+     * A pass asked for while one runs (the tick and a synchronization's end at once) is
+     * that pass: a second one would find nothing to do and replace the first in what
+     * Settings shows.
      * @returns {Promise<DropPassResult | undefined>}
      */
     async function passIfOver() {
+        if (running !== undefined) return undefined;
+        running = passIfOverNow();
+        try {
+            return await running;
+        } finally {
+            running = undefined;
+        }
+    }
+
+    /** @returns {Promise<DropPassResult | undefined>} */
+    async function passIfOverNow() {
         const started = now();
         if (lastPassAt !== undefined && started - lastPassAt < DROP_PASS_INTERVAL_MILLIS) return undefined;
         const limitBytes = await readStorageLimit(capabilities);
