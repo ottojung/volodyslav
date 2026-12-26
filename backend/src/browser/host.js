@@ -75,7 +75,9 @@ async function openHost(options) {
     function initialize(databasePath) {
         return new Level(options.engineLevelLocation(vfs.levelNameFor(databasePath)), { valueEncoding: 'json' });
     }
-    capabilities.levelDatabase = { initialize };
+    // The engine's databases here are browser databases: large value rows go to the
+    // shared blob table and stored bytes are counted (`skrynia-local-storage-limit.md`).
+    capabilities.levelDatabase = { initialize, databaseKind: 'browser' };
     return { capabilities, vfs };
 }
 
