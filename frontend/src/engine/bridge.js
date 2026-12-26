@@ -159,6 +159,8 @@ async function startEngine() {
         return new Response(response.status === 204 ? null : new Uint8Array(response.body), { status: response.status, headers: response.headers });
     };
     answerServiceWorker(call, apiPrefix);
+    // Access times in memory are written out before the page goes away, as a best effort.
+    globalThis.addEventListener?.("pagehide", () => { call({ type: "write-out-access-times" }).catch(() => undefined); });
     return { status: "running", joined: opened.joined === true, call };
 }
 
