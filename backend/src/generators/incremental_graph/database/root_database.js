@@ -53,6 +53,7 @@ const { makeNodeIdentifier, nodeIdentifierFromString, nodeIdentifierToString } =
 const { requireValidFingerprint } = require('./fingerprint');
 const { inlineValueRows, sharedBlobValueRows } = require('./value_blobs');
 const { installBrowserStorage } = require('./stored_bytes_open');
+const { accessTimesOfLevel } = require('./access_times');
 
 const {
     clearSyncStaging: clearSyncStagingHelper,
@@ -1633,9 +1634,11 @@ async function makeRootDatabase(capabilities, databasePath, options = {}) {
     installReplicaWriteHook(db, mirrorWatch);
     // The Level capability says which kind of database it opens; only a browser's
     // stores large value rows as blobs and counts its bytes.
+    // Its reads record what they use, for the drop pass (`access_times.js`).
+    const accessTimes = accessTimesOfLevel(capabilities.levelDatabase);
     /** @type {DatabaseLayout} */
     const layout = capabilities.levelDatabase.databaseKind === 'browser'
-        ? { kind: 'browser', valueRows: sharedBlobValueRows(db), storage: installBrowserStorage(db) }
+        ? { kind: 'browser', valueRows: sharedBlobValueRows(db, accessTimes), storage: installBrowserStorage(db, accessTimes) }
         : { kind: 'node', valueRows: inlineValueRows() };
 
     // Try several times to open the database.

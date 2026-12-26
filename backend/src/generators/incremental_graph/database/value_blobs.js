@@ -12,7 +12,8 @@
  * one blob.
  *
  * Reads go through `makeBlobBackedValuesDatabase`, which answers a stub with the blob's
- * value, so code above the database layer reads exactly the value that was written.
+ * value, so code above the database layer reads exactly the value that was written, and
+ * records the blob's use in memory for the drop pass (`access_times.js`).
  *
  * A stub cannot be mistaken for a computed value: every `ComputedValue` carries a
  * `type`, and a stub has exactly the keys `stub`, `sha256` and `bytes`.
@@ -21,6 +22,7 @@
 const { MissingDataError, isMissingDataError, makeMissingDataError } = require('../../../missing_data');
 const { makeTypedDatabase } = require('./typed_database');
 const { SYNC_STAGING_SUBLEVEL_NAME, declaredValueEncodingForSublevelName } = require('./sublevel_encoding');
+const { valueItemName } = require('./access_times');
 
 /** A `values` row of this many stored bytes or more is kept in the `blobs` table. */
 const VALUE_BLOB_THRESHOLD_BYTES = 4096;
@@ -40,6 +42,7 @@ const VALUES_ROW_PREFIXES = Object.freeze(['x', 'y', SYNC_STAGING_SUBLEVEL_NAME]
 /** @typedef {import('./types').RootLevelType} RootLevelType */
 /** @typedef {import('./types').SublevelFormat} SublevelFormat */
 /** @typedef {import('./root_database').ValuesDatabase} ValuesDatabase */
+/** @typedef {import('./access_times').AccessTimes} AccessTimes */
 /**
  * @template T
  * @template K
@@ -140,9 +143,10 @@ function valueStubOfText(text) {
  *
  * @param {SimpleSublevel<ComputedValue, NodeIdentifier>} valuesSublevel
  * @param {BlobsSublevel} blobs
+ * @param {AccessTimes} accessTimes
  * @returns {ValuesDatabase}
  */
-function makeBlobBackedValuesDatabase(valuesSublevel, blobs) {
+function makeBlobBackedValuesDatabase(valuesSublevel, blobs, accessTimes) {
     const rows = makeTypedDatabase(valuesSublevel);
     /**
      * @param {NodeIdentifier} key
@@ -158,6 +162,7 @@ function makeBlobBackedValuesDatabase(valuesSublevel, blobs) {
         if (blob === undefined) {
             throw new MissingDataError(String(key), stub.sha256, 'value');
         }
+        accessTimes.touch(valueItemName(stub.sha256));
         return blob;
     }
     return {
@@ -220,12 +225,13 @@ function inlineValueRows() {
 /**
  * Large rows as stubs naming the shared `blobs` table: the layout of a browser database.
  * @param {RootLevelType} db
+ * @param {AccessTimes} accessTimes - Where reads of blobs are recorded.
  * @returns {ValueRows}
  */
-function sharedBlobValueRows(db) {
+function sharedBlobValueRows(db, accessTimes) {
     /** @type {BlobsSublevel} */
     const blobs = db.sublevel(BLOBS_SUBLEVEL_NAME, { valueEncoding: declaredValueEncodingForSublevelName(BLOBS_SUBLEVEL_NAME) });
-    return { makeValuesDatabase: (valuesSublevel) => makeBlobBackedValuesDatabase(valuesSublevel, blobs) };
+    return { makeValuesDatabase: (valuesSublevel) => makeBlobBackedValuesDatabase(valuesSublevel, blobs, accessTimes) };
 }
 
 module.exports = {

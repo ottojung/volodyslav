@@ -7,7 +7,9 @@
 const { BLOBS_SUBLEVEL_NAME } = require('./value_blobs');
 const { driftCallsForRecount, usageOf } = require('./stored_bytes');
 const { installStoredBytesCounting, requireState } = require('./stored_bytes_hook');
-const { loadStoredBytes, rawKeys, recountStoredBytes } = require('./stored_bytes_recount');
+const { loadStoredBytes, rawKeys, rawRows, recountStoredBytes } = require('./stored_bytes_recount');
+const { BLOBS_PREFIX } = require('./stored_bytes');
+const { FETCHED_PREFIX, USED_PREFIX, parseAccessRows } = require('./access_times');
 const blobRows = require('./value_blob_rows');
 const journalRows = require('./journal_rows_raw');
 
@@ -17,6 +19,11 @@ const journalRows = require('./journal_rows_raw');
 /** @typedef {import('./stored_bytes').StoredBytesUsage} StoredBytesUsage */
 /** @typedef {import('./stored_bytes_hook').StoredBytesCounting} StoredBytesCounting */
 /** @typedef {import('./value_blob_rows').BlobNamingRow} BlobNamingRow */
+/** @typedef {import('./access_times').AccessTimes} AccessTimes */
+/** @typedef {import('./access_times').AccessRowOperation} AccessRowOperation */
+/** @typedef {import('./access_times').StoredAccessTimes} StoredAccessTimes */
+
+const textDecoder = new TextDecoder();
 
 /** How many blob deletes one cleanup batch writes. */
 const CLEANUP_BATCH_SIZE = 4096;
@@ -53,14 +60,18 @@ class BrowserStorageClass {
     counting;
     /** @type {boolean} */
     attached = false;
+    /** @type {AccessTimes} */
+    accessTimes;
 
     /**
      * @param {RootLevelType} db
      * @param {StoredBytesCounting} counting
+     * @param {AccessTimes} accessTimes
      */
-    constructor(db, counting) {
+    constructor(db, counting, accessTimes) {
         this.db = db;
         this.counting = counting;
+        this.accessTimes = accessTimes;
     }
 
     /**
@@ -137,6 +148,15 @@ class BrowserStorageClass {
     }
 
     /**
+     * Every `values` row of both replicas and the staging namespace that is a stub,
+     * grouped by the blob it names.
+     * @returns {Promise<Map<string, Array<BlobNamingRow>>>}
+     */
+    async valueRowsByBlob() {
+        return await blobRows.valueRowsByBlob(this.db);
+    }
+
+    /**
      * Every blob a stub names, with its size, stored locally or dropped.
      * @returns {Promise<Map<string, number>>}
      */
@@ -193,6 +213,46 @@ class BrowserStorageClass {
     }
 
     /**
+     * Every blob stored locally, with the bytes its row takes. Every blob row's size is
+     * recorded in memory (it is over 1 KiB), so this reads nothing.
+     * @returns {Map<string, number>}
+     */
+    storedBlobs() {
+        /** @type {Map<string, number>} */
+        const blobs = new Map();
+        for (const [rawKey, size] of requireState(this.counting).sizes) {
+            if (rawKey.startsWith(BLOBS_PREFIX)) blobs.set(rawKey.slice(BLOBS_PREFIX.length), size);
+        }
+        return blobs;
+    }
+
+    /**
+     * What the access table holds (`access_times.js`).
+     * @returns {Promise<StoredAccessTimes>}
+     */
+    async readAccessTimes() {
+        /** @type {Array<[string, string]>} */
+        const rows = [];
+        for (const prefix of [USED_PREFIX, FETCHED_PREFIX]) {
+            for await (const [key, bytes] of rawRows(this.db, { gte: prefix, lt: prefix.slice(0, -1) + '}' })) {
+                rows.push([key, textDecoder.decode(bytes)]);
+            }
+        }
+        return parseAccessRows(rows);
+    }
+
+    /**
+     * Write rows of the access table, together with every time not yet written out.
+     * @param {ReadonlyArray<AccessRowOperation>} operations
+     * @returns {Promise<void>}
+     */
+    async writeAccessRows(operations) {
+        const all = [...operations, ...this.accessTimes.takeWrites()];
+        if (all.length === 0) return;
+        await Reflect.apply(this.db.batch, this.db, [all, { keyEncoding: 'utf8' }]);
+    }
+
+    /**
      * Count every row again and replace the count with the result.
      * @returns {Promise<void>}
      */
@@ -206,10 +266,11 @@ class BrowserStorageClass {
 /**
  * Install the browser write path on a root Level database, before it opens.
  * @param {RootLevelType} db
+ * @param {AccessTimes} accessTimes - The engine's access times.
  * @returns {BrowserStorage}
  */
-function installBrowserStorage(db) {
-    return new BrowserStorageClass(db, installStoredBytesCounting(db));
+function installBrowserStorage(db, accessTimes) {
+    return new BrowserStorageClass(db, installStoredBytesCounting(db, accessTimes), accessTimes);
 }
 
 module.exports = {

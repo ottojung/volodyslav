@@ -28,6 +28,7 @@ const { makeRootDatabase, isRootDatabase, isInvalidReplicaPointerError, isSwitch
 const { makeTypedDatabase, isTypedDatabase } = require('./typed_database');
 const { isMissingDataError, makeMissingDataError } = require('./value_blobs');
 const { storedValueHash } = require('./value_blob_rows');
+const accessTimes = require('./access_times');
 const { isInvalidFingerprintError, isValidFingerprint, requireValidFingerprint } = require('./fingerprint');
 const {
     checkpointDatabase,
@@ -169,6 +170,7 @@ module.exports = {
     isMissingDataError,
     makeMissingDataError,
     storedValueHash,
+    accessTimes,
     checkpointDatabase,
     checkpointMigration,
     isAnotherHostsDatabase,

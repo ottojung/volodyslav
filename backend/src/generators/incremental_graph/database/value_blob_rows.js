@@ -88,6 +88,22 @@ async function valueRowsNamingBlob(db, sha256) {
 }
 
 /**
+ * Every row that is a stub, grouped by the blob it names, in one scan.
+ * @param {RootLevelType} db
+ * @returns {Promise<Map<string, Array<BlobNamingRow>>>}
+ */
+async function valueRowsByBlob(db) {
+    /** @type {Map<string, Array<BlobNamingRow>>} */
+    const byBlob = new Map();
+    for await (const row of stubRows(db)) {
+        const rows = byBlob.get(row.stub.sha256);
+        if (rows === undefined) byBlob.set(row.stub.sha256, [row]);
+        else rows.push(row);
+    }
+    return byBlob;
+}
+
+/**
  * Every blob some stub names, with the size the stub gives, whether or not its bytes
  * are stored locally.
  * @param {RootLevelType} db
@@ -166,5 +182,6 @@ module.exports = {
     namedValueBlobs,
     readLocalBlob,
     restoreLocalBlob,
+    valueRowsByBlob,
     valueRowsNamingBlob,
 };

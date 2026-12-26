@@ -12,8 +12,9 @@
  * - every row's key and value bytes, as stored, are added to the shared count
  *   (`stored_bytes.js`), and the size of a large row is recorded in the same batch.
  *
- * The root's `batch` is wrapped so that every batch ends with a write of the total, and
- * its `clear` so that a range clear, which no hook sees, is counted. Values are encoded
+ * The root's `batch` is wrapped so that every batch ends with the access times not yet
+ * written out (`access_times.js`) and a write of the total, and its `clear` so that a
+ * range clear, which no hook sees, is counted. Values are encoded
  * once, by the hook, into the format the store keeps them in, and the batch then stores
  * them as they are.
  */
@@ -43,6 +44,7 @@ const { countRange, rewriteAfterClear } = require('./stored_bytes_recount');
 
 /** @typedef {import('./types').RootLevelType} RootLevelType */
 /** @typedef {import('./stored_bytes').StoredBytesState} StoredBytesState */
+/** @typedef {import('./access_times').AccessTimes} AccessTimes */
 /** @typedef {Record<string | symbol, unknown>} HookOperation */
 
 /** Marks the operation the batch wrapper appends to carry the total. */
@@ -316,9 +318,10 @@ async function takeBack(counting, delta) {
 /**
  * Install the browser write path on a root Level database, before it opens.
  * @param {RootLevelType} db
+ * @param {AccessTimes} accessTimes - The engine's access times, written out with every batch.
  * @returns {StoredBytesCounting}
  */
-function installStoredBytesCounting(db) {
+function installStoredBytesCounting(db, accessTimes) {
     const originalBatch = db.batch;
     const previousClear = db.clear;
     const counting = new StoredBytesCountingClass(async (operations) => {
@@ -340,6 +343,7 @@ function installStoredBytesCounting(db) {
             return;
         }
         const total = { type: 'put', key: TOTAL_KEY, value: '', keyEncoding: 'utf8', valueEncoding: 'utf8', [TOTAL_OPERATION]: true };
+        const times = accessTimes.takeWrites();
         const delta = new BatchDeltaClass();
         counting.delta = delta;
         /** @type {Promise<void>} */
@@ -347,13 +351,14 @@ function installStoredBytesCounting(db) {
         try {
             // The hook runs for every operation before the store is called, so the
             // whole batch is counted into `delta` by the time this call returns.
-            written = Reflect.apply(originalBatch, db, [[...operations, total], options]);
+            written = Reflect.apply(originalBatch, db, [[...operations, ...times, total], options]);
         } finally {
             counting.delta = undefined;
         }
         try {
             await written;
         } catch (error) {
+            accessTimes.writeFailed(times);
             await takeBack(counting, delta);
             throw error;
         }
