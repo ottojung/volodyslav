@@ -215,3 +215,14 @@ a browser.
   every entry, value and Journal record is kept and that the two synchronize
   afterwards (the first synchronization after the updates fails only for the
   peer still published at the old version, spec 08).
+- With a storage limit, an update under the identity codec, which every
+  release uses today, carries dropped values and dropped Journal ranges into
+  the new replica as they are and fetches no value; its whole-history scans
+  still read dropped Journal ranges from the cache folder. A migration whose
+  codec rewrites records also fetches every dropped value and range it
+  rewrites. So an update of a browser with dropped Journal rows needs
+  vau.place once: offline, the migration fails before its switch, the app
+  answers "needs vau.place" and the old replica stays in use, and the first
+  request once online runs the update again
+  ([skrynia-local-storage-limit.md](skrynia-local-storage-limit.md),
+  "Migrations, rebuild and reset").
