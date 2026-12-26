@@ -236,6 +236,17 @@ async function makeVirtualFs(backing, clock) {
         return total;
     }
 
+    /**
+     * The bytes of file `p`'s contents this file system stores, or `undefined` when they
+     * are dropped or it is not a file.
+     * @param {string} p
+     * @returns {number | undefined}
+     */
+    function contentSize(p) {
+        const meta = metas.get(abs(p));
+        return meta?.kind === "file" && meta.dropped === undefined ? meta.size : undefined;
+    }
+
     /** @param {string} p @param {{ recursive?: boolean }} [options] */
     async function mkdir(p, options) {
         const target = abs(p);
@@ -395,6 +406,7 @@ async function makeVirtualFs(backing, clock) {
         restoreContents,
         droppedContents,
         contentBytes,
+        contentSize,
     };
 }
 

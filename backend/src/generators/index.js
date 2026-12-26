@@ -12,6 +12,7 @@ const {
     skryniaSync,
     browserStorage,
     valueCache,
+    storageLimit,
 } = require('./incremental_graph');
 
 /** @typedef {import('./interface').Interface} Interface */
@@ -26,8 +27,20 @@ function rebuildProjection(capabilities) {
     return rebuildProjectionWith(capabilities, defaultGraphMergeOf(capabilities));
 }
 
+/**
+ * The storage-limit schedule of a browser engine with the default graph: the values of
+ * its merge nodes and the values an entry save reads stay on the device.
+ * @param {import('../capabilities/root').Capabilities} capabilities
+ * @param {ReadonlyArray<{ head: string, args: Array<never> }>} entrySaveReads - What an entry save reads (`entry.js`).
+ * @returns {import('./incremental_graph/storage_limit').StorageLimitSchedule}
+ */
+function makeDefaultStorageLimitSchedule(capabilities, entrySaveReads) {
+    return storageLimit.makeStorageLimitSchedule(capabilities, valueCache.keptLocalOf(defaultGraphMergeOf(capabilities), entrySaveReads));
+}
+
 module.exports = {
     makeInterface,
+    makeDefaultStorageLimitSchedule,
     isInterface,
     isEventNotFoundError: individualEvent.isEventNotFoundError,
     isMissingTimestamp,
@@ -36,4 +49,5 @@ module.exports = {
     skryniaSync,
     browserStorage,
     valueCache,
+    storageLimit,
 };

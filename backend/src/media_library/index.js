@@ -31,6 +31,8 @@ const path = require("path");
  *   a dropped item's contents back; the bytes must be the ones it held.
  * @property {() => number} [storedFileBytes] - The bytes of every file's contents the
  *   browser's file system stores, media and the rest.
+ * @property {(item: MediaItem) => number | undefined} [storedContentBytes] - The bytes of one
+ *   item's contents this device stores, or `undefined` when they are dropped or it is not here.
  */
 
 /**

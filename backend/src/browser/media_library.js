@@ -26,6 +26,7 @@ function makeBrowserMediaLibrary(base, vfs, assetsDirectory) {
         dropContents: (item, source, admit) => vfs.dropContents(at(item), source, admit),
         restoreContents: (item, bytes) => vfs.restoreContents(at(item), bytes),
         storedFileBytes: () => vfs.contentBytes(),
+        storedContentBytes: (item) => vfs.contentSize(at(item)),
     };
 }
 

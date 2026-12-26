@@ -1,0 +1,260 @@
+/**
+ * The drop pass (`docs/specs/skrynia-local-storage-limit.md`, "Dropping: upload first,
+ * then drop", "What gets dropped, and when", "When things go wrong").
+ *
+ * When the counted total is over the limit, the pass gathers every candidate of every
+ * kind, scores and sorts them (`order.js`), and drops them highest score first until
+ * the total is at or under 90% of the limit. Each item goes through its kind's own drop
+ * step, which checks it under the exclusive lock, uploads it with no lock held and
+ * checks it again before its local batch (`valueCache.dropBlob`,
+ * `journalCache.dropJournalRange`), or, for a file's contents, checks and drops them
+ * under the exclusive lock (`valueCache.dropMediaContents`). A step that refuses its
+ * item leaves it local, and the pass goes on with the next.
+ *
+ * Nothing is dropped offline, with no cache folder, or when the cache folder cannot be
+ * reached: the total stays over the limit, and the result says why. When the cache
+ * folder is full, the pass runs the cache cleanup and tries the same item once more,
+ * and stops if the folder is still full.
+ *
+ * Passes and cache cleanups run one at a time in one queue, so a cleanup never runs
+ * while a pass holds uploaded items it has not dropped yet.
+ */
+
+const skrynia = require('../../../skrynia');
+const { makeUniqueFunctor } = require('../../../unique_functor');
+const { accessTimes } = require('../database');
+const { liveDatabaseAccess, storedBytesUsage } = require('../browser_storage');
+const { isSkryniaTransportSelected, openJoinedTransport } = require('../skrynia_sync');
+const { dropJournalRange } = require('../journal_cache');
+const { cleanUpCacheFolder, dropBlob, dropMediaContents, isCacheItemPinned } = require('../value_cache');
+const { gatherCandidates } = require('./candidates');
+const { orderCandidates } = require('./order');
+
+/** @typedef {import('./order').Candidate} Candidate */
+/** @typedef {import('./candidates').StorageLimitCapabilities} StorageLimitCapabilities */
+/** @typedef {import('../browser_storage').ExclusiveDatabase} ExclusiveDatabase */
+/** @typedef {import('../value_cache').KeptLocal} KeptLocal */
+
+/** The pass drops down to this share of the limit. */
+const TARGET_SHARE = 0.9;
+
+/**
+ * The passes and cache cleanups of one browser run one at a time.
+ */
+const QUEUE_KEY = makeUniqueFunctor('storage-limit-queue').instantiate([]);
+
+/**
+ * Why a pass dropped nothing more:
+ * - `offline`: the network is known to be down;
+ * - `not-joined`: this browser has no folder on vau.place;
+ * - `no-cache-folder`: it has no cache folder yet;
+ * - `cache-unreachable`: an upload to the cache folder got no answer;
+ * - `cache-full`: the cache folder stayed full after its cleanup;
+ * - `nothing-left`: every candidate was tried, and the total is still over the limit
+ *   (what is left is not synced, in use, just fetched, or the floor).
+ * @typedef {'offline' | 'not-joined' | 'no-cache-folder' | 'cache-unreachable' | 'cache-full' | 'nothing-left'} StopReason
+ */
+
+/**
+ * @typedef {object} KindCount
+ * @property {number} count
+ * @property {number} bytes - The bytes the candidates dropped held, as the pass counted them.
+ */
+
+/**
+ * What one pass did. `before` and `after` are the counted totals.
+ * @typedef {object} DropPassResult
+ * @property {number} limitBytes
+ * @property {number} before
+ * @property {number} after
+ * @property {{ value: KindCount, journal: KindCount, media: KindCount }} dropped
+ * @property {number} refused - Candidates their drop step refused.
+ * @property {number} protectedBytes - Bytes left out because they were fetched recently.
+ * @property {StopReason | undefined} stopped - Why the total may still be over the limit.
+ */
+
+/**
+ * @param {number} limitBytes
+ * @param {number} before
+ * @returns {DropPassResult}
+ */
+function emptyResult(limitBytes, before) {
+    return {
+        limitBytes, before, after: before,
+        dropped: { value: { count: 0, bytes: 0 }, journal: { count: 0, bytes: 0 }, media: { count: 0, bytes: 0 } },
+        refused: 0, protectedBytes: 0, stopped: undefined,
+    };
+}
+
+/**
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function isUnreachable(error) {
+    return skrynia.isCacheUnreachableError(error) || skrynia.isGrantUnknownOutcomeError(error) || skrynia.isGrantTransportError(error);
+}
+
+/**
+ * Try to drop one candidate with its kind's own step.
+ * @param {StorageLimitCapabilities} capabilities
+ * @param {Candidate} candidate
+ * @param {KeptLocal} keptLocal
+ * @param {ExclusiveDatabase} access
+ * @returns {Promise<boolean>} - Whether it was dropped.
+ */
+async function dropOne(capabilities, candidate, keptLocal, access) {
+    if (candidate.kind === 'value') {
+        if (isCacheItemPinned(candidate.sha256)) return false;
+        return (await dropBlob(capabilities, candidate.sha256, keptLocal, access)).status === 'dropped';
+    }
+    if (candidate.kind === 'journal') {
+        return (await dropJournalRange(capabilities, candidate.author, candidate.from, candidate.to, access)).status === 'dropped';
+    }
+    return (await dropMediaContents(capabilities, candidate.path)).status === 'dropped';
+}
+
+/**
+ * Try one candidate: whether it was dropped, or why the pass must stop. An upload the
+ * cache folder could not settle under its name is skipped and logged.
+ * @param {StorageLimitCapabilities} capabilities
+ * @param {Candidate} candidate
+ * @param {KeptLocal} keptLocal
+ * @param {ExclusiveDatabase} access
+ * @returns {Promise<boolean | 'cache-full' | 'cache-unreachable'>}
+ */
+async function attempt(capabilities, candidate, keptLocal, access) {
+    try {
+        return await dropOne(capabilities, candidate, keptLocal, access);
+    } catch (error) {
+        if (isUnreachable(error)) return 'cache-unreachable';
+        if (skrynia.isCacheFolderFullError(error)) return 'cache-full';
+        if (!skrynia.isCacheUploadError(error)) throw error;
+        capabilities.logger.logWarning({ item: candidate.item, error }, 'The cache folder holds other bytes under an item\'s name; the item stays local');
+        return false;
+    }
+}
+
+/**
+ * Whether this browser can upload to its cache folder now, or why not.
+ * @param {StorageLimitCapabilities} capabilities
+ * @returns {Promise<StopReason | undefined>}
+ */
+async function uploadRefusal(capabilities) {
+    if (capabilities.grantTransport.reachable?.() === false) return 'offline';
+    if (!(await isSkryniaTransportSelected(capabilities))) return 'not-joined';
+    const { store, settings } = await openJoinedTransport(capabilities);
+    try {
+        return settings.cache === undefined ? 'no-cache-folder' : undefined;
+    } finally {
+        await store.close();
+    }
+}
+
+/**
+ * The pass itself; the caller holds the queue.
+ * @param {StorageLimitCapabilities} capabilities
+ * @param {{ limitBytes: number, keptLocal: KeptLocal, access: ExclusiveDatabase }} options
+ * @returns {Promise<DropPassResult | undefined>}
+ */
+async function runQueuedPass(capabilities, { limitBytes, keptLocal, access }) {
+    const usage = await storedBytesUsage(capabilities, access);
+    if (usage === undefined) return undefined;
+    const result = emptyResult(limitBytes, usage.storedBytes);
+    if (usage.storedBytes <= limitBytes) return result;
+    const refusal = await uploadRefusal(capabilities);
+    if (refusal !== undefined) return { ...result, stopped: refusal };
+    const gathered = await gatherCandidates(capabilities, keptLocal, access);
+    if (gathered === undefined) return undefined;
+    const times = accessTimes.accessTimesOf(capabilities);
+    const nowMillis = capabilities.datetime.now().toMillis();
+    const ordered = orderCandidates({ candidates: gathered.candidates, stored: gathered.stored, times, nowMillis, limitBytes });
+    result.protectedBytes = ordered.protectedBytes;
+    await recordTimes(access, gathered, ordered.firstSeen, times, nowMillis);
+    const target = Math.floor(limitBytes * TARGET_SHARE);
+    let estimate = usage.storedBytes;
+    let cleaned = false;
+    for (const candidate of ordered.order) {
+        if (estimate <= target) break;
+        let outcome = await attempt(capabilities, candidate, keptLocal, access);
+        if (outcome === 'cache-full' && !cleaned) {
+            // Objects no stub names any more make room; the same item is tried once more.
+            cleaned = true;
+            await cleanUpCacheFolder(capabilities, access);
+            outcome = await attempt(capabilities, candidate, keptLocal, access);
+        }
+        if (typeof outcome === 'string') return await finish(capabilities, access, { ...result, stopped: outcome });
+        if (!outcome) {
+            result.refused += 1;
+            continue;
+        }
+        result.dropped[candidate.kind].count += 1;
+        result.dropped[candidate.kind].bytes += candidate.bytes;
+        estimate -= candidate.bytes;
+    }
+    return await finish(capabilities, access, result);
+}
+
+/**
+ * Write the first-seen times, and forget the times of items that are no candidates any
+ * more and were not used since the engine started (dropped, deleted, or kept on the
+ * device whatever the limit).
+ * @param {ExclusiveDatabase} access
+ * @param {import('./candidates').Gathered} gathered
+ * @param {ReadonlyArray<string>} firstSeen
+ * @param {import('../database/access_times').AccessTimes} times
+ * @param {number} nowMillis
+ * @returns {Promise<void>}
+ */
+async function recordTimes(access, gathered, firstSeen, times, nowMillis) {
+    const today = accessTimes.dayOfMillis(nowMillis);
+    const present = new Set([...gathered.candidates.map((candidate) => candidate.item), ...times.usedSinceStartup]);
+    const known = new Set([...gathered.stored.used.keys(), ...gathered.stored.fetched.keys()]);
+    const operations = [
+        ...firstSeen.map((item) => accessTimes.usedRow(item, today)),
+        ...[...known].filter((item) => !present.has(item)).flatMap((item) => accessTimes.forgetRows(item)),
+    ];
+    await access(async (db) => { await db.browserStorage()?.writeAccessRows(operations); });
+}
+
+/**
+ * Measure the total after the pass, and say why it is still over the limit.
+ * @param {StorageLimitCapabilities} capabilities
+ * @param {ExclusiveDatabase} access
+ * @param {DropPassResult} result
+ * @returns {Promise<DropPassResult>}
+ */
+async function finish(capabilities, access, result) {
+    const after = (await storedBytesUsage(capabilities, access))?.storedBytes ?? result.before;
+    const stopped = result.stopped ?? (after > result.limitBytes ? 'nothing-left' : undefined);
+    return { ...result, after, stopped };
+}
+
+/**
+ * Run one drop pass, after any pass or cache cleanup already running.
+ * @param {StorageLimitCapabilities} capabilities
+ * @param {{ limitBytes: number, keptLocal: KeptLocal, access?: ExclusiveDatabase }} options - `access`
+ *   is how the database is reached; by default the live one is opened at each step.
+ * @returns {Promise<DropPassResult | undefined>} - `undefined` when there is no browser database.
+ */
+async function runDropPass(capabilities, options) {
+    if (capabilities.levelDatabase.databaseKind !== 'browser') return undefined;
+    const access = options.access ?? liveDatabaseAccess(capabilities);
+    return await capabilities.sleeper.withMutex(QUEUE_KEY, () =>
+        runQueuedPass(capabilities, { limitBytes: options.limitBytes, keptLocal: options.keptLocal, access }));
+}
+
+/**
+ * Run the cache cleanup, after any pass or cleanup already running.
+ * @param {StorageLimitCapabilities} capabilities
+ * @param {ExclusiveDatabase} [access]
+ * @returns {Promise<import('../value_cache').CacheCleanup>}
+ */
+async function runCacheCleanup(capabilities, access = liveDatabaseAccess(capabilities)) {
+    return await capabilities.sleeper.withMutex(QUEUE_KEY, () => cleanUpCacheFolder(capabilities, access));
+}
+
+module.exports = {
+    TARGET_SHARE,
+    runCacheCleanup,
+    runDropPass,
+};
