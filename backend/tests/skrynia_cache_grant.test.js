@@ -180,4 +180,11 @@ describe("the cache folder grant", () => {
         expect(await skrynia.readDeviceAdmin(world.client, world.install.root, old.device)).toMatchObject({ removed: true, emptied: true });
         expect((await skrynia.readDeviceAdmin(world.client, world.install.root, restored.device)).cache).toBeDefined();
     });
+
+    test("a device cannot make a restore link for itself", async () => {
+        const world = await makeSkryniaWorld();
+        const before = world.store.snapshot().grants.size;
+        await expect(world.invite("again", { restoreFrom: world.owner.device })).rejects.toThrow("cannot restore itself");
+        expect(world.store.snapshot().grants.size).toBe(before);
+    });
 });

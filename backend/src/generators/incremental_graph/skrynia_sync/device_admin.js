@@ -160,6 +160,7 @@ async function addDevice(capabilities, request) {
     return await withTransport(capabilities, async ({ client, settings, store }) => {
         requireOwner(settings, 'add devices');
         if (request.label.trim() === '') throw new DeviceAdminError('a new device needs a name');
+        if (request.restoreFrom === settings.device.name) throw new DeviceAdminError('this device cannot restore itself');
         const expires = capabilities.datetime.now().advance(fromDays(INVITATION_DAYS)).toISOString();
         const { link, device, invitationKey, cacheRefused } = await skrynia.inviteDevice(client, settings, {
             appUrl: request.appUrl, label: request.label, expires, owner: request.owner === true, browser: request.browser,

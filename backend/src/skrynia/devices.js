@@ -229,6 +229,10 @@ async function inviteDevice(client, settings, request) {
         throw new GrantReplyError("only an owner device can add devices");
     }
     const owner = { ownerToken, ownerGrantId, root: settings.root };
+    if (request.restoreFrom !== undefined && request.restoreFrom.name === settings.device.name) {
+        // Restoring would freeze and remove the very device making the link.
+        throw new GrantReplyError("a device cannot restore itself");
+    }
     if (request.restoreFrom !== undefined) {
         await freezeDevice(client, await markDeviceRemoved(client, owner, request.restoreFrom));
     }
