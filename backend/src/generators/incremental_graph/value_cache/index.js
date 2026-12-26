@@ -12,11 +12,13 @@ const { makeMissingDataSource } = require('./missing_data_source');
 const { cleanUpCacheFolder } = require('./cleanup');
 const { isCacheItemPinned, pinCacheItem, pinnedCacheItems } = require('./pins');
 const { LOST_ITEM_MESSAGE, isCacheItemLostError, lostItems } = require('./recovery');
+const { keptLocalOf } = require('./synced');
 
 /** @typedef {import('./drop_fetch').DropOutcome} DropOutcome */
 /** @typedef {import('./drop_fetch').FetchOutcome} FetchOutcome */
 /** @typedef {import('./drop_fetch').ValueCacheCapabilities} ValueCacheCapabilities */
 /** @typedef {import('./cleanup').CacheCleanup} CacheCleanup */
+/** @typedef {import('./synced').KeptLocal} KeptLocal */
 
 module.exports = {
     LOST_ITEM_MESSAGE,
@@ -26,6 +28,7 @@ module.exports = {
     fetchBlobInto,
     isCacheItemLostError,
     isCacheItemPinned,
+    keptLocalOf,
     lostItems,
     makeMissingDataSource,
     pinCacheItem,

@@ -186,7 +186,7 @@ describe("the cache folder of a browser", () => {
         expect(await valueCache.dropBlob(host.capabilities, unsynced, NO_MERGE_RULES)).toEqual({ status: "dropped" });
         // A merge rule on the node refuses it too.
         await valueCache.fetchBlob(host.capabilities, unsynced);
-        const merged = await valueCache.dropBlob(host.capabilities, unsynced, () => ({}));
+        const merged = await valueCache.dropBlob(host.capabilities, unsynced, valueCache.keptLocalOf(() => ({}), []));
         expect(merged.reason).toContain("merge rule");
     });
 

@@ -5,7 +5,8 @@
  * A blob may be dropped only when every row that names it qualifies:
  * - the row is in a replica, not in the synchronization staging namespace;
  * - its node has no merge rule, because a merge node's value is not the payload of any
- *   one record;
+ *   one record, and it is not a value an entry save declares it reads, because saving
+ *   an entry must work offline (`keptLocalOf`);
  * - the replica's database version is the version of this device's last confirmed
  *   published state;
  * - the node's current value record in that replica (its occurrence) is at or before
@@ -20,7 +21,7 @@
  */
 
 const { createHash } = require('crypto');
-const { deserializeNodeKey, journalTextToString } = require('../database');
+const { deserializeNodeKey, journalTextToString, serializeNodeKey, stringToNodeName } = require('../database');
 const { decodeJournalOccurrenceText, looksLikeStub, makeJournalOccurrenceKeyOfCanonical, makeJournalRecordKey } = require('../journal_store');
 const { isJournalError, journalAuthorToString, journalSequenceToString, parseJournalRecordId } = require('../journal');
 
@@ -28,6 +29,36 @@ const { isJournalError, journalAuthorToString, journalSequenceToString, parseJou
 /** @typedef {import('../database/value_blob_rows').BlobNamingRow} BlobNamingRow */
 /** @typedef {import('../../../skrynia').DeviceState} DeviceState */
 /** @typedef {import('../journal').MergeOf} MergeOf */
+/** @typedef {import('../database/node_key').NodeKey} NodeKey */
+/** @typedef {import('../types').ConstValue} ConstValue */
+
+/**
+ * Why the value of a node stays on this device whatever the limit, or `undefined` when
+ * it may be dropped once synced.
+ * @typedef {(nodeKey: NodeKey) => string | undefined} KeptLocal
+ */
+
+/**
+ * A node a save reads, named by its head and arguments.
+ * @typedef {{ head: string, args: Array<ConstValue> }} DeclaredRead
+ */
+
+/**
+ * The values that stay on this device: those of nodes with a merge rule, and those an
+ * entry save declares it reads (`entry.js`, `ENTRY_SAVE_READS`). Neither is named here,
+ * so a new merge node or a new read of the save is kept by its own declaration.
+ * @param {MergeOf} mergeOf
+ * @param {ReadonlyArray<DeclaredRead>} entrySaveReads
+ * @returns {KeptLocal}
+ */
+function keptLocalOf(mergeOf, entrySaveReads) {
+    const read = new Set(entrySaveReads.map((key) => String(serializeNodeKey({ head: stringToNodeName(key.head), args: key.args }))));
+    return (nodeKey) => {
+        if (mergeOf(nodeKey) !== undefined) return 'it has a merge rule';
+        if (read.has(String(serializeNodeKey(nodeKey)))) return 'an entry save reads it';
+        return undefined;
+    };
+}
 
 /**
  * The record a node's current value comes from in one replica, as stored there.
@@ -96,17 +127,18 @@ function sha256OfText(text) {
  * @param {RootDatabase} db
  * @param {BlobNamingRow} row
  * @param {DeviceState} published - This device's last confirmed published state.
- * @param {MergeOf} mergeOf
+ * @param {KeptLocal} keptLocal
  * @returns {Promise<string | undefined>}
  */
-async function rowRefusal(db, row, published, mergeOf) {
+async function rowRefusal(db, row, published, keptLocal) {
     if (row.namespace === 'sync_staging') return 'a row of the synchronization staging namespace names it';
     const replica = row.namespace;
     const version = await db.schemaStorageForReplica(replica).global.get('version');
     if (version !== published.databaseVersion) return `replica ${replica} is not at the published database version`;
     const nodeKey = (await db.loadIdentifierLookupForReplica(replica)).idToKey.get(row.identifier);
     if (nodeKey === undefined) return `replica ${replica} names no node for identifier ${row.identifier}`;
-    if (mergeOf(deserializeNodeKey(nodeKey)) !== undefined) return `node ${String(nodeKey)} has a merge rule`;
+    const kept = keptLocal(deserializeNodeKey(nodeKey));
+    if (kept !== undefined) return `node ${String(nodeKey)} stays on this device: ${kept}`;
     const record = await currentValueRecord(db, replica, String(nodeKey));
     if (record === undefined) return `replica ${replica} holds no current value record of ${String(nodeKey)}`;
     const coverage = published.authors[record.author];
@@ -127,14 +159,14 @@ async function rowRefusal(db, row, published, mergeOf) {
  * @param {RootDatabase} db
  * @param {Array<BlobNamingRow>} rows - Every row naming the blob.
  * @param {DeviceState | undefined} published
- * @param {MergeOf} mergeOf
+ * @param {KeptLocal} keptLocal
  * @returns {Promise<string | undefined>}
  */
-async function blobDropRefusal(db, rows, published, mergeOf) {
+async function blobDropRefusal(db, rows, published, keptLocal) {
     if (published === undefined) return 'this device has published nothing yet';
     if (rows.length === 0) return 'no row names it';
     for (const row of rows) {
-        const refusal = await rowRefusal(db, row, published, mergeOf);
+        const refusal = await rowRefusal(db, row, published, keptLocal);
         if (refusal !== undefined) return refusal;
     }
     return undefined;
@@ -142,6 +174,7 @@ async function blobDropRefusal(db, rows, published, mergeOf) {
 
 module.exports = {
     blobDropRefusal,
+    keptLocalOf,
     currentValueRecord,
     loweredPayloadText,
     sha256OfText,

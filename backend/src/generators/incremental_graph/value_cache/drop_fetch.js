@@ -27,7 +27,7 @@ const { CacheItemLostError, forgetLostItem, rebuildBlobFromRecords, rememberLost
 /** @typedef {import('../browser_storage').BrowserStorageCapabilities & import('../skrynia_sync/transport').TransportCapabilities} ValueCacheCapabilities */
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
 /** @typedef {import('../database/stored_bytes_open').BrowserStorage} BrowserStorage */
-/** @typedef {import('../journal').MergeOf} MergeOf */
+/** @typedef {import('./synced').KeptLocal} KeptLocal */
 /** @typedef {import('../../../skrynia').DeviceState} DeviceState */
 
 /**
@@ -77,14 +77,14 @@ async function underExclusiveLock(capabilities, procedure) {
  * @param {BrowserStorage} storage
  * @param {string} sha256
  * @param {DeviceState | undefined} published
- * @param {MergeOf} mergeOf
+ * @param {KeptLocal} keptLocal
  * @returns {Promise<{ text: string } | { refusal: string }>}
  */
-async function checkDroppable(db, storage, sha256, published, mergeOf) {
+async function checkDroppable(db, storage, sha256, published, keptLocal) {
     const text = await storage.readLocalBlob(sha256);
     if (text === undefined) return { refusal: 'its bytes are not stored locally' };
     if (skrynia.sha256Hex(skrynia.utf8(text)) !== sha256) return { refusal: 'its stored bytes do not hash to its name' };
-    const refusal = await blobDropRefusal(db, await storage.valueRowsNamingBlob(sha256), published, mergeOf);
+    const refusal = await blobDropRefusal(db, await storage.valueRowsNamingBlob(sha256), published, keptLocal);
     return refusal === undefined ? { text } : { refusal };
 }
 
@@ -96,10 +96,11 @@ async function checkDroppable(db, storage, sha256, published, mergeOf) {
  * then still stored.
  * @param {ValueCacheCapabilities} capabilities
  * @param {string} sha256
- * @param {MergeOf} mergeOf - The merge rules of the running graph: merge nodes' values are never dropped.
+ * @param {KeptLocal} keptLocal - Which values stay on this device: those of merge nodes, and
+ *   those an entry save reads (`keptLocalOf`).
  * @returns {Promise<DropOutcome>}
  */
-async function dropBlob(capabilities, sha256, mergeOf) {
+async function dropBlob(capabilities, sha256, keptLocal) {
     if (capabilities.levelDatabase.databaseKind !== 'browser') return refused('this is not a browser database');
     const { store, settings, client } = await openJoinedTransport(capabilities);
     try {
@@ -107,7 +108,7 @@ async function dropBlob(capabilities, sha256, mergeOf) {
         if (cache === undefined) return refused('this browser has no cache folder yet');
         const record = await store.readPublished();
         const published = record === undefined ? undefined : skrynia.parseDeviceState(skrynia.utf8(record.stateText));
-        const picked = await underExclusiveLock(capabilities, (db, storage) => checkDroppable(db, storage, sha256, published, mergeOf));
+        const picked = await underExclusiveLock(capabilities, (db, storage) => checkDroppable(db, storage, sha256, published, keptLocal));
         if (picked === undefined) return refused('there is no live browser database');
         if ('refusal' in picked) return refused(picked.refusal);
         const release = pinCacheItem(sha256);
@@ -115,7 +116,7 @@ async function dropBlob(capabilities, sha256, mergeOf) {
             const folder = skrynia.makeCacheFolder(client, { root: settings.root, device: settings.device, token: cache.token });
             await folder.put(skrynia.utf8(picked.text));
             const outcome = await underExclusiveLock(capabilities, async (db, storage) => {
-                const again = await checkDroppable(db, storage, sha256, published, mergeOf);
+                const again = await checkDroppable(db, storage, sha256, published, keptLocal);
                 if ('refusal' in again) return refused('it changed while it was uploaded: ' + again.refusal);
                 if (again.text !== picked.text) return refused('it changed while it was uploaded');
                 await storage.deleteLocalBlob(sha256);
