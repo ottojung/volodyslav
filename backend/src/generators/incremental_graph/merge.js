@@ -52,6 +52,7 @@ const { semanticNodeOf, stageValueInvalidations } = require("./emit");
  * @property {import('./database/root_database').RootDatabase} rootDatabase
  * @property {import('./lru_cache').ConcreteNodeCache} concreteInstantiations
  * @property {import('../../datetime').Datetime} datetime
+ * @property {import('./missing_data').MissingDataSource | undefined} missingData
  */
 
 /** How often a merge materializes its node before it gives up on a node which keeps disappearing. */

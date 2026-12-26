@@ -162,6 +162,8 @@ class InMemoryDatabase {
                     const fullKey = prefix + key;
                     schemaMap.delete(fullKey);
                 },
+                // Every value is stored inline here, so no row is a dropped stub.
+                droppedStub: async () => undefined,
                 putOp: (key, value) => {
                     return { type: 'put', sublevel, key, value };
                 },

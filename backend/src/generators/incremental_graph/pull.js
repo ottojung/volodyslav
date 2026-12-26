@@ -13,7 +13,7 @@
  * pull() always returns ComputedValue (not RecomputeResult).
  *
  * Async-boundary safety:
- * Every `await` in this module is protected by the dome nighttime activity lock
+ * Every `await` of a pull attempt in this module is protected by the dome nighttime activity lock
  * (acquired by nighttimeActivity + telescopeActivity).
  * This prevents any concurrent setCurrentReplicaPointer (which needs
  * with holidayActivity on the same key).  GraphStorage getters
@@ -48,6 +48,8 @@ const { checkArity, ensureNodeNameIsHead } = require("./shared");
 const { internalGetOrCreateConcreteNode } = require("./instantiation");
 const { internalMaybeRecalculate } = require("./recompute");
 const { lookupNodeIdentifier } = require("./graph_state");
+const { withMissingDataRestarts } = require("./missing_data");
+const { droppedValuesOfPull } = require("./pull_prefetch");
 
 /**
  * @typedef {object} IncrementalGraphPullAccess
@@ -57,6 +59,7 @@ const { lookupNodeIdentifier } = require("./graph_state");
  * @property {import('./database/root_database').RootDatabase} rootDatabase
  * @property {import('./lru_cache').ConcreteNodeCache} concreteInstantiations
  * @property {import('../../datetime').Datetime} datetime
+ * @property {import('./missing_data').MissingDataSource | undefined} missingData
  */
 
 /**
@@ -151,7 +154,8 @@ async function pullNodeWithTelescopeHeld(graph, nodeKeyStr, operation) {
     const outputKey = concreteNode.output;
     const inputKeys = concreteNode.inputs;
     const computor = concreteNode.computor;
-    const nodeDefinition = { outputKey, inputKeys, outputIdentifier: transactionOutputIdentifier, computor, alreadyMaterialized };
+    const oldValueUse = compiledNode.source.oldValueUse;
+    const nodeDefinition = { outputKey, inputKeys, outputIdentifier: transactionOutputIdentifier, computor, alreadyMaterialized, oldValueUse };
 
     // mayRecalculate delegates to internalMaybeRecalculate in recompute.js
     // which runs inside the transaction scope. All awaits inside are
@@ -239,6 +243,12 @@ async function internalSafePullWithStatus(graph, nodeName, bindings = []) {
 /**
  * Run one top-level pull operation holding the dome at nighttime and the node's
  * telescope.
+ *
+ * A pull never waits for the network while it holds a lock. The dropped values it can
+ * be seen to need are fetched before it takes the dome, and one it meets under the lock
+ * makes the attempt fail with `MissingDataError`, after which it is fetched with no lock
+ * held and the pull starts again (`missing_data.js`). Every nested pull which finished
+ * has committed by then, so a restart redoes only what came after it.
  * @param {IncrementalGraphPullAccess} graph
  * @param {string} nodeName
  * @param {Array<ConstValue>} bindings
@@ -248,11 +258,15 @@ async function internalSafePullWithStatus(graph, nodeName, bindings = []) {
 async function pullTopLevel(graph, nodeName, bindings, pullNode) {
     ensureNodeNameIsHead(nodeName);
     const nodeKeyStr = serializeNodeKey({ head: stringToNodeName(nodeName), args: bindings });
-    return nighttimeActivity(graph.sleeper, () => telescopeActivity(
-        graph.sleeper,
-        nodeKeyStr,
-        () => graph.storage.withUserOperation((operation) => pullNode(nodeKeyStr, operation))
-    ));
+    return await withMissingDataRestarts(
+        graph.missingData,
+        () => nighttimeActivity(graph.sleeper, () => telescopeActivity(
+            graph.sleeper,
+            nodeKeyStr,
+            () => graph.storage.withUserOperation((operation) => pullNode(nodeKeyStr, operation))
+        )),
+        () => droppedValuesOfPull(graph, nodeKeyStr)
+    );
 }
 
 module.exports = {

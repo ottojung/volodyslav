@@ -198,6 +198,29 @@ function validateInputArities(compiledNodes) {
 }
 
 /**
+ * Validates that every hidden read names a node of the schema that takes no arguments.
+ * @param {CompiledNode[]} compiledNodes
+ * @throws {Error} If a hidden read names no such node
+ */
+function validateHiddenReads(compiledNodes) {
+    /** @type {Map<string, number>} */
+    const headToArity = new Map();
+    for (const node of compiledNodes) {
+        headToArity.set(String(node.head), node.arity);
+    }
+    for (const node of compiledNodes) {
+        for (const read of node.source.hiddenReads ?? []) {
+            if (headToArity.get(read) !== 0) {
+                throw makeInvalidSchemaError(
+                    `Hidden read '${read}' names no node of the schema that takes no arguments`,
+                    node.source.output,
+                );
+            }
+        }
+    }
+}
+
+/**
  * Validates the structural shape of a single NodeDef entry.
  * Throws InvalidNodeDefError if any required field is missing or has the wrong type.
  * @param {unknown} nodeDef - The candidate node definition
@@ -226,6 +249,16 @@ function validateNodeDef(nodeDef, index) {
 
     if (!("hasSideEffects" in nodeDef) || typeof nodeDef.hasSideEffects !== "boolean") {
         throw makeInvalidNodeDefError(index, "hasSideEffects", "must be a boolean");
+    }
+
+    if ("hiddenReads" in nodeDef && nodeDef.hiddenReads !== undefined &&
+        (!Array.isArray(nodeDef.hiddenReads) || nodeDef.hiddenReads.some((v) => typeof v !== "string"))) {
+        throw makeInvalidNodeDefError(index, "hiddenReads", "must be an array of strings");
+    }
+
+    if ("oldValueUse" in nodeDef && nodeDef.oldValueUse !== undefined &&
+        nodeDef.oldValueUse !== "compared" && nodeDef.oldValueUse !== "ignored") {
+        throw makeInvalidNodeDefError(index, "oldValueUse", "must be 'compared' or 'ignored'");
     }
 
     if ("merge" in nodeDef && nodeDef.merge !== undefined) {
@@ -258,5 +291,6 @@ module.exports = {
     validateAcyclic,
     validateSingleArityPerHead,
     validateInputArities,
+    validateHiddenReads,
     validateNodeDef,
 };

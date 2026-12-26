@@ -6,6 +6,8 @@
 const { createIncrementalGraph, isIncrementalGraph } = require('./class');
 const { makeUnchanged, isUnchanged } = require('./unchanged');
 const { isNotAMergeNodeError } = require('./merge');
+const { isMissingDataRestartsError, isNeedsVauPlaceError } = require('./missing_data');
+const { isMissingDataError } = require('./database');
 const { 
     makeInvalidNodeError, 
     isInvalidNode,
@@ -123,6 +125,9 @@ module.exports = {
     mergeOfNodeDefs,
     readMergeStamp,
     isNotAMergeNodeError,
+    isMissingDataError,
+    isMissingDataRestartsError,
+    isNeedsVauPlaceError,
     isCohortBootstrapSource,
     isJournalVersionCompatibilityError,
     makeJournalPublicationError,

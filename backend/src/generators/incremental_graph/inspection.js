@@ -12,6 +12,7 @@
  * @property {import('./graph_state').GraphStorage} storage
  * @property {import('./database/root_database').RootDatabase} rootDatabase
  * @property {import('./types').Version} dbVersion
+ * @property {import('./missing_data').MissingDataSource | undefined} missingData
  */
 
 const {
@@ -26,6 +27,7 @@ const { deserializeNodeKey, serializeNodeKey, ReplicaStateInvariantError } = req
 const { fromISOString } = require("../../datetime");
 const { daytimeActivity } = require("./lock");
 const { checkArity, ensureNodeNameIsHead } = require("./shared");
+const { withMissingDataRestarts } = require("./missing_data");
 
 /**
  * @param {IncrementalGraphInspectionAccess} incrementalGraph
@@ -103,9 +105,11 @@ async function internalUnsafeGetValue(incrementalGraph, head, bindings = []) {
  * @returns {Promise<import('./types').ComputedValue | undefined>}
  */
 async function internalGetValue(incrementalGraph, head, bindings = []) {
-    return daytimeActivity(incrementalGraph.sleeper, () =>
+    // A dropped value is fetched with the lock let go, and the read asked again
+    // (`missing_data.js`).
+    return await withMissingDataRestarts(incrementalGraph.missingData, () => daytimeActivity(incrementalGraph.sleeper, () =>
         internalUnsafeGetValue(incrementalGraph, head, bindings)
-    );
+    ));
 }
 
 /**
