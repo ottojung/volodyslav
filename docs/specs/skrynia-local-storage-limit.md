@@ -437,14 +437,16 @@ come from the cache folder:
 | `holdsSameRecords` | `journal_publish/incorporated_source.js:202` | compares hashes where either side holds a stub |
 | a cold start's head reads | `retained_shard_reader.js:45-79` | reads the header from a head stub, with no fetch; falls back to fetching the covering range when a head has no row and no header stub (above) |
 | the publish's record reader, one author's records in order | `skrynia_sync/local_cut.js:121-133` (`localRecordTexts`) | checks that each row's key is the coordinate it expects (today it only counts); refuses a row stub, a header stub and a hole with `MissingDataError`, never yields a stub's text as a record; and, only when its caller asks for it (after a migration, below), fetches a range or row stub from the cache folder and yields its rows, one range in memory at a time |
-| the publish's single-record reader | `local_cut.js:142-146` (`localRecordText`) | refuses a stub with `MissingDataError` instead of returning its text; never answers `undefined` for a dropped row, because `undefined` means "rolled back" to its callers (`publish.js:160`, `:218`) |
+| the publish's single-record reader | `local_cut.js:142-146` (`localRecordText`) | refuses a stub with `MissingDataError` instead of returning its text; never answers `undefined` for a dropped row, because `undefined` means "rolled back" to its callers (`publish.js:160`, `:218`); a text that starts as a stub and is none (damaged) throws `LocalCutError` (review of Dec 26), as does a header stub no range covers, which `resolvedRecordRows` refuses too (`DroppedRangeError`) instead of yielding its text |
 | the rollback check at each author's last published end | `skrynia_sync/publish.js:160` | the row at a published end is never dropped (section "What may be dropped"), so it reads a full row |
 | the tail merge, at 32 tail segments or 1 MiB | `skrynia/plan.js:152-157` | reads only rows in tail segments, which are never dropped |
 | the re-encoding after a migration | `plan.js:171-196`, called at `publish.js:209-213` | after a migration that carried stubs, fetches the dropped ranges from the cache folder in one streaming pass inside the publish (section "Migrations, rebuild and reset") |
 
 Each replica keeps its own Journal stubs; the drop pass drops a range in each
 replica whose rows pack to the same bytes, and both stubs name one cache
-object. A replica that holds other rows, or not all of them, or is at another
+object. Rows are packed only when unpacking gives back exactly the same rows
+(`packJournalRowsChecked`): a key or text with a newline, or a key with a
+tab, which canonical records never hold, is refused rather than dropped. A replica that holds other rows, or not all of them, or is at another
 database version, keeps its rows. That is what the x/y catch-up needs: it
 reads no row below the inactive replica's frontier, and a replica that holds
 a run as rows stands for the same records as one that holds it as a stub. A

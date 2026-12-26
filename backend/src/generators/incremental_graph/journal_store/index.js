@@ -64,7 +64,7 @@ const {
 const { retainedRecords } = require("./retained_records");
 const {
     RANGE_STUB_KEY_PREFIX, headerStubOf, isHeaderStub, isRangeStub, journalStubText, looksLikeStub,
-    packJournalRows, parseJournalStub, parseRangeStubKey, rangeStubKey, rangeStubOf, unpackJournalRows,
+    packJournalRows, packJournalRowsChecked, parseJournalStub, parseRangeStubKey, rangeStubKey, rangeStubOf, unpackJournalRows,
 } = require("./journal_stub");
 const {
     coveringRange, fetchRangeRows, isDroppedRangeError, rangesOfJournal, recordKeyText, recordRowAt,
@@ -93,6 +93,7 @@ module.exports = {
     journalStubText,
     looksLikeStub,
     packJournalRows,
+    packJournalRowsChecked,
     parseJournalStub,
     parseRangeStubKey,
     rangeStubKey,

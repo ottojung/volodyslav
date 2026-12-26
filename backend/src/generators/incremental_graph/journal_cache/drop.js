@@ -22,7 +22,7 @@ const skrynia = require('../../../skrynia');
 const { withJoinedTransport } = require('../skrynia_sync');
 const { liveDatabaseAccess } = require('../browser_storage');
 const { pinCacheItem } = require('../value_cache');
-const { journalStubText, packJournalRows, rangeStubKey, rangeStubOf } = require('../journal_store');
+const { journalStubText, packJournalRowsChecked, rangeStubKey, rangeStubOf } = require('../journal_store');
 const { REPLICAS, headerStubs, heldRows, publishedCover, replicaRefusal } = require('./eligibility');
 
 /** @typedef {import('../value_cache').ValueCacheCapabilities} JournalCacheCapabilities */
@@ -78,7 +78,11 @@ async function planDrop(db, author, from, to, cover) {
             firstRefusal = firstRefusal ?? rows.refusal;
             continue;
         }
-        const packed = packJournalRows(rows.rows);
+        const packed = packJournalRowsChecked(rows.rows);
+        if (packed === undefined) {
+            firstRefusal = firstRefusal ?? 'its rows would not unpack to the same rows';
+            continue;
+        }
         if (held.length === 0 || held[0]?.packed === packed) held.push({ replica, rows: rows.rows, packed });
     }
     const first = held[0];

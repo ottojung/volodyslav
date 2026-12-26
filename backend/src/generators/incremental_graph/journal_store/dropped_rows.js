@@ -245,8 +245,17 @@ async function* resolvedRecordRows(ranges, author, start, end, fetcher) {
             continue;
         }
         yield* fill(sequence);
-        const held = looksLikeStub(text) ? await inRange(sequence) : undefined;
-        yield [rawKey, held?.rows.get(sequence) ?? text];
+        if (looksLikeStub(text)) {
+            // A stub's own text is never yielded as a record.
+            const held = await inRange(sequence);
+            const stored = held?.rows.get(sequence);
+            if (stored === undefined) {
+                throw new DroppedRangeError('the stub at ' + recordKeyText(author, sequence) + ' is covered by no range');
+            }
+            yield [rawKey, stored];
+        } else {
+            yield [rawKey, text];
+        }
         expected = sequence + BigInt(1);
     }
     yield* fill(end + BigInt(1));

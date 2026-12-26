@@ -141,7 +141,13 @@ function localRecordTexts(rootDatabase, author, fetching = false) {
 async function localRecordText(rootDatabase, author, sequence) {
     const storage = rootDatabase.schemaStorageForReplica(rootDatabase.currentReplicaName());
     const row = await recordRowAt(rangesOfJournal(storage.journal), author, sequence);
-    if (row.status === 'record') return looksLikeStub(row.text) ? undefined : row.text;
+    if (row.status === 'record') {
+        // A text that starts as a stub but is none is damaged, not rolled back.
+        if (looksLikeStub(row.text)) {
+            throw new LocalCutError('local record ' + author + ':' + sequence.toString() + ' is a damaged stub');
+        }
+        return row.text;
+    }
     if (row.status === 'absent') return undefined;
     if (row.range === undefined) {
         throw new LocalCutError('local record ' + author + ':' + sequence.toString() + ' is a stub with no range');

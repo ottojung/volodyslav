@@ -44,8 +44,8 @@ const STUB_TEXT_START = '{"stub":1,';
  *     is a JSON object with exactly the keys `stub` (1), `sha256` (matching
  *     `/^[0-9a-f]{64}$/`) and `bytes` (a non-negative safe integer).
  *   - `rangeStubOf(sha256, bytes)`: its only caller, `planDrop` in
- *     `journal_cache/drop.js`, passes the hash and length of the bytes `packJournalRows`
- *     just packed.
+ *     `journal_cache/drop.js`, passes the hash and length of the bytes
+ *     `packJournalRowsChecked` just packed, which unpack to exactly the rows dropped.
  */
 class RangeStubClass {
     /** @type {undefined} */
@@ -234,6 +234,21 @@ function unpackJournalRows(packed) {
     return rows;
 }
 
+/**
+ * The packed bytes of some rows, or `undefined` when unpacking them would not give back
+ * exactly the same rows (a key that holds a tab or a newline, or is empty, or a text that
+ * holds a newline), so nothing is ever dropped that could not be read back as it was.
+ * @param {ReadonlyArray<PackedRow>} rows
+ * @returns {string | undefined}
+ */
+function packJournalRowsChecked(rows) {
+    const packed = packJournalRows(rows);
+    const back = unpackJournalRows(packed);
+    const same = back !== undefined && back.length === rows.length &&
+        back.every((row, i) => row.key === rows[i]?.key && row.text === rows[i]?.text);
+    return same ? packed : undefined;
+}
+
 module.exports = {
     RANGE_STUB_KEY_PREFIX,
     headerStubOf,
@@ -242,6 +257,7 @@ module.exports = {
     journalStubText,
     looksLikeStub,
     packJournalRows,
+    packJournalRowsChecked,
     parseJournalStub,
     parseRangeStubKey,
     rangeStubKey,
