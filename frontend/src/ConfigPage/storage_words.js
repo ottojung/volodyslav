@@ -54,9 +54,10 @@ export function megabytesOf(bytes) {
 const OVER_REASONS = {
     "offline": "This browser is offline, so nothing can be moved to vau.place until it is back online.",
     "not-joined": "This browser is not connected to vau.place yet, so nothing can be moved there.",
-    "no-cache-folder": "This browser has no space of its own on vau.place yet. An owner device gives it one on the Devices page.",
+    "no-cache-folder": "This browser has no space of its own on vau.place yet. An owner device gives it one on the Devices page, with “Add cache folder”.",
     "cache-unreachable": "vau.place did not answer when Volodyslav tried to move data there. It tries again in a few minutes.",
-    "cache-full": "The space this browser may use on vau.place is full. Raise it from an owner device on the Devices page.",
+    "cache-full": "The space this browser may use on vau.place is full, so what is left stays on this device. " +
+        "Giving a browser more space there is not built yet.",
     "nothing-left": "Everything that can be moved to vau.place has been moved. What is left was used recently or must stay on this device.",
     "unsent": "Some data is not on vau.place yet. It stays on this device until a sync sends it.",
     "pending": "Volodyslav moves older data to vau.place within a few minutes.",

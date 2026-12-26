@@ -1494,8 +1494,10 @@ warn: "The space this browser may use on vau.place is full." The same code
 would come back if `G_app` itself were full, because every ancestor is
 checked; an owner device gives or raises a cache cap only when `G_app` has
 room for every cap at once (spec 03, "Limits"), so the usual cause is the
-cache's own cap, and the warning names the cache. The cap is raised from an
-owner device. (If `G_app` were overcommitted anyway, for example by two
+cache's own cap, and the warning names the cache. The cap is to be raised
+from an owner device (spec 03, "Limits"); that is not built yet, so Settings
+says the space is full, that what is left stays on this device, and that
+giving a browser more space is not built yet. (If `G_app` were overcommitted anyway, for example by two
 owner devices raising caps at the same moment, a publish would meet the
 same refusal; spec 03 says how the Devices page notices.)
 

@@ -1,0 +1,77 @@
+import React from "react";
+import { screen, fireEvent, waitFor } from "@testing-library/react";
+import "@testing-library/jest-dom";
+import { MemoryRouter } from "react-router-dom";
+import { renderWithProviders } from "./renderWithProviders.jsx";
+
+jest.mock("../src/DevicesPage/api.js", () => ({
+    fetchDevices: jest.fn(),
+    addDevice: jest.fn(),
+    removeDevice: jest.fn(),
+    addCacheFolder: jest.fn(),
+}));
+
+import DevicesPage from "../src/DevicesPage/DevicesPage.jsx";
+import { addCacheFolder, addDevice, fetchDevices } from "../src/DevicesPage/api.js";
+
+const LISTING = {
+    owner: true,
+    devices: [
+        { device: "ownerownerownerx", label: "phone", self: true, cache: "active" },
+        { device: "oldlaptopoldlapt", label: "old laptop", self: false, cache: "none" },
+        { device: "goneggoneggonegg", label: "gone", self: false, cache: "removed" },
+    ],
+};
+
+function renderPage() {
+    renderWithProviders(<MemoryRouter><DevicesPage /></MemoryRouter>);
+}
+
+describe("the Devices page", () => {
+    beforeEach(() => {
+        for (const mock of [fetchDevices, addDevice, addCacheFolder]) mock.mockReset();
+        fetchDevices.mockResolvedValue(LISTING);
+        globalThis.confirm = jest.fn(() => true);
+    });
+
+    it("shows each device's cache folder and offers to add one where there is none", async () => {
+        addCacheFolder.mockResolvedValue(undefined);
+        renderPage();
+        expect(await screen.findByText("no cache folder on vau.place")).toBeInTheDocument();
+        expect(screen.getByText("cache folder on vau.place")).toBeInTheDocument();
+        expect(screen.getByText("removed")).toBeInTheDocument();
+        const buttons = screen.getAllByRole("button", { name: "Add cache folder" });
+        expect(buttons).toHaveLength(1);
+        fireEvent.click(buttons[0]);
+        await waitFor(() => expect(addCacheFolder).toHaveBeenCalledWith("oldlaptopoldlapt"));
+        expect(await screen.findByText("old laptop takes up its cache folder at its next sync.")).toBeInTheDocument();
+    });
+
+    it("makes a computer's link, and a restore link for a device whose data was lost", async () => {
+        addDevice.mockResolvedValue({ link: "https://x/#k=1", device: "d", expires: "2999-01-01T00:00:00Z", cacheRefused: null });
+        renderPage();
+        fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "server" } });
+        fireEvent.click(screen.getByLabelText(/a computer running Volodyslav/));
+        fireEvent.click(screen.getByRole("button", { name: "Make link" }));
+        await waitFor(() => expect(addDevice).toHaveBeenCalledWith({ label: "server", owner: false, browser: false }));
+        // The form empties once the link is shown.
+        expect(await screen.findByDisplayValue("https://x/#k=1")).toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText("Name"), { target: { value: "laptop again" } });
+        const restore = screen.getByLabelText("Continues");
+        expect([...restore.querySelectorAll("option")].map((o) => o.value)).toEqual(["", "oldlaptopoldlapt"]);
+        fireEvent.change(restore, { target: { value: "oldlaptopoldlapt" } });
+        fireEvent.click(screen.getByRole("button", { name: "Make restore link" }));
+        await waitFor(() => expect(addDevice).toHaveBeenLastCalledWith({
+            label: "laptop again", owner: false, browser: true, restoreFrom: "oldlaptopoldlapt",
+        }));
+    });
+
+    it("says when a new browser joins without a cache folder", async () => {
+        addDevice.mockResolvedValue({ link: "https://x/#k=1", device: "d", expires: "2999-01-01T00:00:00Z", cacheRefused: "no room" });
+        renderPage();
+        fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "laptop" } });
+        fireEvent.click(screen.getByRole("button", { name: "Make link" }));
+        expect(await screen.findByText(/joins without a cache folder on vau.place: no room/)).toBeInTheDocument();
+    });
+});

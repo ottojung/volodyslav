@@ -1,43 +1,49 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Button, Card, Container, Heading, HStack, Input, Spinner, Text, VStack } from "@chakra-ui/react";
-import { addDevice, fetchDevices, removeDevice } from "./api.js";
+import { Button, Card, Container, Heading, HStack, Spinner, Text, VStack } from "@chakra-ui/react";
+import { addCacheFolder, fetchDevices, removeDevice } from "./api.js";
+import { AddDeviceCard } from "./AddDeviceCard.jsx";
 
 /** @type {import('./api.js').DevicesResponse | null} */
 const NO_LISTING = null;
-/** @type {import('./api.js').AddedDevice | null} */
-const NOTHING_ADDED = null;
+
+/** @type {Record<import('./api.js').CacheStatus, string>} */
+const CACHE_WORDS = {
+    "none": "no cache folder on vau.place",
+    "active": "cache folder on vau.place",
+    "removed": "removed",
+    "removed, cache not yet emptied": "removed, cache not yet emptied",
+    "unknown": "",
+};
 
 /**
- * The devices of this folder on vau.place. An owner device can add and remove them.
+ * The devices of this folder on vau.place. An owner device can add, restore and remove
+ * them, and give a browser that joined without one its cache folder.
  * @returns {React.JSX.Element}
  */
 export default function DevicesPage() {
     const [listing, setListing] = useState(NO_LISTING);
     const [error, setError] = useState("");
-    const [label, setLabel] = useState("");
-    const [owner, setOwner] = useState(false);
-    const [added, setAdded] = useState(NOTHING_ADDED);
-    const [busy, setBusy] = useState(false);
+    const [notice, setNotice] = useState("");
 
     const load = useCallback(() => {
         fetchDevices().then(setListing, (e) => setError(String(e.message ?? e)));
     }, []);
     useEffect(load, [load]);
 
-    const handleAdd = () => {
-        setBusy(true);
-        setError("");
-        addDevice({ label, owner })
-            .then((made) => { setAdded(made); setLabel(""); setOwner(false); load(); })
-            .catch((e) => setError(String(e.message ?? e)))
-            .finally(() => setBusy(false));
-    };
-
     /** @param {string} device */
     const handleRemove = (device) => {
         if (!globalThis.confirm(`Stop device ${device} from writing? Its entries stay.`)) return;
         removeDevice(device).then(load, (e) => setError(String(e.message ?? e)));
+    };
+
+    /** @param {string} device @param {string} name */
+    const handleAddCache = (device, name) => {
+        if (!globalThis.confirm(`Give ${name} a cache folder on vau.place? Only a browser uses one.`)) return;
+        setError("");
+        addCacheFolder(device)
+            .then(() => { setNotice(`${name} takes up its cache folder at its next sync.`); load(); })
+            .catch((e) => setError(String(e.message ?? e)));
     };
 
     return (
@@ -48,20 +54,31 @@ export default function DevicesPage() {
                     <Link to="/"><Button variant="ghost" size="sm">← Back</Button></Link>
                 </HStack>
                 {error !== "" && <Text color="red.500">{error}</Text>}
+                {notice !== "" && <Text fontSize="sm">{notice}</Text>}
                 {listing === null && error === "" && <Spinner />}
                 {listing !== null && (
                     <Card.Root shadow="md" borderRadius="xl">
                         <Card.Body>
                             <VStack gap={3} align="stretch">
                                 {listing.devices.length === 0 && <Text fontSize="sm">No device has synchronized yet.</Text>}
-                                {listing.devices.map(({ device, label: name, self }) => (
+                                {listing.devices.map(({ device, label: name, self, cache }) => (
                                     <HStack key={device} justify="space-between">
-                                        <Text>{name || device}{self ? " (this device)" : ""}</Text>
-                                        {listing.owner && !self && (
-                                            <Button size="xs" variant="outline" colorPalette="red" onClick={() => handleRemove(device)}>
-                                                Remove
-                                            </Button>
-                                        )}
+                                        <VStack gap={0} align="start">
+                                            <Text>{name || device}{self ? " (this device)" : ""}</Text>
+                                            {CACHE_WORDS[cache] !== "" && <Text fontSize="xs" color="fg.muted">{CACHE_WORDS[cache]}</Text>}
+                                        </VStack>
+                                        <HStack gap={2}>
+                                            {listing.owner && cache === "none" && (
+                                                <Button size="xs" variant="outline" onClick={() => handleAddCache(device, name || device)}>
+                                                    Add cache folder
+                                                </Button>
+                                            )}
+                                            {listing.owner && !self && !cache.startsWith("removed") && (
+                                                <Button size="xs" variant="outline" colorPalette="red" onClick={() => handleRemove(device)}>
+                                                    Remove
+                                                </Button>
+                                            )}
+                                        </HStack>
                                     </HStack>
                                 ))}
                             </VStack>
@@ -69,30 +86,7 @@ export default function DevicesPage() {
                     </Card.Root>
                 )}
                 {listing?.owner === true && (
-                    <Card.Root shadow="md" borderRadius="xl">
-                        <Card.Body>
-                            <VStack gap={3} align="stretch">
-                                <Heading size="sm">Add a device</Heading>
-                                <label htmlFor="new-device-label" style={{ fontSize: "0.875rem" }}>Name</label>
-                                <Input id="new-device-label" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. laptop" />
-                                <label style={{ fontSize: "0.875rem" }}>
-                                    <input type="checkbox" checked={owner} onChange={(e) => setOwner(e.target.checked)} />
-                                    {" "}It can add and remove devices too
-                                </label>
-                                <Button size="sm" alignSelf="flex-start" onClick={handleAdd} loading={busy} disabled={label.trim() === ""}>
-                                    Make link
-                                </Button>
-                                {added !== null && (
-                                    <VStack gap={1} align="stretch">
-                                        <Text fontSize="sm">
-                                            Open this link once on the new device, before {added.expires.slice(0, 10)}. Anyone with it can join.
-                                        </Text>
-                                        <Input readOnly value={added.link} onFocus={(e) => e.target.select()} />
-                                    </VStack>
-                                )}
-                            </VStack>
-                        </Card.Body>
-                    </Card.Root>
+                    <AddDeviceCard devices={listing.devices} onAdded={load} onError={setError} />
                 )}
             </VStack>
         </Container>

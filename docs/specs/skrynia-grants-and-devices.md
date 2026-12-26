@@ -441,6 +441,16 @@ never gets one, which costs only the unused grant.
   command `volodyslav add-cache-folder <device>`). It keeps the grant ids it
   delegated in the owner device's transport store until the admin object
   names them, and revokes leftovers the next time it runs.
+- The Devices page (`frontend/src/DevicesPage/`) shows, on an owner device,
+  each device's cache status under its name (no cache folder, cache folder,
+  removed, removed with its cache not yet emptied), and "Add cache folder"
+  beside every device that has none and is not removed. "Add a device" asks
+  whether the new device is a browser (the default) or a computer, and
+  whether it continues a device whose data was lost ("Continues"); with a
+  device chosen it makes a restore link ("Restore device"). It shows
+  `cacheRefused` beside the link. A device can't restore itself
+  (`inviteDevice` refuses a `restoreFrom` naming the device that makes the
+  link).
 - The browser's own cache token is `TransportSettings.cache` (grant id and
   token), beside `tokens`, not inside them, so the five tokens an
   invitation carries keep their shape. It is written only when present, so

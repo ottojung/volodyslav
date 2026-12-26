@@ -1,9 +1,12 @@
 import { API_BASE_URL } from "../api_base_url.js";
 
 /**
- * @typedef {{ device: string, label: string, self: boolean }} DeviceListing
+ * What an owner device knows of a device's cache folder on vau.place; `unknown` on
+ * other devices.
+ * @typedef {'none' | 'active' | 'removed' | 'removed, cache not yet emptied' | 'unknown'} CacheStatus
+ * @typedef {{ device: string, label: string, self: boolean, cache: CacheStatus }} DeviceListing
  * @typedef {{ owner: boolean, devices: DeviceListing[] }} DevicesResponse
- * @typedef {{ link: string, device: string, expires: string }} AddedDevice
+ * @typedef {{ link: string, device: string, expires: string, cacheRefused: string | null }} AddedDevice
  */
 
 /**
@@ -28,7 +31,7 @@ export async function fetchDevices() {
 }
 
 /**
- * @param {{ label: string, owner: boolean, restoreFrom?: string }} request
+ * @param {{ label: string, owner: boolean, browser: boolean, restoreFrom?: string }} request
  * @returns {Promise<AddedDevice>}
  */
 export async function addDevice(request) {
@@ -48,5 +51,15 @@ export async function addDevice(request) {
  */
 export async function removeDevice(device) {
     const response = await fetch(`${API_BASE_URL}/devices/${encodeURIComponent(device)}`, { method: "DELETE" });
+    if (!response.ok) throw new Error(await errorOf(response));
+}
+
+/**
+ * Give a browser that joined without one its cache folder on vau.place.
+ * @param {string} device
+ * @returns {Promise<void>}
+ */
+export async function addCacheFolder(device) {
+    const response = await fetch(`${API_BASE_URL}/devices/${encodeURIComponent(device)}/cache`, { method: "POST" });
     if (!response.ok) throw new Error(await errorOf(response));
 }
