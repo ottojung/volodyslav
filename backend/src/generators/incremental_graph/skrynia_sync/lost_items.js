@@ -13,7 +13,7 @@
 
 /** The message the interface shows for an item that cannot come back. */
 const LOST_ITEM_MESSAGE = 'Some older data kept on vau.place for this browser can\'t be read back. ' +
-    'Your entries are safe on vau.place. Reset this browser to load them again.';
+    'Settings, under Storage, says whether anything saved here is not on vau.place yet, and how to load everything again.';
 
 /** Where the transport store remembers items that could not come back. */
 const LOST_ITEM_PREFIX = 'cache-lost/';

@@ -1538,14 +1538,23 @@ into the device's own folder; until it does, the way back is spec 03's
 "Restore" with a new link from an owner device. Saving new entries keeps
 working meanwhile, because an entry save reads only the floor.
 The message says, in plain words: "Some older data kept on vau.place for
-this browser can't be read back. Your entries are safe on vau.place. Reset
-this browser to load them again." As built (stage 3a, and for Journal ranges
-stage 6b), `fetchBlob` and the cache folder's Journal fetcher throw
-`CacheItemLostError` with that message, and the transport store keeps the
-item under `cache-lost/<sha256>` (`skrynia_sync/lost_items.js`, `lostItems`)
-until it comes back. Settings shows how many items are lost, the message,
-and, since Reset this browser from vau.place is not built, how to reset it
-today: a restore link from an owner device's Devices page.
+this browser can't be read back. Settings, under Storage, says whether
+anything saved here is not on vau.place yet, and how to load everything
+again." As built (stage 3a, and for Journal ranges stage 6b), `fetchBlob`
+and the cache folder's Journal fetcher throw `CacheItemLostError` with that
+message, and the transport store keeps the item under `cache-lost/<sha256>`
+(`skrynia_sync/lost_items.js`, `lostItems`) until it comes back. Settings
+shows how many items are lost and whether the entries are safe: only when
+nothing is unsent does it say that everything this browser saved is on
+vau.place; otherwise it says how much is not there yet, and to keep the
+browser open and online until a sync sends it. Since Reset this browser
+from vau.place is not built, it gives the steps that work today
+(`ConfigPage/storage_words.js`): wait until nothing is unsent; on another
+owner device, make a restore link that continues this browser (spec 03,
+"Restore"); clear this site's data in this browser; open the link here.
+Making the link freezes this browser, so anything saved here after it is
+lost. A browser can't make a restore link for itself, so with a single
+owner device the way is to add a second owner device first.
 
 **The cache folder reaches its own limit** (`create` refused with
 `grant_quota_exceeded`). Run the cache cleanup at once (it keeps everything

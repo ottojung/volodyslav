@@ -14,7 +14,9 @@ jest.mock("../src/ConfigPage/storage_api.js", () => ({
 
 import { StorageCard } from "../src/ConfigPage/StorageCard.jsx";
 import { fetchMemory, fetchStorage, parseMemorySetting, parseStorageReport, saveMemoryCap, saveStorageLimit } from "../src/ConfigPage/storage_api.js";
-import { LOST_TEXT, MEMORY_TEXT, RESET_HOW, overReasonText } from "../src/ConfigPage/storage_words.js";
+import {
+    ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, overReasonText, unsentLostText,
+} from "../src/ConfigPage/storage_words.js";
 
 const MB = 1000 * 1000;
 
@@ -135,7 +137,22 @@ describe("Settings' storage section", () => {
         const warning = await screen.findByRole("alert", { name: "Lost items" });
         expect(warning).toHaveTextContent("2 items can't be read back.");
         expect(warning).toHaveTextContent(LOST_TEXT);
-        expect(warning).toHaveTextContent(RESET_HOW);
+        expect(warning).toHaveTextContent(ALL_SENT_TEXT);
+        for (const step of RESET_STEPS) expect(warning).toHaveTextContent(step);
+        expect(warning).toHaveTextContent(RESET_WARNING);
+        expect(warning).toHaveTextContent("another owner device");
+        expect(warning).toHaveTextContent("clear this site's data");
+    });
+
+    it("says entries are safe on vau.place only when nothing is unsent", async () => {
+        const counted = { storedBytes: 150 * MB, databaseBytes: 100 * MB, fileBytes: 50 * MB, droppableBytes: 90 * MB, unsentBytes: 3 * MB, floorBytes: 25 * MB };
+        answer({ lostItems: 1, counted });
+        renderWithProviders(<StorageCard />);
+        const warning = await screen.findByRole("alert", { name: "Lost items" });
+        expect(warning).toHaveTextContent(unsentLostText(3 * MB));
+        expect(warning).toHaveTextContent("3.0 MB that this browser saved is not on vau.place yet");
+        expect(warning).not.toHaveTextContent(ALL_SENT_TEXT);
+        expect(warning).not.toHaveTextContent("safe");
     });
 
     it("shows the memory setting with its text, and saves it", async () => {

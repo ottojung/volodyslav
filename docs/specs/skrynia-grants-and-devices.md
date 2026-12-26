@@ -330,6 +330,14 @@ This is continuation-safe in the sense of `docs/specs/database-lifecycle.md`
 §4.1: the old folder's state never moved backwards, it is frozen, and the
 writer continues in exactly one place.
 
+The link is always made on another owner device: a device can't make a
+restore link for itself (`inviteDevice` refuses it), so a folder whose only
+owner device is the one to restore first adds a second owner device. A
+browser that restores into itself, as Settings advises when cache items are
+lost (spec 12, "When things go wrong"), first clears the site's data, since
+joining refuses an installation that has already joined; anything it saved
+after the link was made is lost with the frozen folder.
+
 ## Removing a device
 
 On an owner device:

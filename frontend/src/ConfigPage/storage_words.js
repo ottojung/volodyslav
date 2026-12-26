@@ -12,12 +12,34 @@ export const MEMORY_TEXT = "This caps what Volodyslav keeps in memory to go fast
     "One large operation, such as an update of the app's data format, can need more for a while.";
 
 /** What Settings says of items that could not come back from vau.place. */
-export const LOST_TEXT = "Some older data kept on vau.place for this browser can't be read back. " +
-    "Your entries are safe on vau.place. Reset this browser to load them again.";
+export const LOST_TEXT = "Some older data kept on vau.place for this browser can't be read back.";
 
-/** How to reset this browser today. */
-export const RESET_HOW = "To reset it, open the Devices page on an owner device, make a restore link " +
-    "for this browser, and open that link here.";
+/** What is safe, when everything this browser saved is on vau.place. */
+export const ALL_SENT_TEXT = "Everything this browser saved is on vau.place, so your entries are safe there.";
+
+/**
+ * What is not safe yet, when some of what this browser saved is not on vau.place.
+ * @param {number} unsentBytes
+ * @returns {string}
+ */
+export function unsentLostText(unsentBytes) {
+    return sizeText(unsentBytes) + " that this browser saved is not on vau.place yet, and exists only here. " +
+        "Keep this browser open and online until a sync sends it, and do not clear this site's data before then.";
+}
+
+/** How to load everything again into this browser: the steps that work today. */
+export const RESET_STEPS = [
+    "Wait until this section no longer says that something is not on vau.place yet.",
+    "On another owner device, open the Devices page and under “Add a device” choose that it continues this browser, " +
+        "then press “Make restore link”. Tick “It can add and remove devices too” if this browser could.",
+    "In this browser, clear this site's data.",
+    "Open the restore link here.",
+];
+
+/** What the steps cost, and what to do when there is no other owner device. */
+export const RESET_WARNING = "Anything saved in this browser after the restore link is made is lost, so save nothing here in between. " +
+    "A browser can't make a restore link for itself: if this is your only owner device, first add a second owner device " +
+    "on the Devices page, and make the link there.";
 
 /**
  * A size in plain words: "850 KB", "4.2 MB", "180 MB".

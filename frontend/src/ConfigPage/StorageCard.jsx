@@ -5,7 +5,8 @@ import { useToast } from "../toast.jsx";
 import { isBrowserBuild } from "../engine/device_keys.js";
 import { fetchMemory, fetchStorage, saveMemoryCap, saveStorageLimit } from "./storage_api.js";
 import {
-    LOST_TEXT, MEMORY_TEXT, RESET_HOW, lastPassText, lostCountText, megabytesOf, overReasonText, parseMegabytes, sizeText,
+    ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, lastPassText, lostCountText, megabytesOf,
+    overReasonText, parseMegabytes, sizeText, unsentLostText,
 } from "./storage_words.js";
 
 /** @typedef {import('./storage_api.js').StorageReport} StorageReport */
@@ -201,7 +202,15 @@ export function StorageCard() {
                                 <Warning label="Lost items">
                                     <Text fontWeight="semibold" fontSize="sm">{lostCountText(report.lostItems)}</Text>
                                     <Text fontSize="sm">{LOST_TEXT}</Text>
-                                    <Text fontSize="sm">{RESET_HOW}</Text>
+                                    <Text fontSize="sm">
+                                        {report.counted !== undefined && report.counted.unsentBytes > 0
+                                            ? unsentLostText(report.counted.unsentBytes) : ALL_SENT_TEXT}
+                                    </Text>
+                                    <Text fontSize="sm">To load it all again into this browser:</Text>
+                                    <ol style={{ fontSize: "0.875rem", paddingLeft: "1.25rem" }}>
+                                        {RESET_STEPS.map((step) => <li key={step}>{step}</li>)}
+                                    </ol>
+                                    <Text fontSize="sm">{RESET_WARNING}</Text>
                                 </Warning>
                             )}
                             <Text fontSize="sm">{lastPassText(report.lastPass, DateTime.now().toMillis())}</Text>
