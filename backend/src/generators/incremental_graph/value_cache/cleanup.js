@@ -42,11 +42,9 @@ async function cleanUpCacheFolder(capabilities, access = liveDatabaseAccess(capa
     if (capabilities.levelDatabase.databaseKind !== 'browser') return result;
     return await withJoinedTransport(capabilities, transport, async ({ settings, client }) => {
         if (settings.cache === undefined) return result;
-        /** @type {Map<string, number>} */
-        const none = new Map();
         const named = await access(async (db) => {
             const storage = db.browserStorage();
-            if (storage === undefined) return none;
+            if (storage === undefined) return undefined;
             const items = await storage.namedValueBlobs();
             for await (const row of storage.rangeStubRows()) {
                 const stub = parseJournalStub(row.text);
@@ -54,7 +52,10 @@ async function cleanUpCacheFolder(capabilities, access = liveDatabaseAccess(capa
             }
             return items;
         });
-        const inUse = new Set([...(named ?? none).keys(), ...pinnedCacheItems()]);
+        // With no database to read the stubs from, which objects are in use is unknown:
+        // delete nothing, rather than every object.
+        if (named === undefined) return result;
+        const inUse = new Set([...named.keys(), ...pinnedCacheItems()]);
         const folder = skrynia.makeCacheFolder(client, { root: settings.root, device: settings.device, token: settings.cache.token });
         for (const { key, sha256 } of await folder.list()) {
             if (sha256 !== undefined && (inUse.has(sha256) || isCacheItemPinned(sha256))) {

@@ -240,6 +240,18 @@ describe("the cache folder of a browser", () => {
         expect(await valueCache.fetchBlob(host.capabilities, sha)).toBe("fetched");
     });
 
+    test("cleanup deletes nothing when no database can be read to say what is in use", async () => {
+        const { world, host, sha } = await syncedBrowser();
+        expect(await valueCache.dropBlob(host.capabilities, sha, NO_MERGE_RULES)).toEqual({ status: "dropped" });
+        const garbage = "ab".repeat(32);
+        world.store.poke(cacheKey(host, garbage), "garbage");
+        const noDatabase = async () => undefined;
+        expect(await valueCache.cleanUpCacheFolder(host.capabilities, noDatabase)).toEqual({ kept: 0, deleted: 0, changed: 0 });
+        expect(world.store.peek(cacheKey(host, sha))).toBeDefined();
+        expect(world.store.peek(cacheKey(host, garbage))).toBeDefined();
+        expect(await valueCache.fetchBlob(host.capabilities, sha)).toBe("fetched");
+    });
+
     test("a missing or damaged cache object is rebuilt from the local value record, byte for byte", async () => {
         const { world, host, sha } = await syncedBrowser();
         const text = await withDb(host, async (db) => await db.browserStorage().readLocalBlob(sha));
