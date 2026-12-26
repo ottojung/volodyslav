@@ -4,7 +4,7 @@
  * It cannot cap what one operation needs (a migration holds its target graph, a pull
  * holds the entry list), and the interface says so.
  *
- * The number is shared out among three caches, each at a rough size per item:
+ * The number is shared out among four caches, each at a rough size per item:
  * - **the copy of the retained replay state** kept between commits
  *   (`journal_store/retained_registry.js`): kept only when the cap is at least
  *   `RETAINED_COPY_BYTES`, because it holds a summary of the whole graph (tens of MB for
@@ -13,7 +13,11 @@
  *   (`skrynia_sync/peer_reader.js`): up to half the cap, at about 1 MB a segment, between 4
  *   and 64 segments;
  * - **the graph's cache of node instantiations** (`lru_cache.js`): up to a quarter of the
- *   cap, at about 1 KB a node, between 1,000 and 10,000 nodes.
+ *   cap, at about 1 KB a node, between 1,000 and 10,000 nodes;
+ * - **dropped Journal ranges one maintenance pass fetched** (`journal_store/fetched_ranges.js`),
+ *   so that reading record after record of one range fetches it once: a quarter of the
+ *   cap, in bytes as the ranges are stored, between 1 MB and 32 MB. The pass lets go of
+ *   them when it ends.
  *
  * The default cap gives each cache what it had before the setting existed. Fetched
  * items an operation pins are only names (their bytes are written back to the
@@ -30,6 +34,8 @@ const RETAINED_COPY_BYTES = 32 * 1000 * 1000;
 
 const SEGMENT_BYTES = 1000 * 1000;
 const NODE_BYTES = 1000;
+const MIN_FETCHED_RANGE_BYTES = 1000 * 1000;
+const MAX_FETCHED_RANGE_BYTES = 32 * 1000 * 1000;
 
 /**
  * @typedef {object} MemoryCaps
@@ -37,6 +43,7 @@ const NODE_BYTES = 1000;
  * @property {number} retainedCopies - How many copies of retained replay states the process keeps.
  * @property {number} segmentCache - How many decoded segments one peer read keeps.
  * @property {number} nodeCacheEntries - How many node instantiations one graph keeps.
+ * @property {number} fetchedRangeBytes - How many bytes of fetched Journal ranges one maintenance pass keeps.
  */
 
 /**
@@ -60,6 +67,7 @@ function memoryCapsOf(capBytes) {
         retainedCopies: capBytes >= RETAINED_COPY_BYTES ? 4 : 0,
         segmentCache: clamp(Math.floor(capBytes / 2 / SEGMENT_BYTES), 4, 64),
         nodeCacheEntries: clamp(Math.floor(capBytes / 4 / NODE_BYTES), 1000, 10000),
+        fetchedRangeBytes: clamp(Math.floor(capBytes / 4), MIN_FETCHED_RANGE_BYTES, MAX_FETCHED_RANGE_BYTES),
     };
 }
 

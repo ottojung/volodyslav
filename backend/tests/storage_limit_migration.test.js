@@ -191,6 +191,9 @@ describe("a version migration of a browser database with dropped data", () => {
         expect(result).toEqual(expected.identity);
         expect(dropped.length).toBeGreaterThan(2);
         expect(fetched.filter((sha256) => dropped.includes(sha256))).toEqual([]);
+        // Its whole-history scans read dropped Journal ranges record by record, and fetch each range once.
+        expect(fetched.length).toBeGreaterThan(0);
+        expect(fetched.length).toBe(new Set(fetched).size);
         expect({ a: await lost(run.a), b: await lost(run.b) }).toEqual({ a: [], b: [] });
     });
 

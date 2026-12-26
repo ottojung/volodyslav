@@ -117,6 +117,7 @@ describe("the memory setting", () => {
     test("by default keeps what each cache kept before the setting existed", () => {
         expect(memoryCaps.memoryCapsOf(memoryCaps.DEFAULT_MEMORY_CAP_BYTES)).toEqual({
             capBytes: memoryCaps.DEFAULT_MEMORY_CAP_BYTES, retainedCopies: 4, segmentCache: 64, nodeCacheEntries: 10000,
+            fetchedRangeBytes: 32000000,
         });
     });
 
@@ -127,7 +128,9 @@ describe("the memory setting", () => {
         expect(registry.peekRetainedState("db", "x", "scope", "cut", integrity)).toBe(fake);
 
         const caps = memoryCaps.applyMemoryCap(memoryCaps.MINIMUM_MEMORY_CAP_BYTES);
-        expect(caps).toEqual({ capBytes: 16000000, retainedCopies: 0, segmentCache: 8, nodeCacheEntries: 4000 });
+        expect(caps).toEqual({
+            capBytes: 16000000, retainedCopies: 0, segmentCache: 8, nodeCacheEntries: 4000, fetchedRangeBytes: 4000000,
+        });
         const cache = makeConcreteNodeCache();
         for (let i = 0; i < 5000; i += 1) cache.set(String(i), { output: String(i), inputs: [], computor: async () => undefined });
         expect(cache.size()).toBe(4000);

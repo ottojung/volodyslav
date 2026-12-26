@@ -12,7 +12,9 @@
  * still refuses it.
  *
  * Fetched rows are not written back. A reader keeps the one range it is reading in
- * memory and lets go of it when it moves past it.
+ * memory and lets go of it when it moves past it; the pass keeps the ranges it fetched,
+ * up to a bound, so a read of one record after another in the same range fetches the
+ * range once (`fetched_ranges.js`).
  */
 
 const { createHash } = require('node:crypto');
@@ -22,6 +24,7 @@ const {
     RANGE_STUB_KEY_PREFIX, isHeaderStub, isRangeStub, looksLikeStub, parseJournalStub, parseRangeStubKey,
     unpackJournalRows,
 } = require('./journal_stub');
+const { rowsOfPassRange } = require('./fetched_ranges');
 
 /** @typedef {import('./sublevel_source').JournalRanges} JournalRanges */
 /** @typedef {import('./journal_item_fetcher').JournalItemFetcher} JournalItemFetcher */
@@ -158,7 +161,9 @@ function rowsOfPacked(range, packed) {
 }
 
 /**
- * Fetch the rows of a range with `fetcher`, or throw `MissingDataError` when there is none.
+ * Fetch the rows of a range with `fetcher`, or throw `MissingDataError` when there is
+ * none. The pass of `fetcher` fetches each range once while it keeps it in memory
+ * (`fetched_ranges.js`).
  * @param {StoredRange} range
  * @param {JournalItemFetcher | undefined} fetcher
  * @returns {Promise<Map<bigint, string>>}
@@ -167,11 +172,13 @@ async function fetchRangeRows(range, fetcher) {
     if (fetcher === undefined) {
         throw makeMissingDataError('journal ' + range.key, range.stub.sha256, 'journal');
     }
-    const packed = await fetcher(range.stub.sha256, range.stub.bytes, { author: range.author, from: range.from, to: range.to });
-    if (createHash('sha256').update(packed, 'utf8').digest('hex') !== range.stub.sha256) {
-        throw new DroppedRangeError('the fetched range ' + range.key + ' does not hash to its stub');
-    }
-    return rowsOfPacked(range, packed);
+    return await rowsOfPassRange(fetcher, range.key + '|' + range.stub.sha256, range.stub.bytes, async () => {
+        const packed = await fetcher(range.stub.sha256, range.stub.bytes, { author: range.author, from: range.from, to: range.to });
+        if (createHash('sha256').update(packed, 'utf8').digest('hex') !== range.stub.sha256) {
+            throw new DroppedRangeError('the fetched range ' + range.key + ' does not hash to its stub');
+        }
+        return rowsOfPacked(range, packed);
+    });
 }
 
 /**
