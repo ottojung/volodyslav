@@ -6,8 +6,8 @@ Partly built, on branch `next-waterfall-skrynia`: head records by reference
 and the narrowed sync reads (stages 1 and 1b), the shared `blobs` table, the
 byte count and the local blob cleanup (stage 2), the cache folder grant
 (stage 3), and, for values, the cache folder client, dropping one value,
-fetching it back, rebuilding it from its record and the cache cleanup, as
-calls nothing makes yet (stage 3a), and, for the Journal, range stubs (a
+fetching it back, rebuilding it from its record and the cache cleanup
+(stage 3a), and, for the Journal, range stubs (a
 large row being a range of one row), header stubs for heads, dropping a run
 of rows, fetching it back, and every local reader of Journal rows reading
 through them (stage 3b), pulls and screens that meet a dropped value
@@ -15,8 +15,12 @@ fetching it outside the graph lock and starting again (stage 4, the pull
 loop), and, for media, dropping a synced file's contents while its entry
 stays, a read of them throwing `MissingDataError`, the pull loop and the
 assets route fetching them back, and the entry save's declared reads that
-are never dropped (stage 6, section "Media", "As built"). Nothing is
-dropped by itself yet.
+are never dropped (stage 6, section "Media", "As built"), and the access
+times, the drop pass over values, Journal runs and media, its schedule in
+the browser engine, the cache cleanup after syncs and the limit setting
+(stage 6a, sections "Access times", "What gets dropped, and when" and
+"Cleaning up", each "As built"). The interface for the limit and its
+warnings is not built (stage 7).
 Section "Stages" lists what is built and what is not. Picks are listed in [skrynia-README.md](skrynia-README.md).
 
 ## Plain summary
@@ -689,6 +693,58 @@ when:
   before the cache folder");
 - the floor alone passes the limit.
 
+**As built (stage 6a, `storage_limit/`).** `runDropPass(capabilities,
+{ limitBytes, keptLocal })` does nothing when the counted total
+(`storedBytesUsage`, files included) is at or under the limit. Otherwise:
+
+- **Why it can't drop.** Offline (`grantTransport.reachable()` false), not
+  joined, or no cache folder: nothing is dropped, and the result's `stopped`
+  says `offline`, `not-joined` or `no-cache-folder`.
+- **Candidates** (`candidates.js`), gathered in one pass of each kind: every
+  blob stored locally that some row names, except blobs a row of which is in
+  the staging namespace or belongs to a node `keptLocal` keeps (one scan of
+  the value stubs, `valueRowsByBlob`, and one identifier map per replica);
+  every run `journalDropCandidates` offers; every media file whose contents
+  are stored and whose `media-done` marker is set. Whether a value is synced
+  is left to `dropBlob`, which checks it in score order, so a pass checks only
+  as many values as it tries. The access table is read in the same locked
+  step as the values.
+- **Order** (`order.js`): the score above; candidates fetched back in the
+  last 24 hours are left out, newest first, while their bytes fit in a
+  quarter of the limit (so the oldest protections lapse first); a pinned
+  value is skipped when its turn comes, and a pinned file's contents are
+  refused by `dropMediaContents`. Ties go by item name, so the order is the
+  same every time.
+- **Dropping.** Highest score first, each through its kind's own step
+  (`dropBlob`, `dropJournalRange`, `dropMediaContents`), which checks under
+  the exclusive lock, uploads with no lock held and checks again before its
+  batch. The pass counts each dropped candidate's bytes off its estimate and
+  stops at 90% of the limit; it measures the total again at the end. A
+  refused candidate is counted and skipped; an upload the cache folder can't
+  settle under its name (`CacheUploadError`) is logged and skipped.
+- **When the cache folder fails.** An upload with no answer stops the pass
+  with `cache-unreachable`. A full folder runs the cache cleanup and tries
+  the same item once more; still full, the pass stops with `cache-full`.
+- **The result:** `{ limitBytes, before, after, dropped: { value, journal,
+  media } (count and bytes each), refused, protectedBytes, stopped }`, where
+  `stopped` is `nothing-left` when every candidate was tried and the total is
+  still over the limit.
+- **Reaching the database.** Each step opens the live database, or, given
+  `access: openDatabaseAccess(capabilities, db)`, uses one already open (the
+  stage-3 steps take the same optional argument). Either way each step takes
+  the exclusive lock.
+- **One queue.** Passes and `runCacheCleanup` share one mutex.
+
+**Scheduling** (`schedule.js`, wired in `frontend/src/engine/worker.js`): a
+pass runs after every synchronization and on a tick every minute, only when
+the total is over the limit, and at most once every five minutes. Its steps
+take the exclusive lock, so a pass never runs inside an entry save or a pull,
+and an entry save that comes while a step holds the lock waits for it. The
+limit is a file `storage-limit` in the working directory (default 200 MB);
+the worker answers a `storage-limit` message, which sets it when the message
+carries `limitBytes` and answers the limit set, and its `storage` answer
+includes the limit. Stage 7 builds the interface.
+
 ## Media
 
 A photo's or recording's contents are dropped without any upload: once its
@@ -723,7 +779,7 @@ definition, so it may be dropped and fetched back like a captured file.
   is not on this device or is dropped already, and contents an operation has
   pinned (by their hash). The step runs under the exclusive lock, and the
   file system refuses it if the entry changed while the contents were read
-  and hashed. Nothing calls it by itself yet: the drop pass is its caller.
+  and hashed. The drop pass (stage 6a) is its caller.
 - **Reading.** A read of the contents throws `MissingDataError` with item
   `media`, the file's path as its key and the contents' hash. The class now
   lives in `backend/src/missing_data`, because the file system and the file
@@ -738,9 +794,17 @@ definition, so it may be dropped and fetched back like a captured file.
   for a value. Transcription's read before the AI call
   (`confirmAudioContents`) is what meets the error, so a dropped recording
   is fetched before the call and the AI is called once.
+- **One way back** (stage 6a). The pull loop and the assets route bring
+  contents back through one function, `valueCache.fetchMediaContents`: the
+  download runs with no lock held and the contents' hash pinned, the write
+  back runs under the exclusive lock, and the fetch is recorded as an access
+  time, so the next passes leave the file alone for a day (within a quarter
+  of the limit). `skryniaSync.downloadDroppedMedia` only downloads and checks;
+  `fetchMissingMedia` leaves dropped contents alone.
 - **Element requests.** The service worker hands an `<img>` or `<audio>`
   request to the engine as before (spec 05). The assets route fetches a
-  dropped file back from vau.place before it serves it; offline, or when
+  dropped file back from vau.place before it serves it, and records every
+  request of a media file as a use; offline, or when
   vau.place doesn't answer, it answers 503 with `needsVauPlace`, and the
   entry page shows "Needs vau.place" in place of the photo or player and
   loads it again when the browser comes back online
@@ -777,6 +841,36 @@ definition, so it may be dropped and fetched back like a captured file.
   creation times kept) changed the bytes fetched by about 2% under the
   size-aware score, against four times as much under pure least recently
   used. Size carries most of the decision.
+
+**As built (stage 6a, `database/access_times.js`).**
+
+- **Resolution.** A day: a row holds the day of the last use, in whole days
+  since the epoch, so an item used again the same day is not written again.
+  The time an item was last fetched back is kept in milliseconds, in a row
+  of its own, because its protection lasts 24 hours.
+- **Where.** Rows of the root `storage` sublevel, `storage/used|<item>` and
+  `storage/fetched|<item>`, which the byte count leaves out. Items are named
+  `v|<sha256>` (a value blob), `j|<writer>|<first coordinate>` (a Journal
+  run) and `m|<month>/<day>/<event>/<file>` (a file's contents).
+- **In memory.** One set of times per engine, kept with the Level capability
+  the host makes once, so it outlives every open and close of the database
+  and is lost only when the engine stops. A read adds the item to a set and
+  takes no clock; the write-out dates it.
+- **What counts as a use.** A read of a value row that resolves to its blob,
+  a fetch of a value or of a file's contents, and an element request of a
+  media file. Transcription's read of a recording is a fetch when the
+  recording is dropped and no use otherwise. Reads of Journal rows are not
+  recorded: only maintenance passes, the cold start and the publish read
+  them, so recording would mark the whole Journal used at every migration; a
+  Journal run's time is the day the drop pass first saw it, which for rows
+  that are only appended is close to their age.
+- **Written out** with the next write batch of the database (the write hook
+  appends them to it, and puts them back if the batch fails), after five
+  idle minutes by the engine's tick, and on `pagehide` as a best effort (the
+  page sends `write-out-access-times`).
+- **The table stays small.** Each pass writes "first seen today" for the
+  candidates with no row and forgets the rows of items that are no
+  candidates any more and were not used since the engine started.
 
 ## Counting bytes (built, stage 2)
 
@@ -1145,7 +1239,8 @@ in memory (none until fetching exists), then deletes the blobs nobody names
 are all small once large ones are stubs, and the keys of `blobs`.
 
 **Cache objects (built for value stubs, stage 3a, `value_cache/cleanup.js`;
-nothing runs it yet).** A cache object that no stub names any more is
+run by the engine since stage 6a, after a successful synchronization at most
+once a day, and inside a drop pass when the cache folder is full).** A cache object that no stub names any more is
 garbage too: a dropped value was replaced, a migration rewrote a range, an
 upload was never followed by its local drop, or this browser was reset. The
 same queue that runs the drop pass runs this cleanup after a sync, at most
@@ -1470,16 +1565,17 @@ and drops so the numbers can be checked.
 | 1b | a staged sync reads only the head rows it publishes | built (`0baf1022`) |
 | 2 | the `blobs` table, the byte count, the local blob cleanup after each sync, the `storage` message | built (`533965da`, `febcd6ae`) |
 | 3 | `G_cache` for new and already-joined browsers, the room check, removal and restore that revoke it and empty its folder (spec 03, "What the code does"); cache keys in `skrynia/layout.js` | built, except raising a cap |
-| 3a | the cache folder client (`skrynia/cache_folder.js`: put by hash with `head` settling, chunks, checked get, list, delete with the hash `head` reports); for values, `dropBlob` with the synced test, `fetchBlob`, rebuilding from the local record, the lost-item state, pins and the cache cleanup (`value_cache/`), as calls nothing makes yet | built |
-| 4 | the access-time table; the drop pass for values, calling stage 3a; running the cache cleanup after syncs; the pull loop and its rethrows; carrying value stubs through migrations and comparing by hash in the unifier; the end-to-end test that empties the cache folder | the pull loop and its rethrows built (section "Fetching without holding the graph lock", "As built (stage 4, the pull loop)"), with hidden reads, the old value compared by hash, reads outside a pull and the screens' "needs vau.place"; the rest not built |
-| 3b | for the Journal, as calls nothing makes yet: range stubs (a large row as a range of one row) and header stubs (`journal_store/journal_stub.js`); every reader in the table above reading through `dropped_rows.js`, fetching only inside a maintenance pass (`skrynia_sync/cache_items.js`); `dropJournalRange`, `fetchJournalRange` and the candidates a drop pass would pick (`journal_cache/`); the head invariant in the shard writer and the cold-start fallback; carrying Journal stubs through an identity migration and fetching them in the first publish after it; exact byte counting of drops and restores; cache cleanup counting range stubs | built, except: rebuilding a lost range from the published segments; writing the header stub back in the fallback; the repair before the next commit after a cold read met a head without one; fetching and rewriting dropped rows for a codec that changes records |
-| 5 | the drop pass over Journal ranges, with the end-to-end test that empties the cache folder | not built |
-| 6 | dropping the contents of uploaded media | built (section "Media", "As built"): the marker in the file's entry, `dropMediaContents`, `MissingDataError` for item `media`, fetching back through the pull loop and the assets route, the page's "Needs vau.place", files in the byte count; also the entry save's declared reads (`ENTRY_SAVE_READS`) that the value drop refuses; nothing drops by itself yet |
-| 7 | Settings: the limit, the floor, the memory setting and the warnings | not built |
+| 3a | the cache folder client (`skrynia/cache_folder.js`: put by hash with `head` settling, chunks, checked get, list, delete with the hash `head` reports); for values, `dropBlob` with the synced test, `fetchBlob`, rebuilding from the local record, the lost-item state, pins and the cache cleanup (`value_cache/`), which the drop pass of stage 6a calls | built |
+| 4 | the access-time table; the drop pass for values, calling stage 3a; running the cache cleanup after syncs; the pull loop and its rethrows; carrying value stubs through migrations and comparing by hash in the unifier; the end-to-end test that empties the cache folder | the pull loop and its rethrows built (section "Fetching without holding the graph lock", "As built (stage 4, the pull loop)"), with hidden reads, the old value compared by hash, reads outside a pull and the screens' "needs vau.place"; the access times, the drop pass and the cache cleanup after syncs built in stage 6a; carrying value stubs through migrations, comparing by hash in the unifier and the end-to-end test that empties the cache folder not built |
+| 3b | for the Journal, as calls the drop pass of stage 6a makes: range stubs (a large row as a range of one row) and header stubs (`journal_store/journal_stub.js`); every reader in the table above reading through `dropped_rows.js`, fetching only inside a maintenance pass (`skrynia_sync/cache_items.js`); `dropJournalRange`, `fetchJournalRange` and the candidates a drop pass would pick (`journal_cache/`); the head invariant in the shard writer and the cold-start fallback; carrying Journal stubs through an identity migration and fetching them in the first publish after it; exact byte counting of drops and restores; cache cleanup counting range stubs | built, except: rebuilding a lost range from the published segments; writing the header stub back in the fallback; the repair before the next commit after a cold read met a head without one; fetching and rewriting dropped rows for a codec that changes records |
+| 5 | the drop pass over Journal ranges, with the end-to-end test that empties the cache folder | the drop pass over Journal runs built in stage 6a; the end-to-end test that empties the cache folder not built |
+| 6 | dropping the contents of uploaded media | built (section "Media", "As built"): the marker in the file's entry, `dropMediaContents`, `MissingDataError` for item `media`, fetching back through the pull loop and the assets route, the page's "Needs vau.place", files in the byte count; also the entry save's declared reads (`ENTRY_SAVE_READS`) that the value drop refuses; the drop pass of stage 6a is what drops them |
+| 6a | the access times; the drop pass over values, Journal runs and media; its schedule in the engine; the cache cleanup after syncs; the limit setting read by the worker; the assets route's fetch-back pinned and under the exclusive lock | built (sections "Access times", "What gets dropped, and when", "Cleaning up" and "Media", each "As built"), with a test that runs the same two-browser scenario with and without a limit of one byte and finds the same values, records, published objects and photos |
+| 7 | Settings: the limit, the floor, the memory setting and the warnings | not built (6b: the worker answers `storage-limit` and reports the limit) |
 
 Stage 4 can start right after stage 3: value stubs are already in their
-final form. Until stage 5, only values and media can be dropped, and only by
-calling the drop steps: the drop pass that calls them is not built.
+final form. Since stage 6a the browser engine drops by itself whenever its
+total passes the limit.
 
 ## What the review of Dec 25 changed
 
