@@ -2,7 +2,9 @@
  * Dropping the contents of a browser's media file (`docs/specs/skrynia-local-storage-limit.md`,
  * "Media"). Nothing is uploaded: once the file's manifest is on vau.place (the transport
  * store's `media-done` marker, written after the manifest's `create` succeeded or after a
- * checked download), the asset objects of spec 05 are its copy. The media library keeps
+ * checked download) and that manifest names the bytes held here (read again at each
+ * drop, since the file could have been written since), the asset objects of spec 05 are
+ * its copy. The media library keeps
  * the file's entry (name, size, time) and drops only its contents, in one step, with a
  * marker naming the manifest and the contents' hash; a read of the contents then throws
  * `MissingDataError` (item `media`) until a fetch writes the same bytes back.
@@ -35,6 +37,23 @@ function refused(reason) {
 }
 
 /**
+ * The hash of the bytes the manifest of `item` on vau.place names, or `undefined` when
+ * there is no readable manifest. Other errors, such as no answer, are thrown.
+ * @param {skrynia.GrantClient} client
+ * @param {skrynia.Root} root
+ * @param {skrynia.MediaItem} item
+ * @returns {Promise<string | undefined>}
+ */
+async function uploadedHash(client, root, item) {
+    try {
+        return (await skrynia.readMediaManifest(client, root, item)).sha256;
+    } catch (error) {
+        if (skrynia.isRefusal(error, 'object_not_found') || skrynia.isMediaIntegrityError(error)) return undefined;
+        throw error;
+    }
+}
+
+/**
  * Drop the contents of the media file at `relativePath`, a path under the assets
  * directory such as `2027-01/05/<eventId>/photo.jpg`, and keep its entry.
  * @param {MediaCacheCapabilities} capabilities
@@ -53,14 +72,20 @@ async function dropMediaContents(capabilities, relativePath, transport = undefin
     const file = mediaItemPath(capabilities.environment.eventLogAssetsDirectory(), item);
     if (await capabilities.checker.fileExists(file) === null) return refused('it is not on this device');
     if (await library.droppedContents(item) !== undefined) return refused('its contents are dropped already');
-    return await withJoinedTransport(capabilities, transport, async ({ store, settings }) => {
+    return await withJoinedTransport(capabilities, transport, async ({ store, settings, client }) => {
         if (await store.readValue(mediaDoneName(settings, item)) !== true) {
             return refused('its manifest is not on vau.place yet');
         }
+        // The marker says a manifest is there, not that it holds these bytes: the file
+        // could have been written again since. Only the bytes the manifest names go.
+        const uploaded = await uploadedHash(client, settings.root, item);
+        if (uploaded === undefined) return refused('its manifest on vau.place cannot be read');
         const source = skrynia.mediaFolder(settings.root, item) + '/m';
         const dropped = await holidayActivity(capabilities.sleeper, () =>
-            dropContents(item, source, (sha256) => !isCacheItemPinned(sha256)));
-        if (dropped === undefined) return refused('it is in use, or it changed while it was read');
+            dropContents(item, source, (sha256) => sha256 === uploaded && !isCacheItemPinned(sha256)));
+        if (dropped === undefined) {
+            return refused('it is in use, it changed while it was read, or its bytes are not the ones on vau.place');
+        }
         /** @type {DropOutcome} */
         const outcome = { status: 'dropped' };
         return outcome;

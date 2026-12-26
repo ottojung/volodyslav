@@ -126,6 +126,17 @@ function parseManifest(bytes, item) {
 }
 
 /**
+ * The manifest of one stored file, read and checked for shape.
+ * @param {GrantClient} client
+ * @param {Root} root
+ * @param {MediaItem} item
+ * @returns {Promise<MediaManifest>}
+ */
+async function readMediaManifest(client, root, item) {
+    return parseManifest((await client.get(mediaFolder(root, item) + "/m")).value, item);
+}
+
+/**
  * Download one file and check it whole.
  * @param {GrantClient} client
  * @param {Root} root
@@ -182,5 +193,6 @@ module.exports = {
     listEventMedia,
     isMediaIntegrityError,
     mediaTypeOf,
+    readMediaManifest,
     uploadMedia,
 };

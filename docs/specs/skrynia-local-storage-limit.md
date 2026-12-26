@@ -833,7 +833,11 @@ definition, so it may be dropped and fetched back like a captured file.
   `media-done` marker is not in the transport store (written after the
   manifest's `create` succeeded, or after a checked download), a file that
   is not on this device or is dropped already, and contents an operation has
-  pinned (by their hash). The step runs under the exclusive lock, and the
+  pinned (by their hash). Since the review of Dec 26 it also reads the
+  manifest (one small `get`) and drops only contents whose hash is the one
+  the manifest names, since the marker says only that a manifest exists and
+  the file could have been written since; a missing or malformed manifest is
+  a refusal, no answer stops the pass as `cache-unreachable`. The step runs under the exclusive lock, and the
   file system refuses it if the entry changed while the contents were read
   and hashed. The drop pass (stage 6a) is its caller.
 - **Reading.** A read of the contents throws `MissingDataError` with item

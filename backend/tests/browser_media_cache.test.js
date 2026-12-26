@@ -155,6 +155,18 @@ describe("a browser's photo whose contents are dropped", () => {
         expect(await valueCache.fetchMediaContents(browser.capabilities, "/vy/assets/" + PHOTO)).toBe("present");
     });
 
+    test("is not dropped when the bytes held here are not the ones its manifest names", async () => {
+        const browser = await openBrowser();
+        await capture(browser, PHOTO, bytesOf(30000, 7));
+        await sync(browser);
+        // Written again after its upload: the marker stays, the manifest names the old bytes.
+        const rewritten = bytesOf(30000, 8);
+        await capture(browser, PHOTO, rewritten);
+        expect(await valueCache.dropMediaContents(browser.capabilities, PHOTO))
+            .toMatchObject({ status: "refused", reason: expect.stringContaining("not the ones on vau.place") });
+        expect(await browser.capabilities.mediaLibrary.read(ITEM)).toEqual(rewritten);
+    });
+
     test("an element request fetches it back online, and offline answers that it needs vau.place", async () => {
         const browser = await openBrowser();
         const photo = bytesOf(20000, 5);
