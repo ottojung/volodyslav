@@ -13,6 +13,7 @@ const CACHE_WORDS = {
     "active": "cache folder on vau.place",
     "removed": "removed",
     "removed, cache not yet emptied": "removed, cache not yet emptied",
+    "removed, grants revoked": "removed: it can no longer reach vau.place",
     "unknown": "",
 };
 

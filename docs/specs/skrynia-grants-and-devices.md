@@ -452,12 +452,18 @@ never gets one, which costs only the unused grant.
   finishes any removal left unfinished. Emptying lists with the owner token
   and deletes each key with the hash `head` reports.
 - "Add cache folder" is `addCacheFolder` (route `POST /devices/:name/cache`,
-  command `volodyslav add-cache-folder <device>`). It keeps the grant ids it
+  command `volodyslav add-cache-folder <device>`). It refuses a device
+  marked `removed`, and one whose grants are revoked without the mark
+  (`deviceGrantsRevoked`: a `revokeToken` of the `own` grant for a user no
+  credential has, which changes nothing on a live grant and is refused with
+  `grant_not_found` on a revoked one). It keeps the grant ids it
   delegated in the owner device's transport store until the admin object
   names them, and revokes leftovers the next time it runs.
 - The Devices page (`frontend/src/DevicesPage/`) shows, on an owner device,
   each device's cache status under its name (no cache folder, cache folder,
-  removed, removed with its cache not yet emptied), and "Add cache folder"
+  removed, removed with its cache not yet emptied, and removed for a device
+  whose grants are revoked with no `removed` mark: "it can no longer reach
+  vau.place"), and "Add cache folder"
   beside every device that has none and is not removed. "Add a device" asks
   whether the new device is a browser (the default) or a computer, and
   whether it continues a device whose data was lost ("Continues"); with a

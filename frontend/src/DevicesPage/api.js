@@ -3,7 +3,7 @@ import { API_BASE_URL } from "../api_base_url.js";
 /**
  * What an owner device knows of a device's cache folder on vau.place; `unknown` on
  * other devices.
- * @typedef {'none' | 'active' | 'removed' | 'removed, cache not yet emptied' | 'unknown'} CacheStatus
+ * @typedef {'none' | 'active' | 'removed' | 'removed, cache not yet emptied' | 'removed, grants revoked' | 'unknown'} CacheStatus
  * @typedef {{ device: string, label: string, self: boolean, cache: CacheStatus }} DeviceListing
  * @typedef {{ owner: boolean, devices: DeviceListing[] }} DevicesResponse
  * @typedef {{ link: string, device: string, expires: string, cacheRefused: string | null }} AddedDevice

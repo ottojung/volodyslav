@@ -95,4 +95,25 @@ describe("the room check", () => {
         await world.client.create(owner.ownerToken, skrynia.adminKey(world.install.root, skrynia.parseDeviceName("zzzzzzzzzzzzzzzz")), skrynia.utf8("{}"));
         expect(skrynia.isCacheRoomError(await skrynia.checkCacheRoom(world.client, owner, device, smaller))).toBe(true);
     });
+
+    test("refuses a cache folder for a device whose grants are revoked with no removed mark, and changes nothing on a live one", async () => {
+        const world = await makeSkryniaWorld();
+        const owner = { ownerToken: world.install.app.ownerToken, ownerGrantId: world.install.app.issued.grantId, root: world.install.root };
+        const pending = { async list() { return []; }, async remember() {}, async forget() {} };
+        const live = await world.invite("server", { browser: false });
+        const liveAdmin = await skrynia.readDeviceAdmin(world.client, world.install.root, live.device);
+        const credentials = () => world.store.snapshot().grants.get(liveAdmin.issuers.own.grantId).credentials.length;
+        const before = credentials();
+        expect(await skrynia.deviceGrantsRevoked(world.client, liveAdmin)).toBe(false);
+        expect(credentials()).toBe(before);
+        const gone = await world.invite("old laptop", { browser: false });
+        const admin = await skrynia.readDeviceAdmin(world.client, world.install.root, gone.device);
+        for (const issued of Object.values(admin.issuers)) {
+            await world.client.operation("revokeGrant", { token: issued.issuerToken, id: issued.grantId });
+        }
+        expect(await skrynia.deviceGrantsRevoked(world.client, admin)).toBe(true);
+        await expect(skrynia.addCacheFolder(world.client, owner, gone.device, skrynia.DEFAULT_CACHE_CAP, pending))
+            .rejects.toThrow("its grants are revoked");
+        expect((await skrynia.readDeviceAdmin(world.client, world.install.root, gone.device)).cache).toBeUndefined();
+    });
 });

@@ -20,6 +20,7 @@ const LISTING = {
         { device: "ownerownerownerx", label: "phone", self: true, cache: "active" },
         { device: "oldlaptopoldlapt", label: "old laptop", self: false, cache: "none" },
         { device: "goneggoneggonegg", label: "gone", self: false, cache: "removed" },
+        { device: "revokedrevokedre", label: "revoked", self: false, cache: "removed, grants revoked" },
     ],
 };
 
@@ -40,6 +41,7 @@ describe("the Devices page", () => {
         expect(await screen.findByText("no cache folder on vau.place")).toBeInTheDocument();
         expect(screen.getByText("cache folder on vau.place")).toBeInTheDocument();
         expect(screen.getByText("removed")).toBeInTheDocument();
+        expect(screen.getByText("removed: it can no longer reach vau.place")).toBeInTheDocument();
         const buttons = screen.getAllByRole("button", { name: "Add cache folder" });
         expect(buttons).toHaveLength(1);
         fireEvent.click(buttons[0]);

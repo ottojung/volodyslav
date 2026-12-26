@@ -51,6 +51,30 @@ function isCacheFolderAdminError(object) {
     return object instanceof CacheFolderAdminError;
 }
 
+/** A user id no credential has, for `deviceGrantsRevoked`. */
+const PROBE_USER_ID = "0".repeat(32);
+
+/**
+ * Whether a device's grants are revoked, as a removal revokes them (`revokeGrant`), with
+ * or without the `removed` mark. Asked of its `own` grant with a `revokeToken` for a user
+ * no credential has: that changes nothing while the grant lives (`user_not_found`), and is
+ * refused with `grant_not_found` once the grant is gone.
+ * @param {GrantClient} client
+ * @param {DeviceAdmin} admin
+ * @returns {Promise<boolean>}
+ */
+async function deviceGrantsRevoked(client, admin) {
+    const own = admin.issuers.own;
+    try {
+        await client.operation("revokeToken", { token: own.issuerToken, id: own.grantId, userId: PROBE_USER_ID });
+    } catch (error) {
+        if (isRefusal(error, "grant_not_found")) return true;
+        if (isRefusal(error, "user_not_found")) return false;
+        throw error;
+    }
+    return false;
+}
+
 /**
  * Delete every object of a device's cache folder with the owner token: each key is
  * deleted with the hash `head` reports, so a damaged object, whose bytes do not hash to
@@ -189,6 +213,9 @@ async function addCacheFolder(client, owner, device, cap, pending) {
     const admin = await readDeviceAdmin(client, owner.root, device);
     if (admin.removed) throw new CacheFolderAdminError(`device ${device.name} is removed`);
     if (admin.cache !== undefined) return admin.cache;
+    if (await deviceGrantsRevoked(client, admin)) {
+        throw new CacheFolderAdminError(`device ${device.name} is removed: its grants are revoked`);
+    }
     const refused = await checkCacheRoom(client, owner, device, cap);
     if (isCacheRoomError(refused)) return refused;
     const entry = await delegateCacheGrant(client, owner, device, cap);
@@ -203,6 +230,7 @@ async function addCacheFolder(client, owner, device, cap, pending) {
 
 module.exports = {
     addCacheFolder,
+    deviceGrantsRevoked,
     emptyCacheFolder,
     emptyRemovedCacheFolder,
     finishRemovedDevices,

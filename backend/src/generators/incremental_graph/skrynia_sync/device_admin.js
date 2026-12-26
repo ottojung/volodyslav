@@ -91,8 +91,9 @@ async function withTransport(capabilities, procedure) {
  * @property {string} device
  * @property {string} label
  * @property {boolean} self - Whether it is this installation.
- * @property {'none' | 'active' | 'removed' | 'removed, cache not yet emptied' | 'unknown'} cache - What an
- *   owner device knows of its cache folder from `R/admin/<device>`; `unknown` elsewhere.
+ * @property {'none' | 'active' | 'removed' | 'removed, cache not yet emptied' | 'removed, grants revoked' | 'unknown'} cache -
+ *   What an owner device knows of its cache folder from `R/admin/<device>`, and, for a
+ *   device not marked removed, whether its grants are revoked; `unknown` elsewhere.
  */
 
 /**
@@ -111,7 +112,7 @@ async function listDevices(capabilities) {
             const fields = registration !== null && typeof registration === 'object' ? registration : {};
             const device = 'device' in fields ? String(fields.device) : key.slice(key.lastIndexOf('/') + 1);
             const label = 'label' in fields ? String(fields.label) : '';
-            devices.push({ device, label, self: device === settings.device.name, cache: cacheStatusOf(admins, device) });
+            devices.push({ device, label, self: device === settings.device.name, cache: await cacheStatusOf(client, admins, device) });
         }
         return { owner: settings.inviteToken !== undefined, devices };
     });
@@ -138,14 +139,18 @@ async function ownerViewOfCaches(capabilities, client, settings) {
 }
 
 /**
+ * A device whose grants are revoked with no `removed` mark is shown as removed too: it
+ * can no longer reach vau.place, so it takes no cache folder.
+ * @param {skrynia.GrantClient} client
  * @param {Map<string, skrynia.DeviceAdmin> | undefined} admins
  * @param {string} device
- * @returns {DeviceListing['cache']}
+ * @returns {Promise<DeviceListing['cache']>}
  */
-function cacheStatusOf(admins, device) {
+async function cacheStatusOf(client, admins, device) {
     const admin = admins?.get(device);
     if (admin === undefined) return 'unknown';
     if (admin.removed) return admin.emptied ? 'removed' : 'removed, cache not yet emptied';
+    if (await skrynia.deviceGrantsRevoked(client, admin)) return 'removed, grants revoked';
     return admin.cache === undefined ? 'none' : 'active';
 }
 
