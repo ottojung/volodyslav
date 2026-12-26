@@ -12,6 +12,7 @@ const {
     isReplicaRawKey,
 } = require('./render');
 const {
+    KEEPS_REPLICA_MEANING,
     MIRROR_KEY,
     makeMirrorWatch,
     mirrorMarkerValue,
@@ -1518,7 +1519,7 @@ class RootDatabaseClass {
 function installReplicaWriteHook(db, mirrorWatch) {
     const meta = db.sublevel('_meta', { valueEncoding: declaredValueEncodingForSublevelName('_meta') });
     db.hooks.prewrite.add((operation, batch) => {
-        if (mirrorWatch.replica === undefined) {
+        if (mirrorWatch.replica === undefined || Reflect.get(operation, KEEPS_REPLICA_MEANING) === true) {
             return;
         }
         const prefix = operation.sublevel === undefined || operation.sublevel === null ? '' : operation.sublevel.prefix;

@@ -9,8 +9,10 @@ const { driftCallsForRecount, usageOf } = require('./stored_bytes');
 const { installStoredBytesCounting, requireState } = require('./stored_bytes_hook');
 const { loadStoredBytes, rawKeys, recountStoredBytes } = require('./stored_bytes_recount');
 const blobRows = require('./value_blob_rows');
+const journalRows = require('./journal_rows_raw');
 
 /** @typedef {import('./types').RootLevelType} RootLevelType */
+/** @typedef {import('./journal_rows_raw').JournalRowChange} JournalRowChange */
 /** @typedef {import('./stored_bytes').StoredBytesState} StoredBytesState */
 /** @typedef {import('./stored_bytes').StoredBytesUsage} StoredBytesUsage */
 /** @typedef {import('./stored_bytes_hook').StoredBytesCounting} StoredBytesCounting */
@@ -169,6 +171,25 @@ class BrowserStorageClass {
      */
     async restoreLocalBlob(sha256, text) {
         await blobRows.restoreLocalBlob(this.db, sha256, text);
+    }
+
+    /**
+     * Replace Journal rows by rows that stand for the same records, in one batch, with
+     * exact byte counting (`journal_rows_raw.js`). The caller holds the exclusive
+     * ("holiday") lock.
+     * @param {ReadonlyArray<JournalRowChange>} changes
+     * @returns {Promise<void>}
+     */
+    async writeJournalRows(changes) {
+        await journalRows.writeJournalRows(this.db, changes);
+    }
+
+    /**
+     * Every range stub of both replicas' Journals, as stored.
+     * @returns {AsyncGenerator<{ replica: 'x' | 'y', key: string, text: string }>}
+     */
+    rangeStubRows() {
+        return journalRows.rangeStubRows(this.db);
     }
 
     /**

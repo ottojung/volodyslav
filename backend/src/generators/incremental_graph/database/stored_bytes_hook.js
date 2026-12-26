@@ -48,6 +48,14 @@ const { countRange, rewriteAfterClear } = require('./stored_bytes_recount');
 /** Marks the operation the batch wrapper appends to carry the total. */
 const TOTAL_OPERATION = Symbol('stored-bytes-total');
 
+/**
+ * Set on an operation, to a number, by a writer that knows the stored bytes (key and
+ * value) of the row the operation replaces or deletes, 0 when there is none. The count
+ * then subtracts exactly that, and its drift bound does not grow. The Journal drop and
+ * restore steps (`journal_rows_raw.js`) set it, because they read every row they replace.
+ */
+const PRIOR_ROW_BYTES = Symbol('stored-bytes-prior-row');
+
 const textDecoder = new TextDecoder();
 
 /** Thrown when the hook meets an operation it cannot read, or a write before the count is loaded. */
@@ -196,18 +204,32 @@ function apply(counting, rawKey, bytesChange, driftChange, nextSize, add) {
 }
 
 /**
+ * What a write at `rawKey` replaces: the bytes to subtract, and how much the drift
+ * bound grows because they are not known.
+ * @param {StoredBytesCounting} counting
+ * @param {string} rawKey
+ * @param {number | undefined} known - `PRIOR_ROW_BYTES` of the operation.
+ * @returns {{ previous: number, drift: number }}
+ */
+function replaced(counting, rawKey, known) {
+    const recorded = requireState(counting).sizes.get(rawKey);
+    if (recorded !== undefined) return { previous: recorded, drift: 0 };
+    if (known !== undefined) return { previous: known, drift: 0 };
+    // Every blob row is recorded, so a blob with no recorded size is new.
+    return { previous: 0, drift: rawKey.startsWith(BLOBS_PREFIX) ? 0 : utf8ByteLength(rawKey) + RECORDED_ROW_BYTES };
+}
+
+/**
  * Count a put of a row of `rowBytes` at `rawKey`.
  * @param {StoredBytesCounting} counting
  * @param {string} rawKey
  * @param {number} rowBytes
  * @param {(extra: Record<string, unknown>) => void} add
+ * @param {number | undefined} known
  */
-function countPut(counting, rawKey, rowBytes, add) {
-    const previous = requireState(counting).sizes.get(rawKey);
-    // Every blob row is recorded, so a blob with no recorded size is new.
-    const drift = previous === undefined && !rawKey.startsWith(BLOBS_PREFIX)
-        ? utf8ByteLength(rawKey) + RECORDED_ROW_BYTES : 0;
-    apply(counting, rawKey, rowBytes - (previous ?? 0), drift,
+function countPut(counting, rawKey, rowBytes, add, known) {
+    const { previous, drift } = replaced(counting, rawKey, known);
+    apply(counting, rawKey, rowBytes - previous, drift,
         rowBytes >= RECORDED_ROW_BYTES ? rowBytes : undefined, add);
 }
 
@@ -216,12 +238,20 @@ function countPut(counting, rawKey, rowBytes, add) {
  * @param {StoredBytesCounting} counting
  * @param {string} rawKey
  * @param {(extra: Record<string, unknown>) => void} add
+ * @param {number | undefined} known
  */
-function countDelete(counting, rawKey, add) {
-    const previous = requireState(counting).sizes.get(rawKey);
-    const drift = previous === undefined && !rawKey.startsWith(BLOBS_PREFIX)
-        ? utf8ByteLength(rawKey) + RECORDED_ROW_BYTES : 0;
-    apply(counting, rawKey, -(previous ?? 0), drift, undefined, add);
+function countDelete(counting, rawKey, add, known) {
+    const { previous, drift } = replaced(counting, rawKey, known);
+    apply(counting, rawKey, -previous, drift, undefined, add);
+}
+
+/**
+ * @param {HookOperation} op
+ * @returns {number | undefined}
+ */
+function knownPriorBytes(op) {
+    const known = op[PRIOR_ROW_BYTES];
+    return typeof known === 'number' ? known : undefined;
 }
 
 /**
@@ -243,7 +273,7 @@ function hookOperation(counting, op, add) {
         return;
     }
     if (op['type'] === 'del') {
-        countDelete(counting, rawKey, add);
+        countDelete(counting, rawKey, add, knownPriorBytes(op));
         return;
     }
     const { stored, format } = encodeInPlace(op);
@@ -253,11 +283,11 @@ function hookOperation(counting, op, add) {
         const sha256 = crypto.createHash('sha256').update(stored).digest('hex');
         const blobKey = '!' + BLOBS_SUBLEVEL_NAME + '!' + sha256;
         add({ type: 'put', key: blobKey, value: stored, keyEncoding: 'utf8', valueEncoding: format });
-        countPut(counting, blobKey, utf8ByteLength(blobKey) + valueBytes, add);
+        countPut(counting, blobKey, utf8ByteLength(blobKey) + valueBytes, add, undefined);
         row = inFormat(valueStubText(sha256, valueBytes), format);
         op['value'] = row;
     }
-    countPut(counting, rawKey, utf8ByteLength(rawKey) + storedByteLength(row), add);
+    countPut(counting, rawKey, utf8ByteLength(rawKey) + storedByteLength(row), add, knownPriorBytes(op));
 }
 
 /**
@@ -345,6 +375,7 @@ function installStoredBytesCounting(db) {
 }
 
 module.exports = {
+    PRIOR_ROW_BYTES,
     StoredBytesHookError,
     installStoredBytesCounting,
     isStoredBytesHookError,

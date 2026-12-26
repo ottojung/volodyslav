@@ -133,15 +133,17 @@ function valueStubOfText(text) {
 }
 
 /**
- * Thrown when a value row is a stub and the bytes it names are not stored locally.
+ * Thrown when a row is a stub and the bytes it names are not stored locally: a value
+ * row whose blob is dropped, or a Journal row in a dropped range read where nothing may
+ * fetch it (`docs/specs/skrynia-local-storage-limit.md`, "Where the seam is").
  */
 class MissingDataError extends Error {
     /**
-     * @param {string} key - The value row's key.
+     * @param {string} key - The row's key: a value row, or a Journal range stub.
      * @param {string} sha256 - The hash the stub names.
      */
     constructor(key, sha256) {
-        super(`The value stored at '${key}' is kept as blob ${sha256}, which is not stored locally`);
+        super(`The data stored at '${key}' is kept as item ${sha256}, which is not stored locally`);
         this.name = 'MissingDataError';
         this.key = key;
         this.sha256 = sha256;
@@ -154,6 +156,15 @@ class MissingDataError extends Error {
  */
 function isMissingDataError(object) {
     return object instanceof MissingDataError;
+}
+
+/**
+ * @param {string} key - The row's key.
+ * @param {string} sha256 - The hash its stub names.
+ * @returns {MissingDataError}
+ */
+function makeMissingDataError(key, sha256) {
+    return new MissingDataError(key, sha256);
 }
 
 /**
@@ -238,6 +249,7 @@ module.exports = {
     MissingDataError,
     inlineValueRows,
     isMissingDataError,
+    makeMissingDataError,
     parseValueStub,
     sharedBlobValueRows,
     valueStubOfText,
