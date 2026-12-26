@@ -32,6 +32,7 @@ const { isDirScannerError } = require("../../filesystem").dirscanner;
  * @property {import('../../filesystem/copier').FileCopier} copier - A file copier instance.
  * @property {import('../../filesystem/writer').FileWriter} writer - A file writer instance.
  * @property {import('../../sleeper').SleepCapability} sleeper - A sleeper instance.
+ * @property {import('../../level_database').LevelDatabase} levelDatabase - Which kind of database this installation keeps.
  */
 
 /**
@@ -217,12 +218,19 @@ async function handleAdditionalProperties(req, res, capabilities, reqId) {
     }
 
     if (!capabilities.interface.isInitialized()) {
-        capabilities.logger.logError(
-            { request_identifier: reqId.identifier, entry_id: id },
-            "additional-properties: incremental graph is not initialized",
-        );
-        res.status(503).json({ error: "Graph not initialized" });
-        return;
+        // The browser engine opens its graph on the first request that needs it, and a
+        // page that opens on an entry asks this first. A Node server opens it at its
+        // start, and answers 503 until then.
+        if (capabilities.levelDatabase.databaseKind === "browser") {
+            await capabilities.interface.ensureInitialized();
+        } else {
+            capabilities.logger.logError(
+                { request_identifier: reqId.identifier, entry_id: id },
+                "additional-properties: incremental graph is not initialized",
+            );
+            res.status(503).json({ error: "Graph not initialized" });
+            return;
+        }
     }
 
     const deletedIds = await capabilities.interface.getDeletedEntryIds();

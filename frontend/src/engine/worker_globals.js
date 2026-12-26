@@ -20,6 +20,10 @@ provide("process", {
     platform: "browser",
     version: "",
     versions: {},
+    // The logger names a console stream by its descriptor (`logger/setup.js`); without
+    // these its setup failed, and every log line said "Logger not initialized".
+    stdout: { fd: 1 },
+    stderr: { fd: 2 },
     cwd: () => "/",
     nextTick: (/** @type {(...args: Array<unknown>) => void} */ fn, /** @type {Array<unknown>} */ ...args) => queueMicrotask(() => fn(...args)),
 });
