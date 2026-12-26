@@ -7,7 +7,10 @@ and the narrowed sync reads (stages 1 and 1b), the shared `blobs` table, the
 byte count and the local blob cleanup (stage 2), the cache folder grant
 (stage 3), and, for values, the cache folder client, dropping one value,
 fetching it back, rebuilding it from its record and the cache cleanup, as
-calls nothing makes yet (stage 3a). Nothing is dropped by itself yet.
+calls nothing makes yet (stage 3a), and, for the Journal, range stubs (a
+large row being a range of one row), header stubs for heads, dropping a run
+of rows, fetching it back, and every local reader of Journal rows reading
+through them (stage 3b). Nothing is dropped by itself yet.
 Section "Stages" lists what is built and what is not. Picks are listed in [skrynia-README.md](skrynia-README.md).
 
 ## Plain summary
@@ -302,37 +305,34 @@ one would cost a 150-byte stub for a record that is usually well under 1 KiB,
 and an entry writes about a dozen records. One stub per range costs nothing
 worth counting (under 1.1 MB after three simulated years).
 
-**A row stub** for one Journal row of 4 KiB or more, at the row's own key
-`record|<author>|<c>`:
+**A large row is a range of one row.** A Journal row of 4 KiB or more is
+never inside a range of several rows: it is dropped alone, as the range
+`dropped|<author>|<c>|<c>`, so the handful of big old records from the
+upgrade can go without taking their small neighbours with them. (Built this
+way in stage 3b, instead of a row stub at the row's own key: one stub shape
+for every dropped Journal row means one lookup for readers, and the cache
+cleanup finds every Journal stub by reading the `dropped|` keys alone instead
+of every record key. A one-row range costs a key, a tab and a newline more in
+the cache object.)
+
+**A head keeps its header.** When a dropped row is a node's head record in
+either replica, a header stub stays at the row's own key
+`record|<author>|<c>`, holding the record's hash and its header (the record
+without its payload, exactly as the retained state keeps it, fact 6, in the
+text `encodeHeadHeader` writes):
 
 ```
-{ "stub": 1, "sha256": "<of the row's text>", "bytes": 2400000 }
-```
-
-Large rows are never inside a range: they are dropped one by one, so the
-handful of big old records from the upgrade can go without taking their
-small neighbours with them.
-
-**A head keeps its header.** When the row dropped is a node's current head
-record, its stub also keeps the record's header (the record without its
-payload, exactly as the retained state keeps it, fact 6):
-
-```
-{ "stub": 1, "sha256": "<of the record's text>", "bytes": 52000, "header": { ... } }
+{ "stub": 1, "sha256": "<of the record's text>", "header": "<the record with a null payload>" }
 ```
 
 The record's hash is the stub's `sha256`, because the row's text is the
 record's text. So `readHeadHeader` checks the stub's hash against the
 shard's hash and takes the header from the stub, and a cold start needs no
-fetch. (Today it hashes whatever string is at the key,
-`retained_shard_reader.js:63-67`, so it must recognize a stub first.) A
-small head inside a dropped range keeps a header stub of its own at its key,
-with no object of its own: its bytes are in the range, and a stub under
-4 KiB means "look in the range stub that covers this coordinate". When a node
-gets a new head, the old head's header stub is simply stale: readers of the
-range read the range, and only `readHeadHeader` reads header stubs. Header
-stubs are part of the floor, a few hundred bytes for each head in a dropped
-range.
+fetch. A header stub has no object of its own: its bytes are in the range
+stub that covers its coordinate, so it holds no size. When a node gets a new
+head, the old head's header stub is simply stale: readers of the range read
+the range, and only `readHeadHeader` reads header stubs. Header stubs are
+part of the floor, a few hundred bytes for each head in a dropped range.
 
 **Every head has a row or a header stub.** The rule: in either replica, the
 record each node's retained state names as its head is at its key either as
@@ -353,17 +353,26 @@ node's head:
 So **every step that admits a head** (the commit, sync's import, reset, the
 migration, the x/y catch-up) checks whether the new head's row is a stub or
 inside a range stub, and if so writes the header stub in the same batch as the
-retained-state change. It needs the record's header for that: the commit and
-the import already hold the record; reset and the migration hold the exclusive
-lock and fetch the range first, inside their pass. The x/y catch-up copies
-header stubs with the rows. A test drops every range, then runs each of these
+retained-state change. As built (stage 3b) this is one check in the one place
+every retained-state change goes through, the shard writer
+(`journal_store/retained_shard_writer.js`, `keepHeadHeader`): for every shard
+it writes, when the head it names has no row at its key inside a dropped range,
+it writes the header stub in the same batch. The header comes from the retained
+state itself, which holds every head's header, so nothing is fetched. It looks
+among the range stubs first, so a head outside every dropped range costs one
+seek there and no read of its record row (commits keep reading no head record).
+A header stub whose hash disagrees with the head refuses the batch. The x/y catch-up
+copies keys raw and writes no shards of its own; it can only give the inactive
+replica heads the active replica holds, and a drop writes header stubs for the
+heads of either replica in every replica it drops from, so the rule holds
+there too. A test drops every range, then runs each of these
 steps so that it picks an old head, and checks the invariant in both replicas.
 
 **And a fallback.** If `readHeadHeader` still finds no row and no header
-stub at a head's key (`retained_shard_reader.js:59-61` today returns "names
-a missing head record"), it looks for a range stub covering the coordinate,
-fetches that range from the cache folder, takes the record from it, checks
-the hash, and writes the header stub back. So a cold start needs a
+stub at a head's key, it looks for a range stub covering the coordinate,
+fetches that range from the cache folder, takes the record from it, and
+checks the hash. (As built in stage 3b it does not write the header stub back
+and does not log: the next full write of the retained state writes it.) So a cold start needs a
 connection only in that case, which the rule above should make never happen;
 the fallback logs it as a bug. It runs only where fetching is allowed: at the
 engine's start and in maintenance passes, which hold the exclusive lock. A
@@ -380,8 +389,12 @@ explicitly, and a stub is never published, copied to a peer or hashed as if it
 were a record.
 
 **Each writer's last range stays**, in both replicas, large rows included.
-So every reader that looks only at a writer's end (its length, its head, its
-committed frontier) never meets a stub.
+Exactly (stage 3b): a run of writer A's rows may be dropped from a replica
+only when it ends below A's last row in that replica and below that
+replica's committed frontier for A (for the local writer, the greater of its
+writer head and its frontier). So every reader that looks only at a writer's
+end (its length, its head, its committed frontier, the catch-up's comparison
+at the inactive replica's frontier) never meets a stub.
 
 **The value row is the record's payload.** For a node without a merge rule,
 the row a device writes for its own value holds exactly the bytes of the
@@ -413,7 +426,32 @@ come from the cache folder:
 
 Each replica keeps its own Journal stubs; the drop pass drops a range in each
 replica whose rows pack to the same bytes, and both stubs name one cache
-object. The held summary in `skrynia_sync/peer_reader.js` and
+object. A replica that holds other rows, or not all of them, or is at another
+database version, keeps its rows. That is what the x/y catch-up needs: it
+reads no row below the inactive replica's frontier, and a replica that holds
+a run as rows stands for the same records as one that holds it as a stub. A
+drop's batch keeps the inactive replica's `mirror` marker (it changes neither
+the Journal it stands for nor its projection), so the next catch-up stays a
+catch-up and does not copy the whole replica.
+
+**As built (stage 3b).** Every local reader reads dropped rows through one
+module, `journal_store/dropped_rows.js`: the prefix and suffix readers
+(`readerOverRange`), `readRetainedRecord`, the cold start's `readHeadHeader`,
+`holdsSameRecords` (by the header stub's hash when there is one, else by
+reading the range), the publish's `localRecordTexts` (refuses a stub or a
+skipped key, fetches only when its caller asks, after a migration) and
+`localRecordText` (`MissingDataError`, never `undefined`, for a dropped row),
+and the value drop's synced test, which refuses a value whose record is
+dropped. Whether a reader may fetch is decided by whether a maintenance pass
+is running: a synchronization, a reset and the engine's start (with its
+migrations) run inside `withMaintenanceFetching`
+(`skrynia_sync/cache_items.js`), which installs a fetcher for the pass; with
+none installed, the same reader throws `MissingDataError` naming the range
+stub. Two whole-history steps read through these readers and so write the
+fetched records back as full rows into the replica they build: the ordinary
+(not staged) synchronization path and reset, which stage the receiver's whole
+retained Journal (`stageRetainedRecords`). Correct, but they undo the drops in
+that replica, which the next drop pass redoes without a new upload. The held summary in `skrynia_sync/peer_reader.js` and
 `lacksJournalKey` describe a peer's published state, not local rows, so they
 don't change.
 
@@ -591,8 +629,8 @@ only for the short local step at the end.
    item again: a blob is still in `blobs` and every row naming it still
    qualifies; a range's rows still pack to the same hash; a large row's text
    still has the same hash. Then, in **one local batch**, write each item's
-   stub (a range stub, a row stub with its header for a head, or none for a
-   blob, whose stubs already exist) and delete its bytes. Release the lock.
+   stub (a range stub, with a header stub for every row that is a head, or
+   none for a blob, whose stubs already exist) and delete its bytes. Release the lock.
    An item that changed meanwhile is skipped; its uploaded object is garbage
    for the next cleanup.
 
@@ -711,7 +749,10 @@ to that number.
   smaller row subtracts nothing, and the drift bound grows by that key's
   bytes plus 1 KiB. So the total is never below what is stored, and never
   more than the drift bound above it. The real gap is the size of the small
-  rows replaced, a few hundred bytes for each node a save touches.
+  rows replaced, a few hundred bytes for each node a save touches. A Journal
+  drop or restore reads every row it replaces, so its batch tells the hook
+  those sizes (`PRIOR_ROW_BYTES`, built in stage 3b): it subtracts exactly
+  what it freed, and the drift bound does not grow.
 - **Clears.** The hook doesn't see a range clear, so a clear counts its
   range first, with a recount marker set until the total is written again.
 - **Recounts.** A full count reads every row. It runs when a database opens
@@ -865,7 +906,11 @@ Settings shows the floor next to the limit and refuses a limit below it.
   the exclusive lock, and switches the replica pointer at the end (fact 11).
   It streams the retained history since #1750, and reads kept values
   through the unifier (fact 9). With dropped data it works like this:
-  - **History, identity codec.** Every migration in the release lineage
+  - **History, identity codec.** (Built, stage 3b: a codec that declares no
+    transform says so, `preservesRecordText`, and the carry copies range and
+    header stubs as they are; any other codec refuses a dropped entry, because
+    fetching and rewriting dropped rows in the carry is not built.)
+    Every migration in the release lineage
     today uses the identity codec (`interface/lifecycle.js:250`), which
     leaves every record's text as it was. The carry then copies a range
     stub, a row stub or a header stub as it is, with no fetch: the bytes it
@@ -898,7 +943,16 @@ Settings shows the floor next to the limit and refuses a limit below it.
     publish fails before it changes anything, and the next sync tries
     again; until then nothing new is dropped, because nothing is synced at
     the new version yet.
-  - **Offline.** With the identity codec and today's callback a migration
+  - **Its whole-history scans fetch.** The carry fetches nothing, but a
+    migration then reads the target's whole Journal several times: the
+    allocator witness scan and the merge folds (`migration_journal.js`,
+    `migration_merge.js`), the repair (`migration_repair.js`) and the
+    verification (`migration_verification.js`). Each reads a dropped range
+    from the cache folder when it reaches it, one range at a time, so a
+    migration after drops fetches the dropped Journal once per scan. (This
+    spec said before that an identity migration fetches nothing; it is true of
+    the carry only.)
+  - **Offline.** A migration of a database with no dropped Journal rows
     fetches nothing, so it runs offline exactly as today. A migration that
     does need a fetch and has no connection fails with `MissingDataError`
     before its cutover, so the old replica is untouched. But the engine
@@ -951,7 +1005,8 @@ same queue that runs the drop pass runs this cleanup after a sync, at most
 once a day, and when the cache folder is full:
 
 1. Under the exclusive lock, build the set of names in use: for every value
-   stub, range stub and row stub in `x`, `y` and the sync staging namespace,
+   stub in `x`, `y` and the sync staging namespace, and every range stub in
+   `x` and `y` (stage 3b),
    its hash (and `<hash>.<i>` for each chunk of an item over 4 MiB), plus
    every item pinned in memory and every item in the current drop pass's
    upload set. Release the lock. The set stays a superset of the names
@@ -998,7 +1053,9 @@ itself, with no question to the user:
   stage 5, when a head row can be dropped too.
 - a range or a large row: read the records from the segments this device's
   current published state names for that author (spec 02), find each one by
-  its coordinate, and check the hash.
+  its coordinate, and check the hash. (Not built in stage 3b:
+  `fetchJournalRange` and the readers pass the cache folder's
+  missing-or-damaged error through.)
 
 Published bytes are trusted only after a check, never because of where they
 were found. A record read from a segment must hash to what the local side
@@ -1268,7 +1325,8 @@ and drops so the numbers can be checked.
 | 3 | `G_cache` for new and already-joined browsers, the room check, removal and restore that revoke it and empty its folder (spec 03, "What the code does"); cache keys in `skrynia/layout.js` | built, except raising a cap |
 | 3a | the cache folder client (`skrynia/cache_folder.js`: put by hash with `head` settling, chunks, checked get, list, delete with the hash `head` reports); for values, `dropBlob` with the synced test, `fetchBlob`, rebuilding from the local record, the lost-item state, pins and the cache cleanup (`value_cache/`), as calls nothing makes yet | built |
 | 4 | the access-time table; the drop pass for values, calling stage 3a; running the cache cleanup after syncs; the pull loop and its rethrows; carrying value stubs through migrations and comparing by hash in the unifier; the end-to-end test that empties the cache folder | not built |
-| 5 | range, row and header stubs for the Journal, with every reader in the table above (the publish's included); the head invariant and its fallback; carrying Journal stubs through an identity migration and fetching them in the first publish after it | not built |
+| 3b | for the Journal, as calls nothing makes yet: range stubs (a large row as a range of one row) and header stubs (`journal_store/journal_stub.js`); every reader in the table above reading through `dropped_rows.js`, fetching only inside a maintenance pass (`skrynia_sync/cache_items.js`); `dropJournalRange`, `fetchJournalRange` and the candidates a drop pass would pick (`journal_cache/`); the head invariant in the shard writer and the cold-start fallback; carrying Journal stubs through an identity migration and fetching them in the first publish after it; exact byte counting of drops and restores; cache cleanup counting range stubs | built, except: rebuilding a lost range from the published segments; writing the header stub back in the fallback; the repair before the next commit after a cold read met a head without one; fetching and rewriting dropped rows for a codec that changes records |
+| 5 | the drop pass over Journal ranges, with the end-to-end test that empties the cache folder | not built |
 | 6 | dropping the contents of uploaded media | not built |
 | 7 | Settings: the limit, the floor, the memory setting and the warnings | not built |
 
