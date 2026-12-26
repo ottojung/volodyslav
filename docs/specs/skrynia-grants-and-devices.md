@@ -421,8 +421,9 @@ never gets one, which costs only the unused grant.
   `G_cache`, is returned beside the link (`cacheRefused`), and the browser
   joins without a cache folder. "Add
   a device" asks for it: the devices route takes `browser` (true unless it
-  is `false`), and `volodyslav add-device` and `restore-device` take
-  `--computer` for a Node install.
+  is `false`), and `volodyslav add-device` and `restore-device`, which run on
+  a computer, make a computer's link unless given `--browser`; they print
+  `cacheRefused` when a browser's link comes without a cache folder.
 - The room check sums `G_app`'s use (`inspect`), the caps of every admin
   object not marked `removed` (with the new cap in place of the device's
   own), the 2048 bytes of a new grant, and the largest device folder,

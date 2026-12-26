@@ -97,11 +97,16 @@ async function devices(capabilities) {
  */
 async function addDevice(capabilities, options, restoreFrom) {
     const label = requiredOption(options["label"], "label");
-    const { link, device } = await skryniaSync.deviceAdmin.addDevice(capabilities, {
+    // The command line runs on a computer, so a link it makes is for a computer unless
+    // `--browser` says otherwise.
+    const { link, device, cacheRefused } = await skryniaSync.deviceAdmin.addDevice(capabilities, {
         appUrl: requiredOption(options["appUrl"], "app-url"), label, owner: options["owner"] === true, restoreFrom,
-        browser: options["computer"] !== true,
+        browser: options["browser"] === true,
     });
     capabilities.logger.printf(`Device ${device} ("${label}"). Its link (open it once, within ${INVITATION_DAYS} days):\n${link}`);
+    if (cacheRefused !== null) {
+        capabilities.logger.printf(`It joins without a cache folder on vau.place: ${cacheRefused}. Add one later with add-cache-folder.`);
+    }
 }
 
 /**
@@ -144,12 +149,12 @@ function register(program, capabilities) {
         .action(() => run(() => devices(capabilities))());
     program.command("add-device").description("On an owner device: make an invitation link for a new device")
         .requiredOption("--label <name>").requiredOption("--app-url <url>").option("--owner")
-        .option("--computer", "the new device is a computer running Node (volodyslav join), not a browser")
+        .option("--browser", "the new device is a browser, with a cache folder; by default it is a computer running Node (volodyslav join)")
         .action((options) => run(() => addDevice(capabilities, options, undefined))());
     program.command("restore-device").argument("<device>")
         .description("On an owner device: freeze a lost device and make a link that continues its writer")
         .requiredOption("--label <name>").requiredOption("--app-url <url>")
-        .option("--computer", "the new device is a computer running Node (volodyslav join), not a browser")
+        .option("--browser", "the new device is a browser, with a cache folder; by default it is a computer running Node (volodyslav join)")
         .action((device, options) => run(() => addDevice(capabilities, options, String(device)))());
     program.command("skrynia-volume")
         .description("Measure this installation's Journal and media, read-only, to size the grants")
