@@ -127,6 +127,8 @@ async function unsentMediaBytes(capabilities, { store, settings }) {
 async function countStorage(capabilities, keptLocal) {
     const pass = passDatabaseAccess(capabilities);
     try {
+        // Garbage is not stored data: blobs no value names any more go before the count.
+        await pass.access(async (db) => { await db.browserStorage()?.collectUnusedBlobsIfWritten(); });
         const usage = await storedBytesUsage(capabilities, pass.access);
         if (usage === undefined) return undefined;
         const base = { storedBytes: usage.storedBytes, databaseBytes: usage.databaseBytes, fileBytes: usage.fileBytes };

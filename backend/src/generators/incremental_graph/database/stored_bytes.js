@@ -151,6 +151,12 @@ class StoredBytesStateClass {
     driftBytes = 0;
     /** @type {Map<string, number>} */
     sizes = new Map();
+    /**
+     * The count of writes to value-index rows (`valueIndexWriteCount`) when the blobs no
+     * stub names were last deleted, or `undefined` before that: held in memory only.
+     * @type {number | undefined}
+     */
+    blobsCleanAtWrites = undefined;
     /** @type {undefined} */
     __brand = undefined;
 }

@@ -117,6 +117,7 @@ class BrowserStorageClass {
      * @returns {Promise<{ removedBlobs: number }>}
      */
     async collectUnusedBlobs() {
+        const writes = valueIndexWriteCount();
         const named = await blobRows.namedValueBlobs(this.db);
         const blobsPrefix = '!' + BLOBS_SUBLEVEL_NAME + '!';
         /** @type {string[]} */
@@ -131,10 +132,24 @@ class BrowserStorageClass {
             await Reflect.apply(this.db.batch, this.db, [operations, { keyEncoding: 'utf8' }]);
         }
         const state = requireState(this.counting);
+        state.blobsCleanAtWrites = writes;
         if (driftCallsForRecount(state)) {
             await recountStoredBytes(this.db, this.counting.rawBatch, state);
         }
         return { removedBlobs: unused.length };
+    }
+
+    /**
+     * `collectUnusedBlobs`, unless no `values` row and no replica's `global` row was
+     * written since it last ran on this database (in this process), so that nothing can
+     * have become garbage since. A drop pass, the storage report and the engine's tick
+     * run it, so the counted total never holds garbage for long and the totals Settings
+     * shows hold none. The caller holds the exclusive ("holiday") lock.
+     * @returns {Promise<{ removedBlobs: number }>}
+     */
+    async collectUnusedBlobsIfWritten() {
+        if (requireState(this.counting).blobsCleanAtWrites === valueIndexWriteCount()) return { removedBlobs: 0 };
+        return await this.collectUnusedBlobs();
     }
 
     /**

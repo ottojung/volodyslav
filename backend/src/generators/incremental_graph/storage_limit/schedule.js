@@ -9,6 +9,9 @@
  *   pull holds the graph; an entry save that comes while a step holds the lock waits.
  * - The cache cleanup runs after a successful synchronization, at most once a day, and
  *   inside a pass when the cache folder is full.
+ * - Blobs no value names any more are deleted on every tick once a value was written
+ *   since the last time, and before every pass and every report
+ *   (`collectUnusedBlobsIfWritten`), so they never wait for a synchronization.
  * - Access times not yet written out are written after five idle minutes, and when the
  *   page goes away (`writeOutAccessTimes`), as a best effort.
  */
@@ -97,6 +100,9 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
          */
         async tick() {
             times.rollDay();
+            // Each entry save writes new versions of values; the blobs of the old ones
+            // are garbage, deleted here without waiting for a synchronization.
+            await withLiveBrowserDatabase(capabilities, async (db) => { await db.browserStorage()?.collectUnusedBlobsIfWritten(); });
             if (!times.hasPending()) pendingSince = undefined;
             else if (pendingSince === undefined) pendingSince = now();
             else if (now() - pendingSince >= IDLE_WRITE_OUT_MILLIS) await writeOutAccessTimes();

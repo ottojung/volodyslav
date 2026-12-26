@@ -11,6 +11,10 @@
  * under the exclusive lock (`valueCache.dropMediaContents`). A step that refuses its
  * item leaves it local, and the pass goes on with the next.
  *
+ * Before it counts, the pass deletes the blobs no value names any more (a value's
+ * earlier versions), which is local, so it never drops data to make room that garbage
+ * takes.
+ *
  * Nothing is dropped offline, with no cache folder, or when the cache folder cannot be
  * reached: the total stays over the limit, and the result says why. When the cache
  * folder is full, the pass runs the cache cleanup and tries the same item once more,
@@ -159,6 +163,9 @@ async function uploadRefusal(capabilities) {
  * @returns {Promise<DropPassResult | undefined>}
  */
 async function runQueuedPass(capabilities, { limitBytes, keptLocal, access }) {
+    // Blobs no value names any more are garbage, not data: they go first, locally, so
+    // the pass counts and drops without them.
+    await access(async (db) => { await db.browserStorage()?.collectUnusedBlobsIfWritten(); });
     const usage = await storedBytesUsage(capabilities, access);
     if (usage === undefined) return undefined;
     const result = emptyResult(limitBytes, usage.storedBytes);

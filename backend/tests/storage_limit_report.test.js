@@ -13,20 +13,44 @@ jest.doMock("fs", () => require("../src/browser/shims/fs"));
 jest.doMock("express", () => require("../src/browser/shims/express"));
 jest.doMock("multer", () => require("../src/browser/shims/multer"));
 
-const { memoryCaps, skryniaSync, storageLimit } = require("../src/generators/incremental_graph");
+const { browserStorage, memoryCaps, skryniaSync, storageLimit } = require("../src/generators/incremental_graph");
 const { makeConcreteNodeCache } = require("../src/generators/incremental_graph/lru_cache");
 const registry = require("../src/generators/incremental_graph/journal_store/retained_registry");
 const { fromMinutes } = require("../src/datetime/duration");
 const { makeSkryniaWorld } = require("./skrynia_helpers");
-const { KEPT_LOCAL, bytesOf, capture, openBrowser, sync, switchTo, withGraph } = require("./storage_limit_helpers");
+const { KEPT_LOCAL, bytesOf, capture, openBrowser, sync, switchTo, withDb, withGraph } = require("./storage_limit_helpers");
 
 jest.setTimeout(600000);
 
+/** How often each note was rewritten, by name. */
+const VERSIONS = {};
+
 const NODE_DEFS = [{
     output: "note(x)", inputs: [],
-    computor: async (_i, _o, b) => ({ type: "entry_description", description: String(b[0]) + ":" + "n".repeat(6000) }),
+    computor: async (_i, _o, b) => ({ type: "entry_description", description: String(b[0]) + ":" + String(VERSIONS[b[0]] ?? "") + "n".repeat(6000) }),
     isDeterministic: false, hasSideEffects: false,
 }];
+
+/** Write `times` new versions of a note, as entry saves rewrite the entry list. @param {*} engine @param {string} name @param {number} times */
+async function rewrite(engine, name, times) {
+    await withGraph(engine, NODE_DEFS, async (graph) => {
+        for (let i = 0; i < times; i += 1) {
+            VERSIONS[name] = (VERSIONS[name] ?? 0) + 1;
+            await graph.invalidate("note", [name]);
+            await graph.pull("note", [name]);
+        }
+    });
+}
+
+/** How many blobs the engine stores, and how many of them some value names. @param {*} engine */
+async function blobCounts(engine) {
+    return await withDb(engine, async (db) => {
+        const storage = db.browserStorage();
+        const named = await storage.namedValueBlobs();
+        const stored = [...storage.storedBlobs().keys()];
+        return { stored: stored.length, named: stored.filter((sha256) => named.has(sha256)).length };
+    });
+}
 
 /** @param {*} engine @param {Array<string>} names */
 async function notes(engine, names) {
@@ -108,6 +132,36 @@ describe("the storage report", () => {
         const { store } = await skryniaSync.openJoinedTransport(a.capabilities);
         try { await skryniaSync.rememberLostItem(store, "a".repeat(64), 5000); } finally { await store.close(); }
         expect((await schedule.report()).lostItems).toBe(1);
+    });
+});
+
+describe("blobs no value names any more", () => {
+    test("are deleted, without a synchronization, before the report counts, before a pass counts, and on the tick", async () => {
+        const { a, schedule } = await syncedEngine();
+        await rewrite(a, "n0", 4);
+        const rewritten = await blobCounts(a);
+        expect(rewritten.stored - rewritten.named).toBeGreaterThanOrEqual(3);
+        switchTo(a);
+        const counted = (await schedule.report()).counted;
+        expect(await blobCounts(a)).toEqual({ stored: rewritten.named, named: rewritten.named });
+        switchTo(a);
+        expect((await browserStorage.storedBytesUsage(a.capabilities)).storedBytes).toBe(counted.storedBytes);
+
+        await rewrite(a, "n1", 3);
+        expect((await blobCounts(a)).stored).toBeGreaterThan(rewritten.named);
+        switchTo(a);
+        const pass = await storageLimit.runDropPass(a.capabilities, { limitBytes: 1e12, keptLocal: KEPT_LOCAL });
+        const afterPass = await blobCounts(a);
+        expect(afterPass.stored).toBe(afterPass.named);
+        switchTo(a);
+        expect(pass.before).toBe((await browserStorage.storedBytesUsage(a.capabilities)).storedBytes);
+
+        await rewrite(a, "n2", 2);
+        expect((await blobCounts(a)).stored).toBeGreaterThan(afterPass.named);
+        switchTo(a);
+        await schedule.tick();
+        const afterTick = await blobCounts(a);
+        expect(afterTick.stored).toBe(afterTick.named);
     });
 });
 
