@@ -11,7 +11,8 @@
  * identity codec carries every dropped value as its stub and fetches none; one under a
  * codec that rewrites values fetches each dropped value it rewrites once. Offline, the
  * migration fails with "needs vau.place" before its cutover, leaves the old replica as
- * it was, and completes once the browser is online again.
+ * it was, and completes once the browser is online again. Once it has cut over, the
+ * replica it left is cleared.
  */
 
 // Node's Level loads before `fs` is replaced, as the browser build loads browser-level.
@@ -210,6 +211,22 @@ describe("a version migration of a browser database with dropped data", () => {
         expect(after.name).not.toBe(before.name);
         expect(after.dropped).toEqual(before.dropped);
         for (const [key, row] of Object.entries(before.rows)) expect([key, after.rows[key]]).toEqual([key, row]);
+    });
+
+    test("clears the replica it leaves, so the data is not held twice until the next synchronization", async () => {
+        const run = await droppedRun();
+        await sync(run.a);
+        await publishAtOlderVersion(run.a);
+        const before = await activeRows(run.a);
+        await migrate(run.a, makeIdentityJournalFormatCodec());
+        const left = await withDb(run.a, async (db) => {
+            const storage = db.schemaStorageForReplica(db.otherReplicaName());
+            let rows = 0;
+            for await (const key of storage.journal.keys()) if (key !== undefined) rows += 1;
+            for await (const key of storage.values.keys()) if (key !== undefined) rows += 1;
+            return { name: db.otherReplicaName(), rows, version: await storage.global.get("version") };
+        });
+        expect(left).toEqual({ name: before.name, rows: 0, version: undefined });
     });
 
     test("under a codec that rewrites values it fetches each dropped value once, inside the pass", async () => {

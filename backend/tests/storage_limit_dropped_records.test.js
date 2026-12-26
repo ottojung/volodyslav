@@ -4,7 +4,8 @@
  * its record's header stub and the blob's own bytes show that recovery rebuilds exactly
  * this blob, so it is as recoverable as a value whose record is stored. Once dropped,
  * each value reads back as it was, also when its own cache object is gone and recovery
- * has to read its record out of the dropped range.
+ * has to read its record out of the dropped range. A Journal run both replicas hold is
+ * one drop candidate whose bytes are both copies, since one drop frees both.
  */
 
 // Node's Level loads before `fs` is replaced, as the browser build loads browser-level.
@@ -14,7 +15,7 @@ jest.doMock("fs", () => require("../src/browser/shims/fs"));
 jest.doMock("express", () => require("../src/browser/shims/express"));
 jest.doMock("multer", () => require("../src/browser/shims/multer"));
 
-const { journalCache, skryniaSync, valueCache } = require("../src/generators/incremental_graph");
+const { browserStorage, journalCache, skryniaSync, valueCache } = require("../src/generators/incremental_graph");
 const { fromDays } = require("../src/datetime/duration");
 const { scenario, viewOf } = require("./storage_limit_scenario");
 const { KEPT_LOCAL, switchTo, sync, withDb } = require("./storage_limit_helpers");
@@ -43,6 +44,24 @@ async function lost(engine) {
     const { store } = await skryniaSync.openJoinedTransport(engine.capabilities);
     try { return await valueCache.lostItems(store); } finally { await store.close(); }
 }
+
+describe("a Journal run both replicas hold", () => {
+    test("is one candidate counting both copies, which one drop frees", async () => {
+        const { a } = await scenario(undefined);
+        a.capabilities.datetime.advanceByDuration(fromDays(2));
+        switchTo(a);
+        const runs = await journalCache.journalDropCandidates(a.capabilities);
+        const names = runs.map((run) => run.author + "|" + String(run.from) + "|" + String(run.to));
+        expect(new Set(names).size).toBe(names.length);
+        const largest = [...runs].sort((x, y) => y.bytes - x.bytes)[0];
+        const before = (await browserStorage.storedBytesUsage(a.capabilities)).storedBytes;
+        const outcome = await journalCache.dropJournalRange(a.capabilities, largest.author, largest.from, largest.to);
+        expect(outcome).toMatchObject({ status: "dropped", replicas: ["x", "y"] });
+        const freed = before - (await browserStorage.storedBytesUsage(a.capabilities)).storedBytes;
+        expect(freed).toBeGreaterThan(0.8 * largest.bytes);
+        expect(freed).toBeLessThan(1.2 * largest.bytes);
+    });
+});
 
 describe("a value whose record is dropped", () => {
     test("is dropped once its record's range is, and reads back as it was, also without its own cache object", async () => {

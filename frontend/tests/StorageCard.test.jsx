@@ -106,8 +106,17 @@ describe("Settings' storage section", () => {
             renderWithProviders(<StorageCard />);
             const warning = await screen.findByRole("alert", { name: "Over the limit" });
             expect(warning).toHaveTextContent("Volodyslav stores 50 MB more than the limit.");
-            expect(warning).toHaveTextContent(overReasonText(reason));
+            expect(warning).toHaveTextContent(overReasonText(reason, 40 * MB));
         });
+
+    it("says what must stay when the floor is past the limit, and the smallest limit to set", async () => {
+        answer({ limitBytes: 100 * MB, over: ["floor"] });
+        renderWithProviders(<StorageCard />);
+        const warning = await screen.findByRole("alert", { name: "Over the limit" });
+        expect(warning).toHaveTextContent("the newest part of your history");
+        expect(warning).toHaveTextContent("None of it can be moved to vau.place, so the limit is too small for it.");
+        expect(warning).toHaveTextContent("Raise the limit to at least 40 MB.");
+    });
 
     it("tells what the last pass did, and why it stopped", async () => {
         answer({

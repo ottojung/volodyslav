@@ -59,16 +59,31 @@ const OVER_REASONS = {
     "cache-full": "The space this browser may use on vau.place is full. Raise it from an owner device on the Devices page.",
     "nothing-left": "Everything that can be moved to vau.place has been moved. What is left was used recently or must stay on this device.",
     "unsent": "Some data is not on vau.place yet. It stays on this device until a sync sends it.",
-    "floor": "What must stay on this device is more than the limit leaves room for. Raise the limit.",
     "pending": "Volodyslav moves older data to vau.place within a few minutes.",
 };
 
 /**
- * Why the total is over the limit, in one sentence.
- * @param {string} reason
+ * Why what must stay on this device does not fit, in plain words, and what to do.
+ * @param {number | undefined} minimumLimitBytes - The smallest limit Settings accepts.
  * @returns {string}
  */
-export function overReasonText(reason) {
+function floorText(minimumLimitBytes) {
+    const raise = minimumLimitBytes === undefined
+        ? "Raise the limit."
+        : "Raise the limit to at least " + megabytesOf(minimumLimitBytes) + " MB.";
+    return "What must stay on this device is more than the limit leaves room for: the newest part of your " +
+        "history, what Volodyslav keeps to find its way around your data, and what it needs to work offline. " +
+        "None of it can be moved to vau.place, so the limit is too small for it. " + raise;
+}
+
+/**
+ * Why the total is over the limit, in one sentence or two.
+ * @param {string} reason
+ * @param {number} [minimumLimitBytes] - The smallest limit Settings accepts, for the floor.
+ * @returns {string}
+ */
+export function overReasonText(reason, minimumLimitBytes) {
+    if (reason === "floor") return floorText(minimumLimitBytes);
     return OVER_REASONS[reason] ?? "Volodyslav could not move enough data to vau.place.";
 }
 

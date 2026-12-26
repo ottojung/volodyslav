@@ -2,12 +2,15 @@
  * The runs of Journal rows that may be dropped now, for a drop pass to choose from
  * (`docs/specs/skrynia-local-storage-limit.md`, "What may be dropped", "The stub").
  *
- * For each writer this device's last confirmed published state covers, the live
- * replica's rows from the first coordinate up to the last one that may be dropped (the
- * end of its sealed segments and pages, below the published end and below each
- * replica's last kept row) are cut into runs: consecutive rows under 4 KiB, of at most
- * about 1 MiB packed, and every larger row alone. Rows already dropped end a run.
- * `dropJournalRange` checks each run again; this only proposes them.
+ * For each writer this device's last confirmed published state covers, each replica's
+ * rows from the first coordinate up to the last one that may be dropped (the end of its
+ * sealed segments and pages, below the published end and below each replica's last kept
+ * row) are cut into runs: consecutive rows under 4 KiB, of at most about 1 MiB packed,
+ * and every larger row alone. Rows already dropped end a run. The inactive replica's
+ * rows are proposed too: a run both replicas hold alike is one candidate whose bytes are
+ * both copies, since one drop frees both, and a run only one of them holds as rows is a
+ * candidate of its own. `dropJournalRange` checks each run again, in each replica
+ * (`eligibility.js`); this only proposes them.
  */
 
 const skrynia = require('../../../skrynia');
@@ -31,11 +34,12 @@ const RANGE_BYTES = 1024 * 1024;
 
 /**
  * @param {RootDatabase} db
+ * @param {'x' | 'y'} replica
  * @param {string} author
  * @param {bigint} limit - The last coordinate that may be dropped.
  * @returns {Promise<Array<JournalDropCandidate>>}
  */
-async function runsOf(db, author, limit) {
+async function runsOf(db, replica, author, limit) {
     /** @type {Array<JournalDropCandidate>} */
     const runs = [];
     /** @type {JournalDropCandidate | undefined} */
@@ -45,7 +49,7 @@ async function runsOf(db, author, limit) {
         run = undefined;
     };
     if (limit < BigInt(1)) return runs;
-    const journal = db.schemaStorageForReplica(db.currentReplicaName()).journal;
+    const journal = db.schemaStorageForReplica(replica).journal;
     for await (const [rawKey, rawText] of journal.entries({
         gte: stringToJournalKey(recordKeyText(author, BigInt(1))), lte: stringToJournalKey(recordKeyText(author, limit)),
     })) {
@@ -71,6 +75,23 @@ async function runsOf(db, author, limit) {
 }
 
 /**
+ * The runs of both replicas as candidates: one run both hold is one candidate with the
+ * bytes of both copies, in the order first proposed.
+ * @param {ReadonlyArray<JournalDropCandidate>} runs
+ * @returns {Array<JournalDropCandidate>}
+ */
+function mergedRuns(runs) {
+    /** @type {Map<string, JournalDropCandidate>} */
+    const byRun = new Map();
+    for (const run of runs) {
+        const name = run.author + '|' + String(run.from) + '|' + String(run.to);
+        const known = byRun.get(name);
+        byRun.set(name, known === undefined ? run : { ...known, bytes: known.bytes + run.bytes });
+    }
+    return [...byRun.values()];
+}
+
+/**
  * Every run of Journal rows of the live browser database that may be dropped now.
  * @param {JournalCacheCapabilities} capabilities
  * @param {ExclusiveDatabase} [access] - How the database is reached; by default the live one is opened.
@@ -87,13 +108,18 @@ async function journalDropCandidates(capabilities, access = liveDatabaseAccess(c
         const all = [];
         for (const [author, covered] of authors) {
             let limit = covered.sealedEnd < covered.end - BigInt(1) ? covered.sealedEnd : covered.end - BigInt(1);
-            for (const replica of [db.currentReplicaName(), db.otherReplicaName()]) {
+            const replicas = [db.currentReplicaName(), db.otherReplicaName()];
+            for (const replica of replicas) {
                 const kept = await lastKept(db, replica, author);
                 if (kept !== undefined && kept - BigInt(1) < limit) limit = kept - BigInt(1);
             }
-            all.push(...await runsOf(db, author, limit));
+            for (const replica of replicas) {
+                // A replica at another version than the published one may drop nothing (`eligibility.js`).
+                if (await db.schemaStorageForReplica(replica).global.get('version') !== cover.databaseVersion) continue;
+                all.push(...await runsOf(db, replica, author, limit));
+            }
         }
-        return all;
+        return mergedRuns(all);
     });
     return found ?? [];
 }

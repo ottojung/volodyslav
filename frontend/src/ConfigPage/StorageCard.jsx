@@ -194,7 +194,7 @@ export function StorageCard() {
                                     <Text fontWeight="semibold" fontSize="sm">
                                         Volodyslav stores {sizeText(report.counted.storedBytes - report.limitBytes)} more than the limit.
                                     </Text>
-                                    {report.over.map((reason) => <Text key={reason} fontSize="sm">{overReasonText(reason)}</Text>)}
+                                    {report.over.map((reason) => <Text key={reason} fontSize="sm">{overReasonText(reason, report.minimumLimitBytes)}</Text>)}
                                 </Warning>
                             )}
                             {report.lostItems > 0 && (
