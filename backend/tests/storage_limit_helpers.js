@@ -72,9 +72,9 @@ async function openBrowser(world, label, seed) {
     const engine = { label, capabilities, vfs, app: express(), edits: {} };
     switchTo(engine);
     await joinHost(capabilities, world, label, { keepMediaLibrary: true });
-    engine.app.switchTo(express.json());
-    for (const { path, router } of await routeMounts(capabilities)) engine.app.switchTo(path, router);
-    engine.app.switchTo(routeErrorHandler(capabilities));
+    engine.app.use(express.json());
+    for (const { path, router } of await routeMounts(capabilities)) engine.app.use(path, router);
+    engine.app.use(routeErrorHandler(capabilities));
     return engine;
 }
 
