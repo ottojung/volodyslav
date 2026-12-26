@@ -1,5 +1,6 @@
 const { getEntryById } = require("../../entry");
 const { serialize } = require("../../event");
+const { answerNeedsVauPlace } = require("../needs_vau_place");
 
 /**
  * @typedef {import('../../environment').Environment} Environment
@@ -61,6 +62,9 @@ async function handleEntryGetById(req, res, capabilities, reqId) {
 
         res.json({ entry: serialize(capabilities, entry) });
     } catch (error) {
+        if (answerNeedsVauPlace(res, error)) {
+            return;
+        }
         const message = error instanceof Error ? error.message : String(error);
 
         capabilities.logger.logError(

@@ -7,6 +7,7 @@ const { makeInterface, isInterface, defaultGraphMergeOf } = require('./interface
 const { event: individualEvent } = require('./individual');
 const {
     isMissingTimestamp,
+    isNeedsVauPlaceError,
     rebuildProjection: rebuildProjectionWith,
     skryniaSync,
     browserStorage,
@@ -29,6 +30,7 @@ module.exports = {
     isInterface,
     isEventNotFoundError: individualEvent.isEventNotFoundError,
     isMissingTimestamp,
+    isNeedsVauPlaceError,
     rebuildProjection,
     skryniaSync,
     browserStorage,

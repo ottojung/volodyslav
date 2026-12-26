@@ -11,7 +11,7 @@ jest.mock("../src/api_base_url.js", () => ({
     API_BASE_URL: "/api",
 }));
 
-import { deleteEntryById, restoreEntryById, searchDeletedEntries, reloadDeletedPages } from "../src/Search/api.js";
+import { deleteEntryById, restoreEntryById, searchDeletedEntries, reloadDeletedPages, searchEntries, fetchEntryById, NEEDS_VAU_PLACE, NEEDS_VAU_PLACE_TEXT } from "../src/Search/api.js";
 
 function entry(id) {
     return {
@@ -88,5 +88,27 @@ describe("Search api: deleted entries", () => {
         global.fetch.mockReset();
         global.fetch.mockResolvedValueOnce(makeResponse(500, {}));
         await expect(reloadDeletedPages("", 2)).resolves.toMatchObject({ error: "Failed to fetch results" });
+    });
+});
+
+describe("Search api: data kept on vau.place only", () => {
+    beforeEach(() => {
+        global.fetch = jest.fn();
+    });
+
+    it("the list says it needs vau.place when the server answers so", async () => {
+        global.fetch.mockResolvedValue(makeResponse(503, { error: "needs vau.place", needsVauPlace: true }));
+        await expect(searchEntries("")).resolves.toEqual({ results: [], hasMore: false, error: NEEDS_VAU_PLACE_TEXT, needsVauPlace: true });
+    });
+
+    it("an entry says it needs vau.place when the server answers so", async () => {
+        global.fetch.mockResolvedValue(makeResponse(503, { error: "needs vau.place", needsVauPlace: true }));
+        await expect(fetchEntryById("x")).resolves.toBe(NEEDS_VAU_PLACE);
+    });
+
+    it("any other 503 is an ordinary failure", async () => {
+        global.fetch.mockResolvedValue(makeResponse(503, { error: "busy" }));
+        await expect(fetchEntryById("x")).resolves.toBeNull();
+        await expect(searchEntries("")).resolves.toEqual({ results: [], hasMore: false, error: "Failed to fetch results" });
     });
 });

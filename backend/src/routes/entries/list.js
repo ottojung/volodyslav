@@ -1,5 +1,6 @@
 const { getEntries, isEntryValidationError } = require("../../entry");
 const { serialize } = require("../../event");
+const { answerNeedsVauPlace } = require("../needs_vau_place");
 
 /**
  * @typedef {import('../../environment').Environment} Environment
@@ -151,6 +152,10 @@ async function handleEntriesGet(req, res, capabilities, reqId) {
 
         if (isEntryValidationError(error)) {
             res.status(400).json({ error: message });
+            return;
+        }
+
+        if (answerNeedsVauPlace(res, error)) {
             return;
         }
 

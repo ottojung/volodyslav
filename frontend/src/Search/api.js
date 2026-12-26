@@ -22,6 +22,27 @@ function parseEntries(results) {
     return valid;
 }
 
+/**
+ * What a read answers when the server keeps the data on vau.place only and vau.place
+ * cannot be reached now. The page shows `NEEDS_VAU_PLACE_TEXT` and asks again once the
+ * browser is online.
+ */
+export const NEEDS_VAU_PLACE = "needs-vau-place";
+
+/** The message a page shows while it waits for vau.place. */
+export const NEEDS_VAU_PLACE_TEXT = "This needs vau.place, which cannot be reached now. It loads again once you are online.";
+
+/**
+ * Whether a response says the request needs vau.place.
+ * @param {Response} response
+ * @returns {Promise<boolean>}
+ */
+async function needsVauPlace(response) {
+    if (response.status !== 503) return false;
+    const data = await response.json().catch(() => null);
+    return data !== null && typeof data === "object" && data.needsVauPlace === true;
+}
+
 /** The number of entries on one page of search results. */
 export const PAGE_SIZE = 50;
 
@@ -30,7 +51,7 @@ export const PAGE_SIZE = 50;
  * @param {string} pattern - The regex pattern to search for.
  * @param {number} [page=1] - Page number (1-based).
  * @param {number} [limit=50] - Maximum number of results per page.
- * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
+ * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string, needsVauPlace?: boolean}>}
  */
 export async function searchEntries(pattern, page = 1, limit = PAGE_SIZE) {
     return await fetchEntriesPage(pattern, page, limit, false);
@@ -41,7 +62,7 @@ export async function searchEntries(pattern, page = 1, limit = PAGE_SIZE) {
  * @param {string} pattern - The regex pattern to search for.
  * @param {number} [page=1] - Page number (1-based).
  * @param {number} [limit=50] - Maximum number of results per page.
- * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
+ * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string, needsVauPlace?: boolean}>}
  */
 export async function searchDeletedEntries(pattern, page = 1, limit = PAGE_SIZE) {
     return await fetchEntriesPage(pattern, page, limit, true);
@@ -78,7 +99,7 @@ export async function reloadDeletedPages(pattern, pages) {
  * @param {number} page
  * @param {number} limit
  * @param {boolean} deleted - List the deleted entries instead of the shown ones.
- * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
+ * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string, needsVauPlace?: boolean}>}
  */
 async function fetchEntriesPage(pattern, page, limit, deleted) {
     try {
@@ -95,6 +116,10 @@ async function fetchEntriesPage(pattern, page, limit, deleted) {
         if (response.ok) {
             const data = await response.json();
             return { results: parseEntries(data.results), hasMore: data.next != null };
+        }
+
+        if (await needsVauPlace(response)) {
+            return { results: [], hasMore: false, error: NEEDS_VAU_PLACE_TEXT, needsVauPlace: true };
         }
 
         logger.warn("Failed to search entries:", response.status);
@@ -167,7 +192,7 @@ export async function fetchAdditionalProperties(id, propertyName) {
 /**
  * Fetches a single entry by its id.
  * @param {string} id - The entry id.
- * @returns {Promise<Entry|null>}
+ * @returns {Promise<Entry|null|typeof NEEDS_VAU_PLACE>} - `NEEDS_VAU_PLACE` when the entry is kept on vau.place only and it cannot be reached now.
  */
 export async function fetchEntryById(id) {
     try {
@@ -176,6 +201,10 @@ export async function fetchEntryById(id) {
         if (response.ok) {
             const data = await response.json();
             return makeEntry(data.entry);
+        }
+
+        if (await needsVauPlace(response)) {
+            return NEEDS_VAU_PLACE;
         }
 
         logger.warn("Failed to fetch entry by id:", response.status);
