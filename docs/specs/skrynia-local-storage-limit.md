@@ -972,11 +972,14 @@ to that number.
 - **Overwrites.** The hook can't see what a put replaces without reading it.
   For rows of 1 KiB or more (blobs, large Journal rows, the identifier map)
   the size is recorded in `storage` in the same batch, so replacing or
-  deleting one subtracts exactly what it held. Replacing or deleting a
+  deleting one subtracts exactly what it held. Writing or deleting a
   smaller row subtracts nothing, and the drift bound grows by that key's
-  bytes plus 1 KiB. So the total is never below what is stored, and never
-  more than the drift bound above it. The real gap is the size of the small
-  rows replaced, a few hundred bytes for each node a save touches. A Journal
+  bytes plus 1 KiB, whether the row was there before or not: the hook can't
+  tell a new row from a replaced one without reading it. So the total is
+  never below what is stored, and never more than the drift bound above it.
+  The real gap is the size of the small rows replaced, a few hundred bytes
+  for each node a save touches; the bound grows by about 1 KiB for every
+  small row written, a new Journal record included. A Journal
   drop or restore reads every row it replaces, so its batch tells the hook
   those sizes (`PRIOR_ROW_BYTES`, built in stage 3b): it subtracts exactly
   what it freed, and the drift bound does not grow.
@@ -986,12 +989,16 @@ to that number.
   with no total, with the marker left (a crash in a clear, or a failed
   batch), or with the drift bound past 16 MB or a twentieth of the total;
   and after a cleanup that finds the bound past that. Otherwise an open
-  reads the total and the recorded sizes, a few thousand rows. A drop pass
-  and the storage report also recount first when the drift bound is past
-  2% of the limit (`tidyBeforeCounting`, `browser_storage.js`), so neither
-  starts a pass nor shows a floor for bytes that are not there; with a
-  200 MB limit that is a recount once about 4 MB of small rows were
-  replaced since the last one.
+  reads the total and the recorded sizes, a few thousand rows. Before the
+  engine's tick, the end of a sync and a drop pass read the total, they
+  recount only when the recount could change what they decide: when the
+  total is past the limit (for a pass, also past its target of 90% of it)
+  and the total less the drift bound is not (`tidyBeforeCounting`,
+  `recountCouldDecide`, `browser_storage.js`). So garbage counted by the
+  drift never starts a pass, and ordinary saves and syncs far under the limit
+  never recount, however much the bound grows; it then waits for the bound
+  of an open above. The storage report also recounts when the drift bound is
+  past 2% of the limit, because the floor it shows counts all of it.
 - **Files count too (built, stage 6).** The limit applies to one number:
   `browserStorage.storedBytesUsage` adds to the database's count the bytes
   of every file's contents the browser's virtual file system stores (photos

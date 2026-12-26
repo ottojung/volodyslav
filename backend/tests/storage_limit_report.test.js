@@ -140,6 +140,33 @@ describe("the storage report", () => {
         expect(report.lastPass.result.dropped.media.count).toBe(1);
     });
 
+    test("ordinary saves and synchronizations far under the limit never recount", async () => {
+        const { a, schedule } = await syncedEngine();
+        switchTo(a);
+        const stored = (await browserStorage.storedBytesUsage(a.capabilities)).storedBytes;
+        const limit = stored * 3;
+        await storageLimit.writeStorageLimit(a.capabilities, limit);
+        const prototype = Object.getPrototypeOf(await withDb(a, async (db) => db.browserStorage()));
+        const recounts = jest.spyOn(prototype, "recount");
+        try {
+            for (let round = 0; round < 4; round += 1) {
+                await notes(a, ["r" + String(round) + "a", "r" + String(round) + "b"]);
+                switchTo(a);
+                await schedule.tick();
+                await sync(a);
+                switchTo(a);
+                await schedule.afterSync(true);
+                await schedule.tick();
+            }
+            const usage = await withDb(a, async (db) => db.storedBytesUsage());
+            expect(usage.driftBytes).toBeGreaterThan(browserStorage.RECOUNT_SHARE_OF_LIMIT * limit);
+            expect(usage.storedBytes).toBeLessThan(limit);
+            expect(recounts).not.toHaveBeenCalled();
+        } finally {
+            recounts.mockRestore();
+        }
+    });
+
     test("counts the items lost from the cache folder", async () => {
         const { a, schedule } = await syncedEngine();
         const { store } = await skryniaSync.openJoinedTransport(a.capabilities);

@@ -165,8 +165,9 @@ async function uploadRefusal(capabilities) {
  */
 async function runQueuedPass(capabilities, { limitBytes, keptLocal, access }) {
     // Blobs no value names any more are garbage, not data: they go first, locally, so
-    // the pass counts and drops without them; a count drifted far is redone first too.
-    await tidyBeforeCounting(capabilities, access, limitBytes);
+    // the pass counts and drops without them; a count whose drift could decide whether
+    // the pass starts, or where it stops, is redone first too.
+    await tidyBeforeCounting(capabilities, access, limitBytes, { thresholds: [limitBytes, TARGET_SHARE * limitBytes], floorShown: false });
     const usage = await storedBytesUsage(capabilities, access);
     if (usage === undefined) return undefined;
     const result = emptyResult(limitBytes, usage.storedBytes);

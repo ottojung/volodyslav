@@ -130,7 +130,7 @@ async function countStorage(capabilities, keptLocal, limitBytes) {
     try {
         // Garbage is not stored data: blobs no value names any more go before the count,
         // and a count drifted far past what is stored is redone, so the floor holds neither.
-        await tidyBeforeCounting(capabilities, pass.access, limitBytes);
+        await tidyBeforeCounting(capabilities, pass.access, limitBytes, { thresholds: [limitBytes, TARGET_SHARE * limitBytes], floorShown: true });
         const usage = await storedBytesUsage(capabilities, pass.access);
         if (usage === undefined) return undefined;
         const base = { storedBytes: usage.storedBytes, databaseBytes: usage.databaseBytes, fileBytes: usage.fileBytes };

@@ -141,12 +141,31 @@ async function storedBytesUsage(capabilities, access = liveDatabaseAccess(capabi
 }
 
 /**
- * The drift bound past which a count is redone before a drop pass or a report reads it,
- * as a share of the limit: the count may exceed what is stored by its drift bound, and
- * a bound that is a noticeable share of the limit would start passes, and raise the
- * floor Settings shows, for bytes that are not there.
+ * The drift bound past which a count is redone before the storage report reads it, as a
+ * share of the limit: the count may exceed what is stored by its drift bound, and the
+ * floor Settings shows counts all of it.
  */
 const RECOUNT_SHARE_OF_LIMIT = 0.02;
+
+/**
+ * What a count read for a decision is compared with, and whether a floor is shown from it.
+ * @typedef {object} CountingPurpose
+ * @property {ReadonlyArray<number>} thresholds - The totals a decision compares the count with: the limit, a pass's target.
+ * @property {boolean} floorShown - Whether the storage report shows a floor from the count.
+ */
+
+/**
+ * Whether a recount could change a decision: the count is past some threshold, and what
+ * is stored may not be (`storedBytes - driftBytes` is the least it can be).
+ * @param {StoredBytesUsage} usage - The database's count.
+ * @param {number} fileBytes
+ * @param {ReadonlyArray<number>} thresholds
+ * @returns {boolean}
+ */
+function recountCouldDecide(usage, fileBytes, thresholds) {
+    const counted = usage.storedBytes + fileBytes;
+    return thresholds.some((threshold) => counted > threshold && counted - usage.driftBytes <= threshold);
+}
 
 /**
  * The live database's count as it was last tidied and read, in the working directory it
@@ -158,21 +177,29 @@ const RECOUNT_SHARE_OF_LIMIT = 0.02;
 let lastTidied = undefined;
 
 /**
- * Before the total is read for a pass or a report: delete the blobs no value names any
- * more when a value was written since that last ran, and recount when the drift bound
- * is past `RECOUNT_SHARE_OF_LIMIT` of `limitBytes`, under the exclusive lock. The count
- * then read is kept (`knownStoredBytesUsage`).
- * @param {BrowserStorageCapabilities} capabilities
+ * Before the total is read for a decision or a report: delete the blobs no value names
+ * any more when a value was written since that last ran, and recount, under the
+ * exclusive lock, only when the result could change what is decided
+ * (`recountCouldDecide`) or, for the report, when the drift bound is past
+ * `RECOUNT_SHARE_OF_LIMIT` of `limitBytes`. Any other drift waits for the bound a
+ * database open recounts at. The count then read is kept (`knownStoredBytesUsage`).
+ * @param {BrowserStorageCapabilities & { mediaLibrary: import('../../media_library').MediaLibrary }} capabilities
  * @param {ExclusiveDatabase} access
  * @param {number} limitBytes
+ * @param {CountingPurpose} purpose
  * @returns {Promise<void>}
  */
-async function tidyBeforeCounting(capabilities, access, limitBytes) {
+async function tidyBeforeCounting(capabilities, access, limitBytes, purpose) {
     const tidied = await access(async (db) => {
         const storage = db.browserStorage();
         if (storage === undefined) return undefined;
         await storage.collectUnusedBlobsIfWritten();
-        if (storage.usage().driftBytes > limitBytes * RECOUNT_SHARE_OF_LIMIT) await storage.recount();
+        const usage = storage.usage();
+        const fileBytes = capabilities.mediaLibrary.storedFileBytes?.() ?? 0;
+        if (recountCouldDecide(usage, fileBytes, purpose.thresholds)
+            || (purpose.floorShown && usage.driftBytes > limitBytes * RECOUNT_SHARE_OF_LIMIT)) {
+            await storage.recount();
+        }
         return { writes: storedWriteCount(), usage: storage.usage() };
     });
     if (tidied !== undefined) lastTidied = { workingDirectory: capabilities.environment.workingDirectory(), ...tidied };
@@ -204,12 +231,13 @@ function knownStoredBytesUsage(capabilities) {
 async function tidyIfWritten(capabilities, access, limitBytes) {
     if (capabilities.levelDatabase.databaseKind !== 'browser') return;
     if (knownStoredBytesUsage(capabilities) !== undefined) return;
-    await tidyBeforeCounting(capabilities, access, limitBytes);
+    await tidyBeforeCounting(capabilities, access, limitBytes, { thresholds: [limitBytes], floorShown: false });
 }
 
 module.exports = {
     RECOUNT_SHARE_OF_LIMIT,
     collectUnusedBlobs,
+    recountCouldDecide,
     liveDatabaseAccess,
     openDatabaseAccess,
     passDatabaseAccess,

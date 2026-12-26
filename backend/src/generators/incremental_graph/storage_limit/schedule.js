@@ -99,7 +99,7 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
         if (known !== undefined && known.storedBytes <= limitBytes) return undefined;
         const pass = passDatabaseAccess(capabilities);
         try {
-            await tidyBeforeCounting(capabilities, pass.access, limitBytes);
+            await tidyBeforeCounting(capabilities, pass.access, limitBytes, { thresholds: [limitBytes], floorShown: false });
             const usage = await storedBytesUsage(capabilities, pass.access);
             if (usage === undefined || usage.storedBytes <= limitBytes) return undefined;
             lastPassAt = started;

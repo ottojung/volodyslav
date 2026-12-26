@@ -339,7 +339,7 @@ describe("the stored-byte count of a browser database", () => {
         }
     });
 
-    test("before a pass or a report counts, a drift bound that is a noticeable share of the limit is recounted", async () => {
+    test("a count is redone before a decision only when its drift could change it, and before a report also when it is a noticeable share", async () => {
         const { capabilities, db } = await openDatabase("browser");
         try {
             const x = db.getSchemaStorage();
@@ -347,14 +347,24 @@ describe("the stored-byte count of a browser database", () => {
             const drifted = db.storedBytesUsage();
             expect(drifted.driftBytes).toBeGreaterThan(20 * 1024);
             const access = openDatabaseAccess(capabilities, db);
-            // Under a large limit the drift is no noticeable share: nothing is recounted.
-            await tidyBeforeCounting(capabilities, access, 1000 * 1000 * 1000 * 1000);
+            const decision = (/** @type {number} */ limit) => ({ thresholds: [limit], floorShown: false });
+            // Far under the limit, however large a share of it the drift is, nothing is recounted.
+            await tidyBeforeCounting(capabilities, access, 1000 * 1000, decision(1000 * 1000));
             expect(db.storedBytesUsage().driftBytes).toBe(drifted.driftBytes);
-            await tidyBeforeCounting(capabilities, access, 1000 * 1000);
+            // Past the limit with what is stored perhaps under it: recounted.
+            const limit = Math.max(1, drifted.storedBytes - Math.floor(drifted.driftBytes / 2));
+            await tidyBeforeCounting(capabilities, access, limit, decision(limit));
             const recounted = db.storedBytesUsage();
             expect(recounted.driftBytes).toBe(0);
             expect(recounted.storedBytes).toBe((await measureStoredBytes(db.db)).bytes);
             expect(recounted.storedBytes).toBeLessThanOrEqual(drifted.storedBytes);
+            for (let i = 0; i < 40; i += 1) await put(x, ID, { type: "entry_description", description: "again " + String(i) });
+            const report = { thresholds: [1000 * 1000 * 1000 * 1000], floorShown: true };
+            // The report's floor: under a large limit the drift is no noticeable share.
+            await tidyBeforeCounting(capabilities, access, 1000 * 1000 * 1000 * 1000, report);
+            expect(db.storedBytesUsage().driftBytes).toBeGreaterThan(20 * 1024);
+            await tidyBeforeCounting(capabilities, access, 1000 * 1000, { thresholds: [1000 * 1000], floorShown: true });
+            expect(db.storedBytesUsage().driftBytes).toBe(0);
         } finally {
             await db.close();
         }
