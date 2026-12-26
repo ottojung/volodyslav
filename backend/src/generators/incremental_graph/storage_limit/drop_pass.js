@@ -107,29 +107,30 @@ function isUnreachable(error) {
  * @param {KeptLocal} keptLocal
  * @param {ExclusiveDatabase} access
  * @param {DropShared} shared
- * @returns {Promise<boolean>} - Whether it was dropped.
+ * @returns {Promise<number | undefined>} - The bytes it freed, as candidates count them, or `undefined` when it was refused.
  */
 async function dropOne(capabilities, candidate, keptLocal, access, shared) {
     if (candidate.kind === 'value') {
-        if (isCacheItemPinned(candidate.sha256)) return false;
-        return (await dropBlob(capabilities, candidate.sha256, keptLocal, access, shared)).status === 'dropped';
+        if (isCacheItemPinned(candidate.sha256)) return undefined;
+        return (await dropBlob(capabilities, candidate.sha256, keptLocal, access, shared)).status === 'dropped' ? candidate.bytes : undefined;
     }
     if (candidate.kind === 'journal') {
         const outcome = await dropJournalRange(capabilities, candidate.author, candidate.from, candidate.to, access, shared.transport);
-        return outcome.status === 'dropped';
+        // A run both replicas hold counts both copies; a drop may free only one of them.
+        return outcome.status === 'dropped' ? Math.min(candidate.bytes, outcome.bytes * outcome.replicas.length) : undefined;
     }
-    return (await dropMediaContents(capabilities, candidate.path, shared.transport)).status === 'dropped';
+    return (await dropMediaContents(capabilities, candidate.path, shared.transport)).status === 'dropped' ? candidate.bytes : undefined;
 }
 
 /**
- * Try one candidate: whether it was dropped, or why the pass must stop. An upload the
- * cache folder could not settle under its name is skipped and logged.
+ * Try one candidate: the bytes it freed, `undefined` when it stays, or why the pass must
+ * stop. An upload the cache folder could not settle under its name is skipped and logged.
  * @param {StorageLimitCapabilities} capabilities
  * @param {Candidate} candidate
  * @param {KeptLocal} keptLocal
  * @param {ExclusiveDatabase} access
  * @param {DropShared} shared
- * @returns {Promise<boolean | 'cache-full' | 'cache-unreachable'>}
+ * @returns {Promise<number | undefined | 'cache-full' | 'cache-unreachable'>}
  */
 async function attempt(capabilities, candidate, keptLocal, access, shared) {
     try {
@@ -139,7 +140,7 @@ async function attempt(capabilities, candidate, keptLocal, access, shared) {
         if (skrynia.isCacheFolderFullError(error)) return 'cache-full';
         if (!skrynia.isCacheUploadError(error)) throw error;
         capabilities.logger.logWarning({ item: candidate.item, error }, 'The cache folder holds other bytes under an item\'s name; the item stays local');
-        return false;
+        return undefined;
     }
 }
 
@@ -211,13 +212,13 @@ async function dropUnderLimit(capabilities, { limitBytes, keptLocal, access }, s
             outcome = await attempt(capabilities, candidate, keptLocal, access, shared);
         }
         if (typeof outcome === 'string') return await finish(capabilities, access, { ...result, stopped: outcome });
-        if (!outcome) {
+        if (outcome === undefined) {
             result.refused += 1;
             continue;
         }
         result.dropped[candidate.kind].count += 1;
-        result.dropped[candidate.kind].bytes += candidate.bytes;
-        estimate -= candidate.bytes;
+        result.dropped[candidate.kind].bytes += outcome;
+        estimate -= outcome;
     }
     return await finish(capabilities, access, result);
 }

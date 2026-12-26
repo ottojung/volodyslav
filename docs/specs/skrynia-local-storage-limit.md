@@ -753,8 +753,10 @@ when:
 - **Dropping.** Highest score first, each through its kind's own step
   (`dropBlob`, `dropJournalRange`, `dropMediaContents`), which checks under
   the exclusive lock, uploads with no lock held and checks again before its
-  batch. The pass counts each dropped candidate's bytes off its estimate and
-  stops at 90% of the limit; it measures the total again at the end. A
+  batch. The pass counts the bytes each drop freed off its estimate (for a
+  Journal run both replicas hold, only the copies the drop replaced, since
+  a replica that changed meanwhile keeps its rows) and stops at 90% of the
+  limit; it measures the total again at the end. A
   refused candidate is counted and skipped; an upload the cache folder can't
   settle under its name (`CacheUploadError`) is logged and skipped.
 - **When the cache folder fails.** An upload with no answer stops the pass
