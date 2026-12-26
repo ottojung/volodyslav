@@ -15,6 +15,10 @@
  * `MISSING_DATA_RESTART_CAP` restarts as a guard. Offline it gives up at once with
  * `NeedsVauPlaceError`, and so does a fetch that fails for want of a connection.
  *
+ * A media file whose contents are dropped is fetched the same way, from its asset
+ * objects on vau.place, and written back into its entry (item `media`, named by the
+ * file's path).
+ *
  * A dropped Journal row is not fetched here: only a maintenance pass may fetch one, so
  * its `MissingDataError` passes through as it is.
  */
@@ -32,6 +36,8 @@ const MISSING_DATA_RESTART_CAP = 50;
  * @property {() => boolean} reachable - False when the network is known to be down.
  * @property {(sha256: string) => Promise<void>} fetchValue - Bring the blob of a value row back into the
  *   database, outside every graph lock. Throws when it cannot.
+ * @property {(filePath: string) => Promise<void>} fetchMedia - Bring the dropped contents of the
+ *   media file at `filePath` back, outside every graph lock. Throws when it cannot.
  * @property {(error: unknown) => boolean} isUnreachable - Whether a failed fetch failed for want of a connection.
  * @property {(sha256: string) => () => void} pin - Keep an item from being dropped until the returned function is called.
  */
@@ -89,7 +95,16 @@ function isMissingDataRestartsError(object) {
  */
 
 /**
- * Fetch one value blob for an operation and pin it until the operation ends.
+ * @param {MissingDataError} missing
+ * @returns {boolean} - Whether an operation's loop fetches it.
+ */
+function fetchedHere(missing) {
+    return missing.item === "value" || missing.item === "media";
+}
+
+/**
+ * Fetch one value blob or one file's contents for an operation and pin it until the
+ * operation ends.
  * @param {MissingDataSource} source
  * @param {OperationFetches} fetches
  * @param {MissingDataError} missing
@@ -99,7 +114,8 @@ async function fetchFor(source, fetches, missing) {
     fetches.releases.push(source.pin(missing.sha256));
     fetches.fetched.add(missing.sha256);
     try {
-        await source.fetchValue(missing.sha256);
+        if (missing.item === "media") await source.fetchMedia(missing.key);
+        else await source.fetchValue(missing.sha256);
     } catch (error) {
         if (source.isUnreachable(error)) throw new NeedsVauPlaceError(missing, error);
         throw error;
@@ -131,7 +147,7 @@ async function withMissingDataRestarts(source, procedure, prefetch) {
             try {
                 return await procedure();
             } catch (error) {
-                if (!isMissingDataError(error) || error.item !== "value") throw error;
+                if (!isMissingDataError(error) || !fetchedHere(error)) throw error;
                 if (!source.reachable()) throw new NeedsVauPlaceError(error);
                 if (fetches.fetched.has(error.sha256) || restarts >= MISSING_DATA_RESTART_CAP) {
                     throw new MissingDataRestartsError(error, restarts);

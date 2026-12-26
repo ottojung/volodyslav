@@ -6,8 +6,14 @@
  * The device's media library is a capability: the assets directory in Node, the
  * browser's own media store in a browser. Files already uploaded are remembered in the
  * transport store, so each file is uploaded once.
+ *
+ * A browser may drop the contents of a file that is in the store and keep its entry
+ * (`docs/specs/skrynia-local-storage-limit.md`, "Media"). Its contents come back from
+ * the store's asset objects, checked against the hash they had, never from a cache
+ * folder: the file is never uploaded twice.
  */
 
+const path = require('path');
 const skrynia = require('../../../skrynia');
 const { openJoinedTransport } = require('./transport');
 
@@ -18,10 +24,44 @@ const { openJoinedTransport } = require('./transport');
 
 /** @typedef {import('../../../media_library').MediaLibrary} MediaLibrary */
 
+/** @typedef {import('../../../media_library').DroppedMedia} DroppedMedia */
+
 /**
  * @typedef {object} MediaCapabilities
  * @property {MediaLibrary} mediaLibrary
  */
+
+/** Thrown when the store's copy of a dropped file is not the contents it held. */
+class DroppedMediaMismatchError extends Error {
+    /**
+     * @param {MediaItem} item
+     * @param {DroppedMedia} dropped
+     */
+    constructor(item, dropped) {
+        super(`The copy of ${item.month}/${item.day}/${item.eventId}/${item.filename} on vau.place (${dropped.source}) is not the file this device dropped`);
+        this.name = 'DroppedMediaMismatchError';
+        this.item = item;
+        this.dropped = dropped;
+    }
+}
+
+/**
+ * @param {unknown} object
+ * @returns {object is DroppedMediaMismatchError}
+ */
+function isDroppedMediaMismatchError(object) {
+    return object instanceof DroppedMediaMismatchError;
+}
+
+/** Thrown when a path whose contents are asked for is not a media file of the assets directory. */
+class NotAMediaFileError extends Error {
+    /** @param {string} filePath */
+    constructor(filePath) {
+        super(`'${filePath}' is not a media file of the assets directory`);
+        this.name = 'NotAMediaFileError';
+        this.filePath = filePath;
+    }
+}
 
 /**
  * @param {TransportSettings} settings
@@ -45,6 +85,8 @@ async function uploadPendingMedia(capabilities, client, settings, store) {
     for (const item of await capabilities.mediaLibrary.list()) {
         const name = doneName(settings, item);
         if (await store.readValue(name) === true) continue;
+        // Only a file already in the store is ever dropped.
+        if (await capabilities.mediaLibrary.droppedContents?.(item) !== undefined) continue;
         const bytes = await capabilities.mediaLibrary.read(item);
         if (bytes === undefined) continue;
         await skrynia.uploadMedia(client, settings.tokens.media, settings.root, item, bytes);
@@ -65,6 +107,8 @@ async function uploadPendingMedia(capabilities, client, settings, store) {
  * @returns {Promise<Uint8Array>}
  */
 async function mediaBytes(capabilities, client, settings, store, item) {
+    const dropped = await capabilities.mediaLibrary.droppedContents?.(item);
+    if (dropped !== undefined) return await restoreDropped(capabilities, client, settings, item, dropped);
     const local = await capabilities.mediaLibrary.read(item);
     if (local !== undefined) return local;
     const { bytes } = await skrynia.downloadMedia(client, settings.root, item);
@@ -75,12 +119,27 @@ async function mediaBytes(capabilities, client, settings, store, item) {
 }
 
 /**
- * The media item an assets path names, such as `/2027-01/05/<eventId>/photo.jpg`.
- * @param {string} relativePath
+ * Download a dropped file's contents and write them back into its entry, checked
+ * against the hash it had.
+ * @param {MediaCapabilities} capabilities
+ * @param {GrantClient} client
+ * @param {TransportSettings} settings
+ * @param {MediaItem} item
+ * @param {DroppedMedia} dropped
+ * @returns {Promise<Uint8Array>}
+ */
+async function restoreDropped(capabilities, client, settings, item, dropped) {
+    const { bytes } = await skrynia.downloadMedia(client, settings.root, item);
+    if (skrynia.sha256Hex(bytes) !== dropped.sha256) throw new DroppedMediaMismatchError(item, dropped);
+    await capabilities.mediaLibrary.restoreContents?.(item, bytes);
+    return bytes;
+}
+
+/**
+ * @param {Array<string>} parts
  * @returns {MediaItem | undefined}
  */
-function mediaItemOfPath(relativePath) {
-    const parts = relativePath.split('/').filter((p) => p !== '').map(decodeURIComponent);
+function mediaItemOfParts(parts) {
     const [month, day, eventId, filename] = parts;
     if (parts.length !== 4 || month === undefined || day === undefined || eventId === undefined || filename === undefined) {
         return undefined;
@@ -88,6 +147,28 @@ function mediaItemOfPath(relativePath) {
     if (!/^[0-9]{4}-[0-9]{2}$/.test(month) || !/^[0-9]{2}$/.test(day) || !/^[A-Za-z0-9_-]+$/.test(eventId)) return undefined;
     if (filename === '.' || filename === '..') return undefined;
     return { month, day, eventId, filename };
+}
+
+/**
+ * The media item an assets path names, such as `/2027-01/05/<eventId>/photo.jpg`.
+ * @param {string} relativePath
+ * @returns {MediaItem | undefined}
+ */
+function mediaItemOfPath(relativePath) {
+    return mediaItemOfParts(relativePath.split('/').filter((p) => p !== '').map(decodeURIComponent));
+}
+
+/**
+ * The media item of a file under the assets directory, or `undefined` for any other
+ * path.
+ * @param {string} assetsDirectory
+ * @param {string} filePath
+ * @returns {MediaItem | undefined}
+ */
+function mediaItemOfFile(assetsDirectory, filePath) {
+    const relative = path.relative(path.resolve(assetsDirectory), path.resolve(filePath));
+    if (relative.startsWith('..') || path.isAbsolute(relative)) return undefined;
+    return mediaItemOfParts(relative.split('/'));
 }
 
 /**
@@ -100,11 +181,35 @@ function mediaItemOfPath(relativePath) {
 async function fetchMissingMedia(capabilities, relativePath) {
     const item = mediaItemOfPath(relativePath);
     if (item === undefined) return false;
-    if (await capabilities.mediaLibrary.read(item) !== undefined) return true;
+    const dropped = await capabilities.mediaLibrary.droppedContents?.(item);
+    if (dropped === undefined && await capabilities.mediaLibrary.read(item) !== undefined) return true;
     const { store, settings, client } = await openJoinedTransport(capabilities);
     try {
         await mediaBytes(capabilities, client, settings, store, item);
         return true;
+    } finally {
+        await store.close();
+    }
+}
+
+/**
+ * Bring back the dropped contents of the media file at `filePath`, an absolute path
+ * under the assets directory, from the store (`docs/specs/skrynia-local-storage-limit.md`,
+ * "Media"). A graph operation that met the file's `MissingDataError` calls this outside
+ * every graph lock.
+ * @param {MediaCapabilities & import('./transport').TransportCapabilities} capabilities
+ * @param {string} filePath
+ * @returns {Promise<'present' | 'fetched'>} - `present` when its contents were here already.
+ */
+async function fetchDroppedMedia(capabilities, filePath) {
+    const item = mediaItemOfFile(capabilities.environment.eventLogAssetsDirectory(), filePath);
+    if (item === undefined) throw new NotAMediaFileError(filePath);
+    const dropped = await capabilities.mediaLibrary.droppedContents?.(item);
+    if (dropped === undefined) return 'present';
+    const { store, settings, client } = await openJoinedTransport(capabilities);
+    try {
+        await restoreDropped(capabilities, client, settings, item, dropped);
+        return 'fetched';
     } finally {
         await store.close();
     }
@@ -126,7 +231,11 @@ async function storedEventMedia(capabilities, event) {
 }
 
 module.exports = {
+    doneName,
+    fetchDroppedMedia,
     fetchMissingMedia,
+    isDroppedMediaMismatchError,
+    mediaItemOfFile,
     storedEventMedia,
     mediaBytes,
     mediaItemOfPath,

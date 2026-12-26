@@ -9,10 +9,28 @@ const path = require("path");
 /** @typedef {import('../skrynia').MediaItem} MediaItem */
 
 /**
+ * What a file whose contents are dropped stands for: the hash of its contents, and the
+ * manifest on vau.place they come back from.
+ * @typedef {{ sha256: string, source: string }} DroppedMedia
+ */
+
+/**
+ * A browser's media library can drop a file's contents and keep its entry
+ * (`docs/specs/skrynia-local-storage-limit.md`, "Media"); a Node installation's keeps
+ * every file whole and has none of the optional operations.
  * @typedef {object} MediaLibrary
  * @property {() => Promise<Array<MediaItem>>} list - Every original held on this device.
  * @property {(item: MediaItem) => Promise<Uint8Array | undefined>} read - Original or kept bytes.
+ *   Throws `MissingDataError` when the item's contents are dropped.
  * @property {(item: MediaItem, bytes: Uint8Array) => Promise<void>} keep - Keep downloaded bytes.
+ * @property {(item: MediaItem) => Promise<DroppedMedia | undefined>} [droppedContents] - What a
+ *   dropped item stands for, or `undefined` when its contents are here or it is not here.
+ * @property {(item: MediaItem, source: string, admit: (sha256: string) => boolean) => Promise<DroppedMedia | undefined>} [dropContents] -
+ *   Drop the item's contents and keep its entry; `undefined` when nothing was dropped.
+ * @property {(item: MediaItem, bytes: Uint8Array) => Promise<boolean>} [restoreContents] - Write
+ *   a dropped item's contents back; the bytes must be the ones it held.
+ * @property {() => number} [storedFileBytes] - The bytes of every file's contents the
+ *   browser's file system stores, media and the rest.
  */
 
 /**
@@ -37,12 +55,22 @@ async function members(capabilities, directory) {
 }
 
 /**
+ * Where an item is kept under the assets directory.
+ * @param {string} assetsDirectory
+ * @param {MediaItem} item
+ * @returns {string}
+ */
+function mediaItemPath(assetsDirectory, item) {
+    return path.join(assetsDirectory, item.month, item.day, item.eventId, item.filename);
+}
+
+/**
  * @param {MediaLibraryCapabilities} capabilities
  * @param {MediaItem} item
  * @returns {string}
  */
 function itemPath(capabilities, item) {
-    return path.join(capabilities.environment.eventLogAssetsDirectory(), item.month, item.day, item.eventId, item.filename);
+    return mediaItemPath(capabilities.environment.eventLogAssetsDirectory(), item);
 }
 
 /**
@@ -88,4 +116,5 @@ function make(getCapabilities) {
 
 module.exports = {
     make,
+    mediaItemPath,
 };

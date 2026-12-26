@@ -9,6 +9,7 @@
 
 const { dropBlob, fetchBlob, fetchBlobInto } = require('./drop_fetch');
 const { makeMissingDataSource } = require('./missing_data_source');
+const { dropMediaContents } = require('./media');
 const { cleanUpCacheFolder } = require('./cleanup');
 const { isCacheItemPinned, pinCacheItem, pinnedCacheItems } = require('./pins');
 const { LOST_ITEM_MESSAGE, isCacheItemLostError, lostItems } = require('./recovery');
@@ -24,6 +25,7 @@ module.exports = {
     LOST_ITEM_MESSAGE,
     cleanUpCacheFolder,
     dropBlob,
+    dropMediaContents,
     fetchBlob,
     fetchBlobInto,
     isCacheItemLostError,

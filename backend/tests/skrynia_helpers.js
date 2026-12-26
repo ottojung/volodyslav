@@ -51,17 +51,19 @@ async function makeSkryniaWorld(options = {}) {
 }
 
 /**
- * Join `capabilities` (a test host) to `world` as a new device named `label`.
+ * Join `capabilities` (a test host) to `world` as a new device named `label`. Its media
+ * library becomes one held in memory, unless `keepMediaLibrary` keeps the host's own.
  * @param {*} capabilities
  * @param {Awaited<ReturnType<typeof makeSkryniaWorld>>} world
  * @param {string} label
- * @param {{ restoreFrom?: import('../src/skrynia').DeviceName }} [extra]
+ * @param {{ restoreFrom?: import('../src/skrynia').DeviceName, owner?: boolean, keepMediaLibrary?: boolean }} [extra]
  */
 async function joinHost(capabilities, world, label, extra = {}) {
+    const { keepMediaLibrary = false, ...invitation } = extra;
     capabilities.grantTransport = world.store.transport;
-    capabilities.mediaLibrary = makeMemoryMediaLibrary();
+    if (!keepMediaLibrary) capabilities.mediaLibrary = makeMemoryMediaLibrary();
     const browser = capabilities.levelDatabase.databaseKind === "browser";
-    const { link, device } = await world.invite(label, { browser, ...extra });
+    const { link, device } = await world.invite(label, { browser, ...invitation });
     await skryniaSync.joinWithInvitationLink(capabilities, link);
     return { link, device };
 }

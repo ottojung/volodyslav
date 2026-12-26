@@ -14,6 +14,7 @@
 const { Level } = require("level");
 const { fs: fsShim } = require("./shims");
 const { makeVirtualFs } = require("./virtual_fs");
+const { makeBrowserMediaLibrary } = require("./media_library");
 
 /** @typedef {import('../capabilities/root').Capabilities} Capabilities */
 
@@ -78,6 +79,10 @@ async function openHost(options) {
     // The engine's databases here are browser databases: large value rows go to the
     // shared blob table and stored bytes are counted (`skrynia-local-storage-limit.md`).
     capabilities.levelDatabase = { initialize, databaseKind: 'browser' };
+    // Its media library may drop a synced file's contents and keep its entry.
+    capabilities.mediaLibrary = makeBrowserMediaLibrary(
+        capabilities.mediaLibrary, vfs, () => capabilities.environment.eventLogAssetsDirectory()
+    );
     return { capabilities, vfs };
 }
 

@@ -16,6 +16,15 @@ const { holidayActivity } = require('./lock');
 /** @typedef {import('./database/stored_bytes').StoredBytesUsage} StoredBytesUsage */
 
 /**
+ * What a browser stores, as one number the limit applies to: its database's count plus
+ * the contents of every file its file system keeps (photos and recordings, logs, the
+ * release name). A file whose contents are dropped counts nothing, so dropping one
+ * brings `storedBytes` down by its size (`docs/specs/skrynia-local-storage-limit.md`,
+ * "Counting bytes").
+ * @typedef {StoredBytesUsage & { databaseBytes: number, fileBytes: number }} BrowserStoredBytes
+ */
+
+/**
  * Run `procedure` on the live browser database under the exclusive ("holiday") lock, or
  * answer `undefined` when this is not a browser installation or its database does not
  * exist yet.
@@ -53,13 +62,16 @@ async function collectUnusedBlobs(capabilities) {
 }
 
 /**
- * How many bytes the live browser database stores, or `undefined` when nothing is
- * counted.
- * @param {BrowserStorageCapabilities} capabilities
- * @returns {Promise<StoredBytesUsage | undefined>}
+ * How many bytes this browser stores, or `undefined` when nothing is counted (a Node
+ * installation, or a browser with no database yet).
+ * @param {BrowserStorageCapabilities & { mediaLibrary: import('../../media_library').MediaLibrary }} capabilities
+ * @returns {Promise<BrowserStoredBytes | undefined>}
  */
 async function storedBytesUsage(capabilities) {
-    return await withLiveBrowserDatabase(capabilities, async (database) => database.storedBytesUsage());
+    const database = await withLiveBrowserDatabase(capabilities, async (db) => db.storedBytesUsage());
+    if (database === undefined) return undefined;
+    const fileBytes = capabilities.mediaLibrary.storedFileBytes?.() ?? 0;
+    return { ...database, storedBytes: database.storedBytes + fileBytes, databaseBytes: database.storedBytes, fileBytes };
 }
 
 module.exports = {

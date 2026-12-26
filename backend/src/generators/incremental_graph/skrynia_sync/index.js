@@ -14,7 +14,17 @@ const { skryniaCanonicalBootstrapSource } = require('./bootstrap');
 const { joinWithInvitationLink, isJoinError } = require('./join');
 const { cleanUpInvitations, rememberInvitation } = require('./invitations');
 const deviceAdmin = require('./device_admin');
-const { fetchMissingMedia, mediaBytes, storedEventMedia, uploadPendingMedia } = require('./media');
+const {
+    doneName: mediaDoneName,
+    fetchDroppedMedia,
+    fetchMissingMedia,
+    isDroppedMediaMismatchError,
+    mediaBytes,
+    mediaItemOfFile,
+    mediaItemOfPath,
+    storedEventMedia,
+    uploadPendingMedia,
+} = require('./media');
 const { hourPeriod, runUnderLease } = require('./jobs');
 const { measureLiveVolume, measureVolume } = require('./volume');
 const {
@@ -36,7 +46,9 @@ module.exports = {
     deviceAdmin,
     SKRYNIA_TRANSPORT_WORKING_PATH,
     cleanUpInvitations,
+    fetchDroppedMedia,
     fetchMissingMedia,
+    isDroppedMediaMismatchError,
     isJoinError,
     isResetTargetNotFoundError,
     isSkryniaTransportSelected,
@@ -45,6 +57,9 @@ module.exports = {
     makeCacheItemFetcher,
     makeClient,
     mediaBytes,
+    mediaDoneName,
+    mediaItemOfFile,
+    mediaItemOfPath,
     measureLiveVolume,
     measureVolume,
     openJoinedTransport,
