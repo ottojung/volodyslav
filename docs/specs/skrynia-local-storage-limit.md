@@ -19,8 +19,14 @@ are never dropped (stage 6, section "Media", "As built"), and the access
 times, the drop pass over values, Journal runs and media, its schedule in
 the browser engine, the cache cleanup after syncs and the limit setting
 (stage 6a, sections "Access times", "What gets dropped, and when" and
-"Cleaning up", each "As built"). The interface for the limit and its
-warnings is not built (stage 7).
+"Cleaning up", each "As built"), and Settings' storage section with the
+limit, the floor, the warnings and lost items, the memory setting, a pass
+that opens the database once, rebuilding a lost cache item from the
+published Journal, and the end-to-end test that empties the cache folder
+(stage 6b, sections "Settings", "Memory", "When things go wrong" and "Why
+losing the cache folder loses nothing", each "As built"). Not built: a
+migration that carries a dropped value, and Reset this browser from
+vau.place (section "Stages").
 Section "Stages" lists what is built and what is not. Picks are listed in [skrynia-README.md](skrynia-README.md).
 
 ## Plain summary
@@ -729,10 +735,21 @@ when:
   media } (count and bytes each), refused, protectedBytes, stopped }`, where
   `stopped` is `nothing-left` when every candidate was tried and the total is
   still over the limit.
-- **Reaching the database.** Each step opens the live database, or, given
-  `access: openDatabaseAccess(capabilities, db)`, uses one already open (the
-  stage-3 steps take the same optional argument). Either way each step takes
-  the exclusive lock.
+- **Reaching the database.** A pass opens the live database once, at its
+  first step, and keeps it open for every step (`passDatabaseAccess` in
+  `browser_storage.js`); a step that finds the stored replica pointer or the
+  active replica's fingerprint moved since (another instance's
+  synchronization or reset, `matchesStoredActiveReplica`) opens it again.
+  Given `access: openDatabaseAccess(capabilities, db)`, it uses one already
+  open instead. Either way each step takes the exclusive lock. The pass opens
+  the transport store once too, and every step takes it
+  (`withJoinedTransport`), and it scans the value stubs and loads each
+  replica's identifier map once (`value_cache/blob_index.js`), again only
+  after a write to a `values` row or a replica's `global` row since (a
+  counter the write hook keeps). Before stage 6b each value drop reopened
+  the database twice and the transport once, and scanned every value row
+  twice. A test counts the opens and the scans (stage 6b,
+  `storage_limit_pass_opens.test.js`).
 - **One queue.** Passes and `runCacheCleanup` share one mutex.
 
 **Scheduling** (`schedule.js`, wired in `frontend/src/engine/worker.js`): a
@@ -743,7 +760,8 @@ and an entry save that comes while a step holds the lock waits for it. The
 limit is a file `storage-limit` in the working directory (default 200 MB);
 the worker answers a `storage-limit` message, which sets it when the message
 carries `limitBytes` and answers the limit set, and its `storage` answer
-includes the limit. Stage 7 builds the interface.
+includes the limit. Settings' storage section uses both (section
+"Settings").
 
 ## Media
 
@@ -914,13 +932,12 @@ to that number.
   in memory, so this costs no read; dropped contents count nothing, so
   dropping a file brings the total down by its size.
 - **Where it shows.** The engine worker answers a `storage` message with the
-  count (stored bytes, bytes in `blobs`, and for now the bytes outside
-  `blobs` as the floor) and with `navigator.storage.estimate()`, which
-  reports what the browser charges the whole site, including IndexedDB
-  overhead and space not yet reclaimed. Settings will show both; the first
-  build measures how far apart they get. The floor reported for now leaves
-  out merge-node values, which are part of the real floor, and includes old
-  Journal ranges, which can later be dropped.
+  storage report (section "Settings") and with `navigator.storage.estimate()`,
+  which reports what the browser charges the whole site, including IndexedDB
+  overhead and space not yet reclaimed. Settings shows both; how far apart
+  they get is still to be measured on a real browser. Since stage 6b the
+  floor is the total less what may be dropped now and what is not sent yet,
+  so it counts merge-node values and leaves out old Journal ranges.
 
 ## Fetching without holding the graph lock
 
@@ -1295,9 +1312,21 @@ itself, with no question to the user:
   stage 5, when a head row can be dropped too.
 - a range or a large row: read the records from the segments this device's
   current published state names for that author (spec 02), find each one by
-  its coordinate, and check the hash. (Not built in stage 3b:
-  `fetchJournalRange` and the readers pass the cache folder's
-  missing-or-damaged error through.)
+  its coordinate, and check the hash. As built (stage 6b,
+  `skrynia_sync/published_records.js`): the cache folder's fetcher
+  (`skrynia_sync/cache_items.js`), which every reader of dropped rows and
+  `fetchJournalRange` use, is told the range's writer and coordinates; when
+  the cache object is missing or damaged it reads each record of the range
+  through the reader sync uses for a peer, from the state this device has
+  last confirmed (read from the transport store at that moment, so a
+  publish earlier in the same pass is seen), packs them as the drop did, and
+  trusts them only when they hash to the range stub's hash. A failure to
+  reach vau.place passes through and is not taken for a lost item.
+- a value whose record is in a dropped range (stage 6b,
+  `value_cache/recovery.js`): where the record is is read under the
+  exclusive lock, the range is read with no lock held, from the cache folder
+  or, when that object is gone too, from the published segments as above,
+  and the value is trusted when its lowered payload hashes to the stub.
 
 Published bytes are trusted only after a check, never because of where they
 were found. A record read from a segment must hash to what the local side
@@ -1329,10 +1358,13 @@ into the device's own folder; until it does, the way back is spec 03's
 working meanwhile, because an entry save reads only the floor.
 The message says, in plain words: "Some older data kept on vau.place for
 this browser can't be read back. Your entries are safe on vau.place. Reset
-this browser to load them again." As built (stage 3a), `fetchBlob` throws
+this browser to load them again." As built (stage 3a, and for Journal ranges
+stage 6b), `fetchBlob` and the cache folder's Journal fetcher throw
 `CacheItemLostError` with that message, and the transport store keeps the
-item under `cache-lost/<sha256>` (`lostItems`) until it comes back, so
-Settings can show the state later.
+item under `cache-lost/<sha256>` (`skrynia_sync/lost_items.js`, `lostItems`)
+until it comes back. Settings shows how many items are lost, the message,
+and, since Reset this browser from vau.place is not built, how to reset it
+today: a restore link from an owner device's Devices page.
 
 **The cache folder reaches its own limit** (`create` refused with
 `grant_quota_exceeded`). Run the cache cleanup at once (it keeps everything
@@ -1435,6 +1467,23 @@ run damages every object instead of deleting it. The stage that first drops
 anything (stage 4) is not done until this passes, and stage 5 extends it to
 Journal ranges.
 
+**As built (stage 6b, `storage_limit_empty_cache.test.js`).** Two browser
+engines run the scenario of the equivalence test (entries, edits, photos,
+syncs both ways) with a limit of one byte, and a last pass on each drops
+what reading back brought back: values, Journal ranges, large rows and heads
+inside dropped ranges, and photos. Then every object of both cache folders is
+deleted, or, in the second test, overwritten. Every value (read through
+pulls on a cold graph), every Journal record of both replicas and every photo
+equals what the same scenario gives with no limit, and nothing counts as
+lost; the same holds after syncs both ways, and after an identity migration
+of one engine and the first publish after it. Two things in that last step
+are not the browser's real path: the migration runs without its Git
+checkpoint (`checkpointMigration`), which needs Git, and the engine's
+dropped values are fetched back before it, because a migration cannot carry
+a dropped value yet (its unifier, its transported occurrences and its
+verification read every value whole; section "Stages"). Dropped Journal
+ranges are carried as stubs and read back from the published segments.
+
 ## Why not the synced Journal
 
 The design before Dec 26 uploaded nothing: a dropped value came back from
@@ -1452,6 +1501,41 @@ a second copy of it on vau.place: a fetch is one `get` of a name that never
 changes, checked by its hash. The synced Journal stays as the way back when a
 cache object is lost.
 
+## Settings (built, stage 6b)
+
+Settings (the Configuration page, `frontend/src/ConfigPage/StorageCard.jsx`)
+has a section "Storage on this device", in the browser build only. It asks
+the engine worker (`storage`, `storage-limit`, `memory` messages) and shows:
+
+- **The limit**, in whole MB (default 200), with the smallest one accepted
+  beside it. A smaller one is refused on the page and again by the worker
+  (`StorageLimitBelowFloorError`). The smallest is the floor divided by 0.9
+  (a pass drops to 90% of the limit) plus 10 MB of room to grow, rounded up
+  to whole MB (`storage_limit/report.js`, `minimumLimitFor`).
+- **What Volodyslav counts**: the total and its data and file parts; of it,
+  what may be moved to vau.place now (every candidate a pass would try,
+  values only when they pass the synced test), what is not on vau.place yet
+  (this device's own Journal rows after its published end, and photos or
+  recordings without `media-done`), and the floor, the rest.
+- **What the browser reports** for the whole site
+  (`navigator.storage.estimate()`), and that it counts its own overhead too.
+  What the cache folder on vau.place holds is not shown: it is not known
+  without listing the folder.
+- **The last drop pass** since the app opened, in plain words: when, how many
+  items and bytes it moved, the total before and after, and why it stopped
+  when that was not "nothing left".
+- **Over the limit, and why**: by how much, and one sentence per reason:
+  offline, not joined, no cache folder yet, vau.place did not answer, the
+  cache folder is full, everything that can go has gone, data not sent yet,
+  or the floor alone past 90% of the limit; with none of these (no pass has
+  run yet), that the next pass makes room within a few minutes.
+- **Lost items**: how many, the message above, and how to reset today.
+- **The memory setting** (section "Memory").
+
+The report is counted when Settings opens: it reads the value stubs, the
+Journal runs a pass would offer, and each value's record once. A pass is not
+held back while it is counted.
+
 ## Memory (coordinator's pick, marked as such)
 
 Settings keeps a memory setting, because Lemko asked to "limit the disk and
@@ -1461,6 +1545,28 @@ segments a batch holds open, and how many fetched rows stay pinned. The
 interface text says: "This caps what Volodyslav keeps in memory to go
 faster. One large operation, such as an update of the app's data format,
 can need more for a while."
+
+**As built (stage 6b, `incremental_graph/memory_caps.js`).** One number, in
+whole MB (default 128, at least 16), kept in the file `memory-cap` of the
+working directory and applied when the engine opens and when it is saved.
+It is shared out among the caches that exist:
+
+- the copy of the retained replay state kept between commits
+  (`journal_store/retained_registry.js`): kept only at 32 MB or more; without
+  it each commit reads the summary from its shards again;
+- decoded segments one sync keeps while it reads a peer
+  (`skrynia_sync/peer_reader.js`): half the cap at about 1 MB a segment, 4 to
+  64;
+- the graph's cache of node instantiations (`lru_cache.js`): a quarter of
+  the cap at about 1 KB a node, 1,000 to 10,000; a graph made after the
+  change uses it.
+
+The default gives each cache what it had before. The sizes per item are
+estimates, not measurements. Fetched items that an operation pins are only
+names (their bytes are written back to the database), so there is nothing to
+cap there; "how many segments a batch holds open" is the sync's segment
+cache above. Settings shows the interface text above and says whether the
+summary copy is kept at the chosen setting.
 
 What it can't cap: the entry list loaded whole (a few MB, held a few times
 during a pull and its encoding), the identifier map, the worker's own code,
@@ -1566,12 +1672,12 @@ and drops so the numbers can be checked.
 | 2 | the `blobs` table, the byte count, the local blob cleanup after each sync, the `storage` message | built (`533965da`, `febcd6ae`) |
 | 3 | `G_cache` for new and already-joined browsers, the room check, removal and restore that revoke it and empty its folder (spec 03, "What the code does"); cache keys in `skrynia/layout.js` | built, except raising a cap |
 | 3a | the cache folder client (`skrynia/cache_folder.js`: put by hash with `head` settling, chunks, checked get, list, delete with the hash `head` reports); for values, `dropBlob` with the synced test, `fetchBlob`, rebuilding from the local record, the lost-item state, pins and the cache cleanup (`value_cache/`), which the drop pass of stage 6a calls | built |
-| 4 | the access-time table; the drop pass for values, calling stage 3a; running the cache cleanup after syncs; the pull loop and its rethrows; carrying value stubs through migrations and comparing by hash in the unifier; the end-to-end test that empties the cache folder | the pull loop and its rethrows built (section "Fetching without holding the graph lock", "As built (stage 4, the pull loop)"), with hidden reads, the old value compared by hash, reads outside a pull and the screens' "needs vau.place"; the access times, the drop pass and the cache cleanup after syncs built in stage 6a; carrying value stubs through migrations, comparing by hash in the unifier and the end-to-end test that empties the cache folder not built |
-| 3b | for the Journal, as calls the drop pass of stage 6a makes: range stubs (a large row as a range of one row) and header stubs (`journal_store/journal_stub.js`); every reader in the table above reading through `dropped_rows.js`, fetching only inside a maintenance pass (`skrynia_sync/cache_items.js`); `dropJournalRange`, `fetchJournalRange` and the candidates a drop pass would pick (`journal_cache/`); the head invariant in the shard writer and the cold-start fallback; carrying Journal stubs through an identity migration and fetching them in the first publish after it; exact byte counting of drops and restores; cache cleanup counting range stubs | built, except: rebuilding a lost range from the published segments; writing the header stub back in the fallback; the repair before the next commit after a cold read met a head without one; fetching and rewriting dropped rows for a codec that changes records |
-| 5 | the drop pass over Journal ranges, with the end-to-end test that empties the cache folder | the drop pass over Journal runs built in stage 6a; the end-to-end test that empties the cache folder not built |
+| 4 | the access-time table; the drop pass for values, calling stage 3a; running the cache cleanup after syncs; the pull loop and its rethrows; carrying value stubs through migrations and comparing by hash in the unifier; the end-to-end test that empties the cache folder | the pull loop and its rethrows built (section "Fetching without holding the graph lock", "As built (stage 4, the pull loop)"), with hidden reads, the old value compared by hash, reads outside a pull and the screens' "needs vau.place"; the access times, the drop pass and the cache cleanup after syncs built in stage 6a; the end-to-end test built in stage 6b; carrying value stubs through migrations and comparing by hash in the unifier not built: a version migration of a browser with a dropped value fails (`UnificationReadError` wrapping `MissingDataError`) before its cutover, so the old replica is untouched |
+| 3b | for the Journal, as calls the drop pass of stage 6a makes: range stubs (a large row as a range of one row) and header stubs (`journal_store/journal_stub.js`); every reader in the table above reading through `dropped_rows.js`, fetching only inside a maintenance pass (`skrynia_sync/cache_items.js`); `dropJournalRange`, `fetchJournalRange` and the candidates a drop pass would pick (`journal_cache/`); the head invariant in the shard writer and the cold-start fallback; carrying Journal stubs through an identity migration and fetching them in the first publish after it; exact byte counting of drops and restores; cache cleanup counting range stubs | built, except: writing the header stub back in the fallback; the repair before the next commit after a cold read met a head without one; fetching and rewriting dropped rows for a codec that changes records |
+| 5 | the drop pass over Journal ranges, with the end-to-end test that empties the cache folder | built: the drop pass over Journal runs in stage 6a; rebuilding a lost range from the published segments and the end-to-end test in stage 6b |
 | 6 | dropping the contents of uploaded media | built (section "Media", "As built"): the marker in the file's entry, `dropMediaContents`, `MissingDataError` for item `media`, fetching back through the pull loop and the assets route, the page's "Needs vau.place", files in the byte count; also the entry save's declared reads (`ENTRY_SAVE_READS`) that the value drop refuses; the drop pass of stage 6a is what drops them |
 | 6a | the access times; the drop pass over values, Journal runs and media; its schedule in the engine; the cache cleanup after syncs; the limit setting read by the worker; the assets route's fetch-back pinned and under the exclusive lock | built (sections "Access times", "What gets dropped, and when", "Cleaning up" and "Media", each "As built"), with a test that runs the same two-browser scenario with and without a limit of one byte and finds the same values, records, published objects and photos |
-| 7 | Settings: the limit, the floor, the memory setting and the warnings | not built (6b: the worker answers `storage-limit` and reports the limit) |
+| 6b | Settings: the limit, the floor, the memory setting, the warnings and lost items; a pass that opens the database and the transport once; rebuilding a lost cache item from the published Journal; the end-to-end test that empties the cache folder | built (sections "Settings", "Memory", "When things go wrong", "Why losing the cache folder loses nothing", each "As built"), except: Reset this browser from vau.place (Settings says how to reset with a restore link instead), and what the cache folder holds (not shown) |
 
 Stage 4 can start right after stage 3: value stubs are already in their
 final form. Since stage 6a the browser engine drops by itself whenever its
