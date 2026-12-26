@@ -12,19 +12,24 @@ const {
     GRAPH_SCHEME_KEY,
     LAST_NODE_INDEX_KEY,
     isJournalText,
+    journalKeyToString,
     journalTextToString,
+    makeMissingDataError,
 } = require('../database');
 const {
     JOURNAL_STATE_KEY,
-    makeJournalRecordKey,
+    currentJournalItemFetcher,
+    looksLikeStub,
+    rangesOfJournal,
     readCommittedWriterState,
+    recordRowAt,
+    resolvedRecordRows,
+    sequenceOfRecordKey,
 } = require('../journal_store');
 const {
     isJournalError,
     journalAuthorToString,
     journalSequenceToString,
-    makeJournalAuthor,
-    makeJournalSequence,
 } = require('../journal');
 
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
@@ -98,42 +103,36 @@ async function readCommittedCut(rootDatabase) {
 }
 
 /**
- * @param {string} author
- * @param {bigint} sequence
- * @returns {import('../database/types').JournalKey}
- */
-function recordKey(author, sequence) {
-    const a = makeJournalAuthor(author);
-    if (isJournalError(a)) throw a;
-    const s = makeJournalSequence(sequence.toString());
-    if (isJournalError(s)) throw s;
-    const key = makeJournalRecordKey(a, s);
-    if (isJournalError(key)) throw key;
-    return key;
-}
-
-/**
  * Record texts of one author in the active replica, in order.
+ *
+ * Each row's key is checked against the coordinate it should hold, and a stub's text
+ * is never yielded as a record (`docs/specs/skrynia-local-storage-limit.md`, "Readers
+ * of local Journal rows"). A dropped row is read from its range only when `fetching` is
+ * set, by the running maintenance pass's fetcher; otherwise it is `MissingDataError`.
  * @param {RootDatabase} rootDatabase
  * @param {string} author
+ * @param {boolean} [fetching] - Read dropped ranges from the cache folder (after a migration).
  * @returns {import('../../../skrynia').RecordTexts}
  */
-function localRecordTexts(rootDatabase, author) {
+function localRecordTexts(rootDatabase, author, fetching = false) {
     const journal = rootDatabase.replicaJournalSublevel(rootDatabase.currentReplicaName());
+    const fetcher = fetching ? currentJournalItemFetcher() : undefined;
     return async function* texts(start, end) {
         let expected = start;
-        for await (const [, value] of journal.iterator({ gte: recordKey(author, start), lte: recordKey(author, end) })) {
-            if (!isJournalText(value)) {
-                throw new LocalCutError('local record ' + author + ':' + expected.toString() + ' is not text');
+        for await (const [key, text] of resolvedRecordRows(journal, author, start, end, fetcher)) {
+            if (sequenceOfRecordKey(journalKeyToString(key)) !== expected || looksLikeStub(text)) {
+                throw new LocalCutError('local record ' + author + ':' + expected.toString() + ' is not held as a record');
             }
-            yield journalTextToString(value);
+            yield text;
             expected += BigInt(1);
         }
     };
 }
 
 /**
- * The text of one local record, or `undefined` when the active replica lacks it.
+ * The text of one local record, or `undefined` when the active replica lacks it. A
+ * dropped record is `MissingDataError`, never `undefined`, because `undefined` means
+ * that the record was rolled back.
  * @param {RootDatabase} rootDatabase
  * @param {string} author
  * @param {bigint} sequence
@@ -141,8 +140,13 @@ function localRecordTexts(rootDatabase, author) {
  */
 async function localRecordText(rootDatabase, author, sequence) {
     const storage = rootDatabase.schemaStorageForReplica(rootDatabase.currentReplicaName());
-    const value = await storage.journal.get(recordKey(author, sequence));
-    return isJournalText(value) ? journalTextToString(value) : undefined;
+    const row = await recordRowAt(rangesOfJournal(storage.journal), author, sequence);
+    if (row.status === 'record') return looksLikeStub(row.text) ? undefined : row.text;
+    if (row.status === 'absent') return undefined;
+    if (row.range === undefined) {
+        throw new LocalCutError('local record ' + author + ':' + sequence.toString() + ' is a stub with no range');
+    }
+    throw makeMissingDataError('journal ' + row.range.key, row.range.stub.sha256);
 }
 
 module.exports = {

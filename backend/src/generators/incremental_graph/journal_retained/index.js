@@ -56,6 +56,9 @@ const {
 } = require("./state_codec");
 const { RETAINED_STATE_FORMAT, RETAINED_STATE_VERSION } = require("./state_codec_records");
 const {
+    decodeHeadHeader,
+    encodeHeadHeader,
+    headHeaderOf,
     headHeaderWithHash,
     isDeleteHeadHeader,
     isValueHeadHeader,
@@ -86,7 +89,10 @@ module.exports = {
     serializeRetainedReplayState,
     countEligibleProofEdges,
     eligibleProofEdgeUnion,
+    decodeHeadHeader,
+    encodeHeadHeader,
     ensureIndex,
+    headHeaderOf,
     headHeaderWithHash,
     isDeleteHeadHeader,
     isHeadPayloadNotLoadedError,

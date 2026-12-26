@@ -71,6 +71,7 @@ const { gitCanonicalBootstrapSource } = require('./journal_git_bootstrap');
 const skryniaSync = require('./skrynia_sync');
 const browserStorage = require('./browser_storage');
 const valueCache = require('./value_cache');
+const journalCache = require('./journal_cache');
 const {
     compareMergeStamps,
     isCohortBootstrapSource,
@@ -197,6 +198,7 @@ module.exports = {
     skryniaSync,
     browserStorage,
     valueCache,
+    journalCache,
     makeCanonicalMigrationChain,
     canonicalNextJournalVersion,
     resolveCanonicalMigrationChain,

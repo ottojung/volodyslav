@@ -16,9 +16,10 @@ const {
     journalKeyToString, journalTextToString, stringToJournalKey,
 } = require("../database");
 const {
-    deserializeRetainedReplayState, headHeaderWithHash, makeRetainedHead,
+    decodeHeadHeader, deserializeRetainedReplayState, headHeaderWithHash, makeRetainedHead,
 } = require("../journal_retained");
-const { encodeRecordCoordinate } = require("./record_coordinate_key");
+const { fetchRangeRows, rangesOfJournal, recordRowAt } = require("./dropped_rows");
+const { currentJournalItemFetcher } = require("./journal_item_fetcher");
 const {
     NODE_PREFIX, emptyStateFromMetadata, shardKeyText,
 } = require("./retained_shard_codec");
@@ -34,7 +35,12 @@ const { ZERO_DIGEST, memberDigest, xorDigest } = require("./retained_shard_integ
  * The header of one node's head record, as a cold start keeps it.
  *
  * This is the one place a cold start turns a head reference into header fields, so
- * a head row which no longer holds its payload can be read here too.
+ * a head row which no longer holds its payload can be read here too. A head in a
+ * dropped range keeps a header stub at its key (`journal_stub.js`), whose hash is
+ * checked against the shard's and whose header is taken as it is, with no fetch. A
+ * head with neither its row nor a header stub, inside a dropped range, breaks the rule
+ * every step that admits a head keeps (`retained_shard_writer.js`); it is read from its
+ * range when a maintenance pass is running, and is `MissingDataError` otherwise.
  *
  * @param {JournalDatabase} journalDatabase
  * @param {string} recordIdText
@@ -45,21 +51,25 @@ const { ZERO_DIGEST, memberDigest, xorDigest } = require("./retained_shard_integ
 async function readHeadHeader(journalDatabase, recordIdText, node, expectedHash) {
     const id = parseJournalRecordId(recordIdText);
     if (id instanceof Error) return id;
-    const key = stringToJournalKey(
-        "record|" + journalAuthorToString(id.author) + "|" +
-        encodeRecordCoordinate(journalSequenceToString(id.sequence))
-    );
-    let raw;
-    for await (const [recordKey, text] of journalDatabase.entries({
-        gte: key, lte: key, limit: 1,
-    })) {
-        if (recordKey === key) raw = text;
-        break;
-    }
-    if (raw === undefined) {
+    const sequence = BigInt(journalSequenceToString(id.sequence));
+    const row = await recordRowAt(rangesOfJournal(journalDatabase), journalAuthorToString(id.author), sequence);
+    if (row.status === 'absent') {
         return makeJournalSourceReadError("the retained summary names a missing head record " + recordIdText);
     }
-    const text = journalTextToString(raw);
+    if (row.status === 'stub') {
+        if (row.stub.sha256 !== expectedHash) {
+            return makeJournalSourceReadError("a retained head's header stub differs from the committed shard hash");
+        }
+        const header = decodeHeadHeader({ record: row.stub.header, hash: expectedHash });
+        if (header instanceof Error) return header;
+        if (nodeKeyToCanonicalString(header.node) !== node || journalRecordIdToString(header.id) !== recordIdText) {
+            return makeJournalSourceReadError("a retained head shard disagrees with its header stub");
+        }
+        return header;
+    }
+    const text = row.status === 'record'
+        ? row.text
+        : (await fetchRangeRows(row.range, currentJournalItemFetcher())).get(sequence) ?? '';
     if (createHash("sha256").update(text, "utf8").digest("hex") !== expectedHash) {
         return makeJournalSourceReadError(
             "the retained head record's content differs from the committed shard hash"

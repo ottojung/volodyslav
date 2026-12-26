@@ -26,6 +26,7 @@ const {
 } = require('./transport');
 const errors = require('./errors');
 const { takeUpCacheFolder } = require('./cache_token');
+const { makeCacheItemFetcher, withMaintenanceFetching } = require('./cache_items');
 
 /** @typedef {import('./synchronize').SkryniaCapabilities} SkryniaCapabilities */
 /** @typedef {import('./media').MediaLibrary} MediaLibrary */
@@ -41,6 +42,7 @@ module.exports = {
     isSkryniaTransportSelected,
     joinWithInvitationLink,
     listResetTargets,
+    makeCacheItemFetcher,
     makeClient,
     mediaBytes,
     measureLiveVolume,
@@ -57,4 +59,5 @@ module.exports = {
     synchronizeSkryniaNoLock,
     takeUpCacheFolder,
     uploadPendingMedia,
+    withMaintenanceFetching,
 };

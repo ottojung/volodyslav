@@ -59,9 +59,14 @@ const {
     deserializeWriterState,
     journalRetainsRecords,
     makeJournalRecordKey,
+    currentJournalItemFetcher,
+    rangesOfJournal,
     readCommittedWriterState,
     readJournalSource,
+    recordRowAt,
+    resolvedRecordText,
 } = require('../journal_store');
+const { createHash } = require('node:crypto');
 
 /** @typedef {import('../database/root_database').SchemaStorage} SchemaStorage */
 /** @typedef {Parameters<typeof readJournalSource>[0]} ReplicaJournalSublevel */
@@ -198,6 +203,28 @@ async function isSourceSnapshotIncorporated(request) {
 }
 
 /**
+ * Whether the replica holds `text` as the record at one coordinate. A dropped record is
+ * compared by the hash its header stub keeps, or read from its range by the running
+ * maintenance pass (`journal_store/dropped_rows.js`).
+ *
+ * @param {SchemaStorage} storage
+ * @param {import('../journal/types').JournalAuthor} author
+ * @param {import('../journal/types').JournalSequence} sequence
+ * @param {string} text
+ * @returns {Promise<boolean>}
+ */
+async function holdsText(storage, author, sequence, text) {
+    const ranges = rangesOfJournal(storage.journal);
+    const name = journalAuthorToString(author);
+    const coordinate = BigInt(journalSequenceToString(sequence));
+    const row = await recordRowAt(ranges, name, coordinate);
+    if (row.status === 'record') return row.text === text;
+    if (row.status === 'stub') return row.stub.sha256 === createHash('sha256').update(text, 'utf8').digest('hex');
+    if (row.status === 'absent') return false;
+    return await resolvedRecordText(ranges, name, coordinate, currentJournalItemFetcher()) === text;
+}
+
+/**
  * Whether the replica holds the same last records as the snapshot of every writer the
  * snapshot's committed frontier names.
  *
@@ -217,9 +244,8 @@ async function holdsSameRecords(storage, source, frontier) {
             if (key instanceof Error) {
                 return { same: false };
             }
-            const own = await storage.journal.get(key);
             const theirs = await source.readJournalText(journalKeyToString(key));
-            if (own === undefined || theirs === undefined || journalTextToString(own) !== theirs) {
+            if (theirs === undefined || !await holdsText(storage, author, sequence, theirs)) {
                 return { same: false };
             }
             const record = tryDecodeJournalRecord(theirs);

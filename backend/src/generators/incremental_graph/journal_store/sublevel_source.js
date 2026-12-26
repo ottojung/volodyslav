@@ -65,11 +65,12 @@ const {
 const { reconcileCommittedFrontier, reconcileRetainedWriterHead } = require('./writer_head');
 const {
     journalKeyToString,
-    journalTextToString,
     stringToJournalKey,
 } = require('../database');
 const { makeJournalRecordKey } = require('./journal_database');
 const { decodeRecordCoordinate } = require('./record_coordinate_key');
+const { resolvedRecordRows } = require('./dropped_rows');
+const { currentJournalItemFetcher } = require('./journal_item_fetcher');
 
 const RECORD_KEY_PREFIX = 'record|';
 
@@ -95,27 +96,6 @@ function recordRangeOf(author) {
         gte: stringToJournalKey(prefix),
         lte: stringToJournalKey(prefix + RANGE_UPPER_BOUND),
     };
-}
-
-/**
- * The key range one writer's records from `fromSequence` occupy.
- *
- * The lower bound is the padded key of the first coordinate, so a reader which
- * opens this range reads the writer's missing suffix without reading the prefix
- * before it. The upper bound is the same writer-family bound `recordRangeOf`
- * uses, so the range is exactly the coordinates at or above `fromSequence`.
- *
- * @param {JournalAuthor} author
- * @param {JournalSequence} fromSequence
- * @returns {{gte: JournalKey, lte: JournalKey} | JournalError}
- */
-function recordRangeFromOf(author, fromSequence) {
-    const gte = makeJournalRecordKey(author, fromSequence);
-    if (gte instanceof Error) {
-        return gte;
-    }
-    const prefix = RECORD_KEY_PREFIX + journalAuthorToString(author) + '|';
-    return { gte, lte: stringToJournalKey(prefix + RANGE_UPPER_BOUND) };
 }
 
 /**
@@ -320,26 +300,28 @@ function retainedLengthTexts(lengths) {
  *
  * This is the one place a durable record range becomes a `PrefixReader`, shared by
  * the whole-prefix reader and the positioned suffix reader so both decide the
- * no-holes/no-overrun rule by the same `readerOverRecordSupply` state.
+ * no-holes/no-overrun rule by the same `readerOverRecordSupply` state. The rows come
+ * through `resolvedRecordRows`, so a dropped row is read from its range, fetched by the
+ * running maintenance pass, or the read throws `MissingDataError` naming the range.
  *
  * @param {string} name
  * @param {JournalRanges} journalSublevel
  * @param {JournalAuthor} author
- * @param {JournalKey} gte
- * @param {JournalKey} lte
  * @param {JournalSequence} claimed
  * @param {JournalSequence} [startSequence]
  * @returns {PrefixReader}
  */
-function readerOverRange(name, journalSublevel, author, gte, lte, claimed, startSequence) {
-    const iterator = journalSublevel.iterator({ gte, lte })[Symbol.asyncIterator]();
+function readerOverRange(name, journalSublevel, author, claimed, startSequence) {
+    const start = startSequence === undefined ? BigInt(0) : BigInt(journalSequenceToString(startSequence));
+    const end = BigInt(journalSequenceToString(claimed));
+    const iterator = resolvedRecordRows(journalSublevel, name, start, end, currentJournalItemFetcher());
     const reader = readerOverRecordSupply(name, async () => {
         const step = await iterator.next();
         if (step.done === true) {
             return undefined;
         }
         const [key, text] = step.value;
-        const record = tryDecodeJournalRecord(journalTextToString(text));
+        const record = tryDecodeJournalRecord(text);
         if (record instanceof Error) {
             return record;
         }
@@ -359,7 +341,7 @@ function readerOverRange(name, journalSublevel, author, gte, lte, claimed, start
     return {
         ...reader,
         async close() {
-            await iterator.return?.();
+            await iterator.return(undefined);
         },
     };
 }
@@ -405,12 +387,7 @@ function makeStreamingJournalSource(lengths, journalSublevel) {
                     ZERO_JOURNAL_SEQUENCE
                 );
             }
-            const { gte } = recordRangeOf(author);
-            const through = makeJournalRecordKey(author, claimed);
-            if (through instanceof Error) {
-                return readerOverRecordSupply(name, async () => through, claimed);
-            }
-            return readerOverRange(name, journalSublevel, author, gte, through, claimed);
+            return readerOverRange(name, journalSublevel, author, claimed);
         },
         suffixReaderOf(author, fromSequence) {
             const name = journalAuthorToString(author);
@@ -423,18 +400,10 @@ function makeStreamingJournalSource(lengths, journalSublevel) {
                     fromSequence
                 );
             }
-            const range = recordRangeFromOf(author, fromSequence);
-            if (range instanceof Error) {
-                return readerOverRecordSupply(name, async () => range, claimed, fromSequence);
-            }
-            const through = makeJournalRecordKey(author, claimed);
-            if (through instanceof Error) {
-                return readerOverRecordSupply(name, async () => through, claimed, fromSequence);
-            }
             if (compareJournalSequence(fromSequence, claimed) > 0) {
                 return readerOverRecordSupply(name, async () => undefined, claimed, fromSequence);
             }
-            return readerOverRange(name, journalSublevel, author, range.gte, through, claimed, fromSequence);
+            return readerOverRange(name, journalSublevel, author, claimed, fromSequence);
         },
     };
 }

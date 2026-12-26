@@ -75,8 +75,11 @@ async function internalEnsureInitialized(interfaceInstance) {
         return interfaceInstance._incrementalGraph;
     }
     const capabilities = interfaceInstance._getCapabilities();
+    // The engine's start is a maintenance pass: a migration, or a cold read of a head
+    // whose row is dropped, may fetch from this browser's cache folder.
     return await holidayActivity(capabilities.sleeper, async () => {
-        return await internalEnsureInitializedNoLock(interfaceInstance);
+        return await skryniaSync.withMaintenanceFetching(capabilities,
+            async () => await internalEnsureInitializedNoLock(interfaceInstance));
     });
 }
 
@@ -339,8 +342,10 @@ async function internalCanonicalBootstrapGate(capabilities, database, nodeDefs) 
  */
 async function internalSynchronizeDatabase(interfaceInstance, options) {
     await whileReplacingGraph(interfaceInstance, async () => {
-        await holidayActivity(interfaceInstance._getCapabilities().sleeper, async () => {
-            await internalSynchronizeDatabaseNoLock(interfaceInstance, options);
+        const capabilities = interfaceInstance._getCapabilities();
+        await holidayActivity(capabilities.sleeper, async () => {
+            await skryniaSync.withMaintenanceFetching(capabilities,
+                async () => await internalSynchronizeDatabaseNoLock(interfaceInstance, options));
         });
     });
 }

@@ -27,6 +27,7 @@ const { JournalRequiredError, StoreIntegrityError } = require('./errors');
 const { uploadPendingMedia } = require('./media');
 const { cleanUpInvitations } = require('./invitations');
 const { takeUpCacheFolder } = require('./cache_token');
+const { withCacheFetching } = require('./cache_items');
 
 /** @typedef {import('../database/synchronize').Capabilities & import('./transport').TransportCapabilities & import('./media').MediaCapabilities} SkryniaCapabilities */
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
@@ -98,6 +99,9 @@ async function importPeer(capabilities, state, client, root, pinned, options) {
 }
 
 /**
+ * Synchronize with vau.place. The caller holds the exclusive lock, so this is a
+ * maintenance pass, and a dropped Journal range it meets is fetched from this browser's
+ * cache folder (`cache_items.js`).
  * @param {SkryniaCapabilities} capabilities
  * @param {SkryniaSyncOptions} options
  * @returns {Promise<void>}
@@ -108,6 +112,16 @@ async function synchronizeSkryniaNoLock(capabilities, options) {
         throw new JournalDatabaseNotStartedError('synchronization');
     }
     const transport = await openJoinedTransport(capabilities);
+    await withCacheFetching(capabilities, transport, async () => await synchronizeInPass(capabilities, options, transport));
+}
+
+/**
+ * @param {SkryniaCapabilities} capabilities
+ * @param {SkryniaSyncOptions} options
+ * @param {Awaited<ReturnType<typeof openJoinedTransport>>} transport - Closed when the pass ends.
+ * @returns {Promise<void>}
+ */
+async function synchronizeInPass(capabilities, options, transport) {
     const { store, settings, client } = transport;
     /** @type {{ rootDatabase: RootDatabase }} */
     const state = { rootDatabase: await getRootDatabase(capabilities) };

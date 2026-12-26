@@ -22,6 +22,7 @@ const { snapshotFromHeldRecords } = require('../journal_git_recovery');
 const { listPeers, pinPeer } = require('./peers');
 const { makePeerReader } = require('./peer_reader');
 const { openJoinedTransport } = require('./transport');
+const { withCacheFetching } = require('./cache_items');
 const { publishLocalJournal } = require('./publish');
 const { uploadPendingMedia } = require('./media');
 const { readAllRecords } = require('./records');
@@ -85,6 +86,9 @@ async function listResetTargets(capabilities) {
 }
 
 /**
+ * Reset to another device's published state. The caller holds the exclusive lock, so
+ * this is a maintenance pass that fetches the dropped Journal ranges it meets
+ * (`cache_items.js`).
  * @param {SkryniaCapabilities} capabilities
  * @param {{ target: string, journalReset: ResetReceiverToSnapshot, mergeOf: import('../journal').MergeOf }} options
  * @returns {Promise<void>}
@@ -94,7 +98,18 @@ async function resetSkryniaNoLock(capabilities, options) {
     if ((await capabilities.checker.directoryExists(livePath)) === null) {
         throw new JournalDatabaseNotStartedError('reset');
     }
-    const { store, settings, client } = await openJoinedTransport(capabilities);
+    const transport = await openJoinedTransport(capabilities);
+    await withCacheFetching(capabilities, transport, async () => await resetInPass(capabilities, options, transport));
+}
+
+/**
+ * @param {SkryniaCapabilities} capabilities
+ * @param {{ target: string, journalReset: ResetReceiverToSnapshot, mergeOf: import('../journal').MergeOf }} options
+ * @param {Awaited<ReturnType<typeof openJoinedTransport>>} transport - Closed when the pass ends.
+ * @returns {Promise<void>}
+ */
+async function resetInPass(capabilities, options, transport) {
+    const { store, settings, client } = transport;
     let database = await getRootDatabase(capabilities);
     const context = {
         client, settings, store,

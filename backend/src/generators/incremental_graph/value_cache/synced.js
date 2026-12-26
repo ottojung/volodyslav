@@ -21,7 +21,7 @@
 
 const { createHash } = require('crypto');
 const { deserializeNodeKey, journalTextToString } = require('../database');
-const { decodeJournalOccurrenceText, makeJournalOccurrenceKeyOfCanonical, makeJournalRecordKey } = require('../journal_store');
+const { decodeJournalOccurrenceText, looksLikeStub, makeJournalOccurrenceKeyOfCanonical, makeJournalRecordKey } = require('../journal_store');
 const { isJournalError, journalAuthorToString, journalSequenceToString, parseJournalRecordId } = require('../journal');
 
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
@@ -39,7 +39,7 @@ const { isJournalError, journalAuthorToString, journalSequenceToString, parseJou
 
 /**
  * The record a replica names as the current value of the node `nodeKey`, or
- * `undefined` when it names none or its row is not stored.
+ * `undefined` when it names none or its row is not stored or is dropped.
  * @param {RootDatabase} db
  * @param {'x' | 'y'} replica
  * @param {string} nodeKey - The node's canonical key text.
@@ -56,7 +56,8 @@ async function currentValueRecord(db, replica, nodeKey) {
     const recordKey = makeJournalRecordKey(id.author, id.sequence);
     if (isJournalError(recordKey)) return undefined;
     const text = await journal.get(recordKey);
-    if (text === undefined) return undefined;
+    // A dropped record (absent, or a header stub) holds no payload to check.
+    if (text === undefined || looksLikeStub(journalTextToString(text))) return undefined;
     return {
         author: journalAuthorToString(id.author),
         sequence: BigInt(journalSequenceToString(id.sequence)),

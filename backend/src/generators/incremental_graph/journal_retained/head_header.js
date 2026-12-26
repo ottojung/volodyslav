@@ -47,8 +47,11 @@ const {
  *     against the record's stored text.
  *   - `decodeHeadHeader(value)`: copies the fields of the stand-in record that
  *     `encodeHeadHeader` wrote from a header, which are that header's own fields,
- *     and keeps the hash that header carried. Its only caller decodes the
- *     in-memory text `serializeRetainedReplayState` produced.
+ *     and keeps the hash that header carried. Its callers decode the in-memory
+ *     text `serializeRetainedReplayState` produced, and, in `readHeadHeader`, a
+ *     header stub of a dropped head row, whose header `encodeHeadHeader` wrote from
+ *     the head's own header (`headerStubOf` callers) and whose hash `readHeadHeader`
+ *     checks against the shard's before decoding it.
  */
 class ValueHeadHeaderClass {
     /** @type {"value"} */

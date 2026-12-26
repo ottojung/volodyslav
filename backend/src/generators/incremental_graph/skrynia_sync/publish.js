@@ -204,7 +204,9 @@ async function planPublish(rootDatabase, context) {
     const objects = new Map();
     const migrated = previous !== undefined && previous.databaseVersion !== cut.databaseVersion;
     for (const [author, end] of [...cut.frontier].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-        const texts = localRecordTexts(rootDatabase, author);
+        // After a migration every segment is encoded again, dropped ranges included,
+        // so only then may the reader fetch them from the cache folder.
+        const texts = localRecordTexts(rootDatabase, author, migrated);
         let layout = published?.layouts[author];
         if (layout !== undefined && migrated) {
             const again = await skrynia.reencodeLayout(author, layout, texts);

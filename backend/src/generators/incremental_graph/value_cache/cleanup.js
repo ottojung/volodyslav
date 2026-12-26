@@ -4,7 +4,8 @@
  *
  * Under the exclusive lock, the set of items in use is built from every value stub of
  * both replicas and the synchronization staging namespace, whether its blob is stored
- * locally or dropped, and from the items pinned in memory (an upload set among them).
+ * locally or dropped, from every Journal range stub of both replicas, and from the items
+ * pinned in memory (an upload set among them).
  * The folder is then listed with no lock held, and every key whose item is not in use
  * is deleted with the hash `head` reports, so a damaged object is deleted too. An item
  * pinned while the cleanup runs is kept as well. A cleanup that stops halfway leaves
@@ -15,6 +16,7 @@ const skrynia = require('../../../skrynia');
 const { openJoinedTransport } = require('../skrynia_sync');
 const { withLiveBrowserDatabase } = require('../browser_storage');
 const { isCacheItemPinned, pinnedCacheItems } = require('./pins');
+const { isRangeStub, parseJournalStub } = require('../journal_store');
 
 /** @typedef {import('./drop_fetch').ValueCacheCapabilities} ValueCacheCapabilities */
 
@@ -42,7 +44,13 @@ async function cleanUpCacheFolder(capabilities) {
         const none = new Map();
         const named = await withLiveBrowserDatabase(capabilities, async (db) => {
             const storage = db.browserStorage();
-            return storage === undefined ? none : await storage.namedValueBlobs();
+            if (storage === undefined) return none;
+            const items = await storage.namedValueBlobs();
+            for await (const row of storage.rangeStubRows()) {
+                const stub = parseJournalStub(row.text);
+                if (isRangeStub(stub)) items.set(stub.sha256, stub.bytes);
+            }
+            return items;
         });
         const inUse = new Set([...(named ?? none).keys(), ...pinnedCacheItems()]);
         const folder = skrynia.makeCacheFolder(client, { root: settings.root, device: settings.device, token: settings.cache.token });
