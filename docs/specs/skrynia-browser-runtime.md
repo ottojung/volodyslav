@@ -196,3 +196,22 @@ a browser.
   on first start of the new version; the device then publishes in the new
   version. Devices on different versions don't sync until both have
   updated.
+- Every build is a new version (its `VERSION` comes from `git describe`),
+  so every update runs the version migration. In a browser it takes no
+  checkpoint of its own (`migration_checkpoint.js`,
+  `checkpointMigrationWhereKept`): a Node installation renders its
+  database into its Git checkpoint repository before and after a migration,
+  and refuses to migrate a copy older than the one it saved there, but a
+  browser has no Git, and its database is never replaced by copied files
+  (a browser starts from a join). What keeps a browser's update safe is the
+  migration itself: it builds the new version in the inactive replica and
+  switches the replica pointer only once that replica is verified, so a
+  failed or interrupted update leaves the old replica in use, and the next
+  start runs it again. After the switch the old version's replica stays as
+  the inactive one until the next synchronization stages over it, and the
+  device's published Journal on vau.place is its record beyond that.
+  `browser_version_change.test.js` runs such an update through the browser
+  host with Git unavailable, on two browsers with entries, and checks that
+  every entry, value and Journal record is kept and that the two synchronize
+  afterwards (the first synchronization after the updates fails only for the
+  peer still published at the old version, spec 08).

@@ -21,12 +21,6 @@ require("level");
 jest.doMock("fs", () => require("../src/browser/shims/fs"));
 jest.doMock("express", () => require("../src/browser/shims/express"));
 jest.doMock("multer", () => require("../src/browser/shims/multer"));
-// A browser engine has no Git, so the migration here runs without the Git checkpoint a
-// Node installation takes before and after it.
-jest.doMock("../src/generators/incremental_graph/database/gitstore", () => ({
-    ...jest.requireActual("../src/generators/incremental_graph/database/gitstore"),
-    checkpointMigration: async (_capabilities, _database, _pre, _post, callback) => await callback(),
-}));
 
 const { getRootDatabase, isSyncMergeAggregateError } = require("../src/generators/incremental_graph/database");
 const { makeIdentityJournalFormatCodec, runMigration, skryniaSync, valueCache } = require("../src/generators/incremental_graph");

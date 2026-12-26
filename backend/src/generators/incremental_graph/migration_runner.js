@@ -39,7 +39,7 @@ const { makeLazyMigrationSource } = require("./migration_source");
 const { canonicalJournalTimestamp, makeJournalAuthor, makeJournalVersionCompatibilityError } = require("./journal");
 const { readMergeTargets } = require("./migration_merge");
 const { readCurrentOccurrence } = require("./journal_store");
-const { checkpointMigration } = require("./database");
+const { checkpointMigrationWhereKept } = require("./migration_checkpoint");
 const { unifyStores, makeDbToDbAdapter, deserializeNodeKey } = require("./database");
 const { fromISOString } = require("../../datetime");
 const {
@@ -275,7 +275,7 @@ async function runMigrationUnsafe(capabilities, rootDatabase, nodeDefs, callback
         prevVersion, currentVersion
     }, `Starting migration from ${String(prevVersion)} to ${String(currentVersion)}`);
 
-    await checkpointMigration(
+    await checkpointMigrationWhereKept(
         capabilities,
         rootDatabase,
         `pre-migration: ${String(prevVersion)} → ${String(currentVersion)}`,

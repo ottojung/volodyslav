@@ -1476,13 +1476,14 @@ deleted, or, in the second test, overwritten. Every value (read through
 pulls on a cold graph), every Journal record of both replicas and every photo
 equals what the same scenario gives with no limit, and nothing counts as
 lost; the same holds after syncs both ways, and after an identity migration
-of one engine and the first publish after it. Two things in that last step
-are not the browser's real path: the migration runs without its Git
-checkpoint (`checkpointMigration`), which needs Git, and the engine's
-dropped values are fetched back before it, because a migration cannot carry
-a dropped value yet (its unifier, its transported occurrences and its
-verification read every value whole; section "Stages"). Dropped Journal
-ranges are carried as stubs and read back from the published segments.
+of one engine and the first publish after it. The migration runs as in a
+browser, with no Git checkpoint ([skrynia-browser-runtime.md](skrynia-browser-runtime.md),
+"Installing and updating the app"). One thing in that last step is not the
+browser's real path: the engine's dropped values are fetched back before it,
+because a migration cannot carry a dropped value yet (its unifier, its
+transported occurrences and its verification read every value whole; section
+"Stages"). Dropped Journal ranges are carried as stubs and read back from the
+published segments.
 
 ## Why not the synced Journal
 
