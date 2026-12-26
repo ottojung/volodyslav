@@ -166,7 +166,9 @@ function assertNeverReplicaName(name) {
  * Database for storing node output values.
  * Key: persisted node identifier (e.g., "1-abcdefghi")
  * Value: the computed value (object with type field)
- * @typedef {GenericDatabase<ComputedValue, NodeIdentifier>} ValuesDatabase
+ * `droppedStub` answers the stub a row is when the blob it names is not stored locally
+ * (`value_blobs.js`), without reading the value, and `undefined` for any other row.
+ * @typedef {GenericDatabase<ComputedValue, NodeIdentifier> & { droppedStub: (key: NodeIdentifier) => Promise<import('./value_blobs').ValueStub | undefined> }} ValuesDatabase
  */
 
 /**

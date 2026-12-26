@@ -165,7 +165,7 @@ function rowsOfPacked(range, packed) {
  */
 async function fetchRangeRows(range, fetcher) {
     if (fetcher === undefined) {
-        throw makeMissingDataError('journal ' + range.key, range.stub.sha256);
+        throw makeMissingDataError('journal ' + range.key, range.stub.sha256, 'journal');
     }
     const packed = await fetcher(range.stub.sha256, range.stub.bytes);
     if (createHash('sha256').update(packed, 'utf8').digest('hex') !== range.stub.sha256) {

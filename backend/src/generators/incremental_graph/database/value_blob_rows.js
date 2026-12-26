@@ -149,8 +149,19 @@ async function restoreLocalBlob(db, sha256, text) {
     }], { keyEncoding: 'utf8' }]);
 }
 
+/**
+ * The hash a stub would name for a row holding `value`: the SHA-256 of the text the
+ * `values` sublevel stores for it, which is its JSON.
+ * @param {import('./types').ComputedValue} value
+ * @returns {string}
+ */
+function storedValueHash(value) {
+    return crypto.createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex');
+}
+
 module.exports = {
     deleteLocalBlob,
+    storedValueHash,
     isBlobRowError,
     namedValueBlobs,
     readLocalBlob,

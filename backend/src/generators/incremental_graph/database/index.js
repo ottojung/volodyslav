@@ -27,6 +27,7 @@ const {
 const { makeRootDatabase, isRootDatabase, isInvalidReplicaPointerError, isSwitchReplicaError, isSchemaBatchVersionError, isMalformedIdentifierLookupError, MissingIdentifierLookupError, isMissingIdentifierLookupError, LAST_NODE_INDEX_KEY, RAW_BATCH_CHUNK_SIZE, RAW_BATCH_TEXT_LENGTH } = require('./root_database');
 const { makeTypedDatabase, isTypedDatabase } = require('./typed_database');
 const { isMissingDataError, makeMissingDataError } = require('./value_blobs');
+const { storedValueHash } = require('./value_blob_rows');
 const { isInvalidFingerprintError, isValidFingerprint, requireValidFingerprint } = require('./fingerprint');
 const {
     checkpointDatabase,
@@ -167,6 +168,7 @@ module.exports = {
     isTypedDatabase,
     isMissingDataError,
     makeMissingDataError,
+    storedValueHash,
     checkpointDatabase,
     checkpointMigration,
     isAnotherHostsDatabase,

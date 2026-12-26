@@ -203,6 +203,37 @@ describe("value rows of a browser database", () => {
             await db.db.del("!blobs!" + sha256(JSON.stringify(value)), { keyEncoding: "utf8" });
             const error = await db.getSchemaStorage().values.get(ID).catch((e) => e);
             expect(isMissingDataError(error)).toBe(true);
+            expect(error.item).toBe("value");
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("droppedStub names a stub whose blob is missing, and nothing else", async () => {
+        const { db } = await openDatabase("browser");
+        try {
+            const value = bigValue(10);
+            const values = db.getSchemaStorage().values;
+            await put(db.getSchemaStorage(), ID, value);
+            await put(db.getSchemaStorage(), OTHER, { type: "entry_description", description: "small" });
+            expect(await values.droppedStub(ID)).toBeUndefined();
+            expect(await values.droppedStub(OTHER)).toBeUndefined();
+            await db.db.del("!blobs!" + sha256(JSON.stringify(value)), { keyEncoding: "utf8" });
+            const stub = await values.droppedStub(ID);
+            expect(stub?.sha256).toBe(sha256(JSON.stringify(value)));
+            expect(stub?.bytes).toBe(Buffer.byteLength(JSON.stringify(value)));
+            expect(await values.droppedStub(OTHER)).toBeUndefined();
+            expect(await values.droppedStub(/** @type {any} */ ("3-ccccccccc"))).toBeUndefined();
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("a Node database never has a dropped row", async () => {
+        const { db } = await openDatabase("node");
+        try {
+            await put(db.getSchemaStorage(), ID, bigValue(10));
+            expect(await db.getSchemaStorage().values.droppedStub(ID)).toBeUndefined();
         } finally {
             await db.close();
         }

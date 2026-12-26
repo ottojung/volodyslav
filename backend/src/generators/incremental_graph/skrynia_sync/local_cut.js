@@ -146,7 +146,7 @@ async function localRecordText(rootDatabase, author, sequence) {
     if (row.range === undefined) {
         throw new LocalCutError('local record ' + author + ':' + sequence.toString() + ' is a stub with no range');
     }
-    throw makeMissingDataError('journal ' + row.range.key, row.range.stub.sha256);
+    throw makeMissingDataError('journal ' + row.range.key, row.range.stub.sha256, 'journal');
 }
 
 module.exports = {

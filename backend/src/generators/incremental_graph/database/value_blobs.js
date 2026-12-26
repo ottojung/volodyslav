@@ -133,6 +133,13 @@ function valueStubOfText(text) {
 }
 
 /**
+ * What a missing item is: the blob of a value row (`value`), fetched back into the
+ * `blobs` table, or a dropped Journal range (`journal`), which only a maintenance pass
+ * fetches.
+ * @typedef {'value' | 'journal'} MissingItemKind
+ */
+
+/**
  * Thrown when a row is a stub and the bytes it names are not stored locally: a value
  * row whose blob is dropped, or a Journal row in a dropped range read where nothing may
  * fetch it (`docs/specs/skrynia-local-storage-limit.md`, "Where the seam is").
@@ -141,12 +148,14 @@ class MissingDataError extends Error {
     /**
      * @param {string} key - The row's key: a value row, or a Journal range stub.
      * @param {string} sha256 - The hash the stub names.
+     * @param {MissingItemKind} item - What the stub stands for.
      */
-    constructor(key, sha256) {
+    constructor(key, sha256, item) {
         super(`The data stored at '${key}' is kept as item ${sha256}, which is not stored locally`);
         this.name = 'MissingDataError';
         this.key = key;
         this.sha256 = sha256;
+        this.item = item;
     }
 }
 
@@ -161,10 +170,11 @@ function isMissingDataError(object) {
 /**
  * @param {string} key - The row's key.
  * @param {string} sha256 - The hash its stub names.
+ * @param {MissingItemKind} item - What the stub stands for.
  * @returns {MissingDataError}
  */
-function makeMissingDataError(key, sha256) {
-    return new MissingDataError(key, sha256);
+function makeMissingDataError(key, sha256, item) {
+    return new MissingDataError(key, sha256, item);
 }
 
 /**
@@ -190,12 +200,22 @@ function makeBlobBackedValuesDatabase(valuesSublevel, blobs) {
         }
         const blob = await blobs.get(stub.sha256);
         if (blob === undefined) {
-            throw new MissingDataError(String(key), stub.sha256);
+            throw new MissingDataError(String(key), stub.sha256, 'value');
         }
         return blob;
     }
     return {
         get: async (key) => await resolve(key, await rows.get(key)),
+        droppedStub: async (key) => {
+            const stub = parseValueStub(await rows.get(key));
+            if (stub === undefined) {
+                return undefined;
+            }
+            for await (const found of blobs.keys({ gte: stub.sha256, lte: stub.sha256 })) {
+                if (found === stub.sha256) return undefined;
+            }
+            return stub;
+        },
         put: (key, value) => rows.put(key, value),
         noFlushPut: (key, value) => rows.noFlushPut(key, value),
         del: (key) => rows.del(key),
@@ -224,11 +244,21 @@ function makeBlobBackedValuesDatabase(valuesSublevel, blobs) {
  */
 
 /**
+ * The `values` database of a Node replica or staging namespace: every row inline, so no
+ * row is ever a dropped stub.
+ * @param {SimpleSublevel<ComputedValue, NodeIdentifier>} valuesSublevel
+ * @returns {ValuesDatabase}
+ */
+function makeInlineValuesDatabase(valuesSublevel) {
+    return Object.assign(makeTypedDatabase(valuesSublevel), { droppedStub: async () => undefined });
+}
+
+/**
  * Every row inline: the layout of a Node database.
  * @returns {ValueRows}
  */
 function inlineValueRows() {
-    return { makeValuesDatabase: (valuesSublevel) => makeTypedDatabase(valuesSublevel) };
+    return { makeValuesDatabase: (valuesSublevel) => makeInlineValuesDatabase(valuesSublevel) };
 }
 
 /**
