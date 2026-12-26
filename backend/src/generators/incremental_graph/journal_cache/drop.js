@@ -133,7 +133,11 @@ async function dropJournalRange(capabilities, author, from, to, access = liveDat
             const folder = skrynia.makeCacheFolder(client, { root: settings.root, device: settings.device, token: cache.token });
             await folder.put(skrynia.utf8(picked.packed));
             const outcome = await access(async (db) => {
-                const again = await planDrop(db, author, from, to, cover);
+                // The published state is read again: a synchronization may have moved it
+                // while the upload ran with no lock held.
+                const coverNow = publishedCover(await store.readPublished());
+                if (coverNow === undefined) return refused('this device has published nothing yet');
+                const again = await planDrop(db, author, from, to, coverNow);
                 if ('refusal' in again) return refused('it changed while it was uploaded: ' + again.refusal);
                 if (again.sha256 !== picked.sha256) return refused('it changed while it was uploaded');
                 const storage = db.browserStorage();

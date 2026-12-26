@@ -130,8 +130,11 @@ async function dropBlob(capabilities, sha256, keptLocal, access = liveDatabaseAc
     return await withJoinedTransport(capabilities, shared?.transport, async ({ store, settings, client }) => {
         const cache = settings.cache;
         if (cache === undefined) return refused('this browser has no cache folder yet');
-        const record = await store.readPublished();
-        const published = record === undefined ? undefined : skrynia.parseDeviceState(skrynia.utf8(record.stateText));
+        const publishedNow = async () => {
+            const record = await store.readPublished();
+            return record === undefined ? undefined : skrynia.parseDeviceState(skrynia.utf8(record.stateText));
+        };
+        const published = await publishedNow();
         const picked = await exclusive((db, storage) => checkDroppable(db, storage, sha256, published, keptLocal, index));
         if (picked === undefined) return refused('there is no live browser database');
         if ('refusal' in picked) return refused(picked.refusal);
@@ -140,7 +143,9 @@ async function dropBlob(capabilities, sha256, keptLocal, access = liveDatabaseAc
             const folder = skrynia.makeCacheFolder(client, { root: settings.root, device: settings.device, token: cache.token });
             await folder.put(skrynia.utf8(picked.text));
             const outcome = await exclusive(async (db, storage) => {
-                const again = await checkDroppable(db, storage, sha256, published, keptLocal, index);
+                // The published state is read again: a synchronization may have moved it
+                // while the upload ran with no lock held.
+                const again = await checkDroppable(db, storage, sha256, await publishedNow(), keptLocal, index);
                 if ('refusal' in again) return refused('it changed while it was uploaded: ' + again.refusal);
                 if (again.text !== picked.text) return refused('it changed while it was uploaded');
                 await storage.deleteLocalBlob(sha256);
