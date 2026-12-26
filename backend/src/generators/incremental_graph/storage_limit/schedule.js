@@ -9,15 +9,20 @@
  *   pull holds the graph; an entry save that comes while a step holds the lock waits.
  * - The cache cleanup runs after a successful synchronization, at most once a day, and
  *   inside a pass when the cache folder is full.
- * - Blobs no value names any more are deleted on every tick once a value was written
- *   since the last time, and before every pass and every report
- *   (`collectUnusedBlobsIfWritten`), so they never wait for a synchronization.
+ * - Blobs no value names any more are deleted on every tick and after every
+ *   synchronization once this process wrote since the last time, and before every pass
+ *   and every report (`tidyIfWritten`, `tidyBeforeCounting`), so they never wait for a
+ *   synchronization. A tick that finds nothing written since opens no database: it reads
+ *   the count kept from the last time (`knownStoredBytesUsage`).
  * - Access times not yet written out are written after five idle minutes, and when the
  *   page goes away (`writeOutAccessTimes`), as a best effort.
  */
 
 const { accessTimes } = require('../database');
-const { liveDatabaseAccess, storedBytesUsage, withLiveBrowserDatabase } = require('../browser_storage');
+const {
+    knownStoredBytesUsage, liveDatabaseAccess, passDatabaseAccess, storedBytesUsage, tidyBeforeCounting, tidyIfWritten,
+    withLiveBrowserDatabase,
+} = require('../browser_storage');
 const { readStorageLimit, writeStorageLimit } = require('./limit_setting');
 const { runCacheCleanup, runDropPass } = require('./drop_pass');
 const { storageReport } = require('./report');
@@ -64,13 +69,13 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
 
     /**
      * Run a pass when the total is over the limit and the last pass was long enough ago.
-     * A pass asked for while one runs (the tick and a synchronization's end at once) is
-     * that pass: a second one would find nothing to do and replace the first in what
-     * Settings shows.
+     * A caller that asks while one runs (the tick and a synchronization's end at once)
+     * gets that pass's result: a second pass would find nothing to do and replace the
+     * first in what Settings shows.
      * @returns {Promise<DropPassResult | undefined>}
      */
     async function passIfOver() {
-        if (running !== undefined) return undefined;
+        if (running !== undefined) return await running;
         running = passIfOverNow();
         try {
             return await running;
@@ -79,31 +84,57 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
         }
     }
 
-    /** @returns {Promise<DropPassResult | undefined>} */
+    /**
+     * Garbage is collected (and a drifted count redone) before the total is measured,
+     * as the pass itself does, so garbage alone never starts a pass. The total is read
+     * without opening the database when nothing was written since it was last tidied;
+     * otherwise the database is opened once, for the measure and the pass.
+     * @returns {Promise<DropPassResult | undefined>}
+     */
     async function passIfOverNow() {
         const started = now();
         if (lastPassAt !== undefined && started - lastPassAt < DROP_PASS_INTERVAL_MILLIS) return undefined;
         const limitBytes = await readStorageLimit(capabilities);
-        const usage = await storedBytesUsage(capabilities, liveDatabaseAccess(capabilities));
-        if (usage === undefined || usage.storedBytes <= limitBytes) return undefined;
-        lastPassAt = started;
-        const result = await runDropPass(capabilities, { limitBytes, keptLocal });
-        if (result !== undefined) {
-            lastPass = { atMillis: started, result };
-            capabilities.logger.logInfo({ result }, 'Storage limit drop pass');
+        const known = knownStoredBytesUsage(capabilities);
+        if (known !== undefined && known.storedBytes <= limitBytes) return undefined;
+        const pass = passDatabaseAccess(capabilities);
+        try {
+            await tidyBeforeCounting(capabilities, pass.access, limitBytes);
+            const usage = await storedBytesUsage(capabilities, pass.access);
+            if (usage === undefined || usage.storedBytes <= limitBytes) return undefined;
+            lastPassAt = started;
+            const result = await runDropPass(capabilities, { limitBytes, keptLocal, access: pass.access });
+            // A pass that found the total under the limit did nothing worth showing.
+            if (result !== undefined && result.before > limitBytes) {
+                lastPass = { atMillis: started, result };
+                capabilities.logger.logInfo({ result }, 'Storage limit drop pass');
+            }
+            return result;
+        } finally {
+            await pass.close();
         }
-        return result;
+    }
+
+    /**
+     * Delete the blobs no value names any more, when this process wrote since the
+     * database was last tidied; otherwise nothing is opened.
+     * @returns {Promise<void>}
+     */
+    async function tidyWhenWritten() {
+        await tidyIfWritten(capabilities, liveDatabaseAccess(capabilities), await readStorageLimit(capabilities));
     }
 
     return {
         /**
-         * After a synchronization: the cache cleanup when it succeeded (at most once a
-         * day), then a pass if one is due.
+         * After a synchronization: the blobs it left unnamed are deleted, the cache
+         * cleanup runs when it succeeded (at most once a day), then a pass if one is due.
          * @param {boolean} succeeded
          * @returns {Promise<DropPassResult | undefined>}
          */
         async afterSync(succeeded) {
             const started = now();
+            // A synchronization replaces values; the blobs of the old ones are garbage.
+            await tidyWhenWritten();
             if (succeeded && (lastCleanupAt === undefined || started - lastCleanupAt >= CACHE_CLEANUP_INTERVAL_MILLIS)) {
                 lastCleanupAt = started;
                 await runCacheCleanup(capabilities);
@@ -118,8 +149,9 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
         async tick() {
             times.rollDay();
             // Each entry save writes new versions of values; the blobs of the old ones
-            // are garbage, deleted here without waiting for a synchronization.
-            await withLiveBrowserDatabase(capabilities, async (db) => { await db.browserStorage()?.collectUnusedBlobsIfWritten(); });
+            // are garbage, deleted here without waiting for a synchronization. With
+            // nothing written since the last time, the database is not opened.
+            await tidyWhenWritten();
             if (!times.hasPending()) pendingSince = undefined;
             else if (pendingSince === undefined) pendingSince = now();
             else if (now() - pendingSince >= IDLE_WRITE_OUT_MILLIS) await writeOutAccessTimes();

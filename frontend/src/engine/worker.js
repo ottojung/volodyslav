@@ -74,10 +74,8 @@ async function synchronizeQuietly(capabilities, schedule) {
         capabilities.logger.logError({ error }, "Synchronization with vau.place failed");
         return false;
     });
-    // A synchronization replaces values, so blobs no stub names any more are deleted after it.
-    await generators.browserStorage.collectUnusedBlobs(capabilities).catch((error) => {
-        capabilities.logger.logError({ error }, "Could not delete unused blobs");
-    });
+    // A synchronization replaces values: `afterSync` deletes the blobs no stub names any
+    // more, when this engine wrote since it last did, before it measures for a pass.
     await schedule.afterSync(succeeded).catch((error) => {
         capabilities.logger.logError({ error }, "The storage limit's work after a synchronization failed");
     });

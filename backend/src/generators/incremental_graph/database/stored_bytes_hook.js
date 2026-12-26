@@ -79,6 +79,18 @@ function valueIndexWriteCount() {
     return valueIndexWrites;
 }
 
+/**
+ * How many batches and range clears this process has committed, or tried to, in every
+ * browser database. While it stands still, no count this process read has changed, so
+ * a reader that kept one need not open the database to read it again.
+ */
+let storedWrites = 0;
+
+/** @returns {number} */
+function storedWriteCount() {
+    return storedWrites;
+}
+
 /** Thrown when the hook meets an operation it cannot read, or a write before the count is loaded. */
 class StoredBytesHookError extends Error {
     /** @param {string} message */
@@ -364,6 +376,7 @@ function installStoredBytesCounting(db, accessTimes) {
         if (operations.length === 0) {
             return;
         }
+        storedWrites += 1;
         const total = { type: 'put', key: TOTAL_KEY, value: '', keyEncoding: 'utf8', valueEncoding: 'utf8', [TOTAL_OPERATION]: true };
         const times = accessTimes.takeWrites();
         const delta = new BatchDeltaClass();
@@ -392,6 +405,7 @@ function installStoredBytesCounting(db, accessTimes) {
     async function countedClear(...args) {
         const [options] = args;
         valueIndexWrites += 1;
+        storedWrites += 1;
         await counting.rawBatch([{ type: 'put', key: RECOUNT_KEY, value: 'true', keyEncoding: 'utf8', valueEncoding: 'utf8' }]);
         const removed = await countRange(db, options);
         await Reflect.apply(previousClear, db, args);
@@ -408,5 +422,6 @@ module.exports = {
     installStoredBytesCounting,
     isStoredBytesHookError,
     requireState,
+    storedWriteCount,
     valueIndexWriteCount,
 };

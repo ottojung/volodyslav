@@ -8,7 +8,7 @@
  */
 
 const path = require('path');
-const { getRootDatabase, LIVE_DATABASE_WORKING_PATH } = require('./database');
+const { getRootDatabase, LIVE_DATABASE_WORKING_PATH, storedWriteCount } = require('./database');
 const { holidayActivity } = require('./lock');
 
 /** @typedef {import('./database/types').DatabaseCapabilities & { sleeper: import('../../sleeper').SleepCapability }} BrowserStorageCapabilities */
@@ -140,11 +140,82 @@ async function storedBytesUsage(capabilities, access = liveDatabaseAccess(capabi
     return { ...database, storedBytes: database.storedBytes + fileBytes, databaseBytes: database.storedBytes, fileBytes };
 }
 
+/**
+ * The drift bound past which a count is redone before a drop pass or a report reads it,
+ * as a share of the limit: the count may exceed what is stored by its drift bound, and
+ * a bound that is a noticeable share of the limit would start passes, and raise the
+ * floor Settings shows, for bytes that are not there.
+ */
+const RECOUNT_SHARE_OF_LIMIT = 0.02;
+
+/**
+ * The live database's count as it was last tidied and read, in the working directory it
+ * belongs to, with this process's write count (`storedWriteCount`) at that moment. While
+ * that count stands still the database is unchanged, so its count is known without
+ * opening it.
+ * @type {{ workingDirectory: string, writes: number, usage: StoredBytesUsage } | undefined}
+ */
+let lastTidied = undefined;
+
+/**
+ * Before the total is read for a pass or a report: delete the blobs no value names any
+ * more when a value was written since that last ran, and recount when the drift bound
+ * is past `RECOUNT_SHARE_OF_LIMIT` of `limitBytes`, under the exclusive lock. The count
+ * then read is kept (`knownStoredBytesUsage`).
+ * @param {BrowserStorageCapabilities} capabilities
+ * @param {ExclusiveDatabase} access
+ * @param {number} limitBytes
+ * @returns {Promise<void>}
+ */
+async function tidyBeforeCounting(capabilities, access, limitBytes) {
+    const tidied = await access(async (db) => {
+        const storage = db.browserStorage();
+        if (storage === undefined) return undefined;
+        await storage.collectUnusedBlobsIfWritten();
+        if (storage.usage().driftBytes > limitBytes * RECOUNT_SHARE_OF_LIMIT) await storage.recount();
+        return { writes: storedWriteCount(), usage: storage.usage() };
+    });
+    if (tidied !== undefined) lastTidied = { workingDirectory: capabilities.environment.workingDirectory(), ...tidied };
+}
+
+/**
+ * What this browser stores, without opening the database: known when nothing was
+ * written in this process since the database was last tidied (`tidyBeforeCounting`),
+ * else `undefined`. File contents are counted afresh, from memory.
+ * @param {BrowserStorageCapabilities & { mediaLibrary: import('../../media_library').MediaLibrary }} capabilities
+ * @returns {BrowserStoredBytes | undefined}
+ */
+function knownStoredBytesUsage(capabilities) {
+    const known = lastTidied;
+    if (known === undefined || known.writes !== storedWriteCount() ||
+        known.workingDirectory !== capabilities.environment.workingDirectory()) return undefined;
+    const fileBytes = capabilities.mediaLibrary.storedFileBytes?.() ?? 0;
+    return { ...known.usage, storedBytes: known.usage.storedBytes + fileBytes, databaseBytes: known.usage.storedBytes, fileBytes };
+}
+
+/**
+ * Tidy the live database as `tidyBeforeCounting` does, unless nothing was written in this
+ * process since it was last tidied: then it is not opened at all.
+ * @param {BrowserStorageCapabilities & { mediaLibrary: import('../../media_library').MediaLibrary }} capabilities
+ * @param {ExclusiveDatabase} access
+ * @param {number} limitBytes
+ * @returns {Promise<void>}
+ */
+async function tidyIfWritten(capabilities, access, limitBytes) {
+    if (capabilities.levelDatabase.databaseKind !== 'browser') return;
+    if (knownStoredBytesUsage(capabilities) !== undefined) return;
+    await tidyBeforeCounting(capabilities, access, limitBytes);
+}
+
 module.exports = {
+    RECOUNT_SHARE_OF_LIMIT,
     collectUnusedBlobs,
     liveDatabaseAccess,
     openDatabaseAccess,
     passDatabaseAccess,
+    knownStoredBytesUsage,
     storedBytesUsage,
+    tidyBeforeCounting,
+    tidyIfWritten,
     withLiveBrowserDatabase,
 };

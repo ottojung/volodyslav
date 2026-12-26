@@ -66,8 +66,9 @@ async function stored(engine, hashes) {
     });
 }
 
-/** @param {*} engine */
+/** The exact count, recounted as a pass recounts a drifted one. @param {*} engine */
 async function total(engine) {
+    await withDb(engine, async (db) => { await db.browserStorage()?.recount(); });
     switchTo(engine);
     return (await browserStorage.storedBytesUsage(engine.capabilities)).storedBytes;
 }
@@ -317,6 +318,7 @@ describe("a pass and an entry save", () => {
                 await gate;
                 return await original(sha);
             });
+            await storage.recount();
             const before = (await browserStorage.storedBytesUsage(a.capabilities, access)).storedBytes;
             const pass = storageLimit.runDropPass(a.capabilities, { limitBytes: before - 1, keptLocal: KEPT_LOCAL, access });
             /** @type {unknown} */

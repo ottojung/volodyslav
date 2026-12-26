@@ -16,7 +16,7 @@
  */
 
 const skrynia = require('../../../skrynia');
-const { storedBytesUsage, passDatabaseAccess } = require('../browser_storage');
+const { storedBytesUsage, passDatabaseAccess, tidyBeforeCounting } = require('../browser_storage');
 const { isSkryniaTransportSelected, lostItems, mediaDoneName, openJoinedTransport } = require('../skrynia_sync');
 const { unsentJournalBytes } = require('../journal_cache');
 const { blobDropRefusal, makeBlobIndex } = require('../value_cache');
@@ -122,13 +122,15 @@ async function unsentMediaBytes(capabilities, { store, settings }) {
  * when there is no browser database.
  * @param {StorageLimitCapabilities} capabilities
  * @param {KeptLocal} keptLocal
+ * @param {number} limitBytes
  * @returns {Promise<{ counts: StorageCounts, lost: number } | undefined>}
  */
-async function countStorage(capabilities, keptLocal) {
+async function countStorage(capabilities, keptLocal, limitBytes) {
     const pass = passDatabaseAccess(capabilities);
     try {
-        // Garbage is not stored data: blobs no value names any more go before the count.
-        await pass.access(async (db) => { await db.browserStorage()?.collectUnusedBlobsIfWritten(); });
+        // Garbage is not stored data: blobs no value names any more go before the count,
+        // and a count drifted far past what is stored is redone, so the floor holds neither.
+        await tidyBeforeCounting(capabilities, pass.access, limitBytes);
         const usage = await storedBytesUsage(capabilities, pass.access);
         if (usage === undefined) return undefined;
         const base = { storedBytes: usage.storedBytes, databaseBytes: usage.databaseBytes, fileBytes: usage.fileBytes };
@@ -189,7 +191,7 @@ function overReasons(limitBytes, counts, last, offline) {
  * @returns {Promise<StorageReport>}
  */
 async function storageReport(capabilities, keptLocal, limitBytes, lastPass) {
-    const counted = await countStorage(capabilities, keptLocal);
+    const counted = await countStorage(capabilities, keptLocal, limitBytes);
     return {
         limitBytes,
         minimumLimitBytes: counted === undefined ? undefined : minimumLimitFor(counted.counts.floorBytes),

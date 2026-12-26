@@ -788,7 +788,8 @@ when:
 **Scheduling** (`schedule.js`, wired in `frontend/src/engine/worker.js`): a
 pass runs after every synchronization and on a tick every minute, only when
 the total is over the limit, and at most once every five minutes. A pass asked
-for while one runs is that pass (built after the drive of Dec 26): before, the
+for while one runs is that pass, and its caller gets its result (built after
+the drive of Dec 26): before, the
 tick and a synchronization's end could both start one, and the second, finding
 nothing left to do, replaced the first in what Settings showed ("moved
 nothing" right after a pass that moved 139 items). Its steps
@@ -960,7 +961,12 @@ to that number.
   with no total, with the marker left (a crash in a clear, or a failed
   batch), or with the drift bound past 16 MB or a twentieth of the total;
   and after a cleanup that finds the bound past that. Otherwise an open
-  reads the total and the recorded sizes, a few thousand rows.
+  reads the total and the recorded sizes, a few thousand rows. A drop pass
+  and the storage report also recount first when the drift bound is past
+  2% of the limit (`tidyBeforeCounting`, `browser_storage.js`), so neither
+  starts a pass nor shows a floor for bytes that are not there; with a
+  200 MB limit that is a recount once about 4 MB of small rows were
+  replaced since the last one.
 - **Files count too (built, stage 6).** The limit applies to one number:
   `browserStorage.storedBytesUsage` adds to the database's count the bytes
   of every file's contents the browser's virtual file system stores (photos
@@ -1385,6 +1391,18 @@ drive), and the pass, the floor and the smallest limit counted it. Now
 garbage lasts at most a minute and is never in a total that a pass, the
 floor or Settings uses. Deciding by a threshold of garbage bytes instead
 would need that same scan to know the garbage, so the write count decides.
+
+After the review of Dec 26, the tick and a synchronization's end no longer
+open the database at all when this process wrote nothing since the last
+time (`tidyIfWritten`, `knownStoredBytesUsage` in `browser_storage.js`):
+the write hook counts every batch and clear the process commits
+(`storedWriteCount`), and the count read the last time is kept with that
+number. Before, each tick opened the live database (loading an identifier
+map) to learn that nothing changed, and the worker ran the full cleanup
+after every synchronization. The schedule also collects garbage before it
+measures whether a pass is due, as the pass does, so garbage alone no
+longer starts a pass that "moved nothing" and holds off the next one for
+five minutes; a pass that finds the total under the limit is not shown.
 
 **Cache objects (built for value stubs, stage 3a, `value_cache/cleanup.js`;
 run by the engine since stage 6a, after a successful synchronization at most

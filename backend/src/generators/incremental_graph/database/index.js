@@ -30,6 +30,7 @@ const { isMissingDataError, isValueStub, makeMissingDataError } = require('./val
 const { currentValueItemFetcher, withValueItemFetcher } = require('./value_item_fetcher');
 const { storedValueHash } = require('./value_blob_rows');
 const accessTimes = require('./access_times');
+const { storedWriteCount } = require('./stored_bytes_hook');
 const { isInvalidFingerprintError, isValidFingerprint, requireValidFingerprint } = require('./fingerprint');
 const {
     checkpointDatabase,
@@ -175,6 +176,7 @@ module.exports = {
     withValueItemFetcher,
     storedValueHash,
     accessTimes,
+    storedWriteCount,
     checkpointDatabase,
     checkpointMigration,
     isAnotherHostsDatabase,

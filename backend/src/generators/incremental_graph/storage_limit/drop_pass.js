@@ -27,7 +27,7 @@
 const skrynia = require('../../../skrynia');
 const { makeUniqueFunctor } = require('../../../unique_functor');
 const { accessTimes } = require('../database');
-const { liveDatabaseAccess, passDatabaseAccess, storedBytesUsage } = require('../browser_storage');
+const { liveDatabaseAccess, passDatabaseAccess, storedBytesUsage, tidyBeforeCounting } = require('../browser_storage');
 const { isSkryniaTransportSelected, openJoinedTransport } = require('../skrynia_sync');
 const { dropJournalRange } = require('../journal_cache');
 const { cleanUpCacheFolder, dropBlob, dropMediaContents, isCacheItemPinned, makeBlobIndex } = require('../value_cache');
@@ -165,8 +165,8 @@ async function uploadRefusal(capabilities) {
  */
 async function runQueuedPass(capabilities, { limitBytes, keptLocal, access }) {
     // Blobs no value names any more are garbage, not data: they go first, locally, so
-    // the pass counts and drops without them.
-    await access(async (db) => { await db.browserStorage()?.collectUnusedBlobsIfWritten(); });
+    // the pass counts and drops without them; a count drifted far is redone first too.
+    await tidyBeforeCounting(capabilities, access, limitBytes);
     const usage = await storedBytesUsage(capabilities, access);
     if (usage === undefined) return undefined;
     const result = emptyResult(limitBytes, usage.storedBytes);

@@ -132,7 +132,10 @@ describe("the storage report", () => {
         await storageLimit.writeStorageLimit(a.capabilities, 1);
         switchTo(a);
         const [ticked, synced] = await Promise.all([schedule.tick(), schedule.afterSync(false)]);
-        expect([ticked, synced].filter((result) => result !== undefined)).toHaveLength(1);
+        // Both callers get the one pass that ran (or one of them nothing, had it come after).
+        const results = [ticked, synced].filter((result) => result !== undefined);
+        expect(results.length).toBeGreaterThanOrEqual(1);
+        expect(new Set(results).size).toBe(1);
         const report = await schedule.report();
         expect(report.lastPass.result.dropped.media.count).toBe(1);
     });
@@ -172,6 +175,37 @@ describe("blobs no value names any more", () => {
         await schedule.tick();
         const afterTick = await blobCounts(a);
         expect(afterTick.stored).toBe(afterTick.named);
+    });
+
+    test("alone start no pass, and a pass that would only find them is not shown", async () => {
+        const { a, schedule } = await syncedEngine();
+        await rewrite(a, "n0", 6);
+        switchTo(a);
+        const withGarbage = (await browserStorage.storedBytesUsage(a.capabilities)).storedBytes;
+        await storageLimit.writeStorageLimit(a.capabilities, withGarbage - 1);
+        expect(await schedule.tick()).toBeUndefined();
+        const report = await schedule.report();
+        expect(report.lastPass).toBeUndefined();
+        expect(report.counted.storedBytes).toBeLessThan(withGarbage - 1);
+    });
+
+    test("a tick with nothing written since the last one opens no database", async () => {
+        const { a, schedule } = await syncedEngine();
+        await schedule.tick();
+        const opens = jest.spyOn(a.capabilities.levelDatabase, "initialize");
+        try {
+            await schedule.tick();
+            await schedule.afterSync(false);
+            expect(opens).not.toHaveBeenCalled();
+            // A write in this process makes the next tick open it again.
+            await notes(a, ["n9"]);
+            switchTo(a);
+            opens.mockClear();
+            await schedule.tick();
+            expect(opens).toHaveBeenCalled();
+        } finally {
+            opens.mockRestore();
+        }
     });
 });
 
