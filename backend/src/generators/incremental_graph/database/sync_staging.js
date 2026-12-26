@@ -98,9 +98,10 @@ function syncStagingSublevel(db) {
  *
  * @param {RootLevelType} db
  * @param {string} namespaceName - The top-level sublevel name to stage into.
+ * @param {import('./value_blobs').ValueRows} valueRows - How the database stores its value rows.
  * @returns {SchemaStorage}
  */
-function buildSyncStagingStorage(db, namespaceName) {
+function buildSyncStagingStorage(db, namespaceName, valueRows) {
     /** @type {SchemaSublevelType} */
     const namespace = db.sublevel(namespaceName, {
         valueEncoding: declaredValueEncodingForSublevelName(namespaceName),
@@ -139,7 +140,7 @@ function buildSyncStagingStorage(db, namespaceName) {
                 await namespace.batch(operations);
             }
         },
-        values: makeTypedDatabase(valuesSublevel),
+        values: valueRows.makeValuesDatabase(valuesSublevel),
         freshness: makeTypedDatabase(freshnessSublevel),
         valid: makeTypedDatabase(validSublevel),
         timestamps: makeTypedDatabase(timestampsSublevel),
@@ -152,10 +153,11 @@ function buildSyncStagingStorage(db, namespaceName) {
  * The staging storage of the receiver.
  *
  * @param {RootLevelType} db
+ * @param {import('./value_blobs').ValueRows} valueRows - How the database stores its value rows.
  * @returns {SchemaStorage}
  */
-function syncStagingStorage(db) {
-    return buildSyncStagingStorage(db, SYNC_STAGING_SUBLEVEL_NAME);
+function syncStagingStorage(db, valueRows) {
+    return buildSyncStagingStorage(db, SYNC_STAGING_SUBLEVEL_NAME, valueRows);
 }
 
 /**

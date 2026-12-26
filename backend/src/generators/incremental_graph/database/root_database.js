@@ -50,6 +50,8 @@ const {
 } = require('./identifier_lookup');
 const { makeNodeIdentifier, nodeIdentifierFromString, nodeIdentifierToString } = require('./node_identifier');
 const { requireValidFingerprint } = require('./fingerprint');
+const { inlineValueRows, sharedBlobValueRows } = require('./value_blobs');
+const { installBrowserStorage } = require('./stored_bytes_open');
 
 const {
     clearSyncStaging: clearSyncStagingHelper,
@@ -260,9 +262,10 @@ async function loadIdentifierLookupFromGlobal(globalSublevel, context) {
  * @param {SchemaSublevelType} namespaceSublevel - The replica's top-level sublevel.
  * @param {GlobalSublevelType} globalSublevel - The replica's global sublevel (`<ns>/global`).
  * @param {Version} version - The current application version.
+ * @param {import('./value_blobs').ValueRows} valueRows - How the database stores its value rows.
  * @returns {ReplicaStorage}
  */
-function buildSchemaStorage(namespaceSublevel, globalSublevel, version) {
+function buildSchemaStorage(namespaceSublevel, globalSublevel, version, valueRows) {
     /** @type {SimpleSublevel<ComputedValue, NodeIdentifier>} */
     const valuesSublevel = namespaceSublevel.sublevel('values', { valueEncoding: declaredValueEncodingForSublevelName('values') });
     /** @type {SimpleSublevel<Freshness, NodeIdentifier>} */
@@ -301,7 +304,7 @@ function buildSchemaStorage(namespaceSublevel, globalSublevel, version) {
     return {
         batch: (operations) => writeBatch(operations, { sync: false }),
         syncedBatch: (operations) => writeBatch(operations, { sync: true }),
-        values: makeTypedDatabase(valuesSublevel),
+        values: valueRows.makeValuesDatabase(valuesSublevel),
         freshness: makeTypedDatabase(freshnessSublevel),
         valid: makeTypedDatabase(validSublevel),
         timestamps: makeTypedDatabase(timestampsSublevel),
@@ -309,6 +312,14 @@ function buildSchemaStorage(namespaceSublevel, globalSublevel, version) {
         journal: makeTypedDatabase(journalSublevel),
     };
 }
+
+/**
+ * How a root database stores what it holds. A Node database keeps every value row
+ * inline and counts nothing; a browser database keeps large value rows in the shared
+ * `blobs` table and counts its stored bytes (`docs/specs/skrynia-local-storage-limit.md`).
+ *
+ * @typedef {{ kind: 'node', valueRows: import('./value_blobs').ValueRows } | { kind: 'browser', valueRows: import('./value_blobs').ValueRows, storage: import('./stored_bytes_open').BrowserStorage }} DatabaseLayout
+ */
 
 /**
  * Root database class with replica-pointer awareness.
@@ -358,6 +369,13 @@ class RootDatabaseClass {
       * @type {import('../../../random/seed').NonDeterministicSeed}
       */
     _seed;
+
+    /**
+      * How this database stores its rows.
+      * @private
+      * @type {DatabaseLayout}
+      */
+    _layout;
 
     /**
       * Active-replica state that is an injection from the durable database.
@@ -427,14 +445,16 @@ class RootDatabaseClass {
      * @param {Version} version - The current application version
      * @param {ReplicaName} currentReplicaName - The initially active replica ("x" or "y")
      * @param {import('../../../random/seed').NonDeterministicSeed} seed - Random seed for fingerprint generation.
-     * @param {import('./replica_mirror').MirrorWatch} [mirrorWatch] - Shared with the
+     * @param {import('./replica_mirror').MirrorWatch} mirrorWatch - Shared with the
      *   prewrite hook, which deletes the `mirror` marker on a write of the replica it names.
+     * @param {DatabaseLayout} layout - How this database stores its rows.
      */
-    constructor(db, version, currentReplicaName, seed, mirrorWatch = makeMirrorWatch()) {
+    constructor(db, version, currentReplicaName, seed, mirrorWatch, layout) {
         this.db = db;
         this.version = version;
         this._seed = seed;
         this._mirrorWatch = mirrorWatch;
+        this._layout = layout;
 
         // Root-level _meta sublevel for the replica pointer.
         this._rootMetaSublevel = db.sublevel('_meta', { valueEncoding: declaredValueEncodingForSublevelName('_meta') });
@@ -445,7 +465,7 @@ class RootDatabaseClass {
             replicaName: currentReplicaName,
             namespaceSublevel,
             globalSublevel,
-            schemaStorage: buildSchemaStorage(namespaceSublevel, globalSublevel, version),
+            schemaStorage: buildSchemaStorage(namespaceSublevel, globalSublevel, version, layout.valueRows),
             identifierLookup: makeEmptyIdentifierLookup(),
             lastNodeIndex: 0,
             fingerprint: '',
@@ -823,7 +843,7 @@ class RootDatabaseClass {
             await this._deleteRenderBase();
             const namespaceSublevel = this.replicaNamespaceSublevel(name);
             const globalSublevel = this.replicaGlobalSublevel(name);
-            const schemaStorage = buildSchemaStorage(namespaceSublevel, globalSublevel, this.version);
+            const schemaStorage = buildSchemaStorage(namespaceSublevel, globalSublevel, this.version, this._layout.valueRows);
             const hasVersion = await globalSublevel.get('version');
             let identifierLookup;
             let lastNodeIndex;
@@ -927,7 +947,8 @@ class RootDatabaseClass {
         return buildSchemaStorage(
             this.replicaNamespaceSublevel(name),
             this.replicaGlobalSublevel(name),
-            this.version
+            this.version,
+            this._layout.valueRows
         );
     }
 
@@ -972,7 +993,7 @@ class RootDatabaseClass {
                 replicaName: name,
                 namespaceSublevel,
                 globalSublevel,
-                schemaStorage: buildSchemaStorage(namespaceSublevel, globalSublevel, this.version),
+                schemaStorage: buildSchemaStorage(namespaceSublevel, globalSublevel, this.version, this._layout.valueRows),
                 identifierLookup: makeEmptyIdentifierLookup(),
                 lastNodeIndex: 0,
                 fingerprint: this._computed.fingerprint,
@@ -1025,7 +1046,7 @@ class RootDatabaseClass {
      * @returns {SchemaStorage}
      */
     syncStagingStorage() {
-        return syncStagingStorageHelper(this.db);
+        return syncStagingStorageHelper(this.db, this._layout.valueRows);
     }
 
     /**
@@ -1411,10 +1432,31 @@ class RootDatabaseClass {
     }
 
     /**
+     * What a browser database stores (`stored_bytes.js`), or `undefined` for a Node
+     * database, which counts nothing.
+     * @returns {import('./stored_bytes').StoredBytesUsage | undefined}
+     */
+    storedBytesUsage() {
+        return this._layout.kind === 'browser' ? this._layout.storage.usage() : undefined;
+    }
+
+    /**
+     * Delete the blobs no stub names (`stored_bytes_open.js`). A Node database has none.
+     * The caller holds the exclusive ("holiday") lock.
+     * @returns {Promise<{ removedBlobs: number }>}
+     */
+    async collectUnusedBlobs() {
+        return this._layout.kind === 'browser' ? await this._layout.storage.collectUnusedBlobs() : { removedBlobs: 0 };
+    }
+
+    /**
      * Close the database connection.
      * @returns {Promise<void>}
      */
     async close() {
+        if (this._layout.kind === 'browser') {
+            this._layout.storage.detach();
+        }
         await this.db.close();
     }
 }
@@ -1577,6 +1619,12 @@ async function makeRootDatabase(capabilities, databasePath, options = {}) {
     // (`replica_mirror.js`). A checkpoint learns what changed from the Journal.
     const mirrorWatch = makeMirrorWatch();
     installReplicaWriteHook(db, mirrorWatch);
+    // The Level capability says which kind of database it opens; only a browser's
+    // stores large value rows as blobs and counts its bytes.
+    /** @type {DatabaseLayout} */
+    const layout = capabilities.levelDatabase.databaseKind === 'browser'
+        ? { kind: 'browser', valueRows: sharedBlobValueRows(db), storage: installBrowserStorage(db) }
+        : { kind: 'node', valueRows: inlineValueRows() };
 
     // Try several times to open the database.
     for (const attempt of [1, 2, 3, 4, 5]) {
@@ -1599,8 +1647,14 @@ async function makeRootDatabase(capabilities, databasePath, options = {}) {
     // process (a retried startup, a restore or the projection rebuild) is not refused
     // by its lock. Closing an already closed handle is harmless.
     try {
-        return await initializeOpenedRootDatabase(capabilities, db, version, mirrorWatch, options);
+        if (layout.kind === 'browser') {
+            await layout.storage.attach();
+        }
+        return await initializeOpenedRootDatabase(capabilities, db, version, mirrorWatch, layout, options);
     } catch (error) {
+        if (layout.kind === 'browser') {
+            layout.storage.detach();
+        }
         await db.close();
         throw error;
     }
@@ -1612,10 +1666,11 @@ async function makeRootDatabase(capabilities, databasePath, options = {}) {
  * @param {RootLevelType} db
  * @param {Version} version
  * @param {ReturnType<typeof makeMirrorWatch>} mirrorWatch
+ * @param {DatabaseLayout} layout
  * @param {{forProjectionRebuild?: boolean}} options
  * @returns {Promise<RootDatabaseClass>}
  */
-async function initializeOpenedRootDatabase(capabilities, db, version, mirrorWatch, options) {
+async function initializeOpenedRootDatabase(capabilities, db, version, mirrorWatch, layout, options) {
     const rootMetaSublevel = db.sublevel('_meta', { valueEncoding: declaredValueEncodingForSublevelName('_meta') });
     const storedReplica = await rootMetaSublevel.get('current_replica');
 
@@ -1623,7 +1678,7 @@ async function initializeOpenedRootDatabase(capabilities, db, version, mirrorWat
         const replicaName = 'x';
         // Construct the RootDatabase before writing anything so _computed
         // has the correct sublevel handles for the fresh replica.
-        const rootDatabase = new RootDatabaseClass(db, version, replicaName, capabilities.seed, mirrorWatch);
+        const rootDatabase = new RootDatabaseClass(db, version, replicaName, capabilities.seed, mirrorWatch, layout);
         const hasVersion = await rootDatabase.getGlobalVersion();
         if (hasVersion === undefined) {
             // Write all active-replica metadata first, then write the
@@ -1647,7 +1702,7 @@ async function initializeOpenedRootDatabase(capabilities, db, version, mirrorWat
         throw new InvalidReplicaPointerError(storedReplica);
     }
 
-    const rootDatabase = new RootDatabaseClass(db, version, storedReplica, capabilities.seed, mirrorWatch);
+    const rootDatabase = new RootDatabaseClass(db, version, storedReplica, capabilities.seed, mirrorWatch, layout);
     // Before this build writes anything, notice a write an older build made to the
     // inactive replica without the hook (`replica_mirror.js`).
     await rootDatabase._watchFaithfulInactiveReplica();

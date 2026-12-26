@@ -1,0 +1,347 @@
+/**
+ * Large value rows of a browser database live in the shared `blobs` table, and the
+ * database counts the bytes it stores (`docs/specs/skrynia-local-storage-limit.md`,
+ * "The stub", "Where the bytes live locally", "Counting bytes", "Cleaning up").
+ *
+ * A browser database here is a root database whose Level capability says `browser`,
+ * on Node's Level; a Node database is one whose capability says `node`.
+ */
+
+const crypto = require("crypto");
+const { getRootDatabase } = require("../src/generators/incremental_graph/database");
+const { measureStoredBytes } = require("../src/generators/incremental_graph/database/stored_bytes_recount");
+const { getMockedRootCapabilities } = require("./spies");
+const { stubEnvironment, stubDatetime, stubLogger } = require("./stubs");
+
+jest.setTimeout(60000);
+
+/** @param {'node' | 'browser'} kind */
+function capabilitiesOf(kind) {
+    const capabilities = getMockedRootCapabilities();
+    stubEnvironment(capabilities);
+    stubDatetime(capabilities);
+    stubLogger(capabilities);
+    capabilities.levelDatabase = { ...capabilities.levelDatabase, databaseKind: kind };
+    return capabilities;
+}
+
+/** @param {'node' | 'browser'} kind */
+async function openDatabase(kind) {
+    const capabilities = capabilitiesOf(kind);
+    const db = await getRootDatabase(capabilities);
+    await db.setGlobalVersion(db.getVersion());
+    return { capabilities, db };
+}
+
+/** A computed value whose stored JSON is about `kib` KiB. */
+function bigValue(kib, mark = "a") {
+    return { type: "entry_description", description: mark.repeat(kib * 1024) };
+}
+
+const ID = /** @type {any} */ ("1-aaaaaaaaa");
+const OTHER = /** @type {any} */ ("2-bbbbbbbbb");
+
+/** Every raw row of the database, as text. */
+async function rawRows(db) {
+    /** @type {Map<string, string>} */
+    const rows = new Map();
+    for await (const [key, value] of db.db.iterator({ keyEncoding: "utf8", valueEncoding: "utf8" })) {
+        rows.set(key, value);
+    }
+    return rows;
+}
+
+/** @param {Map<string, string>} rows */
+function blobKeys(rows) {
+    return [...rows.keys()].filter((key) => key.startsWith("!blobs!"));
+}
+
+/** @param {string} text */
+function sha256(text) {
+    return crypto.createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+async function put(storage, id, value) {
+    await storage.batch([storage.values.putOp(id, value)]);
+}
+
+/** The count matches a full read within its stated drift bound, and its blob bytes exactly. */
+async function expectCountMatches(db) {
+    const usage = db.storedBytesUsage();
+    const measured = await measureStoredBytes(db.db);
+    expect(usage.blobBytes).toBe(measured.blobBytes);
+    expect(usage.storedBytes).toBeGreaterThanOrEqual(measured.bytes);
+    expect(usage.storedBytes - measured.bytes).toBeLessThanOrEqual(usage.driftBytes);
+    expect(usage.floorBytes).toBe(usage.storedBytes - usage.blobBytes);
+    return { usage, measured };
+}
+
+describe("value rows of a browser database", () => {
+    test("a 10 KiB value is stored as a stub and one blob, and reads back identically", async () => {
+        const { db } = await openDatabase("browser");
+        try {
+            const value = bigValue(10);
+            const storage = db.getSchemaStorage();
+            await put(storage, ID, value);
+            const rows = await rawRows(db);
+            const text = JSON.stringify(value);
+            const stub = JSON.parse(rows.get("!x!!values!" + ID));
+            expect(stub).toEqual({ stub: 1, sha256: sha256(text), bytes: Buffer.byteLength(text) });
+            expect(blobKeys(rows)).toEqual(["!blobs!" + sha256(text)]);
+            expect(rows.get("!blobs!" + sha256(text))).toBe(text);
+            expect(await storage.values.get(ID)).toEqual(value);
+            const entries = [];
+            for await (const entry of storage.values.entries()) entries.push(entry);
+            expect(entries).toEqual([[ID, value]]);
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("a value under 4 KiB stays inline", async () => {
+        const { db } = await openDatabase("browser");
+        try {
+            const value = { type: "entry_description", description: "small" };
+            await put(db.getSchemaStorage(), ID, value);
+            const rows = await rawRows(db);
+            expect(rows.get("!x!!values!" + ID)).toBe(JSON.stringify(value));
+            expect(blobKeys(rows)).toEqual([]);
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("both replicas share one blob after a copy, and each reads the value back", async () => {
+        const { db } = await openDatabase("browser");
+        try {
+            const value = bigValue(10);
+            await put(db.getSchemaStorage(), ID, value);
+            await db.copyReplicaKeys("x", "y", ["!values!" + ID]);
+            let rows = await rawRows(db);
+            expect(rows.get("!y!!values!" + ID)).toBe(rows.get("!x!!values!" + ID));
+            expect(blobKeys(rows)).toHaveLength(1);
+            expect(await db.schemaStorageForReplica("y").values.get(ID)).toEqual(value);
+            await db.copyWholeReplica("x", "y");
+            rows = await rawRows(db);
+            expect(rows.get("!y!!values!" + ID)).toBe(rows.get("!x!!values!" + ID));
+            expect(blobKeys(rows)).toHaveLength(1);
+            expect(await db.schemaStorageForReplica("y").values.get(ID)).toEqual(value);
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("cleanup deletes a blob only once no stub in either replica or staging names it", async () => {
+        const { db } = await openDatabase("browser");
+        try {
+            const first = bigValue(10, "a");
+            const second = bigValue(10, "b");
+            const staged = bigValue(10, "c");
+            const x = db.getSchemaStorage();
+            await put(x, ID, first);
+            await db.copyReplicaKeys("x", "y", ["!values!" + ID]);
+            await put(x, ID, second);
+            await put(db.syncStagingStorage(), OTHER, staged);
+            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0 });
+            expect(blobKeys(await rawRows(db))).toHaveLength(3);
+
+            // y no longer names the first value; staging still names the third.
+            await put(db.schemaStorageForReplica("y"), ID, { type: "entry_description", description: "small" });
+            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 1 });
+            let rows = await rawRows(db);
+            expect(blobKeys(rows).sort()).toEqual(["!blobs!" + sha256(JSON.stringify(second)), "!blobs!" + sha256(JSON.stringify(staged))].sort());
+            expect(await x.values.get(ID)).toEqual(second);
+            expect(await db.syncStagingStorage().values.get(OTHER)).toEqual(staged);
+
+            await db.clearSyncStaging();
+            await x.batch([x.values.delOp(ID)]);
+            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 2 });
+            rows = await rawRows(db);
+            expect(blobKeys(rows)).toEqual([]);
+            await expectCountMatches(db);
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("a batch that fails leaves neither the stub nor its blob, and the count unchanged", async () => {
+        const { db } = await openDatabase("browser");
+        try {
+            const before = await rawRows(db);
+            const usageBefore = db.storedBytesUsage();
+            const level = db.db;
+            const storeBatch = Object.getPrototypeOf(level)._batch;
+            let failNext = true;
+            level._batch = async function (...args) {
+                if (failNext) {
+                    failNext = false;
+                    throw new Error("simulated failure");
+                }
+                return await storeBatch.apply(this, args);
+            };
+            await expect(put(db.getSchemaStorage(), ID, bigValue(10))).rejects.toThrow();
+            delete level._batch;
+            const after = await rawRows(db);
+            expect(after.has("!x!!values!" + ID)).toBe(false);
+            expect(blobKeys(after)).toEqual([]);
+            const withoutCount = (rows) => [...rows].filter(([key]) => !key.startsWith("!storage!"));
+            expect(withoutCount(after)).toEqual(withoutCount(before));
+            expect(db.storedBytesUsage()).toEqual(usageBefore);
+            // The count is marked for a recount, which the next open does.
+            expect(after.has("!storage!recount")).toBe(true);
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("a stub whose blob is missing reads as MissingDataError", async () => {
+        const { isMissingDataError } = require("../src/generators/incremental_graph/database");
+        const { db } = await openDatabase("browser");
+        try {
+            const value = bigValue(10);
+            await put(db.getSchemaStorage(), ID, value);
+            await db.db.del("!blobs!" + sha256(JSON.stringify(value)), { keyEncoding: "utf8" });
+            const error = await db.getSchemaStorage().values.get(ID).catch((e) => e);
+            expect(isMissingDataError(error)).toBe(true);
+        } finally {
+            await db.close();
+        }
+    });
+});
+
+describe("the graph over a browser database", () => {
+    test("a pulled large value is stored as a stub and read back whole, also after reopening", async () => {
+        const { createIncrementalGraph } = require("../src/generators/incremental_graph");
+        const capabilities = capabilitiesOf("browser");
+        const value = bigValue(10, "g");
+        let computed = 0;
+        const nodeDefs = [
+            {
+                output: "big", inputs: [],
+                computor: async () => { computed += 1; return value; },
+                isDeterministic: false, hasSideEffects: false,
+            },
+            {
+                output: "length", inputs: ["big"],
+                computor: async ([big]) => ({ type: "entry_description", description: String(big.description.length) }),
+                isDeterministic: true, hasSideEffects: false,
+            },
+        ];
+        let db = await getRootDatabase(capabilities);
+        try {
+            let graph = await createIncrementalGraph(capabilities, db, nodeDefs);
+            expect(await graph.pull("big")).toEqual(value);
+            expect((await graph.pull("length")).description).toBe(String(10 * 1024));
+            const rows = await rawRows(db);
+            const stubs = [...rows].filter(([key, text]) => key.startsWith("!x!!values!") && text.startsWith('{"stub":1,'));
+            expect(stubs).toHaveLength(1);
+            expect(rows.get("!blobs!" + sha256(JSON.stringify(value)))).toBe(JSON.stringify(value));
+            await expectCountMatches(db);
+            await db.close();
+            db = await getRootDatabase(capabilities);
+            graph = await createIncrementalGraph(capabilities, db, nodeDefs);
+            expect(await graph.pull("big")).toEqual(value);
+            expect(computed).toBe(1);
+        } finally {
+            await db.close();
+        }
+    });
+});
+
+describe("the stored-byte count of a browser database", () => {
+    test("matches a full count after writes, overwrites, deletes, copies, clears and cleanup", async () => {
+        const { capabilities, db } = await openDatabase("browser");
+        let reopened;
+        try {
+            const x = db.getSchemaStorage();
+            for (let i = 0; i < 20; i += 1) {
+                const id = /** @type {any} */ (`${i + 1}-cccccccc${i % 10}`);
+                await x.batch([
+                    x.values.putOp(id, i % 3 === 0 ? bigValue(5 + i, String(i % 7)) : { type: "entry_description", description: "v" + i }),
+                    x.freshness.putOp(id, "up-to-date"),
+                ]);
+            }
+            await put(x, ID, bigValue(12));
+            await put(x, ID, bigValue(6, "z"));
+            await put(x, ID, bigValue(6, "z"));
+            await x.batch([x.values.delOp(/** @type {any} */ ("4-cccccccc3"))]);
+            await db._rawPut("!x!!global!big", "q".repeat(3000));
+            await db._rawPut("!x!!global!big", "r".repeat(1500));
+            await db.copyReplicaKeys("x", "y", ["!values!" + ID, "!values!1-cccccccc0"]);
+            await db.copyWholeReplica("x", "y");
+            await put(db.syncStagingStorage(), OTHER, bigValue(9, "s"));
+            await db.clearSyncStaging();
+            await db.clearReplicaStorage("y");
+            await db.collectUnusedBlobs();
+            await expectCountMatches(db);
+
+            // The count persists, and an open reads it rather than recounting.
+            const usage = db.storedBytesUsage();
+            await db.close();
+            reopened = await getRootDatabase(capabilities);
+            expect(reopened.storedBytesUsage()).toEqual(usage);
+            await expectCountMatches(reopened);
+        } finally {
+            await (reopened ?? db).close();
+        }
+    });
+
+    test("an open with the recount marker counts every row again", async () => {
+        const { capabilities, db } = await openDatabase("browser");
+        let reopened;
+        try {
+            const x = db.getSchemaStorage();
+            await put(x, ID, bigValue(10));
+            await put(x, ID, { type: "entry_description", description: "small" });
+            await db.db.put("!storage!recount", "true", { keyEncoding: "utf8", valueEncoding: "utf8" });
+            await db.close();
+            reopened = await getRootDatabase(capabilities);
+            const usage = reopened.storedBytesUsage();
+            const measured = await measureStoredBytes(reopened.db);
+            expect(usage.storedBytes).toBe(measured.bytes);
+            expect(usage.blobBytes).toBe(measured.blobBytes);
+            expect(usage.driftBytes).toBe(0);
+            expect((await rawRows(reopened)).has("!storage!recount")).toBe(false);
+        } finally {
+            await (reopened ?? db).close();
+        }
+    });
+});
+
+describe("a Node database", () => {
+    test("stores every row inline, writes no count and installs no write path", async () => {
+        const node = await openDatabase("node");
+        const browser = await openDatabase("browser");
+        try {
+            expect(node.db.storedBytesUsage()).toBeUndefined();
+            expect(Object.prototype.hasOwnProperty.call(node.db.db, "batch")).toBe(false);
+            for (const { db } of [node, browser]) {
+                const x = db.getSchemaStorage();
+                await put(x, ID, bigValue(10));
+                await x.batch([x.values.putOp(OTHER, { type: "entry_description", description: "small" }), x.freshness.putOp(OTHER, "up-to-date")]);
+                await db.copyReplicaKeys("x", "y", ["!values!" + ID]);
+                await db.copyWholeReplica("x", "y");
+                expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0 });
+            }
+            const nodeRows = await rawRows(node.db);
+            expect(nodeRows.get("!x!!values!" + ID)).toBe(JSON.stringify(bigValue(10)));
+            expect(nodeRows.get("!y!!values!" + ID)).toBe(JSON.stringify(bigValue(10)));
+            expect([...nodeRows.keys()].filter((key) => key.startsWith("!blobs!") || key.startsWith("!storage!"))).toEqual([]);
+
+            // The browser database holds the same rows once each stub is read as its blob.
+            const browserRows = await rawRows(browser.db);
+            /** @type {Map<string, string>} */
+            const resolved = new Map();
+            for (const [key, value] of browserRows) {
+                if (key.startsWith("!blobs!") || key.startsWith("!storage!")) continue;
+                const stub = value.startsWith('{"stub":1,') ? JSON.parse(value) : undefined;
+                resolved.set(key, stub === undefined ? value : browserRows.get("!blobs!" + stub.sha256));
+            }
+            const comparable = (rows) => [...rows].filter(([key]) => key.startsWith("!x!!values!") || key.startsWith("!y!!values!") || key.startsWith("!x!!freshness!"));
+            expect(comparable(resolved)).toEqual(comparable(nodeRows));
+        } finally {
+            await node.db.close();
+            await browser.db.close();
+        }
+    });
+});

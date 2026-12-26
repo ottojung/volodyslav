@@ -1,0 +1,352 @@
+/**
+ * The write path of a browser database (`docs/specs/skrynia-local-storage-limit.md`,
+ * "Where the bytes live locally" and "Counting bytes").
+ *
+ * One prewrite hook sees every operation the root Level database commits, whichever
+ * sublevel or raw accessor issued it, and runs inside the batch it belongs to:
+ *
+ * - a `values` row of a replica or of the synchronization staging namespace whose
+ *   stored bytes are `VALUE_BLOB_THRESHOLD_BYTES` or more becomes a stub, and its bytes
+ *   are put in the `blobs` table by an operation added to the same batch, so the stub
+ *   and its blob are committed together or not at all;
+ * - every row's key and value bytes, as stored, are added to the shared count
+ *   (`stored_bytes.js`), and the size of a large row is recorded in the same batch.
+ *
+ * The root's `batch` is wrapped so that every batch ends with a write of the total, and
+ * its `clear` so that a range clear, which no hook sees, is counted. Values are encoded
+ * once, by the hook, into the format the store keeps them in, and the batch then stores
+ * them as they are.
+ */
+
+const crypto = require('crypto');
+const { Buffer } = require('buffer');
+const {
+    BLOBS_SUBLEVEL_NAME,
+    VALUES_ROW_PREFIXES,
+    VALUE_BLOB_THRESHOLD_BYTES,
+    valueStubText,
+} = require('./value_blobs');
+const {
+    BLOBS_PREFIX,
+    RECORDED_ROW_BYTES,
+    RECOUNT_KEY,
+    STORAGE_PREFIX,
+    TOTAL_KEY,
+    isUncountedKey,
+    sizeKeyFor,
+    storedByteLength,
+    textBytes,
+    totalText,
+    utf8ByteLength,
+} = require('./stored_bytes');
+const { countRange, rewriteAfterClear } = require('./stored_bytes_recount');
+
+/** @typedef {import('./types').RootLevelType} RootLevelType */
+/** @typedef {import('./stored_bytes').StoredBytesState} StoredBytesState */
+/** @typedef {Record<string | symbol, unknown>} HookOperation */
+
+/** Marks the operation the batch wrapper appends to carry the total. */
+const TOTAL_OPERATION = Symbol('stored-bytes-total');
+
+const textDecoder = new TextDecoder();
+
+/** Thrown when the hook meets an operation it cannot read, or a write before the count is loaded. */
+class StoredBytesHookError extends Error {
+    /** @param {string} message */
+    constructor(message) {
+        super(message);
+        this.name = 'StoredBytesHookError';
+    }
+}
+
+/**
+ * @param {unknown} object
+ * @returns {object is StoredBytesHookError}
+ */
+function isStoredBytesHookError(object) {
+    return object instanceof StoredBytesHookError;
+}
+
+/**
+ * What one batch changed in the shared count, kept so a batch that fails is taken back.
+ */
+class BatchDeltaClass {
+    bytes = 0;
+    blobBytes = 0;
+    driftBytes = 0;
+    /** @type {Map<string, number | undefined>} */
+    priorSizes = new Map();
+}
+
+/**
+ * The counting installed on one root Level database. `state` is set once the shared count
+ * is loaded (`stored_bytes_open.js`); `delta` collects the batch being hooked.
+ */
+class StoredBytesCountingClass {
+    /** @type {StoredBytesState | undefined} */
+    state = undefined;
+    /** @type {BatchDeltaClass | undefined} */
+    delta = undefined;
+    /** @type {(operations: Array<Record<string, unknown>>) => Promise<void>} */
+    rawBatch;
+
+    /** @param {(operations: Array<Record<string, unknown>>) => Promise<void>} rawBatch */
+    constructor(rawBatch) {
+        this.rawBatch = rawBatch;
+    }
+}
+
+/** @typedef {StoredBytesCountingClass} StoredBytesCounting */
+
+/**
+ * @param {StoredBytesCounting} counting
+ * @returns {StoredBytesState}
+ */
+function requireState(counting) {
+    if (counting.state === undefined) {
+        throw new StoredBytesHookError('A browser database was written before its stored-byte count was loaded');
+    }
+    return counting.state;
+}
+
+/**
+ * @param {HookOperation} op
+ * @returns {string}
+ */
+function rawKeyOf(op) {
+    const key = op['key'];
+    const keyText = typeof key === 'string' ? key : key instanceof Uint8Array ? textDecoder.decode(key) : String(key);
+    const sublevel = op['sublevel'];
+    if (typeof sublevel === 'object' && sublevel !== null && 'prefix' in sublevel && typeof sublevel.prefix === 'string') {
+        return sublevel.prefix + keyText;
+    }
+    return keyText;
+}
+
+/**
+ * Encode the operation's value once, into the format the store keeps it in, and leave
+ * the operation carrying the encoded value and that format.
+ * @param {HookOperation} op
+ * @returns {{ stored: string | Uint8Array, format: string }}
+ */
+function encodeInPlace(op) {
+    const encoding = op['valueEncoding'];
+    if (typeof encoding !== 'object' || encoding === null || !('encode' in encoding) || !('format' in encoding)
+        || typeof encoding.encode !== 'function' || typeof encoding.format !== 'string') {
+        throw new StoredBytesHookError('A put reached the stored-byte hook without a resolved value encoding');
+    }
+    const stored = encoding.encode(op['value']);
+    if (typeof stored !== 'string' && !(stored instanceof Uint8Array)) {
+        throw new StoredBytesHookError(`The ${encoding.format} encoding produced neither text nor bytes`);
+    }
+    op['value'] = stored;
+    op['valueEncoding'] = encoding.format;
+    return { stored, format: encoding.format };
+}
+
+/**
+ * `text` in the format the store keeps values of `format` in.
+ * @param {string} text
+ * @param {string} format
+ * @returns {string | Uint8Array}
+ */
+function inFormat(text, format) {
+    if (format === 'utf8') {
+        return text;
+    }
+    return format === 'buffer' ? Buffer.from(text, 'utf8') : textBytes(text);
+}
+
+/**
+ * @param {StoredBytesCounting} counting
+ * @param {string} rawKey
+ * @param {number} bytesChange
+ * @param {number} driftChange
+ * @param {number | undefined} nextSize - The size to record, or `undefined` to record none.
+ * @param {(extra: Record<string, unknown>) => void} add
+ */
+function apply(counting, rawKey, bytesChange, driftChange, nextSize, add) {
+    const state = requireState(counting);
+    const previous = state.sizes.get(rawKey);
+    const isBlob = rawKey.startsWith(BLOBS_PREFIX);
+    const delta = counting.delta;
+    if (delta !== undefined && !delta.priorSizes.has(rawKey)) {
+        delta.priorSizes.set(rawKey, previous);
+    }
+    state.bytes += bytesChange;
+    state.driftBytes += driftChange;
+    if (isBlob) {
+        state.blobBytes += bytesChange;
+    }
+    if (delta !== undefined) {
+        delta.bytes += bytesChange;
+        delta.driftBytes += driftChange;
+        delta.blobBytes += isBlob ? bytesChange : 0;
+    }
+    if (nextSize === previous) {
+        return;
+    }
+    if (nextSize === undefined) {
+        state.sizes.delete(rawKey);
+        add({ type: 'del', key: sizeKeyFor(rawKey), keyEncoding: 'utf8' });
+    } else {
+        state.sizes.set(rawKey, nextSize);
+        add({ type: 'put', key: sizeKeyFor(rawKey), value: String(nextSize), keyEncoding: 'utf8', valueEncoding: 'utf8' });
+    }
+}
+
+/**
+ * Count a put of a row of `rowBytes` at `rawKey`.
+ * @param {StoredBytesCounting} counting
+ * @param {string} rawKey
+ * @param {number} rowBytes
+ * @param {(extra: Record<string, unknown>) => void} add
+ */
+function countPut(counting, rawKey, rowBytes, add) {
+    const previous = requireState(counting).sizes.get(rawKey);
+    // Every blob row is recorded, so a blob with no recorded size is new.
+    const drift = previous === undefined && !rawKey.startsWith(BLOBS_PREFIX)
+        ? utf8ByteLength(rawKey) + RECORDED_ROW_BYTES : 0;
+    apply(counting, rawKey, rowBytes - (previous ?? 0), drift,
+        rowBytes >= RECORDED_ROW_BYTES ? rowBytes : undefined, add);
+}
+
+/**
+ * Count a delete of the row at `rawKey`.
+ * @param {StoredBytesCounting} counting
+ * @param {string} rawKey
+ * @param {(extra: Record<string, unknown>) => void} add
+ */
+function countDelete(counting, rawKey, add) {
+    const previous = requireState(counting).sizes.get(rawKey);
+    const drift = previous === undefined && !rawKey.startsWith(BLOBS_PREFIX)
+        ? utf8ByteLength(rawKey) + RECORDED_ROW_BYTES : 0;
+    apply(counting, rawKey, -(previous ?? 0), drift, undefined, add);
+}
+
+/**
+ * The prewrite hook's work for one operation.
+ * @param {StoredBytesCounting} counting
+ * @param {HookOperation} op
+ * @param {(extra: Record<string, unknown>) => void} add
+ */
+function hookOperation(counting, op, add) {
+    const rawKey = rawKeyOf(op);
+    if (rawKey.startsWith(STORAGE_PREFIX)) {
+        if (op[TOTAL_OPERATION] === true) {
+            op['value'] = totalText(requireState(counting));
+            op['valueEncoding'] = 'utf8';
+        }
+        return;
+    }
+    if (isUncountedKey(rawKey)) {
+        return;
+    }
+    if (op['type'] === 'del') {
+        countDelete(counting, rawKey, add);
+        return;
+    }
+    const { stored, format } = encodeInPlace(op);
+    let row = stored;
+    const valueBytes = storedByteLength(stored);
+    if (valueBytes >= VALUE_BLOB_THRESHOLD_BYTES && VALUES_ROW_PREFIXES.some((prefix) => rawKey.startsWith(prefix))) {
+        const sha256 = crypto.createHash('sha256').update(stored).digest('hex');
+        const blobKey = '!' + BLOBS_SUBLEVEL_NAME + '!' + sha256;
+        add({ type: 'put', key: blobKey, value: stored, keyEncoding: 'utf8', valueEncoding: format });
+        countPut(counting, blobKey, utf8ByteLength(blobKey) + valueBytes, add);
+        row = inFormat(valueStubText(sha256, valueBytes), format);
+        op['value'] = row;
+    }
+    countPut(counting, rawKey, utf8ByteLength(rawKey) + storedByteLength(row), add);
+}
+
+/**
+ * Take back what a failed batch added to the count, and leave the recount marker so a
+ * total another batch wrote in the meantime is not trusted.
+ * @param {StoredBytesCounting} counting
+ * @param {BatchDeltaClass} delta
+ * @returns {Promise<void>}
+ */
+async function takeBack(counting, delta) {
+    const state = requireState(counting);
+    state.bytes -= delta.bytes;
+    state.blobBytes -= delta.blobBytes;
+    state.driftBytes -= delta.driftBytes;
+    for (const [rawKey, prior] of delta.priorSizes) {
+        if (prior === undefined) {
+            state.sizes.delete(rawKey);
+        } else {
+            state.sizes.set(rawKey, prior);
+        }
+    }
+    await counting.rawBatch([{ type: 'put', key: RECOUNT_KEY, value: 'true', keyEncoding: 'utf8', valueEncoding: 'utf8' }])
+        .catch(() => undefined);
+}
+
+/**
+ * Install the browser write path on a root Level database, before it opens.
+ * @param {RootLevelType} db
+ * @returns {StoredBytesCounting}
+ */
+function installStoredBytesCounting(db) {
+    const originalBatch = db.batch;
+    const previousClear = db.clear;
+    const counting = new StoredBytesCountingClass(async (operations) => {
+        await Reflect.apply(originalBatch, db, [operations, { keyEncoding: 'utf8' }]);
+    });
+    db.hooks.prewrite.add((op, batch) => {
+        hookOperation(counting, op, (extra) => { Reflect.apply(batch.add, batch, [extra]); });
+    });
+    /**
+     * @param {unknown[]} args
+     * @returns {Promise<void>}
+     */
+    async function countedBatch(...args) {
+        const [operations, options] = args;
+        if (!Array.isArray(operations)) {
+            throw new StoredBytesHookError('A browser database writes only array batches');
+        }
+        if (operations.length === 0) {
+            return;
+        }
+        const total = { type: 'put', key: TOTAL_KEY, value: '', keyEncoding: 'utf8', valueEncoding: 'utf8', [TOTAL_OPERATION]: true };
+        const delta = new BatchDeltaClass();
+        counting.delta = delta;
+        /** @type {Promise<void>} */
+        let written;
+        try {
+            // The hook runs for every operation before the store is called, so the
+            // whole batch is counted into `delta` by the time this call returns.
+            written = Reflect.apply(originalBatch, db, [[...operations, total], options]);
+        } finally {
+            counting.delta = undefined;
+        }
+        try {
+            await written;
+        } catch (error) {
+            await takeBack(counting, delta);
+            throw error;
+        }
+    }
+    /**
+     * @param {unknown[]} args
+     * @returns {Promise<void>}
+     */
+    async function countedClear(...args) {
+        const [options] = args;
+        await counting.rawBatch([{ type: 'put', key: RECOUNT_KEY, value: 'true', keyEncoding: 'utf8', valueEncoding: 'utf8' }]);
+        const removed = await countRange(db, options);
+        await Reflect.apply(previousClear, db, args);
+        await rewriteAfterClear(requireState(counting), counting.rawBatch, removed);
+    }
+    Object.defineProperty(db, 'batch', { value: countedBatch, writable: true, configurable: true });
+    Object.defineProperty(db, 'clear', { value: countedClear, writable: true, configurable: true });
+    return counting;
+}
+
+module.exports = {
+    StoredBytesHookError,
+    installStoredBytesCounting,
+    isStoredBytesHookError,
+    requireState,
+};
