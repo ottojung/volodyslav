@@ -40,6 +40,10 @@ function make() {
                 clearTimeout(timer);
             }
         },
+        // A browser knows when it has no network; Node has no such flag and answers true.
+        reachable() {
+            return globalThis.navigator?.onLine !== false;
+        },
     };
 }
 

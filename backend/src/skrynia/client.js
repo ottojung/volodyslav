@@ -23,6 +23,8 @@ const { GrantRefusedError, GrantUnknownOutcomeError } = require("./errors");
  * `post` throws when no complete 200 reply was received.
  * @typedef {object} GrantTransport
  * @property {(endpoint: string, body: Uint8Array) => Promise<Uint8Array>} post
+ * @property {() => boolean} [reachable] - False when the network is known to be down; absent when
+ *   the transport cannot tell. Nothing is sent: a `true` only means no failure is known.
  */
 
 /**

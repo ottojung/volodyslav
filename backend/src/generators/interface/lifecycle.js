@@ -43,6 +43,7 @@ const {
     makeJournalPublicationError,
     mergeOfNodeDefs,
     skryniaSync,
+    valueCache,
 } = require("../incremental_graph");
 const { synchronizeThroughSelectedTransport } = require('./transport_selection');
 const { createDefaultGraphDefinition, defaultGraphMergeOf } = require("./default_graph");
@@ -269,7 +270,8 @@ async function internalEnsureInitializedWithMigration(
         const incrementalGraph = await createIncrementalGraph(
             capabilities,
             database,
-            nodeDefs
+            nodeDefs,
+            valueCache.makeMissingDataSource(capabilities, database)
         );
         interfaceInstance._database = database;
         interfaceInstance._incrementalGraph = incrementalGraph;

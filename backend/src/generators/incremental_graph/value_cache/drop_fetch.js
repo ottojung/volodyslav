@@ -19,6 +19,7 @@
 const skrynia = require('../../../skrynia');
 const { openJoinedTransport } = require('../skrynia_sync');
 const { withLiveBrowserDatabase } = require('../browser_storage');
+const { holidayActivity } = require('../lock');
 const { blobDropRefusal } = require('./synced');
 const { pinCacheItem } = require('./pins');
 const { CacheItemLostError, forgetLostItem, rebuildBlobFromRecords, rememberLostItem } = require('./recovery');
@@ -130,6 +131,12 @@ async function dropBlob(capabilities, sha256, mergeOf) {
 }
 
 /**
+ * Run a procedure on a browser database under the exclusive ("holiday") lock, or answer
+ * `undefined` when there is no such database.
+ * @typedef {<T>(procedure: (db: RootDatabase, storage: BrowserStorage) => Promise<T>) => Promise<T | undefined>} ExclusiveAccess
+ */
+
+/**
  * Bring the value blob of hash `sha256` back: read it from this browser's cache folder,
  * check it against its hash and size, and write its blob row back. A missing or damaged
  * object is rebuilt from the local value record; when that fails too, the item is
@@ -140,9 +147,34 @@ async function dropBlob(capabilities, sha256, mergeOf) {
  * @returns {Promise<FetchOutcome>}
  */
 async function fetchBlob(capabilities, sha256) {
+    return await fetchBlobWith(capabilities, sha256, (procedure) => underExclusiveLock(capabilities, procedure));
+}
+
+/**
+ * `fetchBlob` into a root database that is already open, such as the one a graph runs
+ * on. The caller holds no graph lock: the blob row is written under the exclusive lock.
+ * @param {ValueCacheCapabilities} capabilities
+ * @param {RootDatabase} database
+ * @param {string} sha256
+ * @returns {Promise<FetchOutcome>}
+ */
+async function fetchBlobInto(capabilities, database, sha256) {
+    return await fetchBlobWith(capabilities, sha256, (procedure) => holidayActivity(capabilities.sleeper, async () => {
+        const storage = database.browserStorage();
+        return storage === undefined ? undefined : await procedure(database, storage);
+    }));
+}
+
+/**
+ * @param {ValueCacheCapabilities} capabilities
+ * @param {string} sha256
+ * @param {ExclusiveAccess} exclusive
+ * @returns {Promise<FetchOutcome>}
+ */
+async function fetchBlobWith(capabilities, sha256, exclusive) {
     const { store, settings, client } = await openJoinedTransport(capabilities);
     try {
-        const local = await underExclusiveLock(capabilities, async (_db, storage) => {
+        const local = await exclusive(async (_db, storage) => {
             if (await storage.readLocalBlob(sha256) !== undefined) return { present: true, size: 0 };
             const rows = await storage.valueRowsNamingBlob(sha256);
             const size = rows[0]?.stub.bytes;
@@ -161,7 +193,7 @@ async function fetchBlob(capabilities, sha256) {
             capabilities.logger.logWarning({ sha256, error }, 'A cache object is missing or damaged; rebuilding it from the local record');
             outcome = 'rebuilt';
         }
-        const written = await underExclusiveLock(capabilities, async (db, storage) => {
+        const written = await exclusive(async (db, storage) => {
             const bytes = text ?? await rebuildBlobFromRecords(db, await storage.valueRowsNamingBlob(sha256));
             if (bytes === undefined) return false;
             await storage.restoreLocalBlob(sha256, bytes);
@@ -181,4 +213,5 @@ async function fetchBlob(capabilities, sha256) {
 module.exports = {
     dropBlob,
     fetchBlob,
+    fetchBlobInto,
 };

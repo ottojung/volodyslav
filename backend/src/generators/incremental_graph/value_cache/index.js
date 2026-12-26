@@ -2,11 +2,13 @@
  * A browser database's large values and its cache folder on vau.place
  * (`docs/specs/skrynia-local-storage-limit.md`): dropping a value whose record is
  * published, fetching it back by its hash, rebuilding it from its record when its cache
- * object is lost, and deleting cache objects no stub names. Nothing here runs by itself:
- * the drop pass that decides what to drop and when is its caller.
+ * object is lost, and deleting cache objects no stub names. A graph fetches the values it
+ * meets dropped through `makeMissingDataSource`; nothing else here runs by itself: the
+ * drop pass that decides what to drop and when is its caller.
  */
 
-const { dropBlob, fetchBlob } = require('./drop_fetch');
+const { dropBlob, fetchBlob, fetchBlobInto } = require('./drop_fetch');
+const { makeMissingDataSource } = require('./missing_data_source');
 const { cleanUpCacheFolder } = require('./cleanup');
 const { isCacheItemPinned, pinCacheItem, pinnedCacheItems } = require('./pins');
 const { LOST_ITEM_MESSAGE, isCacheItemLostError, lostItems } = require('./recovery');
@@ -21,9 +23,11 @@ module.exports = {
     cleanUpCacheFolder,
     dropBlob,
     fetchBlob,
+    fetchBlobInto,
     isCacheItemLostError,
     isCacheItemPinned,
     lostItems,
+    makeMissingDataSource,
     pinCacheItem,
     pinnedCacheItems,
 };
