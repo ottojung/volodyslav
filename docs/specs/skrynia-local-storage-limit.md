@@ -10,7 +10,9 @@ fetching it back, rebuilding it from its record and the cache cleanup, as
 calls nothing makes yet (stage 3a), and, for the Journal, range stubs (a
 large row being a range of one row), header stubs for heads, dropping a run
 of rows, fetching it back, and every local reader of Journal rows reading
-through them (stage 3b). Nothing is dropped by itself yet.
+through them (stage 3b), and pulls and screens that meet a dropped value
+fetching it outside the graph lock and starting again (stage 4, the pull
+loop). Nothing is dropped by itself yet.
 Section "Stages" lists what is built and what is not. Picks are listed in [skrynia-README.md](skrynia-README.md).
 
 ## Plain summary
@@ -831,6 +833,78 @@ A pull never waits for the network while it holds the lock.
    compared with the new row's hash. To check when building: every use of
    the old value.
 
+**As built (stage 4, the pull loop).** One module, `missing_data.js`, holds the
+loop, `withMissingDataRestarts`, and it runs in three places: around each
+top-level pull (`pull.js`, `pullTopLevel`, so `pull` and `pullUserValue`),
+around `getValue` (`inspection.js`), and around every operation of the
+interface (`interface/graph_access.js`, `withGraph`), which covers the reads
+the interface makes with no lock of the graph's own, such as
+`unsafeGetValue` for a user-set node's default. Each runs outside every graph
+lock and inside `withGraph`, so the graph stays open while it fetches. The
+graph gets its `MissingDataSource` when it is created: a browser database's
+is `valueCache.makeMissingDataSource` (it fetches with `fetchBlobInto`, which
+is `fetchBlob` on the database the graph already holds, writing the blob row
+under the exclusive lock, one fetch at a time, and pins with `pinCacheItem`);
+a Node database has none, and the loop runs the operation once. Details as
+built:
+
+- **Restarts.** A restart that meets an item this operation has already
+  fetched stops with `MissingDataRestartsError`; so do 50 restarts. What it
+  fetched stays pinned until the operation returns or fails.
+- **Offline.** The grant transport says whether the network is known to be
+  down (`GrantTransport.reachable`, `navigator.onLine` in a browser; Node has
+  no such flag). When it is, the loop gives up at once with
+  `NeedsVauPlaceError` ("This needs vau.place: ..."), fetching nothing. A
+  fetch whose grant call got no answer (`GrantUnknownOutcomeError`,
+  `GrantTransportError`) is the same error. Any other failure of a fetch, such
+  as `CacheItemLostError`, passes through as it is.
+- **A dropped Journal row passes through.** `MissingDataError` says what
+  it stands for (`item`: `value` or `journal`). The loop fetches values only:
+  a fetched Journal range is not written back, and the readers inside a pull
+  consult no pins, so a restart could not use it. A pull meets one only in the
+  case this spec calls a bug (a commit's cold read of a head with neither a
+  row nor a header stub), and that error reaches the caller.
+- **Step 1, the walk.** Before the dome, `pull_prefetch.js` walks from the
+  pulled node down through every node that is not up to date, and fetches
+  each dropped row the pull will read: an up-to-date node's own row, a hidden
+  read's row, and the old value of a node whose computor may use it in any
+  way. Hidden reads are declared on the node definition (`NodeDef.hiddenReads`,
+  nodes of no arguments, checked when the schema is compiled); `calories(e)`
+  declares `ontology`. Offline the walk is skipped.
+- **Step 7, the old value.** The graph cannot tell how a computor uses its
+  old value, so the definition says so (`NodeDef.oldValueUse`). `ignored`: the
+  computor is always given none, so nothing is fetched for it. `compared`: the
+  computor uses it only to return Unchanged exactly when its new value would
+  be stored as the same text; when its row is dropped it is given none, and
+  the pull counts the result as Unchanged when its stored text hashes to the
+  stub's hash (`storedValueHash`). Absent: the old value is read as before,
+  and a dropped one is fetched. Whatever the declaration, a node answered
+  from the cache (all its inputs still validate it) needs its own value, and
+  that read fetches it. In the default graph `event(e)` is `compared`;
+  `basic_context(e)` compares its events in any order, which is not the
+  stored text, so it declares nothing; the nodes whose computors never look
+  at the old value are `ignored`.
+- **Step 4, catches.** `transcription/compute.js` and
+  `event_audios_list/compute.js` rethrow `MissingDataError`. Nothing else in
+  the graph, interface or individual code catches around a read: merge's
+  three-attempt loop has no catch, and the pull's transaction and locks are
+  released in `finally`. A test runs every node of the default graph with side
+  effects against a read that throws it, and fails when a new node with side
+  effects is added without such a check.
+- **Step 5, side effects.** Calories reads its input and its hidden read
+  before the AI call. Transcription confirms the audio's contents are present
+  before it calls the AI (`confirmAudioContents`): on a browser installation
+  it reads the file once first, where stage 6 makes a dropped file's read
+  throw `MissingDataError`; a Node installation keeps every file whole and
+  reads nothing more. `event_audios_list` only scans the directory.
+- **Screens.** `GET /entries` and `GET /entries/:id` answer a
+  `NeedsVauPlaceError` with 503 and `needsVauPlace: true`; the entry list and
+  the entry page show a short message and ask again when the browser comes
+  back online (`frontend/src/online_retry.js`).
+- **A cost.** A node answered from the cache still pulls its inputs first,
+  as before, so an up-to-date input whose row is dropped is fetched even when
+  only the cache answer is used.
+
 **Reads outside a pull** (the interface's queries through `unsafeGetValue`,
 `domain_queries.js:164`, for screens) meet the same error. The query layer
 catches it, fetches outside the lock, and asks again; a screen offline says
@@ -879,6 +953,13 @@ own pass:
 Invalidation marks dependents stale and reads none of their values. So an
 entry save reads only floor rows and headers, works offline, and never waits
 for a fetch or for an upload.
+
+As built (stage 4), a test drops every value of a default-graph browser
+database but the merge nodes', and saves an entry's reads and writes offline
+with a source that records fetches: none is asked for and nothing throws
+(`backend/tests/missing_data_entry_save.test.js`). The entry save does not yet
+declare or pin config; a config under 4 KiB is inline and can't be dropped,
+and the drop pass (not built) must keep it until the declaration exists.
 
 ## The floor
 
@@ -1324,7 +1405,7 @@ and drops so the numbers can be checked.
 | 2 | the `blobs` table, the byte count, the local blob cleanup after each sync, the `storage` message | built (`533965da`, `febcd6ae`) |
 | 3 | `G_cache` for new and already-joined browsers, the room check, removal and restore that revoke it and empty its folder (spec 03, "What the code does"); cache keys in `skrynia/layout.js` | built, except raising a cap |
 | 3a | the cache folder client (`skrynia/cache_folder.js`: put by hash with `head` settling, chunks, checked get, list, delete with the hash `head` reports); for values, `dropBlob` with the synced test, `fetchBlob`, rebuilding from the local record, the lost-item state, pins and the cache cleanup (`value_cache/`), as calls nothing makes yet | built |
-| 4 | the access-time table; the drop pass for values, calling stage 3a; running the cache cleanup after syncs; the pull loop and its rethrows; carrying value stubs through migrations and comparing by hash in the unifier; the end-to-end test that empties the cache folder | not built |
+| 4 | the access-time table; the drop pass for values, calling stage 3a; running the cache cleanup after syncs; the pull loop and its rethrows; carrying value stubs through migrations and comparing by hash in the unifier; the end-to-end test that empties the cache folder | the pull loop and its rethrows built (section "Fetching without holding the graph lock", "As built (stage 4, the pull loop)"), with hidden reads, the old value compared by hash, reads outside a pull and the screens' "needs vau.place"; the rest not built |
 | 3b | for the Journal, as calls nothing makes yet: range stubs (a large row as a range of one row) and header stubs (`journal_store/journal_stub.js`); every reader in the table above reading through `dropped_rows.js`, fetching only inside a maintenance pass (`skrynia_sync/cache_items.js`); `dropJournalRange`, `fetchJournalRange` and the candidates a drop pass would pick (`journal_cache/`); the head invariant in the shard writer and the cold-start fallback; carrying Journal stubs through an identity migration and fetching them in the first publish after it; exact byte counting of drops and restores; cache cleanup counting range stubs | built, except: rebuilding a lost range from the published segments; writing the header stub back in the fallback; the repair before the next commit after a cold read met a head without one; fetching and rewriting dropped rows for a codec that changes records |
 | 5 | the drop pass over Journal ranges, with the end-to-end test that empties the cache folder | not built |
 | 6 | dropping the contents of uploaded media | not built |
