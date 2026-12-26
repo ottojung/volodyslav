@@ -80,6 +80,8 @@ const OVER_REASONS = {
     "cache-unreachable": "vau.place did not answer when Volodyslav tried to move data there. It tries again in a few minutes.",
     "cache-full": "The space this browser may use on vau.place is full, so what is left stays on this device. " +
         "Giving a browser more space there is not built yet.",
+    "cache-refused": "vau.place no longer lets this browser use its space there, so nothing more can be moved to it. " +
+        "An owner device can check this browser on the Devices page.",
     "nothing-left": "Everything that can be moved to vau.place has been moved. What is left was used recently or must stay on this device.",
     "unsent": "Some data is not on vau.place yet. It stays on this device until a sync sends it.",
     "pending": "Volodyslav moves older data to vau.place within a few minutes.",

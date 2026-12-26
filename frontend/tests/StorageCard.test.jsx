@@ -102,7 +102,7 @@ describe("Settings' storage section", () => {
         expect(await screen.findByText(/is below what this browser must keep/)).toBeInTheDocument();
     });
 
-    it.each(["offline", "not-joined", "no-cache-folder", "cache-unreachable", "cache-full", "nothing-left", "unsent", "floor", "pending"])(
+    it.each(["offline", "not-joined", "no-cache-folder", "cache-unreachable", "cache-full", "cache-refused", "nothing-left", "unsent", "floor", "pending"])(
         "says in plain words why it is over the limit: %s", async (reason) => {
             answer({ limitBytes: 100 * MB, over: [reason] });
             renderWithProviders(<StorageCard />);

@@ -56,9 +56,10 @@ const QUEUE_KEY = makeUniqueFunctor('storage-limit-queue').instantiate([]);
  * - `no-cache-folder`: it has no cache folder yet;
  * - `cache-unreachable`: an upload to the cache folder got no answer;
  * - `cache-full`: the cache folder stayed full after its cleanup;
+ * - `cache-refused`: vau.place refused this browser's cache token (revoked or expired);
  * - `nothing-left`: every candidate was tried, and the total is still over the limit
  *   (what is left is not synced, in use, just fetched, or the floor).
- * @typedef {'offline' | 'not-joined' | 'no-cache-folder' | 'cache-unreachable' | 'cache-full' | 'nothing-left'} StopReason
+ * @typedef {'offline' | 'not-joined' | 'no-cache-folder' | 'cache-unreachable' | 'cache-full' | 'cache-refused' | 'nothing-left'} StopReason
  */
 
 /**
@@ -124,13 +125,15 @@ async function dropOne(capabilities, candidate, keptLocal, access, shared) {
 
 /**
  * Try one candidate: the bytes it freed, `undefined` when it stays, or why the pass must
- * stop. An upload the cache folder could not settle under its name is skipped and logged.
+ * stop. An upload the cache folder could not settle under its name is skipped and logged;
+ * any other refusal of vau.place's (the cache token revoked or expired) stops the pass,
+ * since every later upload would be refused the same way.
  * @param {StorageLimitCapabilities} capabilities
  * @param {Candidate} candidate
  * @param {KeptLocal} keptLocal
  * @param {ExclusiveDatabase} access
  * @param {DropShared} shared
- * @returns {Promise<number | undefined | 'cache-full' | 'cache-unreachable'>}
+ * @returns {Promise<number | undefined | 'cache-full' | 'cache-unreachable' | 'cache-refused'>}
  */
 async function attempt(capabilities, candidate, keptLocal, access, shared) {
     try {
@@ -138,6 +141,10 @@ async function attempt(capabilities, candidate, keptLocal, access, shared) {
     } catch (error) {
         if (isUnreachable(error)) return 'cache-unreachable';
         if (skrynia.isCacheFolderFullError(error)) return 'cache-full';
+        if (skrynia.isGrantRefusedError(error)) {
+            capabilities.logger.logWarning({ item: candidate.item, error }, 'vau.place refused an upload to the cache folder; the pass stops');
+            return 'cache-refused';
+        }
         if (!skrynia.isCacheUploadError(error)) throw error;
         capabilities.logger.logWarning({ item: candidate.item, error }, 'The cache folder holds other bytes under an item\'s name; the item stays local');
         return undefined;

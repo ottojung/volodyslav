@@ -779,6 +779,9 @@ when:
 - **When the cache folder fails.** An upload with no answer stops the pass
   with `cache-unreachable`. A full folder runs the cache cleanup and tries
   the same item once more; still full, the pass stops with `cache-full`.
+  Any other refusal from vau.place (the cache token revoked or expired)
+  stops the pass with `cache-refused`, which Settings shows as "vau.place no
+  longer lets this browser use its space there".
 - **The result:** `{ limitBytes, before, after, dropped: { value, journal,
   media } (count and bytes each), refused, protectedBytes, stopped }`, where
   `stopped` is `nothing-left` when every candidate was tried and the total is
