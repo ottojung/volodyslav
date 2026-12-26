@@ -14,7 +14,9 @@
  *   streaming source: every imported record unchanged, re-read from the held
  *   source on demand, followed by the authored normalization records;
  * - `projection` is exactly `project(Jfinal)`, so its occurrences, freshness and
- *   validity edges are the graph state the receiver must commit;
+ *   validity edges are the graph state the receiver must commit; a synchronization
+ *   asked for the changed nodes' payloads only (`SynchronizeRequest.payloads`) can
+ *   read the payload of a present node of `changedNodes` and no other;
  * - `stateAdvancing` is true exactly when this operation imported a record the
  *   receiver did not already retain, or authored a normalization record; and
  * - `retainedState` is the retained replay state of `Jfinal`, which the

@@ -10,7 +10,7 @@
  *
  * The rare steps that do read payloads (a full projection, sync, reset, migration
  * repair, maintenance) hold the head records beside the state for their own
- * duration, in `RetainedReplayState.headRecords`, and `fullHeadsOf` turns the
+ * duration, in `RetainedReplayState.headRecords`, and `head_view.js` turns the
  * headers back into the oracle's `HeadSelection` view from them.
  */
 
@@ -18,17 +18,13 @@
 /** @typedef {import('../journal/records').DeleteEvent} DeleteEvent */
 /** @typedef {import('../journal/records').ValueEvent} ValueEvent */
 /** @typedef {import('../journal/types').NodeKey} NodeKey */
-/** @typedef {import('../journal/oracle/heads').HeadSelection} HeadSelection */
 
 const { createHash } = require("node:crypto");
 const {
-    HeadSelectionClass,
     encodeJournalRecord,
     isDeleteEvent,
     isValueEvent,
-    journalRecordIdToString,
     makeDeleteEvent,
-    makeJournalProjectionError,
     makeJournalSourceReadError,
     makeValueEvent,
     tryDecodeJournalRecord,
@@ -182,15 +178,25 @@ class HeadHeaderEncodingError extends Error {
     }
 }
 
+/** @type {WeakMap<HeadHeader, ValueEvent | DeleteEvent>} */
+const standIns = new WeakMap();
+
 /**
- * The in-memory text form of a header: the record text with a `null` payload, and
- * the hash. It is used only by `serializeRetainedReplayState`, which nothing
- * persists; the node shards store the head's id and hash alone.
+ * The record a header stands for, with a `null` payload in place of a value
+ * head's own: every other field is the head record's. A header is replaced, never
+ * changed, so its stand-in is made once.
+ *
+ * It serves the in-memory text form below and the head view of steps that read no
+ * payload (`head_view.js`); nothing reads its payload.
  *
  * @param {HeadHeader} header
- * @returns {{record: string, hash: string}}
+ * @returns {ValueEvent | DeleteEvent}
  */
-function encodeHeadHeader(header) {
+function standInRecordOf(header) {
+    const known = standIns.get(header);
+    if (known !== undefined) {
+        return known;
+    }
     const fields = {
         id: header.id, context: header.context,
         authorityTime: header.authorityTime, node: header.node,
@@ -203,7 +209,20 @@ function encodeHeadHeader(header) {
     if (standIn instanceof Error) {
         throw new HeadHeaderEncodingError(standIn.message);
     }
-    return { record: encodeJournalRecord(standIn), hash: header.recordHash };
+    standIns.set(header, standIn);
+    return standIn;
+}
+
+/**
+ * The in-memory text form of a header: the record text with a `null` payload, and
+ * the hash. It is used only by `serializeRetainedReplayState`, which nothing
+ * persists; the node shards store the head's id and hash alone.
+ *
+ * @param {HeadHeader} header
+ * @returns {{record: string, hash: string}}
+ */
+function encodeHeadHeader(header) {
+    return { record: encodeJournalRecord(standInRecordOf(header)), hash: header.recordHash };
 }
 
 /**
@@ -240,42 +259,14 @@ function makeRetainedHead(nodeKey, winner) {
     return new RetainedHeadClass(nodeKey, winner);
 }
 
-/**
- * Rebuild the oracle's head view of a state from the head records it holds.
- *
- * @param {ReadonlyMap<string, RetainedHead>} heads
- * @param {ReadonlyMap<string, ValueEvent | DeleteEvent> | undefined} headRecords
- * @returns {Map<string, HeadSelection> | JournalError}
- */
-function fullHeadsOf(heads, headRecords) {
-    if (headRecords === undefined) {
-        return makeJournalProjectionError(
-            "the retained replay state holds head headers only, so this step must load " +
-                "the head records first", ""
-        );
-    }
-    /** @type {Map<string, HeadSelection>} */
-    const full = new Map();
-    for (const [nodeKeyString, head] of heads) {
-        const record = headRecords.get(journalRecordIdToString(head.winner.id));
-        if (record === undefined || isValueEvent(record) !== isValueHeadHeader(head.winner)) {
-            return makeJournalProjectionError(
-                "the head record of a retained head is not loaded", nodeKeyString
-            );
-        }
-        full.set(nodeKeyString, new HeadSelectionClass(head.nodeKey, record));
-    }
-    return full;
-}
-
 module.exports = {
     decodeHeadHeader,
     encodeHeadHeader,
-    fullHeadsOf,
     headHeaderOf,
     headHeaderWithHash,
     headRecordHash,
     isDeleteHeadHeader,
     isValueHeadHeader,
     makeRetainedHead,
+    standInRecordOf,
 };

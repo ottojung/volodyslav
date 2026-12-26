@@ -41,9 +41,10 @@ const {
     isRetainedReplayState,
     selectedHeadsOf,
     selectedOccurrencesOf,
+    selectedPresenceOf,
     stageRetainedRecords,
 } = require("./retained");
-const { projectRetainedReplay } = require("./retained_projection");
+const { isHeadPayloadNotLoadedError, projectRetainedReplay } = require("./retained_projection");
 const { buildRetainedReplayState, buildRetainedReplayStateFromRecords } = require("./retained_maintenance");
 const { refuseStaleRetainedState } = require("./correspondence");
 const { commitRetainedReplayState, forkRetainedReplayState } = require("./transaction");
@@ -60,7 +61,7 @@ const {
     isValueHeadHeader,
     makeRetainedHead,
 } = require("./head_header");
-const { loadRetainedHeadRecords } = require("./head_records");
+const { loadRetainedHeadRecords, mergeHeadNodesOf } = require("./head_records");
 const { encodeCertificates, encodeSelected } = require("./state_codec_records");
 const { encodeProofs } = require("./state_codec_scopes");
 
@@ -88,9 +89,11 @@ module.exports = {
     ensureIndex,
     headHeaderWithHash,
     isDeleteHeadHeader,
+    isHeadPayloadNotLoadedError,
     isValueHeadHeader,
     loadRetainedHeadRecords,
     makeRetainedHead,
+    mergeHeadNodesOf,
     projectLocalRetainedReplay,
     invalidationSummaryOf,
     invalidationViewOf,
@@ -99,6 +102,7 @@ module.exports = {
     projectRetainedReplay,
     selectedHeadsOf,
     selectedOccurrencesOf,
+    selectedPresenceOf,
     selectOccurrences,
     stageAdmittedRecords,
     stageRetainedRecords,

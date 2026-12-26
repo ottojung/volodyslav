@@ -70,8 +70,8 @@ const {
     nodeKeyToCanonicalString,
     SelectedCertificateClass,
 } = require("../journal");
+const { fullHeadsOf, presenceHeadsOf } = require("./head_view");
 const {
-    fullHeadsOf,
     headHeaderOf,
     isValueHeadHeader,
     makeRetainedHead,
@@ -95,9 +95,11 @@ function authorOf(state) {
  *   `ValueEvent` or `DeleteEvent` over every admitted record for that node, which
  *   is the specification's `selectedHeads` view of the admitted state without the
  *   payloads;
- * - `headRecords`, when it is not `undefined`, holds the head record of every
- *   entry of `heads` by record id, so a step which reads payloads can rebuild the
- *   full view (`fullHeadsOf`); the ordinary commit path leaves it `undefined`;
+ * - `headRecords`, when it is not `undefined`, holds, by record id, the head
+ *   records of some entries of `heads` (of every entry in a built or empty state),
+ *   each the record its header names, so a step which reads payloads can rebuild
+ *   the full view (`fullHeadsOf`, an error unless every one is held) or read the
+ *   payloads it uses; the ordinary commit path leaves it `undefined`;
  * - `proofs` holds the counted proof summary of the admitted state, so every
  *   admitted validation and the invalidation coordinate maxima are reachable
  *   without a record;
@@ -134,8 +136,8 @@ function authorOf(state) {
  *   enters `writers` and its coordinate raises `admittedLengths` for that author,
  *   so the statements hold over the extended admitted state; a record which becomes
  *   a head also enters `headRecords` when the state holds them; and
- * - `loadRetainedHeadRecords(state, source)`: it sets `headRecords` only after
- *   reading and hash-checking the record of every entry of `heads`; and
+ * - `loadRetainedHeadRecords(state, source, nodes)`: it adds to `headRecords` only
+ *   records it read and hash-checked against their entries of `heads`; and
  * - `makeEmptyRetainedReplayState(...)`: it has no heads and an empty
  *   `headRecords`, which holds every head record of such a state.
  *
@@ -238,6 +240,19 @@ function authorLookupOf(state) {
  */
 function selectedHeadsOf(state) {
     return fullHeadsOf(state.heads, state.headRecords);
+}
+
+/**
+ * The `selectedHeads` view of the admitted state for a step that reads no payload:
+ * presence, ids, node identifiers, timestamps and authority. A head whose record the
+ * state does not hold is its header's stand-in, whose payload is `null`
+ * (`head_view.js`), so a step that reads a payload takes `selectedHeadsOf`.
+ *
+ * @param {RetainedReplayState} state
+ * @returns {Map<string, HeadSelection>}
+ */
+function selectedPresenceOf(state) {
+    return presenceHeadsOf(state.heads, state.headRecords ?? new Map());
 }
 
 /**
@@ -419,5 +434,6 @@ module.exports = {
     selectedValueIdOf,
     selectedHeadsOf,
     selectedOccurrencesOf,
+    selectedPresenceOf,
     stageRetainedRecords,
 };
