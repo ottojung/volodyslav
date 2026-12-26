@@ -91,7 +91,8 @@ async function droppableBytes(capabilities, keptLocal, access, shared) {
             const rows = await shared.index.rowsNaming(db, storage, candidate.sha256);
             /** @param {'x' | 'y'} replica */
             const maps = (replica) => shared.index.idToKey(db, storage, replica);
-            return await blobDropRefusal(db, rows, published, keptLocal, maps) === undefined;
+            const text = () => storage.readLocalBlob(candidate.sha256);
+            return await blobDropRefusal(db, rows, published, keptLocal, maps, text) === undefined;
         });
         if (synced === true) bytes += candidate.bytes;
     }

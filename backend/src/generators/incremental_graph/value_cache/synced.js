@@ -12,7 +12,8 @@
  * - the node's current value record in that replica (its occurrence) is at or before
  *   the end that state publishes for the record's author;
  * - and the record's payload, lowered into a row as the device writes its own value,
- *   hashes to the blob's hash.
+ *   hashes to the blob's hash. When the record's own row is dropped, inside a range,
+ *   its header stub and the blob's bytes show the same (`dropped_record.js`).
  *
  * The last condition is stricter than the spec's test: it checks, before dropping, the
  * fact recovery from the published Journal rests on, instead of trusting the test that
@@ -24,6 +25,7 @@ const { createHash } = require('crypto');
 const { deserializeNodeKey, journalTextToString, serializeNodeKey, stringToNodeName } = require('../database');
 const { decodeJournalOccurrenceText, looksLikeStub, makeJournalOccurrenceKeyOfCanonical, makeJournalRecordKey } = require('../journal_store');
 const { isJournalError, journalAuthorToString, journalSequenceToString, parseJournalRecordId } = require('../journal');
+const { droppedRecordRefusal } = require('./dropped_record');
 
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
 /** @typedef {import('../database/root_database').JournalDatabase} JournalDatabase */
@@ -98,11 +100,12 @@ async function currentValueRecord(db, replica, nodeKey) {
 }
 
 /**
- * The coordinates of the record a replica's Journal names as the current value of the
- * node `nodeKey`, whether its row is stored or dropped, or `undefined` when it names none.
+ * The coordinates and id of the record a replica's Journal names as the current value
+ * of the node `nodeKey`, whether its row is stored or dropped, or `undefined` when it
+ * names none.
  * @param {JournalDatabase} journal
  * @param {string} nodeKey - The node's canonical key text.
- * @returns {Promise<{ author: string, sequence: bigint } | undefined>}
+ * @returns {Promise<{ author: string, sequence: bigint, valueId: string } | undefined>}
  */
 async function currentValueRecordId(journal, nodeKey) {
     const occurrenceText = await journal.get(makeJournalOccurrenceKeyOfCanonical(nodeKey));
@@ -111,7 +114,11 @@ async function currentValueRecordId(journal, nodeKey) {
     if (isJournalError(occurrence) || occurrence.node !== nodeKey) return undefined;
     const id = parseJournalRecordId(occurrence.valueId);
     if (isJournalError(id)) return undefined;
-    return { author: journalAuthorToString(id.author), sequence: BigInt(journalSequenceToString(id.sequence)) };
+    return {
+        author: journalAuthorToString(id.author),
+        sequence: BigInt(journalSequenceToString(id.sequence)),
+        valueId: occurrence.valueId,
+    };
 }
 
 /**
@@ -146,15 +153,18 @@ function sha256OfText(text) {
  */
 
 /**
- * Why the row does not let its blob be dropped, or `undefined` when it does.
+ * Why the row does not let its blob be dropped, or `undefined` when it does. A value
+ * whose current value record is dropped, inside a range, is checked against that
+ * record's header stub (`dropped_record.js`).
  * @param {RootDatabase} db
  * @param {BlobNamingRow} row
  * @param {DeviceState} published - This device's last confirmed published state.
  * @param {KeptLocal} keptLocal
  * @param {IdentifierMaps} identifierMaps
+ * @param {() => Promise<string | undefined>} blobText - The blob's stored text.
  * @returns {Promise<string | undefined>}
  */
-async function rowRefusal(db, row, published, keptLocal, identifierMaps) {
+async function rowRefusal(db, row, published, keptLocal, identifierMaps, blobText) {
     if (row.namespace === 'sync_staging') return 'a row of the synchronization staging namespace names it';
     const replica = row.namespace;
     const version = await db.schemaStorageForReplica(replica).global.get('version');
@@ -163,11 +173,17 @@ async function rowRefusal(db, row, published, keptLocal, identifierMaps) {
     if (nodeKey === undefined) return `replica ${replica} names no node for identifier ${row.identifier}`;
     const kept = keptLocal(deserializeNodeKey(nodeKey));
     if (kept !== undefined) return `node ${String(nodeKey)} stays on this device: ${kept}`;
-    const record = await currentValueRecord(db, replica, String(nodeKey));
-    if (record === undefined) return `replica ${replica} holds no current value record of ${String(nodeKey)}`;
-    const coverage = published.authors[record.author];
-    if (coverage === undefined || BigInt(coverage.end) < record.sequence) {
+    const journal = db.schemaStorageForReplica(replica).journal;
+    const id = await currentValueRecordId(journal, String(nodeKey));
+    if (id === undefined) return `replica ${replica} holds no current value record of ${String(nodeKey)}`;
+    const coverage = published.authors[id.author];
+    if (coverage === undefined || BigInt(coverage.end) < id.sequence) {
         return `the value record of ${String(nodeKey)} in replica ${replica} is not published yet`;
+    }
+    const record = await currentValueRecord(db, replica, String(nodeKey));
+    if (record === undefined) {
+        const refusal = await droppedRecordRefusal(journal, id, row.stub.sha256, blobText, loweredPayloadText);
+        return refusal === undefined ? undefined : `the value of ${String(nodeKey)} in replica ${replica}: ${refusal}`;
     }
     const lowered = loweredPayloadText(record.text);
     if (lowered === undefined || sha256OfText(lowered) !== row.stub.sha256) {
@@ -185,13 +201,19 @@ async function rowRefusal(db, row, published, keptLocal, identifierMaps) {
  * @param {DeviceState | undefined} published
  * @param {KeptLocal} keptLocal
  * @param {IdentifierMaps} [identifierMaps] - By default each is loaded from the database.
+ * @param {() => Promise<string | undefined>} [blobText] - The blob's stored text, read
+ *   only for a value whose record is dropped; by default none, which keeps such a value.
  * @returns {Promise<string | undefined>}
  */
-async function blobDropRefusal(db, rows, published, keptLocal, identifierMaps = async (replica) => (await db.loadIdentifierLookupForReplica(replica)).idToKey) {
+async function blobDropRefusal(
+    db, rows, published, keptLocal,
+    identifierMaps = async (replica) => (await db.loadIdentifierLookupForReplica(replica)).idToKey,
+    blobText = async () => undefined
+) {
     if (published === undefined) return 'this device has published nothing yet';
     if (rows.length === 0) return 'no row names it';
     for (const row of rows) {
-        const refusal = await rowRefusal(db, row, published, keptLocal, identifierMaps);
+        const refusal = await rowRefusal(db, row, published, keptLocal, identifierMaps, blobText);
         if (refusal !== undefined) return refusal;
     }
     return undefined;

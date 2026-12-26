@@ -104,7 +104,7 @@ async function checkDroppable(db, storage, sha256, published, keptLocal, index) 
     if (text === undefined) return { refusal: 'its bytes are not stored locally' };
     if (skrynia.sha256Hex(skrynia.utf8(text)) !== sha256) return { refusal: 'its stored bytes do not hash to its name' };
     const rows = await index.rowsNaming(db, storage, sha256);
-    const refusal = await blobDropRefusal(db, rows, published, keptLocal, (replica) => index.idToKey(db, storage, replica));
+    const refusal = await blobDropRefusal(db, rows, published, keptLocal, (replica) => index.idToKey(db, storage, replica), async () => text);
     return refusal === undefined ? { text } : { refusal };
 }
 
