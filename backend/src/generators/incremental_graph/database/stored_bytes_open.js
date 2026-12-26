@@ -4,15 +4,17 @@
  * names (`docs/specs/skrynia-local-storage-limit.md`, "Cleaning up").
  */
 
-const { VALUES_ROW_PREFIXES, BLOBS_SUBLEVEL_NAME, VALUE_BLOB_THRESHOLD_BYTES, valueStubOfText } = require('./value_blobs');
-const { driftCallsForRecount, storedText, usageOf } = require('./stored_bytes');
+const { BLOBS_SUBLEVEL_NAME } = require('./value_blobs');
+const { driftCallsForRecount, usageOf } = require('./stored_bytes');
 const { installStoredBytesCounting, requireState } = require('./stored_bytes_hook');
-const { loadStoredBytes, rawKeys, rawRows, recountStoredBytes } = require('./stored_bytes_recount');
+const { loadStoredBytes, rawKeys, recountStoredBytes } = require('./stored_bytes_recount');
+const blobRows = require('./value_blob_rows');
 
 /** @typedef {import('./types').RootLevelType} RootLevelType */
 /** @typedef {import('./stored_bytes').StoredBytesState} StoredBytesState */
 /** @typedef {import('./stored_bytes').StoredBytesUsage} StoredBytesUsage */
 /** @typedef {import('./stored_bytes_hook').StoredBytesCounting} StoredBytesCounting */
+/** @typedef {import('./value_blob_rows').BlobNamingRow} BlobNamingRow */
 
 /** How many blob deletes one cleanup batch writes. */
 const CLEANUP_BATCH_SIZE = 4096;
@@ -102,17 +104,7 @@ class BrowserStorageClass {
      * @returns {Promise<{ removedBlobs: number }>}
      */
     async collectUnusedBlobs() {
-        /** @type {Set<string>} */
-        const named = new Set();
-        for (const prefix of VALUES_ROW_PREFIXES) {
-            const upper = prefix.slice(0, -1) + '"';
-            for await (const [, value] of rawRows(this.db, { gte: prefix, lt: upper })) {
-                const stub = value.byteLength < VALUE_BLOB_THRESHOLD_BYTES ? valueStubOfText(storedText(value)) : undefined;
-                if (stub !== undefined) {
-                    named.add(stub.sha256);
-                }
-            }
-        }
+        const named = await blobRows.namedValueBlobs(this.db);
         const blobsPrefix = '!' + BLOBS_SUBLEVEL_NAME + '!';
         /** @type {string[]} */
         const unused = [];
@@ -130,6 +122,53 @@ class BrowserStorageClass {
             await recountStoredBytes(this.db, this.counting.rawBatch, state);
         }
         return { removedBlobs: unused.length };
+    }
+
+    /**
+     * The `values` rows of both replicas and the staging namespace that are stubs
+     * naming the blob of hash `sha256`.
+     * @param {string} sha256
+     * @returns {Promise<Array<BlobNamingRow>>}
+     */
+    async valueRowsNamingBlob(sha256) {
+        return await blobRows.valueRowsNamingBlob(this.db, sha256);
+    }
+
+    /**
+     * Every blob a stub names, with its size, stored locally or dropped.
+     * @returns {Promise<Map<string, number>>}
+     */
+    async namedValueBlobs() {
+        return await blobRows.namedValueBlobs(this.db);
+    }
+
+    /**
+     * The stored text of a blob, or `undefined` when it is dropped or unknown.
+     * @param {string} sha256
+     * @returns {Promise<string | undefined>}
+     */
+    async readLocalBlob(sha256) {
+        return await blobRows.readLocalBlob(this.db, sha256);
+    }
+
+    /**
+     * Drop a blob locally: delete its row in one batch. The caller holds the exclusive
+     * ("holiday") lock and has confirmed its bytes in the cache folder.
+     * @param {string} sha256
+     * @returns {Promise<void>}
+     */
+    async deleteLocalBlob(sha256) {
+        await blobRows.deleteLocalBlob(this.db, sha256);
+    }
+
+    /**
+     * Put a fetched or rebuilt blob back, checked against its hash.
+     * @param {string} sha256
+     * @param {string} text
+     * @returns {Promise<void>}
+     */
+    async restoreLocalBlob(sha256, text) {
+        await blobRows.restoreLocalBlob(this.db, sha256, text);
     }
 
     /**

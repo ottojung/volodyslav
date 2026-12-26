@@ -1,0 +1,66 @@
+/**
+ * Deleting cache objects no stub names any more
+ * (`docs/specs/skrynia-local-storage-limit.md`, "Cleaning up", "Cache objects").
+ *
+ * Under the exclusive lock, the set of items in use is built from every value stub of
+ * both replicas and the synchronization staging namespace, whether its blob is stored
+ * locally or dropped, and from the items pinned in memory (an upload set among them).
+ * The folder is then listed with no lock held, and every key whose item is not in use
+ * is deleted with the hash `head` reports, so a damaged object is deleted too. An item
+ * pinned while the cleanup runs is kept as well. A cleanup that stops halfway leaves
+ * garbage for the next one, never a missing object.
+ */
+
+const skrynia = require('../../../skrynia');
+const { openJoinedTransport } = require('../skrynia_sync');
+const { withLiveBrowserDatabase } = require('../browser_storage');
+const { isCacheItemPinned, pinnedCacheItems } = require('./pins');
+
+/** @typedef {import('./drop_fetch').ValueCacheCapabilities} ValueCacheCapabilities */
+
+/**
+ * @typedef {object} CacheCleanup
+ * @property {number} kept - Keys whose item is in use.
+ * @property {number} deleted - Keys deleted, or found already gone.
+ * @property {number} changed - Keys whose bytes changed between `head` and `delete`, left for the next cleanup.
+ */
+
+/**
+ * Delete the objects of this browser's cache folder that no stub names and no pin holds.
+ * A browser with no cache folder, or a Node database, deletes nothing.
+ * @param {ValueCacheCapabilities} capabilities
+ * @returns {Promise<CacheCleanup>}
+ */
+async function cleanUpCacheFolder(capabilities) {
+    /** @type {CacheCleanup} */
+    const result = { kept: 0, deleted: 0, changed: 0 };
+    if (capabilities.levelDatabase.databaseKind !== 'browser') return result;
+    const { store, settings, client } = await openJoinedTransport(capabilities);
+    try {
+        if (settings.cache === undefined) return result;
+        /** @type {Map<string, number>} */
+        const none = new Map();
+        const named = await withLiveBrowserDatabase(capabilities, async (db) => {
+            const storage = db.browserStorage();
+            return storage === undefined ? none : await storage.namedValueBlobs();
+        });
+        const inUse = new Set([...(named ?? none).keys(), ...pinnedCacheItems()]);
+        const folder = skrynia.makeCacheFolder(client, { root: settings.root, device: settings.device, token: settings.cache.token });
+        for (const { key, sha256 } of await folder.list()) {
+            if (sha256 !== undefined && (inUse.has(sha256) || isCacheItemPinned(sha256))) {
+                result.kept += 1;
+                continue;
+            }
+            const outcome = await folder.remove(key);
+            if (outcome === 'changed') result.changed += 1;
+            else result.deleted += 1;
+        }
+        return result;
+    } finally {
+        await store.close();
+    }
+}
+
+module.exports = {
+    cleanUpCacheFolder,
+};

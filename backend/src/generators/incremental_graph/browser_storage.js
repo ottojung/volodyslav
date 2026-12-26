@@ -65,4 +65,5 @@ async function storedBytesUsage(capabilities) {
 module.exports = {
     collectUnusedBlobs,
     storedBytesUsage,
+    withLiveBrowserDatabase,
 };

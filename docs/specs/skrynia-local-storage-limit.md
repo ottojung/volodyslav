@@ -4,9 +4,11 @@ Status: proposal, revised 2026-12-26 (section "What changed on Dec 26",
 and its list "Changed after the second review").
 Partly built, on branch `next-waterfall-skrynia`: head records by reference
 and the narrowed sync reads (stages 1 and 1b), the shared `blobs` table, the
-byte count and the local blob cleanup (stage 2). Nothing is dropped yet, and
-the cache folder does not exist yet. Section "Stages" lists what is built and
-what is not. Picks are listed in [skrynia-README.md](skrynia-README.md).
+byte count and the local blob cleanup (stage 2), the cache folder grant
+(stage 3), and, for values, the cache folder client, dropping one value,
+fetching it back, rebuilding it from its record and the cache cleanup, as
+calls nothing makes yet (stage 3a). Nothing is dropped by itself yet.
+Section "Stages" lists what is built and what is not. Picks are listed in [skrynia-README.md](skrynia-README.md).
 
 ## Plain summary
 
@@ -274,7 +276,13 @@ or in the sync staging namespace, of 4 KiB or more is always a stub:
 
 Its bytes are in `blobs[sha256]` while they are local. Dropping the value
 deletes that one `blobs` row; the stub doesn't change. So the stub format
-built in stage 2 is the final one. A stub has exactly these three keys
+built in stage 2 is the final one, and nothing else records the drop: a
+value is dropped exactly when a stub names its hash and its `blobs` row is
+absent (built, stage 3a, `database/value_blob_rows.js`). The write path
+never stores a stub without its blob, and the only delete of a blob a stub
+still names is the drop step's, after the upload is confirmed. A blob row
+is at least 4 KiB, so the count records its size, and deleting it
+subtracts exactly what it held. A stub has exactly these three keys
 (`value_blobs.js:95`), and every computed value has a `type`, so the two
 can't be confused.
 
@@ -520,6 +528,15 @@ all of these hold:
     published then. The drop pass
     finds the rows by the same scan as cleanup (every `values` row is small
     once large ones are stubs).
+  - As built (stage 3a, `value_cache/synced.js`), the node's head record in
+    a replica is its current value record, found through that replica's
+    occurrence index, and the identifier comes from that replica's own
+    identifier map. The test is also stricter than the spec's by one check:
+    the record's payload, lowered into a row as the device writes its own
+    value, must hash to the blob's hash. That checks, before each drop, the
+    fact recovery rests on (fact 1 of "Why losing the cache folder loses
+    nothing") instead of trusting the test that keeps it true. A blob no row
+    names is refused: it is garbage for the local cleanup.
   - a file's contents, once its manifest is on vau.place (`media-done`,
     spec 05).
 - **It is at least 4 KiB**, or it is a range of small rows.
@@ -720,7 +737,9 @@ only the transfer (fact 7), so this check is what proves the object. A
 dropped file's contents come from its asset objects instead (spec 05). A
 value that was fetched is written back as its `blobs` row, in a small batch
 of its own taken under the same lock mode a pull uses, so it never meets a
-drop pass or a cleanup; adding a blob only makes a stub readable again. A
+drop pass or a cleanup; adding a blob only makes a stub readable again. (As
+built in stage 3a, `fetchBlob` takes the exclusive lock for that batch,
+which is stricter and what it can take from outside the graph.) A
 fetched Journal range or row is not written back. A pull or a screen keeps
 what it fetched in memory, pinned, until it is done; a maintenance pass
 (below) keeps only the range it is reading.
@@ -924,7 +943,8 @@ in memory (none until fetching exists), then deletes the blobs nobody names
 (`stored_bytes_open.js:104-132`). The scan reads only `values` rows, which
 are all small once large ones are stubs, and the keys of `blobs`.
 
-**Cache objects (not built).** A cache object that no stub names any more is
+**Cache objects (built for value stubs, stage 3a, `value_cache/cleanup.js`;
+nothing runs it yet).** A cache object that no stub names any more is
 garbage too: a dropped value was replaced, a migration rewrote a range, an
 upload was never followed by its local drop, or this browser was reset. The
 same queue that runs the drop pass runs this cleanup after a sync, at most
@@ -959,8 +979,10 @@ of small heads name no object of their own and add nothing to the set.
 unknown, so the pass asks `head` before it believes either way (step 2). If
 it can't ask, it drops nothing and stops; the next pass uploads again, and
 `create` answers `object_exists` for whatever did arrive. An object that
-arrived but whose local drop never happened is named by no stub; cleanup
-deletes it. Nothing local was deleted, so nothing is missing.
+arrived but whose local drop never happened is named by no stub when it is
+a Journal range or row, and cleanup deletes it; a value's stub exists
+whether or not it is dropped, so the object stays named and the next drop
+reuses it. Nothing local was deleted, so nothing is missing.
 
 **A cache object is missing or damaged** (`get` answers `object_not_found`,
 or the bytes don't hash to the name). Everything in the cache folder was
@@ -970,7 +992,10 @@ itself, with no question to the user:
 - a value: read the node's head record (local, or from this device's
   published segments when its row is dropped too), lower its payload as the
   device does when it writes its own value, and check the hash against the
-  stub. This is what the value-row test guarantees.
+  stub. This is what the value-row test guarantees. As built (stage 3a,
+  `value_cache/recovery.js`), the record is read locally only, through each
+  replica's occurrence index; reading it from published segments comes with
+  stage 5, when a head row can be dropped too.
 - a range or a large row: read the records from the segments this device's
   current published state names for that author (spec 02), find each one by
   its coordinate, and check the hash.
@@ -1005,7 +1030,10 @@ into the device's own folder; until it does, the way back is spec 03's
 working meanwhile, because an entry save reads only the floor.
 The message says, in plain words: "Some older data kept on vau.place for
 this browser can't be read back. Your entries are safe on vau.place. Reset
-this browser to load them again."
+this browser to load them again." As built (stage 3a), `fetchBlob` throws
+`CacheItemLostError` with that message, and the transport store keeps the
+item under `cache-lost/<sha256>` (`lostItems`) until it comes back, so
+Settings can show the state later.
 
 **The cache folder reaches its own limit** (`create` refused with
 `grant_quota_exceeded`). Run the cache cleanup at once (it keeps everything
@@ -1054,8 +1082,8 @@ over the limit and warns until a sync confirms the data.
 | Crash during | What is on disk or on vau.place | What happens next |
 | --- | --- | --- |
 | writing a new row | row and blob together, or neither | nothing to repair |
-| an upload | the object, or not, or unknown | step 2 asks `head`; an object with no stub is garbage for cleanup |
-| after a confirmed upload, before the local drop | the object, and the bytes still local | the item is still local; the next pass finds the object (`object_exists`, same hash) or cleanup deletes it |
+| an upload | the object, or not, or unknown | step 2 asks `head`; an object with no stub is garbage for cleanup (a value's stub always names its object, which the next drop reuses) |
+| after a confirmed upload, before the local drop | the object, and the bytes still local | the item is still local; the next pass finds the object (`object_exists`, same hash) or, once no stub names it, cleanup deletes it |
 | the local drop batch | stubs written and bytes deleted, or neither | nothing to repair: the object is confirmed before the batch |
 | a drop pass meeting a write | can't happen: the batch holds the exclusive lock | |
 | a fetch | the stub, no local bytes | the next read fetches again |
@@ -1237,8 +1265,9 @@ and drops so the numbers can be checked.
 | 1 | head headers in the retained replay state; a cold start keeps headers only | built (`6e127a14`, tests `cd1305d3`) |
 | 1b | a staged sync reads only the head rows it publishes | built (`0baf1022`) |
 | 2 | the `blobs` table, the byte count, the local blob cleanup after each sync, the `storage` message | built (`533965da`, `febcd6ae`) |
-| 3 | `G_cache` for new and already-joined browsers, the room check, removal and restore that revoke it and empty its folder (spec 03, "What the code must change"); cache keys in `skrynia/layout.js` | not built |
-| 4 | the access-time table; the drop pass and the fetch for values; the cache cleanup; the pull loop and its rethrows; carrying value stubs through migrations and comparing by hash in the unifier; the end-to-end test that empties the cache folder | not built |
+| 3 | `G_cache` for new and already-joined browsers, the room check, removal and restore that revoke it and empty its folder (spec 03, "What the code does"); cache keys in `skrynia/layout.js` | built, except raising a cap |
+| 3a | the cache folder client (`skrynia/cache_folder.js`: put by hash with `head` settling, chunks, checked get, list, delete with the hash `head` reports); for values, `dropBlob` with the synced test, `fetchBlob`, rebuilding from the local record, the lost-item state, pins and the cache cleanup (`value_cache/`), as calls nothing makes yet | built |
+| 4 | the access-time table; the drop pass for values, calling stage 3a; running the cache cleanup after syncs; the pull loop and its rethrows; carrying value stubs through migrations and comparing by hash in the unifier; the end-to-end test that empties the cache folder | not built |
 | 5 | range, row and header stubs for the Journal, with every reader in the table above (the publish's included); the head invariant and its fallback; carrying Journal stubs through an identity migration and fetching them in the first publish after it | not built |
 | 6 | dropping the contents of uploaded media | not built |
 | 7 | Settings: the limit, the floor, the memory setting and the warnings | not built |

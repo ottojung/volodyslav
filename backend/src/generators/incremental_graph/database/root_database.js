@@ -1441,6 +1441,15 @@ class RootDatabaseClass {
     }
 
     /**
+     * The blob rows of a browser database and the stubs that name them
+     * (`stored_bytes_open.js`), or `undefined` for a Node database, which has none.
+     * @returns {import('./stored_bytes_open').BrowserStorage | undefined}
+     */
+    browserStorage() {
+        return this._layout.kind === 'browser' ? this._layout.storage : undefined;
+    }
+
+    /**
      * Delete the blobs no stub names (`stored_bytes_open.js`). A Node database has none.
      * The caller holds the exclusive ("holiday") lock.
      * @returns {Promise<{ removedBlobs: number }>}
