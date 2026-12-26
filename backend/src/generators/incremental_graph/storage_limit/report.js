@@ -81,22 +81,24 @@ async function droppableBytes(capabilities, keptLocal, access, shared) {
     const published = record === undefined ? undefined : skrynia.parseDeviceState(skrynia.utf8(record.stateText));
     let bytes = 0;
     for (const candidate of gathered.candidates) {
-        if (candidate.kind !== 'value') {
-            bytes += candidate.bytes;
-            continue;
-        }
-        const synced = await access(async (db) => {
-            const storage = db.browserStorage();
-            if (storage === undefined) return false;
-            const rows = await shared.index.rowsNaming(db, storage, candidate.sha256);
-            /** @param {'x' | 'y'} replica */
-            const maps = (replica) => shared.index.idToKey(db, storage, replica);
-            const text = () => storage.readLocalBlob(candidate.sha256);
-            return await blobDropRefusal(db, rows, published, keptLocal, maps, text) === undefined;
-        });
-        if (synced === true) bytes += candidate.bytes;
+        if (candidate.kind !== 'value') bytes += candidate.bytes;
     }
-    return bytes;
+    const values = gathered.candidates.flatMap((candidate) => candidate.kind === 'value' ? [candidate] : []);
+    // Every value is checked under one hold of the exclusive lock.
+    const synced = await access(async (db) => {
+        const storage = db.browserStorage();
+        if (storage === undefined) return 0;
+        /** @param {'x' | 'y'} replica */
+        const maps = (replica) => shared.index.idToKey(db, storage, replica);
+        let syncedBytes = 0;
+        for (const candidate of values) {
+            const rows = await shared.index.rowsNaming(db, storage, candidate.sha256);
+            const text = () => storage.readLocalBlob(candidate.sha256);
+            if (await blobDropRefusal(db, rows, published, keptLocal, maps, text) === undefined) syncedBytes += candidate.bytes;
+        }
+        return syncedBytes;
+    });
+    return bytes + (synced ?? 0);
 }
 
 /**

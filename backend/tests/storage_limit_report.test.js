@@ -204,6 +204,28 @@ describe("blobs no value names any more", () => {
         expect(afterTick.stored).toBe(afterTick.named);
     });
 
+    test("are collected by the tick at most once an hour, and before a pass whenever the total is over the limit", async () => {
+        const { a, schedule } = await syncedEngine();
+        await schedule.tick();
+        await rewrite(a, "n0", 3);
+        switchTo(a);
+        await schedule.tick();
+        const waiting = await blobCounts(a);
+        expect(waiting.stored).toBeGreaterThan(waiting.named);
+        a.capabilities.datetime.advanceByDuration(fromMinutes(61));
+        switchTo(a);
+        await schedule.tick();
+        const collected = await blobCounts(a);
+        expect(collected.stored).toBe(collected.named);
+        await rewrite(a, "n1", 3);
+        switchTo(a);
+        const withGarbage = (await browserStorage.storedBytesUsage(a.capabilities)).storedBytes;
+        await storageLimit.writeStorageLimit(a.capabilities, withGarbage - 1);
+        expect(await schedule.tick()).toBeUndefined();
+        const after = await blobCounts(a);
+        expect(after.stored).toBe(after.named);
+    });
+
     test("alone start no pass, and a pass that would only find them is not shown", async () => {
         const { a, schedule } = await syncedEngine();
         await rewrite(a, "n0", 6);

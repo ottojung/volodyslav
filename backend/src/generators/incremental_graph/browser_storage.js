@@ -128,14 +128,17 @@ async function collectUnusedBlobs(capabilities) {
 
 /**
  * How many bytes this browser stores, or `undefined` when nothing is counted (a Node
- * installation, or a browser with no database yet).
+ * installation, or a browser with no database yet). The count read is kept
+ * (`knownStoredBytesUsage`).
  * @param {BrowserStorageCapabilities & { mediaLibrary: import('../../media_library').MediaLibrary }} capabilities
  * @param {ExclusiveDatabase} [access] - How the database is reached; by default the live one is opened.
  * @returns {Promise<BrowserStoredBytes | undefined>}
  */
 async function storedBytesUsage(capabilities, access = liveDatabaseAccess(capabilities)) {
-    const database = await access(async (db) => db.storedBytesUsage());
-    if (database === undefined) return undefined;
+    const read = await access(async (db) => ({ usage: db.storedBytesUsage(), writes: storedWriteCount() }));
+    const database = read?.usage;
+    if (read === undefined || database === undefined) return undefined;
+    remember(capabilities, read.writes, database, false);
     const fileBytes = capabilities.mediaLibrary.storedFileBytes?.() ?? 0;
     return { ...database, storedBytes: database.storedBytes + fileBytes, databaseBytes: database.storedBytes, fileBytes };
 }
@@ -168,13 +171,37 @@ function recountCouldDecide(usage, fileBytes, thresholds) {
 }
 
 /**
- * The live database's count as it was last tidied and read, in the working directory it
- * belongs to, with this process's write count (`storedWriteCount`) at that moment. While
- * that count stands still the database is unchanged, so its count is known without
- * opening it.
- * @type {{ workingDirectory: string, writes: number, usage: StoredBytesUsage } | undefined}
+ * The live database's count as it was last read, in the working directory it belongs
+ * to, with this process's write count (`storedWriteCount`) at that moment and whether
+ * its garbage had been collected then. While that count stands still the database is
+ * unchanged, so its count is known without opening it.
+ * @type {{ workingDirectory: string, writes: number, usage: StoredBytesUsage, tidied: boolean } | undefined}
  */
-let lastTidied = undefined;
+let lastKnown = undefined;
+
+/**
+ * Whether `lastKnown` still describes the live database of `capabilities`.
+ * @param {BrowserStorageCapabilities} capabilities
+ * @returns {boolean}
+ */
+function knownStill(capabilities) {
+    return lastKnown !== undefined && lastKnown.writes === storedWriteCount() &&
+        lastKnown.workingDirectory === capabilities.environment.workingDirectory();
+}
+
+/**
+ * Keep a count read at write count `writes`; a database tidied at that same count stays tidied.
+ * @param {BrowserStorageCapabilities} capabilities
+ * @param {number} writes
+ * @param {StoredBytesUsage} usage
+ * @param {boolean} tidied
+ */
+function remember(capabilities, writes, usage, tidied) {
+    const workingDirectory = capabilities.environment.workingDirectory();
+    const stillTidied = lastKnown !== undefined && lastKnown.tidied && lastKnown.writes === writes &&
+        lastKnown.workingDirectory === workingDirectory;
+    lastKnown = { workingDirectory, writes, usage, tidied: tidied || stillTidied };
+}
 
 /**
  * Before the total is read for a decision or a report: delete the blobs no value names
@@ -202,20 +229,19 @@ async function tidyBeforeCounting(capabilities, access, limitBytes, purpose) {
         }
         return { writes: storedWriteCount(), usage: storage.usage() };
     });
-    if (tidied !== undefined) lastTidied = { workingDirectory: capabilities.environment.workingDirectory(), ...tidied };
+    if (tidied !== undefined) remember(capabilities, tidied.writes, tidied.usage, true);
 }
 
 /**
  * What this browser stores, without opening the database: known when nothing was
- * written in this process since the database was last tidied (`tidyBeforeCounting`),
- * else `undefined`. File contents are counted afresh, from memory.
+ * written in this process since its count was last read, else `undefined`. File
+ * contents are counted afresh, from memory.
  * @param {BrowserStorageCapabilities & { mediaLibrary: import('../../media_library').MediaLibrary }} capabilities
  * @returns {BrowserStoredBytes | undefined}
  */
 function knownStoredBytesUsage(capabilities) {
-    const known = lastTidied;
-    if (known === undefined || known.writes !== storedWriteCount() ||
-        known.workingDirectory !== capabilities.environment.workingDirectory()) return undefined;
+    const known = lastKnown;
+    if (known === undefined || !knownStill(capabilities)) return undefined;
     const fileBytes = capabilities.mediaLibrary.storedFileBytes?.() ?? 0;
     return { ...known.usage, storedBytes: known.usage.storedBytes + fileBytes, databaseBytes: known.usage.storedBytes, fileBytes };
 }
@@ -230,7 +256,7 @@ function knownStoredBytesUsage(capabilities) {
  */
 async function tidyIfWritten(capabilities, access, limitBytes) {
     if (capabilities.levelDatabase.databaseKind !== 'browser') return;
-    if (knownStoredBytesUsage(capabilities) !== undefined) return;
+    if (knownStill(capabilities) && lastKnown?.tidied === true) return;
     await tidyBeforeCounting(capabilities, access, limitBytes, { thresholds: [limitBytes], floorShown: false });
 }
 

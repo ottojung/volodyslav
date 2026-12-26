@@ -9,11 +9,14 @@
  *   pull holds the graph; an entry save that comes while a step holds the lock waits.
  * - The cache cleanup runs after a successful synchronization, at most once a day, and
  *   inside a pass when the cache folder is full.
- * - Blobs no value names any more are deleted on every tick and after every
- *   synchronization once this process wrote since the last time, and before every pass
- *   and every report (`tidyIfWritten`, `tidyBeforeCounting`), so they never wait for a
- *   synchronization. A tick that finds nothing written since opens no database: it reads
- *   the count kept from the last time (`knownStoredBytesUsage`).
+ * - Blobs no value names any more are deleted by the tick and after a synchronization at
+ *   most once an hour, when this process wrote since the last time; before every pass,
+ *   whenever the total is over the limit; and before every report (`tidyIfWritten`,
+ *   `tidyBeforeCounting`). Finding them scans every `values` row, so it is not done on
+ *   every tick after a save; garbage counted meanwhile only raises the total, which is
+ *   measured again after a collection before a pass starts. A tick that finds nothing
+ *   written since opens no database: it reads the count kept from the last time
+ *   (`knownStoredBytesUsage`).
  * - Access times not yet written out are written after five idle minutes, and when the
  *   page goes away (`writeOutAccessTimes`), as a best effort.
  */
@@ -40,6 +43,8 @@ const DROP_PASS_INTERVAL_MILLIS = 5 * 60 * 1000;
 const IDLE_WRITE_OUT_MILLIS = 5 * 60 * 1000;
 /** The shortest time between two cache cleanups after synchronizations. */
 const CACHE_CLEANUP_INTERVAL_MILLIS = 24 * 60 * 60 * 1000;
+/** The shortest time between two collections of unnamed blobs by the tick or a synchronization's end. */
+const GARBAGE_INTERVAL_MILLIS = 60 * 60 * 1000;
 
 /**
  * @param {ScheduleCapabilities} capabilities
@@ -53,6 +58,8 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
     let lastCleanupAt = undefined;
     /** @type {number | undefined} */
     let pendingSince = undefined;
+    /** @type {number | undefined} */
+    let lastGarbageAt = undefined;
     /** @type {{ atMillis: number, result: DropPassResult } | undefined} */
     let lastPass = undefined;
     const now = () => capabilities.datetime.now().toMillis();
@@ -85,10 +92,11 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
     }
 
     /**
-     * Garbage is collected (and a drifted count redone) before the total is measured,
-     * as the pass itself does, so garbage alone never starts a pass. The total is read
-     * without opening the database when nothing was written since it was last tidied;
-     * otherwise the database is opened once, for the measure and the pass.
+     * The total is read without opening the database when nothing was written since it
+     * was last read; otherwise the database is opened once, for the measures and the
+     * pass. A total over the limit is measured again after garbage is collected (and a
+     * count whose drift could decide is redone), as the pass itself does, so garbage
+     * alone never starts a pass.
      * @returns {Promise<DropPassResult | undefined>}
      */
     async function passIfOverNow() {
@@ -99,6 +107,8 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
         if (known !== undefined && known.storedBytes <= limitBytes) return undefined;
         const pass = passDatabaseAccess(capabilities);
         try {
+            const measured = known ?? await storedBytesUsage(capabilities, pass.access);
+            if (measured === undefined || measured.storedBytes <= limitBytes) return undefined;
             await tidyBeforeCounting(capabilities, pass.access, limitBytes, { thresholds: [limitBytes], floorShown: false });
             const usage = await storedBytesUsage(capabilities, pass.access);
             if (usage === undefined || usage.storedBytes <= limitBytes) return undefined;
@@ -116,11 +126,14 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
     }
 
     /**
-     * Delete the blobs no value names any more, when this process wrote since the
-     * database was last tidied; otherwise nothing is opened.
+     * Delete the blobs no value names any more, at most once an hour, when this process
+     * wrote since the database was last tidied; otherwise nothing is opened.
      * @returns {Promise<void>}
      */
-    async function tidyWhenWritten() {
+    async function tidyWhenDue() {
+        const at = now();
+        if (lastGarbageAt !== undefined && at - lastGarbageAt < GARBAGE_INTERVAL_MILLIS) return;
+        lastGarbageAt = at;
         await tidyIfWritten(capabilities, liveDatabaseAccess(capabilities), await readStorageLimit(capabilities));
     }
 
@@ -134,7 +147,7 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
         async afterSync(succeeded) {
             const started = now();
             // A synchronization replaces values; the blobs of the old ones are garbage.
-            await tidyWhenWritten();
+            await tidyWhenDue();
             if (succeeded && (lastCleanupAt === undefined || started - lastCleanupAt >= CACHE_CLEANUP_INTERVAL_MILLIS)) {
                 lastCleanupAt = started;
                 await runCacheCleanup(capabilities);
@@ -151,7 +164,7 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
             // Each entry save writes new versions of values; the blobs of the old ones
             // are garbage, deleted here without waiting for a synchronization. With
             // nothing written since the last time, the database is not opened.
-            await tidyWhenWritten();
+            await tidyWhenDue();
             if (!times.hasPending()) pendingSince = undefined;
             else if (pendingSince === undefined) pendingSince = now();
             else if (now() - pendingSince >= IDLE_WRITE_OUT_MILLIS) await writeOutAccessTimes();
@@ -199,6 +212,7 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
 
 module.exports = {
     DROP_PASS_INTERVAL_MILLIS,
+    GARBAGE_INTERVAL_MILLIS,
     IDLE_WRITE_OUT_MILLIS,
     makeStorageLimitSchedule,
 };

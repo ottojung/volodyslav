@@ -1415,29 +1415,36 @@ in memory (none until fetching exists), then deletes the blobs nobody names
 (`stored_bytes_open.js`). The scan reads only `values` rows, which
 are all small once large ones are stubs, and the keys of `blobs`.
 
-Since the drive of Dec 26 it also runs on the engine's tick (every minute),
-at the start of every drop pass and before every storage report, each time
-under the exclusive lock, and only when some `values` row or a replica's
-`global` row was written since it last ran (`collectUnusedBlobsIfWritten`,
-the write hook's value-index count), so a quiet engine scans nothing. Each
-entry save writes the entry list under a new hash, so garbage grew by a copy
-of the entry list per save until the next synchronization (161 MB in the
-drive), and the pass, the floor and the smallest limit counted it. Now
-garbage lasts at most a minute and is never in a total that a pass, the
-floor or Settings uses. Deciding by a threshold of garbage bytes instead
-would need that same scan to know the garbage, so the write count decides.
+It also runs on the engine's tick and at a synchronization's end, at most
+once an hour (`GARBAGE_INTERVAL_MILLIS`, `storage_limit/schedule.js`); at
+the start of every drop pass, and before a pass is started whenever the
+total is over the limit; and before every storage report. Each time it
+holds the exclusive lock, and it scans only when some `values` row or a
+replica's `global` row was written since it last ran
+(`collectUnusedBlobsIfWritten`, the write hook's value-index count), so a
+quiet engine scans nothing. Each entry save writes the entry list under a
+new hash, so each save leaves a copy of the entry list as garbage (161 MB
+in a test drive when nothing collected it). The scan reads every
+`values` row, which is why it does not run on every tick after a save.
+Garbage lasts at most an hour, and it is never in a total that starts a
+pass, or in the floor or the smallest limit Settings shows: a total over
+the limit is measured again after a collection. Deciding by a threshold of
+garbage bytes instead would need that same scan to know the garbage, so the
+write count and the hour decide. A hash-to-stub count kept by the write hook
+would make the scan unnecessary, but the hook can't see which hash a row it
+overwrites or deletes named without reading it, so there is none.
 
-After the review of Dec 26, the tick and a synchronization's end no longer
-open the database at all when this process wrote nothing since the last
-time (`tidyIfWritten`, `knownStoredBytesUsage` in `browser_storage.js`):
-the write hook counts every batch and clear the process commits
-(`storedWriteCount`), and the count read the last time is kept with that
-number. Before, each tick opened the live database (loading an identifier
-map) to learn that nothing changed, and the worker ran the full cleanup
-after every synchronization. The schedule also collects garbage before it
-measures whether a pass is due, as the pass does, so garbage alone no
-longer starts a pass that "moved nothing" and holds off the next one for
+The tick and a synchronization's end don't open the database at all when
+this process wrote nothing since the count was last read
+(`knownStoredBytesUsage` in `browser_storage.js`): the write hook counts
+every batch and clear the process commits (`storedWriteCount`), and every
+count read is kept with that number. After a write, the tick opens the
+database once to read the count, and goes on to collect garbage and
+measure again only when that count is over the limit, so garbage alone
+never starts a pass that "moved nothing" and holds off the next one for
 five minutes; a pass that finds the total under the limit is not shown.
+The storage report checks every value candidate under one hold of the
+exclusive lock.
 
 **Cache objects (built for value stubs, stage 3a, `value_cache/cleanup.js`;
 run by the engine since stage 6a, after a successful synchronization at most
