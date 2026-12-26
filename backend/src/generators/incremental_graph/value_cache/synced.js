@@ -141,19 +141,25 @@ function sha256OfText(text) {
 }
 
 /**
+ * A replica's identifier map, from identifier to node key.
+ * @typedef {(replica: 'x' | 'y') => Promise<Map<string, import('../database/types').NodeKeyString>>} IdentifierMaps
+ */
+
+/**
  * Why the row does not let its blob be dropped, or `undefined` when it does.
  * @param {RootDatabase} db
  * @param {BlobNamingRow} row
  * @param {DeviceState} published - This device's last confirmed published state.
  * @param {KeptLocal} keptLocal
+ * @param {IdentifierMaps} identifierMaps
  * @returns {Promise<string | undefined>}
  */
-async function rowRefusal(db, row, published, keptLocal) {
+async function rowRefusal(db, row, published, keptLocal, identifierMaps) {
     if (row.namespace === 'sync_staging') return 'a row of the synchronization staging namespace names it';
     const replica = row.namespace;
     const version = await db.schemaStorageForReplica(replica).global.get('version');
     if (version !== published.databaseVersion) return `replica ${replica} is not at the published database version`;
-    const nodeKey = (await db.loadIdentifierLookupForReplica(replica)).idToKey.get(row.identifier);
+    const nodeKey = (await identifierMaps(replica)).get(row.identifier);
     if (nodeKey === undefined) return `replica ${replica} names no node for identifier ${row.identifier}`;
     const kept = keptLocal(deserializeNodeKey(nodeKey));
     if (kept !== undefined) return `node ${String(nodeKey)} stays on this device: ${kept}`;
@@ -178,13 +184,14 @@ async function rowRefusal(db, row, published, keptLocal) {
  * @param {Array<BlobNamingRow>} rows - Every row naming the blob.
  * @param {DeviceState | undefined} published
  * @param {KeptLocal} keptLocal
+ * @param {IdentifierMaps} [identifierMaps] - By default each is loaded from the database.
  * @returns {Promise<string | undefined>}
  */
-async function blobDropRefusal(db, rows, published, keptLocal) {
+async function blobDropRefusal(db, rows, published, keptLocal, identifierMaps = async (replica) => (await db.loadIdentifierLookupForReplica(replica)).idToKey) {
     if (published === undefined) return 'this device has published nothing yet';
     if (rows.length === 0) return 'no row names it';
     for (const row of rows) {
-        const refusal = await rowRefusal(db, row, published, keptLocal);
+        const refusal = await rowRefusal(db, row, published, keptLocal, identifierMaps);
         if (refusal !== undefined) return refusal;
     }
     return undefined;

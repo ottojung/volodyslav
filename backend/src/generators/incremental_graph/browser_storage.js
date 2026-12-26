@@ -80,6 +80,43 @@ function openDatabaseAccess(capabilities, database) {
 }
 
 /**
+ * One live browser database kept open for the steps of one drop pass, each under the
+ * exclusive lock. It is opened at the first step, and opened again at a step that finds
+ * another instance's synchronization or reset has moved what it read when it opened
+ * (`matchesStoredActiveReplica`). The holder closes it when the pass ends.
+ * @param {BrowserStorageCapabilities} capabilities
+ * @returns {{ access: ExclusiveDatabase, close: () => Promise<void> }}
+ */
+function passDatabaseAccess(capabilities) {
+    /** @type {RootDatabase | undefined} */
+    let open = undefined;
+    const livePath = () => path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH);
+    /** @returns {Promise<RootDatabase | undefined>} */
+    const current = async () => {
+        if (open !== undefined && await open.matchesStoredActiveReplica()) return open;
+        if (open !== undefined) await open.close();
+        open = undefined;
+        if ((await capabilities.checker.directoryExists(livePath())) === null) return undefined;
+        open = await getRootDatabase(capabilities);
+        return open;
+    };
+    return {
+        async access(procedure) {
+            if (capabilities.levelDatabase.databaseKind !== 'browser') return undefined;
+            return await holidayActivity(capabilities.sleeper, async () => {
+                const database = await current();
+                return database === undefined ? undefined : await procedure(database);
+            });
+        },
+        async close() {
+            const database = open;
+            open = undefined;
+            if (database !== undefined) await database.close();
+        },
+    };
+}
+
+/**
  * Delete the blobs of the live browser database that no stub names.
  * @param {BrowserStorageCapabilities} capabilities
  * @returns {Promise<{ removedBlobs: number }>}
@@ -107,6 +144,7 @@ module.exports = {
     collectUnusedBlobs,
     liveDatabaseAccess,
     openDatabaseAccess,
+    passDatabaseAccess,
     storedBytesUsage,
     withLiveBrowserDatabase,
 };

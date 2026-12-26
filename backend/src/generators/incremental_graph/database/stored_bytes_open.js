@@ -6,7 +6,7 @@
 
 const { BLOBS_SUBLEVEL_NAME } = require('./value_blobs');
 const { driftCallsForRecount, usageOf } = require('./stored_bytes');
-const { installStoredBytesCounting, requireState } = require('./stored_bytes_hook');
+const { installStoredBytesCounting, requireState, valueIndexWriteCount } = require('./stored_bytes_hook');
 const { loadStoredBytes, rawKeys, rawRows, recountStoredBytes } = require('./stored_bytes_recount');
 const { BLOBS_PREFIX } = require('./stored_bytes');
 const { FETCHED_PREFIX, USED_PREFIX, parseAccessRows } = require('./access_times');
@@ -154,6 +154,16 @@ class BrowserStorageClass {
      */
     async valueRowsByBlob() {
         return await blobRows.valueRowsByBlob(this.db);
+    }
+
+    /**
+     * A count that moves with every write to a `values` row or a replica's `global`
+     * row, in any browser database of this process: what `valueRowsByBlob` and the
+     * identifier maps answered stays true while it stands still.
+     * @returns {number}
+     */
+    valueIndexWriteCount() {
+        return valueIndexWriteCount();
     }
 
     /**

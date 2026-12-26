@@ -1463,6 +1463,20 @@ class RootDatabaseClass {
     }
 
     /**
+     * Whether what this instance read when it opened still describes the database: the
+     * stored replica pointer names the replica it opened with, and that replica holds
+     * the fingerprint it read. Another instance's synchronization or reset can move the
+     * pointer or rebuild the replica, so a holder that keeps one instance open between
+     * steps of its own checks this under the exclusive lock before each step.
+     * @returns {Promise<boolean>}
+     */
+    async matchesStoredActiveReplica() {
+        const pointer = await this._rootMetaSublevel.get('current_replica');
+        if (pointer !== this._computed.replicaName) return false;
+        return (await this._computed.globalSublevel.get('fingerprint')) === this._computed.fingerprint;
+    }
+
+    /**
      * Close the database connection.
      * @returns {Promise<void>}
      */

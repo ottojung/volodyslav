@@ -13,7 +13,7 @@
  */
 
 const skrynia = require('../../../skrynia');
-const { openJoinedTransport } = require('../skrynia_sync');
+const { withJoinedTransport } = require('../skrynia_sync');
 const { liveDatabaseAccess } = require('../browser_storage');
 const { isCacheItemPinned, pinnedCacheItems } = require('./pins');
 const { isRangeStub, parseJournalStub } = require('../journal_store');
@@ -33,14 +33,14 @@ const { isRangeStub, parseJournalStub } = require('../journal_store');
  * A browser with no cache folder, or a Node database, deletes nothing.
  * @param {ValueCacheCapabilities} capabilities
  * @param {ExclusiveDatabase} [access] - How the database is reached; by default the live one is opened.
+ * @param {import('../skrynia_sync').JoinedTransport} [transport] - A transport the caller keeps open; by default one is opened.
  * @returns {Promise<CacheCleanup>}
  */
-async function cleanUpCacheFolder(capabilities, access = liveDatabaseAccess(capabilities)) {
+async function cleanUpCacheFolder(capabilities, access = liveDatabaseAccess(capabilities), transport = undefined) {
     /** @type {CacheCleanup} */
     const result = { kept: 0, deleted: 0, changed: 0 };
     if (capabilities.levelDatabase.databaseKind !== 'browser') return result;
-    const { store, settings, client } = await openJoinedTransport(capabilities);
-    try {
+    return await withJoinedTransport(capabilities, transport, async ({ settings, client }) => {
         if (settings.cache === undefined) return result;
         /** @type {Map<string, number>} */
         const none = new Map();
@@ -66,9 +66,7 @@ async function cleanUpCacheFolder(capabilities, access = liveDatabaseAccess(capa
             else result.deleted += 1;
         }
         return result;
-    } finally {
-        await store.close();
-    }
+    });
 }
 
 module.exports = {

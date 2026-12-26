@@ -17,10 +17,11 @@
  */
 
 const skrynia = require('../../../skrynia');
-const { heldStore, makeCacheItemFetcher, openJoinedTransport } = require('../skrynia_sync');
+const { heldStore, makeCacheItemFetcher, openJoinedTransport, withJoinedTransport } = require('../skrynia_sync');
 const { liveDatabaseAccess, openDatabaseAccess } = require('../browser_storage');
 const { accessTimes } = require('../database');
 const { blobDropRefusal } = require('./synced');
+const { makeBlobIndex } = require('./blob_index');
 const { pinCacheItem } = require('./pins');
 const {
     CacheItemLostError, forgetLostItem, isCacheItemLostError, rebuildBlobFromSources, recordSourcesOf, rememberLostItem,
@@ -32,6 +33,16 @@ const {
 /** @typedef {import('../database/stored_bytes_open').BrowserStorage} BrowserStorage */
 /** @typedef {import('./synced').KeptLocal} KeptLocal */
 /** @typedef {import('../../../skrynia').DeviceState} DeviceState */
+/** @typedef {import('../skrynia_sync').JoinedTransport} JoinedTransport */
+/** @typedef {import('./blob_index').BlobIndex} BlobIndex */
+
+/**
+ * What the steps of one drop pass share: the transport it opened once, and what it has
+ * read of the value rows.
+ * @typedef {object} DropShared
+ * @property {JoinedTransport} transport
+ * @property {BlobIndex} index
+ */
 
 /**
  * - `dropped`: the bytes are in the cache folder and the blob row is deleted;
@@ -85,13 +96,15 @@ function withStorage(access) {
  * @param {string} sha256
  * @param {DeviceState | undefined} published
  * @param {KeptLocal} keptLocal
+ * @param {BlobIndex} index
  * @returns {Promise<{ text: string } | { refusal: string }>}
  */
-async function checkDroppable(db, storage, sha256, published, keptLocal) {
+async function checkDroppable(db, storage, sha256, published, keptLocal, index) {
     const text = await storage.readLocalBlob(sha256);
     if (text === undefined) return { refusal: 'its bytes are not stored locally' };
     if (skrynia.sha256Hex(skrynia.utf8(text)) !== sha256) return { refusal: 'its stored bytes do not hash to its name' };
-    const refusal = await blobDropRefusal(db, await storage.valueRowsNamingBlob(sha256), published, keptLocal);
+    const rows = await index.rowsNaming(db, storage, sha256);
+    const refusal = await blobDropRefusal(db, rows, published, keptLocal, (replica) => index.idToKey(db, storage, replica));
     return refusal === undefined ? { text } : { refusal };
 }
 
@@ -106,18 +119,20 @@ async function checkDroppable(db, storage, sha256, published, keptLocal) {
  * @param {KeptLocal} keptLocal - Which values stay on this device: those of merge nodes, and
  *   those an entry save reads (`keptLocalOf`).
  * @param {ExclusiveDatabase} [access] - How the database is reached; by default the live one is opened at each step.
+ * @param {DropShared} [shared] - What a drop pass shares between its steps; by default
+ *   the transport is opened and the value rows are read for this drop alone.
  * @returns {Promise<DropOutcome>}
  */
-async function dropBlob(capabilities, sha256, keptLocal, access = liveDatabaseAccess(capabilities)) {
+async function dropBlob(capabilities, sha256, keptLocal, access = liveDatabaseAccess(capabilities), shared = undefined) {
     const exclusive = withStorage(access);
     if (capabilities.levelDatabase.databaseKind !== 'browser') return refused('this is not a browser database');
-    const { store, settings, client } = await openJoinedTransport(capabilities);
-    try {
+    const index = shared?.index ?? makeBlobIndex();
+    return await withJoinedTransport(capabilities, shared?.transport, async ({ store, settings, client }) => {
         const cache = settings.cache;
         if (cache === undefined) return refused('this browser has no cache folder yet');
         const record = await store.readPublished();
         const published = record === undefined ? undefined : skrynia.parseDeviceState(skrynia.utf8(record.stateText));
-        const picked = await exclusive((db, storage) => checkDroppable(db, storage, sha256, published, keptLocal));
+        const picked = await exclusive((db, storage) => checkDroppable(db, storage, sha256, published, keptLocal, index));
         if (picked === undefined) return refused('there is no live browser database');
         if ('refusal' in picked) return refused(picked.refusal);
         const release = pinCacheItem(sha256);
@@ -125,7 +140,7 @@ async function dropBlob(capabilities, sha256, keptLocal, access = liveDatabaseAc
             const folder = skrynia.makeCacheFolder(client, { root: settings.root, device: settings.device, token: cache.token });
             await folder.put(skrynia.utf8(picked.text));
             const outcome = await exclusive(async (db, storage) => {
-                const again = await checkDroppable(db, storage, sha256, published, keptLocal);
+                const again = await checkDroppable(db, storage, sha256, published, keptLocal, index);
                 if ('refusal' in again) return refused('it changed while it was uploaded: ' + again.refusal);
                 if (again.text !== picked.text) return refused('it changed while it was uploaded');
                 await storage.deleteLocalBlob(sha256);
@@ -135,9 +150,7 @@ async function dropBlob(capabilities, sha256, keptLocal, access = liveDatabaseAc
         } finally {
             release();
         }
-    } finally {
-        await store.close();
-    }
+    });
 }
 
 /**

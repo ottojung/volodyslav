@@ -23,10 +23,10 @@
 const skrynia = require('../../../skrynia');
 const { makeUniqueFunctor } = require('../../../unique_functor');
 const { accessTimes } = require('../database');
-const { liveDatabaseAccess, storedBytesUsage } = require('../browser_storage');
+const { liveDatabaseAccess, passDatabaseAccess, storedBytesUsage } = require('../browser_storage');
 const { isSkryniaTransportSelected, openJoinedTransport } = require('../skrynia_sync');
 const { dropJournalRange } = require('../journal_cache');
-const { cleanUpCacheFolder, dropBlob, dropMediaContents, isCacheItemPinned } = require('../value_cache');
+const { cleanUpCacheFolder, dropBlob, dropMediaContents, isCacheItemPinned, makeBlobIndex } = require('../value_cache');
 const { gatherCandidates } = require('./candidates');
 const { orderCandidates } = require('./order');
 
@@ -34,6 +34,8 @@ const { orderCandidates } = require('./order');
 /** @typedef {import('./candidates').StorageLimitCapabilities} StorageLimitCapabilities */
 /** @typedef {import('../browser_storage').ExclusiveDatabase} ExclusiveDatabase */
 /** @typedef {import('../value_cache').KeptLocal} KeptLocal */
+/** @typedef {import('../value_cache').DropShared} DropShared */
+/** @typedef {import('../skrynia_sync').JoinedTransport} JoinedTransport */
 
 /** The pass drops down to this share of the limit. */
 const TARGET_SHARE = 0.9;
@@ -100,17 +102,19 @@ function isUnreachable(error) {
  * @param {Candidate} candidate
  * @param {KeptLocal} keptLocal
  * @param {ExclusiveDatabase} access
+ * @param {DropShared} shared
  * @returns {Promise<boolean>} - Whether it was dropped.
  */
-async function dropOne(capabilities, candidate, keptLocal, access) {
+async function dropOne(capabilities, candidate, keptLocal, access, shared) {
     if (candidate.kind === 'value') {
         if (isCacheItemPinned(candidate.sha256)) return false;
-        return (await dropBlob(capabilities, candidate.sha256, keptLocal, access)).status === 'dropped';
+        return (await dropBlob(capabilities, candidate.sha256, keptLocal, access, shared)).status === 'dropped';
     }
     if (candidate.kind === 'journal') {
-        return (await dropJournalRange(capabilities, candidate.author, candidate.from, candidate.to, access)).status === 'dropped';
+        const outcome = await dropJournalRange(capabilities, candidate.author, candidate.from, candidate.to, access, shared.transport);
+        return outcome.status === 'dropped';
     }
-    return (await dropMediaContents(capabilities, candidate.path)).status === 'dropped';
+    return (await dropMediaContents(capabilities, candidate.path, shared.transport)).status === 'dropped';
 }
 
 /**
@@ -120,11 +124,12 @@ async function dropOne(capabilities, candidate, keptLocal, access) {
  * @param {Candidate} candidate
  * @param {KeptLocal} keptLocal
  * @param {ExclusiveDatabase} access
+ * @param {DropShared} shared
  * @returns {Promise<boolean | 'cache-full' | 'cache-unreachable'>}
  */
-async function attempt(capabilities, candidate, keptLocal, access) {
+async function attempt(capabilities, candidate, keptLocal, access, shared) {
     try {
-        return await dropOne(capabilities, candidate, keptLocal, access);
+        return await dropOne(capabilities, candidate, keptLocal, access, shared);
     } catch (error) {
         if (isUnreachable(error)) return 'cache-unreachable';
         if (skrynia.isCacheFolderFullError(error)) return 'cache-full';
@@ -135,23 +140,20 @@ async function attempt(capabilities, candidate, keptLocal, access) {
 }
 
 /**
- * Whether this browser can upload to its cache folder now, or why not.
+ * Whether this browser can upload to its cache folder now, or why not, before its
+ * transport is opened.
  * @param {StorageLimitCapabilities} capabilities
  * @returns {Promise<StopReason | undefined>}
  */
 async function uploadRefusal(capabilities) {
     if (capabilities.grantTransport.reachable?.() === false) return 'offline';
     if (!(await isSkryniaTransportSelected(capabilities))) return 'not-joined';
-    const { store, settings } = await openJoinedTransport(capabilities);
-    try {
-        return settings.cache === undefined ? 'no-cache-folder' : undefined;
-    } finally {
-        await store.close();
-    }
+    return undefined;
 }
 
 /**
- * The pass itself; the caller holds the queue.
+ * The pass itself; the caller holds the queue. Its transport is opened once, for every
+ * step of the pass.
  * @param {StorageLimitCapabilities} capabilities
  * @param {{ limitBytes: number, keptLocal: KeptLocal, access: ExclusiveDatabase }} options
  * @returns {Promise<DropPassResult | undefined>}
@@ -163,7 +165,26 @@ async function runQueuedPass(capabilities, { limitBytes, keptLocal, access }) {
     if (usage.storedBytes <= limitBytes) return result;
     const refusal = await uploadRefusal(capabilities);
     if (refusal !== undefined) return { ...result, stopped: refusal };
-    const gathered = await gatherCandidates(capabilities, keptLocal, access);
+    const transport = await openJoinedTransport(capabilities);
+    try {
+        if (transport.settings.cache === undefined) return { ...result, stopped: 'no-cache-folder' };
+        return await dropUnderLimit(capabilities, { limitBytes, keptLocal, access }, { transport, index: makeBlobIndex() }, result, usage.storedBytes);
+    } finally {
+        await transport.store.close();
+    }
+}
+
+/**
+ * Drop candidates, highest score first, until the total is at 90% of the limit.
+ * @param {StorageLimitCapabilities} capabilities
+ * @param {{ limitBytes: number, keptLocal: KeptLocal, access: ExclusiveDatabase }} options
+ * @param {DropShared} shared
+ * @param {DropPassResult} result
+ * @param {number} before - The counted total when the pass began.
+ * @returns {Promise<DropPassResult | undefined>}
+ */
+async function dropUnderLimit(capabilities, { limitBytes, keptLocal, access }, shared, result, before) {
+    const gathered = await gatherCandidates(capabilities, keptLocal, access, shared);
     if (gathered === undefined) return undefined;
     const times = accessTimes.accessTimesOf(capabilities);
     const nowMillis = capabilities.datetime.now().toMillis();
@@ -171,16 +192,16 @@ async function runQueuedPass(capabilities, { limitBytes, keptLocal, access }) {
     result.protectedBytes = ordered.protectedBytes;
     await recordTimes(access, gathered, ordered.firstSeen, times, nowMillis);
     const target = Math.floor(limitBytes * TARGET_SHARE);
-    let estimate = usage.storedBytes;
+    let estimate = before;
     let cleaned = false;
     for (const candidate of ordered.order) {
         if (estimate <= target) break;
-        let outcome = await attempt(capabilities, candidate, keptLocal, access);
+        let outcome = await attempt(capabilities, candidate, keptLocal, access, shared);
         if (outcome === 'cache-full' && !cleaned) {
             // Objects no stub names any more make room; the same item is tried once more.
             cleaned = true;
-            await cleanUpCacheFolder(capabilities, access);
-            outcome = await attempt(capabilities, candidate, keptLocal, access);
+            await cleanUpCacheFolder(capabilities, access, shared.transport);
+            outcome = await attempt(capabilities, candidate, keptLocal, access, shared);
         }
         if (typeof outcome === 'string') return await finish(capabilities, access, { ...result, stopped: outcome });
         if (!outcome) {
@@ -233,14 +254,22 @@ async function finish(capabilities, access, result) {
  * Run one drop pass, after any pass or cache cleanup already running.
  * @param {StorageLimitCapabilities} capabilities
  * @param {{ limitBytes: number, keptLocal: KeptLocal, access?: ExclusiveDatabase }} options - `access`
- *   is how the database is reached; by default the live one is opened at each step.
+ *   is how the database is reached; by default the live one is opened once for the pass.
  * @returns {Promise<DropPassResult | undefined>} - `undefined` when there is no browser database.
  */
 async function runDropPass(capabilities, options) {
     if (capabilities.levelDatabase.databaseKind !== 'browser') return undefined;
-    const access = options.access ?? liveDatabaseAccess(capabilities);
-    return await capabilities.sleeper.withMutex(QUEUE_KEY, () =>
-        runQueuedPass(capabilities, { limitBytes: options.limitBytes, keptLocal: options.keptLocal, access }));
+    const given = options.access;
+    return await capabilities.sleeper.withMutex(QUEUE_KEY, async () => {
+        if (given !== undefined) return await runQueuedPass(capabilities, { ...options, access: given });
+        // The live database is opened once for every step of the pass.
+        const pass = passDatabaseAccess(capabilities);
+        try {
+            return await runQueuedPass(capabilities, { ...options, access: pass.access });
+        } finally {
+            await pass.close();
+        }
+    });
 }
 
 /**

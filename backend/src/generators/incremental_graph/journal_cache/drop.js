@@ -19,7 +19,7 @@
  */
 
 const skrynia = require('../../../skrynia');
-const { openJoinedTransport } = require('../skrynia_sync');
+const { withJoinedTransport } = require('../skrynia_sync');
 const { liveDatabaseAccess } = require('../browser_storage');
 const { pinCacheItem } = require('../value_cache');
 const { journalStubText, packJournalRows, rangeStubKey, rangeStubOf } = require('../journal_store');
@@ -31,6 +31,7 @@ const { REPLICAS, headerStubs, heldRows, publishedCover, replicaRefusal } = requ
 /** @typedef {import('../database/journal_rows_raw').JournalRowChange} JournalRowChange */
 /** @typedef {import('./eligibility').PublishedCover} PublishedCover */
 /** @typedef {'x' | 'y'} Replica */
+/** @typedef {import('../skrynia_sync').JoinedTransport} JoinedTransport */
 
 /**
  * - `dropped`: the rows are in the cache folder, and the replicas named hold a range
@@ -108,12 +109,12 @@ async function planDrop(db, author, from, to, cover) {
  * @param {bigint} from
  * @param {bigint} to
  * @param {ExclusiveDatabase} [access] - How the database is reached; by default the live one is opened at each step.
+ * @param {JoinedTransport} [transport] - A transport the caller keeps open; by default one is opened.
  * @returns {Promise<JournalDropOutcome>}
  */
-async function dropJournalRange(capabilities, author, from, to, access = liveDatabaseAccess(capabilities)) {
+async function dropJournalRange(capabilities, author, from, to, access = liveDatabaseAccess(capabilities), transport = undefined) {
     if (capabilities.levelDatabase.databaseKind !== 'browser') return refused('this is not a browser database');
-    const { store, settings, client } = await openJoinedTransport(capabilities);
-    try {
+    return await withJoinedTransport(capabilities, transport, async ({ store, settings, client }) => {
         const cache = settings.cache;
         if (cache === undefined) return refused('this browser has no cache folder yet');
         const cover = publishedCover(await store.readPublished());
@@ -140,9 +141,7 @@ async function dropJournalRange(capabilities, author, from, to, access = liveDat
         } finally {
             release();
         }
-    } finally {
-        await store.close();
-    }
+    });
 }
 
 module.exports = {

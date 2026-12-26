@@ -17,17 +17,19 @@
 
 const { accessTimes, deserializeNodeKey } = require('../database');
 const { journalDropCandidates } = require('../journal_cache');
-const { mediaDoneName, openJoinedTransport } = require('../skrynia_sync');
+const { mediaDoneName } = require('../skrynia_sync');
 const { mediaItemNameOf } = require('../value_cache');
 
 /** @typedef {import('./order').Candidate} Candidate */
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
 /** @typedef {import('../database/value_blob_rows').BlobNamingRow} BlobNamingRow */
-/** @typedef {import('../database/types').NodeKeyString} NodeKeyString */
 /** @typedef {import('../database/access_times').StoredAccessTimes} StoredAccessTimes */
 /** @typedef {import('../browser_storage').ExclusiveDatabase} ExclusiveDatabase */
 /** @typedef {import('../value_cache').KeptLocal} KeptLocal */
 /** @typedef {import('../value_cache/media').MediaCacheCapabilities} StorageLimitCapabilities */
+/** @typedef {import('../value_cache').DropShared} DropShared */
+/** @typedef {import('../value_cache').BlobIndex} BlobIndex */
+/** @typedef {import('../database/stored_bytes_open').BrowserStorage} BrowserStorage */
 
 /**
  * @typedef {object} Gathered
@@ -38,20 +40,16 @@ const { mediaItemNameOf } = require('../value_cache');
 /**
  * Whether some row naming a blob keeps it on this device.
  * @param {RootDatabase} db
+ * @param {BrowserStorage} storage
  * @param {ReadonlyArray<BlobNamingRow>} rows
  * @param {KeptLocal} keptLocal
- * @param {Map<string, Map<string, NodeKeyString>>} lookups - Each replica's identifier map, read once.
+ * @param {BlobIndex} index - Reads each replica's identifier map once.
  * @returns {Promise<boolean>}
  */
-async function keptOnDevice(db, rows, keptLocal, lookups) {
+async function keptOnDevice(db, storage, rows, keptLocal, index) {
     for (const row of rows) {
         if (row.namespace === 'sync_staging') return true;
-        let idToKey = lookups.get(row.namespace);
-        if (idToKey === undefined) {
-            idToKey = (await db.loadIdentifierLookupForReplica(row.namespace)).idToKey;
-            lookups.set(row.namespace, idToKey);
-        }
-        const nodeKey = idToKey.get(row.identifier);
+        const nodeKey = (await index.idToKey(db, storage, row.namespace)).get(row.identifier);
         if (nodeKey === undefined || keptLocal(deserializeNodeKey(nodeKey)) !== undefined) return true;
     }
     return false;
@@ -61,22 +59,21 @@ async function keptOnDevice(db, rows, keptLocal, lookups) {
  * The value candidates and the access table, read under the exclusive lock.
  * @param {ExclusiveDatabase} access
  * @param {KeptLocal} keptLocal
+ * @param {BlobIndex} index
  * @returns {Promise<{ values: Array<Candidate>, stored: StoredAccessTimes } | undefined>}
  */
-async function valueCandidates(access, keptLocal) {
+async function valueCandidates(access, keptLocal, index) {
     return await access(async (db) => {
         const storage = db.browserStorage();
         if (storage === undefined) return undefined;
         const stored = await storage.readAccessTimes();
-        const byBlob = await storage.valueRowsByBlob();
-        /** @type {Map<string, Map<string, NodeKeyString>>} */
-        const lookups = new Map();
+        const byBlob = await index.rowsByBlob(storage);
         /** @type {Array<Candidate>} */
         const values = [];
         for (const [sha256, bytes] of storage.storedBlobs()) {
             const rows = byBlob.get(sha256);
             // A blob no row names is garbage for the local cleanup.
-            if (rows === undefined || await keptOnDevice(db, rows, keptLocal, lookups)) continue;
+            if (rows === undefined || await keptOnDevice(db, storage, rows, keptLocal, index)) continue;
             values.push({ kind: 'value', item: accessTimes.valueItemName(sha256), bytes, sha256 });
         }
         return { values, stored };
@@ -86,27 +83,23 @@ async function valueCandidates(access, keptLocal) {
 /**
  * Media files whose contents may be dropped.
  * @param {StorageLimitCapabilities} capabilities
+ * @param {import('../skrynia_sync').JoinedTransport} transport
  * @returns {Promise<Array<Candidate>>}
  */
-async function mediaCandidates(capabilities) {
+async function mediaCandidates(capabilities, { store, settings }) {
     const library = capabilities.mediaLibrary;
     const sizeOf = library.storedContentBytes;
     if (sizeOf === undefined || library.dropContents === undefined) return [];
     const items = await library.list();
-    const { store, settings } = await openJoinedTransport(capabilities);
-    try {
-        /** @type {Array<Candidate>} */
-        const media = [];
-        for (const item of items) {
-            const bytes = sizeOf(item);
-            if (bytes === undefined || await store.readValue(mediaDoneName(settings, item)) !== true) continue;
-            const path = [item.month, item.day, item.eventId, item.filename].join('/');
-            media.push({ kind: 'media', item: mediaItemNameOf(item), bytes, path });
-        }
-        return media;
-    } finally {
-        await store.close();
+    /** @type {Array<Candidate>} */
+    const media = [];
+    for (const item of items) {
+        const bytes = sizeOf(item);
+        if (bytes === undefined || await store.readValue(mediaDoneName(settings, item)) !== true) continue;
+        const path = [item.month, item.day, item.eventId, item.filename].join('/');
+        media.push({ kind: 'media', item: mediaItemNameOf(item), bytes, path });
     }
+    return media;
 }
 
 /**
@@ -114,17 +107,18 @@ async function mediaCandidates(capabilities) {
  * @param {StorageLimitCapabilities} capabilities
  * @param {KeptLocal} keptLocal
  * @param {ExclusiveDatabase} access
+ * @param {DropShared} shared - The pass's transport and what it has read of the value rows.
  * @returns {Promise<Gathered | undefined>} - `undefined` when there is no browser database.
  */
-async function gatherCandidates(capabilities, keptLocal, access) {
-    const local = await valueCandidates(access, keptLocal);
+async function gatherCandidates(capabilities, keptLocal, access, shared) {
+    const local = await valueCandidates(access, keptLocal, shared.index);
     if (local === undefined) return undefined;
     /** @type {Array<Candidate>} */
-    const journal = (await journalDropCandidates(capabilities, access)).map((run) => ({
+    const journal = (await journalDropCandidates(capabilities, access, shared.transport)).map((run) => ({
         kind: 'journal', item: accessTimes.journalItemName(run.author, run.from), bytes: run.bytes,
         author: run.author, from: run.from, to: run.to,
     }));
-    return { candidates: [...local.values, ...journal, ...await mediaCandidates(capabilities)], stored: local.stored };
+    return { candidates: [...local.values, ...journal, ...await mediaCandidates(capabilities, shared.transport)], stored: local.stored };
 }
 
 module.exports = {

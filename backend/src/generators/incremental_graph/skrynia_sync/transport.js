@@ -81,9 +81,14 @@ function makeClient(capabilities, settings) {
 }
 
 /**
+ * The open transport of a joined installation.
+ * @typedef {{ store: LocalStore, settings: TransportSettings, client: GrantClient }} JoinedTransport
+ */
+
+/**
  * Open the transport of a joined installation.
  * @param {TransportCapabilities} capabilities
- * @returns {Promise<{ store: LocalStore, settings: TransportSettings, client: GrantClient }>}
+ * @returns {Promise<JoinedTransport>}
  */
 async function openJoinedTransport(capabilities) {
     const store = await openTransportStore(capabilities);
@@ -97,6 +102,26 @@ async function openJoinedTransport(capabilities) {
     }
 }
 
+/**
+ * Run `procedure` with `held`, a transport its caller keeps open, or with one opened for it
+ * and closed after. A transport store is opened by one holder at a time, so a step that
+ * runs inside a holder's work takes the holder's transport.
+ * @template T
+ * @param {TransportCapabilities} capabilities
+ * @param {JoinedTransport | undefined} held
+ * @param {(transport: JoinedTransport) => Promise<T>} procedure
+ * @returns {Promise<T>}
+ */
+async function withJoinedTransport(capabilities, held, procedure) {
+    if (held !== undefined) return await procedure(held);
+    const transport = await openJoinedTransport(capabilities);
+    try {
+        return await procedure(transport);
+    } finally {
+        await transport.store.close();
+    }
+}
+
 module.exports = {
     SKRYNIA_TRANSPORT_WORKING_PATH,
     isSkryniaTransportSelected,
@@ -104,4 +129,5 @@ module.exports = {
     openJoinedTransport,
     openTransportStore,
     transportStorePath,
+    withJoinedTransport,
 };

@@ -14,8 +14,11 @@ const { cleanUpCacheFolder } = require('./cleanup');
 const { isCacheItemPinned, pinCacheItem, pinnedCacheItems } = require('./pins');
 const { LOST_ITEM_MESSAGE, isCacheItemLostError, lostItems } = require('./recovery');
 const { keptLocalOf } = require('./synced');
+const { makeBlobIndex } = require('./blob_index');
 
 /** @typedef {import('./drop_fetch').DropOutcome} DropOutcome */
+/** @typedef {import('./drop_fetch').DropShared} DropShared */
+/** @typedef {import('./blob_index').BlobIndex} BlobIndex */
 /** @typedef {import('./drop_fetch').FetchOutcome} FetchOutcome */
 /** @typedef {import('./drop_fetch').ValueCacheCapabilities} ValueCacheCapabilities */
 /** @typedef {import('./cleanup').CacheCleanup} CacheCleanup */
@@ -33,6 +36,7 @@ module.exports = {
     isCacheItemPinned,
     keptLocalOf,
     lostItems,
+    makeBlobIndex,
     makeMissingDataSource,
     mediaItemNameOf,
     noteMediaUse,

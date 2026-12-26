@@ -60,6 +60,25 @@ const PRIOR_ROW_BYTES = Symbol('stored-bytes-prior-row');
 
 const textDecoder = new TextDecoder();
 
+/**
+ * The raw prefixes of the rows a drop pass reads to decide which values it may drop:
+ * the `values` rows of both replicas and the staging namespace, and the `global` rows
+ * of both replicas (identifier maps, database versions).
+ */
+const VALUE_INDEX_PREFIXES = Object.freeze([...VALUES_ROW_PREFIXES, '!x!!global!', '!y!!global!']);
+
+/**
+ * How many writes this process has made to rows under `VALUE_INDEX_PREFIXES`, and range
+ * clears, in every browser database. A reader that kept what it read of those rows
+ * reads them again when the count has moved since (`value_cache/blob_index.js`).
+ */
+let valueIndexWrites = 0;
+
+/** @returns {number} */
+function valueIndexWriteCount() {
+    return valueIndexWrites;
+}
+
 /** Thrown when the hook meets an operation it cannot read, or a write before the count is loaded. */
 class StoredBytesHookError extends Error {
     /** @param {string} message */
@@ -271,6 +290,9 @@ function hookOperation(counting, op, add) {
         }
         return;
     }
+    if (VALUE_INDEX_PREFIXES.some((prefix) => rawKey.startsWith(prefix))) {
+        valueIndexWrites += 1;
+    }
     if (isUncountedKey(rawKey)) {
         return;
     }
@@ -369,6 +391,7 @@ function installStoredBytesCounting(db, accessTimes) {
      */
     async function countedClear(...args) {
         const [options] = args;
+        valueIndexWrites += 1;
         await counting.rawBatch([{ type: 'put', key: RECOUNT_KEY, value: 'true', keyEncoding: 'utf8', valueEncoding: 'utf8' }]);
         const removed = await countRange(db, options);
         await Reflect.apply(previousClear, db, args);
@@ -385,4 +408,5 @@ module.exports = {
     installStoredBytesCounting,
     isStoredBytesHookError,
     requireState,
+    valueIndexWriteCount,
 };

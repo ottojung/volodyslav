@@ -13,7 +13,7 @@
 const skrynia = require('../../../skrynia');
 const { journalKeyToString, journalTextToString, stringToJournalKey } = require('../database');
 const { looksLikeStub, recordKeyText, sequenceOfRecordKey } = require('../journal_store');
-const { openJoinedTransport } = require('../skrynia_sync');
+const { withJoinedTransport } = require('../skrynia_sync');
 const { liveDatabaseAccess } = require('../browser_storage');
 const { LARGE_ROW_BYTES, lastKept, publishedCover } = require('./eligibility');
 
@@ -74,18 +74,12 @@ async function runsOf(db, author, limit) {
  * Every run of Journal rows of the live browser database that may be dropped now.
  * @param {JournalCacheCapabilities} capabilities
  * @param {ExclusiveDatabase} [access] - How the database is reached; by default the live one is opened.
+ * @param {import('../skrynia_sync').JoinedTransport} [transport] - A transport the caller keeps open; by default one is opened.
  * @returns {Promise<Array<JournalDropCandidate>>}
  */
-async function journalDropCandidates(capabilities, access = liveDatabaseAccess(capabilities)) {
+async function journalDropCandidates(capabilities, access = liveDatabaseAccess(capabilities), transport = undefined) {
     if (capabilities.levelDatabase.databaseKind !== 'browser') return [];
-    const { store } = await openJoinedTransport(capabilities);
-    /** @type {import('./eligibility').PublishedCover | undefined} */
-    let cover;
-    try {
-        cover = publishedCover(await store.readPublished());
-    } finally {
-        await store.close();
-    }
+    const cover = await withJoinedTransport(capabilities, transport, async ({ store }) => publishedCover(await store.readPublished()));
     if (cover === undefined) return [];
     const authors = cover.authors;
     const found = await access(async (db) => {

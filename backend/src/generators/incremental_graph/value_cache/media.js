@@ -17,7 +17,7 @@
  */
 
 const skrynia = require('../../../skrynia');
-const { downloadDroppedMedia, openJoinedTransport, mediaDoneName, mediaItemOfFile, mediaItemOfPath } = require('../skrynia_sync');
+const { downloadDroppedMedia, mediaDoneName, mediaItemOfFile, mediaItemOfPath, withJoinedTransport } = require('../skrynia_sync');
 const { holidayActivity } = require('../lock');
 const { accessTimes } = require('../database');
 const { isCacheItemPinned, pinCacheItem } = require('./pins');
@@ -39,11 +39,13 @@ function refused(reason) {
  * directory such as `2027-01/05/<eventId>/photo.jpg`, and keep its entry.
  * @param {MediaCacheCapabilities} capabilities
  * @param {string} relativePath
+ * @param {import('../skrynia_sync').JoinedTransport} [transport] - A transport the caller keeps open; by default one is opened.
  * @returns {Promise<DropOutcome>}
  */
-async function dropMediaContents(capabilities, relativePath) {
+async function dropMediaContents(capabilities, relativePath, transport = undefined) {
     const library = capabilities.mediaLibrary;
-    if (library.dropContents === undefined || library.droppedContents === undefined) {
+    const dropContents = library.dropContents;
+    if (dropContents === undefined || library.droppedContents === undefined) {
         return refused('this media library keeps every file whole');
     }
     const item = mediaItemOfPath(relativePath);
@@ -51,20 +53,18 @@ async function dropMediaContents(capabilities, relativePath) {
     const file = mediaItemPath(capabilities.environment.eventLogAssetsDirectory(), item);
     if (await capabilities.checker.fileExists(file) === null) return refused('it is not on this device');
     if (await library.droppedContents(item) !== undefined) return refused('its contents are dropped already');
-    const { store, settings } = await openJoinedTransport(capabilities);
-    try {
+    return await withJoinedTransport(capabilities, transport, async ({ store, settings }) => {
         if (await store.readValue(mediaDoneName(settings, item)) !== true) {
             return refused('its manifest is not on vau.place yet');
         }
         const source = skrynia.mediaFolder(settings.root, item) + '/m';
-        const dropContents = library.dropContents;
         const dropped = await holidayActivity(capabilities.sleeper, () =>
             dropContents(item, source, (sha256) => !isCacheItemPinned(sha256)));
         if (dropped === undefined) return refused('it is in use, or it changed while it was read');
-        return { status: 'dropped' };
-    } finally {
-        await store.close();
-    }
+        /** @type {DropOutcome} */
+        const outcome = { status: 'dropped' };
+        return outcome;
+    });
 }
 
 /**

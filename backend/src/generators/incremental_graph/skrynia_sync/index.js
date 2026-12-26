@@ -33,6 +33,7 @@ const {
     makeClient,
     openJoinedTransport,
     openTransportStore,
+    withJoinedTransport,
 } = require('./transport');
 const errors = require('./errors');
 const { takeUpCacheFolder } = require('./cache_token');
@@ -41,6 +42,7 @@ const lostItemsModule = require('./lost_items');
 
 /** @typedef {import('./synchronize').SkryniaCapabilities} SkryniaCapabilities */
 /** @typedef {import('./media').MediaLibrary} MediaLibrary */
+/** @typedef {import('./transport').JoinedTransport} JoinedTransport */
 
 module.exports = {
     ...errors,
@@ -77,5 +79,6 @@ module.exports = {
     synchronizeSkryniaNoLock,
     takeUpCacheFolder,
     uploadPendingMedia,
+    withJoinedTransport,
     withMaintenanceFetching,
 };
