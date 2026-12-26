@@ -247,12 +247,16 @@ On an owner device, "Add a device":
 1. Ask whether the new installation is a browser (the default) or a
    computer running Node (`volodyslav join`), and pick a fresh `<dev>` (16
    random letters; retry if `R/dev/<dev>` exists).
-2. `delegate` the five device grants from the owner token with `G_app`'s
-   limits, and `issueToken` on each. For a browser, also run the room check
-   ("Limits") and `delegate` `G_cache` with the cache cap, issuing no user
-   token. Write the issuer tokens, and for a browser the `cache` entry, to
-   `R/admin/<dev>`. If the room check fails, the browser joins without a
-   cache folder and the Devices page says why.
+2. For a browser, first run the room check ("Limits"); it only reads, so
+   when it can't reach vau.place nothing has been made yet and "Add a
+   device" fails as a whole. Then `delegate` the five device grants from the
+   owner token with `G_app`'s limits, and `issueToken` on each. For a
+   browser whose room check passed, `delegate` `G_cache` with the cache
+   cap, issuing no user token. Write the issuer tokens, and for a browser
+   the `cache` entry, to `R/admin/<dev>`; once the five grants exist this
+   object is always written. If the room check refuses, or `G_cache` can't
+   be delegated, the browser joins without a cache folder, the Devices page
+   says why, and "Add cache folder" can give it one later.
 3. `create` the invitation object and show the link (and a QR code).
 
 On the new installation, opening the link:
@@ -410,10 +414,12 @@ never gets one, which costs only the unused grant.
   it; a device marked `removed` and not `emptied` is shown as "removed,
   cache not yet emptied".
 - `issueDevice` takes whether the device is a browser. For a browser it
-  runs the room check and delegates `G_cache` with the default cap and no
-  user token (`skrynia/cache_grant.js`), and writes the `cache` entry into
-  the admin object it creates. A refused room check is returned beside the
-  link (`cacheRefused`), and the browser joins without a cache folder. "Add
+  runs the room check before making any grant, then after the five grants
+  delegates `G_cache` with the default cap and no user token
+  (`skrynia/cache_grant.js`), and writes the `cache` entry into the admin
+  object it creates. A refused room check, or any error from delegating
+  `G_cache`, is returned beside the link (`cacheRefused`), and the browser
+  joins without a cache folder. "Add
   a device" asks for it: the devices route takes `browser` (true unless it
   is `false`), and `volodyslav add-device` and `restore-device` take
   `--computer` for a Node install.

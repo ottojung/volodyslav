@@ -23,7 +23,7 @@ const { isRefusal } = require("./errors");
 const layout = require("./layout");
 const { createInvitation } = require("./invitation");
 const { DEVICE_ROLES, readDeviceAdmin } = require("./device_admin_object");
-const { DEFAULT_CACHE_CAP, checkCacheRoom, delegateCacheGrant, isCacheRoomError, revokeGrantOnce } = require("./cache_grant");
+const { DEFAULT_CACHE_CAP, checkCacheRoom, delegateCacheGrant, revokeGrantOnce } = require("./cache_grant");
 const { emptyRemovedCacheFolder, markDeviceRemoved } = require("./cache_folder_admin");
 
 /** @typedef {import('./client').GrantClient} GrantClient */
@@ -112,30 +112,51 @@ async function ownerLimits(client, ownerToken, ownerGrantId) {
 }
 
 /**
- * The cache grant of a new browser, after the room check, or the check's refusal.
+ * `G_cache` could not be delegated for a new browser; the browser joins without a cache
+ * folder, and an owner device can add one later on the Devices page.
+ */
+class CacheFolderNotMadeError extends Error {
+    /** @param {unknown} cause */
+    constructor(cause) {
+        super("the cache folder could not be made (" + (cause instanceof Error ? cause.message : String(cause)) + ")");
+        this.name = "CacheFolderNotMadeError";
+        this.cause = cause;
+    }
+}
+
+/**
+ * Delegate the cache grant of a new browser whose room check passed. Any error makes the
+ * browser join without a cache folder rather than fail "Add a device" after its five
+ * grants exist. A delegation whose reply was lost leaves a grant that nothing names; it
+ * costs 2048 bytes (spec 03, "Browsers that joined before the cache folder").
  * @param {GrantClient} client
  * @param {{ ownerToken: string, ownerGrantId: string, root: Root }} owner
  * @param {DeviceName} device
- * @returns {Promise<CacheEntry | CacheRoomError>}
+ * @returns {Promise<CacheEntry | CacheFolderNotMadeError>}
  */
 async function newBrowserCacheGrant(client, owner, device) {
-    const refused = await checkCacheRoom(client, owner, device, DEFAULT_CACHE_CAP);
-    if (isCacheRoomError(refused)) return refused;
-    return await delegateCacheGrant(client, owner, device, DEFAULT_CACHE_CAP);
+    try {
+        return await delegateCacheGrant(client, owner, device, DEFAULT_CACHE_CAP);
+    } catch (error) {
+        return new CacheFolderNotMadeError(error);
+    }
 }
 
 /**
  * Make the grants of a new device and keep their issuer tokens in `R/admin/<dev>`: the
  * five every device holds and, for a browser whose cache cap fits `G_app`, `G_cache`.
+ * The room check only reads, so it runs before any grant is made: an error there makes
+ * nothing. Once the five grants exist the admin object is always written.
  * @param {GrantClient} client
  * @param {string} ownerToken
  * @param {string} ownerGrantId
  * @param {Root} root
  * @param {boolean} browser - Whether the new installation is a browser.
- * @returns {Promise<{ device: DeviceName, tokens: DeviceTokens, issuers: DeviceIssuers, cache: CacheEntry | CacheRoomError | undefined }>}
+ * @returns {Promise<{ device: DeviceName, tokens: DeviceTokens, issuers: DeviceIssuers, cache: CacheEntry | Error | undefined }>}
  */
 async function issueDevice(client, ownerToken, ownerGrantId, root, browser) {
     const limits = await ownerLimits(client, ownerToken, ownerGrantId);
+    const owner = { ownerToken, ownerGrantId, root };
     for (;;) {
         const device = layout.parseDeviceName(randomLetters(16));
         try {
@@ -144,6 +165,7 @@ async function issueDevice(client, ownerToken, ownerGrantId, root, browser) {
         } catch (error) {
             if (!isRefusal(error, "object_not_found")) throw error;
         }
+        const roomRefused = browser ? await checkCacheRoom(client, owner, device, DEFAULT_CACHE_CAP) : undefined;
         /** @type {Partial<DeviceTokens>} */
         const tokens = {};
         /** @type {Partial<DeviceIssuers>} */
@@ -161,8 +183,8 @@ async function issueDevice(client, ownerToken, ownerGrantId, root, browser) {
         }
         /** @type {DeviceIssuers} */
         const complete = { own: i.own, reg: i.reg, media: i.media, jobs: i.jobs, read: i.read };
-        const cache = browser ? await newBrowserCacheGrant(client, { ownerToken, ownerGrantId, root }, device) : undefined;
-        const admin = cache === undefined || isCacheRoomError(cache) ? { format: 1, issuers: complete } : { format: 1, issuers: complete, cache };
+        const cache = !browser ? undefined : roomRefused ?? await newBrowserCacheGrant(client, owner, device);
+        const admin = cache === undefined || cache instanceof Error ? { format: 1, issuers: complete } : { format: 1, issuers: complete, cache };
         await client.create(ownerToken, layout.adminKey(root, device), utf8(JSON.stringify(admin)));
         return { device, tokens: { own, reg, media, jobs, read }, issuers: complete, cache };
     }
@@ -199,7 +221,7 @@ async function freezeDevice(client, admin) {
  * @param {GrantClient} client
  * @param {TransportSettings} settings - An owner device's settings.
  * @param {{ appUrl: string, label: string, expires: string, browser: boolean, restoreFrom?: DeviceName, owner?: boolean }} request
- * @returns {Promise<{ link: string, device: DeviceName, invitationKey: string, cacheRefused: CacheRoomError | undefined }>}
+ * @returns {Promise<{ link: string, device: DeviceName, invitationKey: string, cacheRefused: Error | undefined }>}
  */
 async function inviteDevice(client, settings, request) {
     const { ownerToken, ownerGrantId, inviteToken } = settings;
@@ -225,7 +247,7 @@ async function inviteDevice(client, settings, request) {
     if (request.restoreFrom !== undefined) {
         await emptyRemovedCacheFolder(client, owner, request.restoreFrom).catch(() => false);
     }
-    return { link, device: made.device, invitationKey: key, cacheRefused: isCacheRoomError(made.cache) ? made.cache : undefined };
+    return { link, device: made.device, invitationKey: key, cacheRefused: made.cache instanceof Error ? made.cache : undefined };
 }
 
 /**

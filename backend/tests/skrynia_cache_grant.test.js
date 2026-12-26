@@ -88,6 +88,33 @@ describe("the cache folder grant", () => {
         expect(pending.grants.size).toBe(0);
     });
 
+    test("a room check that cannot reach vau.place makes no grant at all", async () => {
+        const world = await makeSkryniaWorld();
+        const before = world.store.snapshot().grants.size;
+        world.store.setFaults(({ op }) => op === "list" ? "lose-reply-before-commit" : undefined);
+        await expect(world.invite("laptop", { browser: true })).rejects.toThrow();
+        world.store.setFaults(undefined);
+        expect(world.store.snapshot().grants.size).toBe(before);
+    });
+
+    test("when G_cache cannot be delegated, the browser joins without a cache folder", async () => {
+        const world = await makeSkryniaWorld();
+        let delegates = 0;
+        world.store.setFaults(({ op }) => {
+            if (op !== "delegate") return undefined;
+            delegates += 1;
+            return delegates === 6 ? "lose-reply-before-commit" : undefined;
+        });
+        const made = await world.invite("laptop", { browser: true });
+        world.store.setFaults(undefined);
+        expect(made.cacheRefused?.message).toContain("could not be made");
+        const admin = await skrynia.readDeviceAdmin(world.client, world.install.root, made.device);
+        expect(admin.cache).toBeUndefined();
+        expect(Object.keys(admin.issuers).sort()).toEqual(["jobs", "media", "own", "read", "reg"]);
+        const added = await skrynia.addCacheFolder(world.client, ownerAccess(world), made.device, skrynia.DEFAULT_CACHE_CAP, memoryPending());
+        expect(skrynia.isCacheRoomError(added)).toBe(false);
+    });
+
     test("adding a cache folder to a device that has one keeps it, and leftover grants are revoked", async () => {
         const world = await makeSkryniaWorld();
         const plain = await world.invite("old laptop", { browser: false });
