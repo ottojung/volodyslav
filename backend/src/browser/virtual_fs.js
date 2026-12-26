@@ -12,11 +12,19 @@
  *
  * Metadata is held in memory and written through on every change; file contents are
  * read from the backing store on demand.
+ *
+ * A file's contents can be dropped while its entry stays (`dropContents`): its name,
+ * size and time are kept, so `stat`, `readdir` and every scan see the same file, and
+ * reading its contents throws `MissingDataError` (item `media`) naming the hash they
+ * had, until `restoreContents` writes the same bytes back
+ * (`docs/specs/skrynia-local-storage-limit.md`, "Media"). The entry also keeps where
+ * the contents can be fetched back from, as a name the caller chose.
  */
 
 const path = require("path");
 const { DateTime: LuxonDateTime } = require("luxon");
-const { randomLetters } = require("../skrynia");
+const { randomLetters, sha256Hex } = require("../skrynia");
+const { makeMissingDataError } = require("../missing_data");
 
 /**
  * @typedef {object} VfsBacking
@@ -26,7 +34,13 @@ const { randomLetters } = require("../skrynia");
  * @property {(name: string) => Promise<void>} dropLevel - Delete one Level database's storage.
  */
 
-/** @typedef {{ kind: 'file', size: number, mtimeMs: number } | { kind: 'dir', mtimeMs: number } | { kind: 'level', name: string, mtimeMs: number }} Meta */
+/**
+ * The contents a file's entry stands for while they are dropped: their hash, and where
+ * they can be fetched back from.
+ * @typedef {{ sha256: string, source: string }} DroppedContents
+ */
+/** @typedef {{ kind: 'file', size: number, mtimeMs: number, dropped?: DroppedContents }} FileMeta */
+/** @typedef {FileMeta | { kind: 'dir', mtimeMs: number } | { kind: 'level', name: string, mtimeMs: number }} Meta */
 /** @typedef {{ type: 'put', key: string, value: Uint8Array } | { type: 'del', key: string }} BackingOperation */
 
 /**
@@ -59,6 +73,26 @@ class VirtualFsError extends Error {
         this.syscall = syscall;
         this.path = target;
     }
+}
+
+/** Thrown when bytes written back into a dropped file are not the bytes it held. */
+class RestoredContentsMismatchError extends Error {
+    /**
+     * @param {string} target
+     */
+    constructor(target) {
+        super(`The bytes written back into '${target}' are not the contents it held`);
+        this.name = "RestoredContentsMismatchError";
+        this.path = target;
+    }
+}
+
+/**
+ * @param {unknown} object
+ * @returns {object is RestoredContentsMismatchError}
+ */
+function isRestoredContentsMismatchError(object) {
+    return object instanceof RestoredContentsMismatchError;
 }
 
 const encoder = new TextEncoder();
@@ -118,7 +152,88 @@ async function makeVirtualFs(backing, clock) {
         const meta = metas.get(target);
         if (meta === undefined) throw new VirtualFsError("ENOENT", "open", target);
         if (meta.kind !== "file") throw new VirtualFsError("EISDIR", "read", target);
+        if (meta.dropped !== undefined) throw makeMissingDataError(target, meta.dropped.sha256, "media");
         return (await backing.get("c" + target)) ?? new Uint8Array(0);
+    }
+
+    /**
+     * @param {string} target
+     * @param {string} syscall
+     * @returns {FileMeta}
+     */
+    function fileMeta(target, syscall) {
+        const meta = metas.get(target);
+        if (meta === undefined) throw new VirtualFsError("ENOENT", syscall, target);
+        if (meta.kind !== "file") throw new VirtualFsError("EISDIR", syscall, target);
+        return meta;
+    }
+
+    /**
+     * Drop the contents of file `p` and keep its entry, in one batch. `admit` sees the
+     * contents' hash first and may refuse. Answers what the entry now stands for, or
+     * `undefined` when nothing was dropped: the contents are dropped already, `admit`
+     * refused, or the file changed while it was read.
+     * @param {string} p
+     * @param {string} source - Where the contents can be fetched back from.
+     * @param {(sha256: string) => boolean} admit
+     * @returns {Promise<DroppedContents | undefined>}
+     */
+    async function dropContents(p, source, admit) {
+        const target = abs(p);
+        const meta = fileMeta(target, "drop");
+        if (meta.dropped !== undefined) return undefined;
+        const sha256 = sha256Hex(await read(target));
+        if (metas.get(target) !== meta || !admit(sha256)) return undefined;
+        /** @type {FileMeta} */
+        const next = { kind: "file", size: meta.size, mtimeMs: meta.mtimeMs, dropped: { sha256, source } };
+        await backing.batch([putMeta(target, next), delOp("c" + target)]);
+        metas.set(target, next);
+        return next.dropped;
+    }
+
+    /**
+     * Write the dropped contents of file `p` back, keeping its entry as it was. The bytes
+     * must be the ones it held. Answers whether they were dropped.
+     * @param {string} p
+     * @param {Uint8Array} bytes
+     * @returns {Promise<boolean>}
+     */
+    async function restoreContents(p, bytes) {
+        const target = abs(p);
+        const meta = fileMeta(target, "restore");
+        if (meta.dropped === undefined) return false;
+        if (bytes.length !== meta.size || sha256Hex(bytes) !== meta.dropped.sha256) {
+            throw new RestoredContentsMismatchError(target);
+        }
+        /** @type {FileMeta} */
+        const next = { kind: "file", size: meta.size, mtimeMs: meta.mtimeMs };
+        await backing.batch([putMeta(target, next), putOp("c" + target, Uint8Array.from(bytes))]);
+        metas.set(target, next);
+        return true;
+    }
+
+    /**
+     * What file `p` stands for while its contents are dropped, or `undefined` when it holds
+     * them or is not a file.
+     * @param {string} p
+     * @returns {DroppedContents | undefined}
+     */
+    function droppedContents(p) {
+        const meta = metas.get(abs(p));
+        return meta?.kind === "file" ? meta.dropped : undefined;
+    }
+
+    /**
+     * The bytes of every file's contents this file system stores; dropped contents count
+     * nothing. Level mounts are counted by their own databases.
+     * @returns {number}
+     */
+    function contentBytes() {
+        let total = 0;
+        for (const meta of metas.values()) {
+            if (meta.kind === "file" && meta.dropped === undefined) total += meta.size;
+        }
+        return total;
     }
 
     /** @param {string} p @param {{ recursive?: boolean }} [options] */
@@ -184,7 +299,7 @@ async function makeVirtualFs(backing, clock) {
             const destination = target + key.slice(source.length);
             renamed.push([destination, m]);
             operations.push(delOp("m" + key), putMeta(destination, m));
-            if (m.kind === "file") {
+            if (m.kind === "file" && m.dropped === undefined) {
                 operations.push(delOp("c" + key), putOp("c" + destination, await read(key)));
             }
         }
@@ -276,6 +391,10 @@ async function makeVirtualFs(backing, clock) {
         /** @param {string} p */
         createReadStream: (p) => ({ path: abs(p), bytes: () => read(abs(p)) }),
         settled,
+        dropContents,
+        restoreContents,
+        droppedContents,
+        contentBytes,
     };
 }
 
@@ -295,5 +414,6 @@ function concat(a, b) {
 
 module.exports = {
     VirtualFsError,
+    isRestoredContentsMismatchError,
     makeVirtualFs,
 };

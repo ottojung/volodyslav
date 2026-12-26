@@ -2,7 +2,8 @@
  * The browser's virtual file system (`docs/specs/skrynia-browser-runtime.md`, "Storage").
  */
 
-const { makeVirtualFs } = require("../src/browser/virtual_fs");
+const { isRestoredContentsMismatchError, makeVirtualFs } = require("../src/browser/virtual_fs");
+const { isMissingDataError } = require("../src/missing_data");
 const { sha256 } = require("../src/browser/sha256");
 const cryptoShim = require("../src/browser/shims/crypto");
 const posix = require("../src/browser/posix_path");
@@ -105,6 +106,66 @@ describe("virtual file system", () => {
         await fs.promises.mkdir("/b", { recursive: true });
         await fs.promises.writeFile("/b/f", "x");
         await expect(fs.promises.rename("/a", "/b")).rejects.toMatchObject({ code: "ENOTEMPTY" });
+    });
+});
+
+describe("dropped file contents", () => {
+    const photo = new Uint8Array(5000).map((_, i) => i % 251);
+    const photoSha = nodeCrypto.createHash("sha256").update(photo).digest("hex");
+
+    async function withPhoto() {
+        const memory = memoryBacking();
+        const fs = await makeVirtualFs(memory.backing, clock);
+        await fs.promises.mkdir("/assets/2027-01/05/e1", { recursive: true });
+        await fs.promises.writeFile("/assets/2027-01/05/e1/photo.jpg", photo);
+        await fs.promises.writeFile("/assets/2027-01/05/e1/note.txt", "small");
+        return { ...memory, fs };
+    }
+
+    test("keep the file's entry, count nothing, and read as MissingDataError until written back", async () => {
+        const { fs, map } = await withPhoto();
+        const before = await fs.promises.stat("/assets/2027-01/05/e1/photo.jpg");
+        const listing = await fs.promises.readdir("/assets/2027-01/05/e1");
+        expect(fs.contentBytes()).toBe(5005);
+
+        const dropped = await fs.dropContents("/assets/2027-01/05/e1/photo.jpg", "R/a/m", () => true);
+        expect(dropped).toEqual({ sha256: photoSha, source: "R/a/m" });
+        expect(map.has("c/assets/2027-01/05/e1/photo.jpg")).toBe(false);
+        expect(fs.contentBytes()).toBe(5);
+        const after = await fs.promises.stat("/assets/2027-01/05/e1/photo.jpg");
+        expect({ size: after.size, mtimeMs: after.mtimeMs, file: after.isFile() })
+            .toEqual({ size: before.size, mtimeMs: before.mtimeMs, file: true });
+        expect(await fs.promises.readdir("/assets/2027-01/05/e1")).toEqual(listing);
+        expect(fs.droppedContents("/assets/2027-01/05/e1/photo.jpg")).toEqual(dropped);
+        const error = await fs.promises.readFile("/assets/2027-01/05/e1/photo.jpg").catch((e) => e);
+        expect(isMissingDataError(error)).toBe(true);
+        expect(error).toMatchObject({ item: "media", sha256: photoSha, key: "/assets/2027-01/05/e1/photo.jpg" });
+        expect(await fs.dropContents("/assets/2027-01/05/e1/photo.jpg", "R/a/m", () => true)).toBeUndefined();
+
+        expect(await fs.restoreContents("/assets/2027-01/05/e1/photo.jpg", photo)).toBe(true);
+        expect(await fs.promises.readFile("/assets/2027-01/05/e1/photo.jpg")).toEqual(photo);
+        expect((await fs.promises.stat("/assets/2027-01/05/e1/photo.jpg")).mtimeMs).toBe(before.mtimeMs);
+        expect(fs.contentBytes()).toBe(5005);
+        expect(fs.droppedContents("/assets/2027-01/05/e1/photo.jpg")).toBeUndefined();
+        expect(await fs.restoreContents("/assets/2027-01/05/e1/photo.jpg", photo)).toBe(false);
+    });
+
+    test("refuse other bytes, keep the drop across a restart and a rename, and let admit refuse", async () => {
+        const { fs, backing } = await withPhoto();
+        expect(await fs.dropContents("/assets/2027-01/05/e1/photo.jpg", "R/a/m", (sha) => sha !== photoSha)).toBeUndefined();
+        expect(fs.droppedContents("/assets/2027-01/05/e1/photo.jpg")).toBeUndefined();
+        await fs.dropContents("/assets/2027-01/05/e1/photo.jpg", "R/a/m", () => true);
+        const other = Uint8Array.from(photo);
+        other[0] = 7;
+        const refused = await fs.restoreContents("/assets/2027-01/05/e1/photo.jpg", other).catch((e) => e);
+        expect(isRestoredContentsMismatchError(refused)).toBe(true);
+        await fs.promises.rename("/assets/2027-01/05/e1", "/assets/2027-01/05/e2");
+        const reopened = await makeVirtualFs(backing, clock);
+        expect(reopened.droppedContents("/assets/2027-01/05/e2/photo.jpg")).toEqual({ sha256: photoSha, source: "R/a/m" });
+        expect((await reopened.promises.stat("/assets/2027-01/05/e2/photo.jpg")).size).toBe(5000);
+        expect(isMissingDataError(await reopened.promises.readFile("/assets/2027-01/05/e2/photo.jpg").catch((e) => e))).toBe(true);
+        await expect(reopened.dropContents("/assets/2027-01/05", "x", () => true)).rejects.toMatchObject({ code: "EISDIR" });
+        await expect(reopened.dropContents("/nope", "x", () => true)).rejects.toMatchObject({ code: "ENOENT" });
     });
 });
 
