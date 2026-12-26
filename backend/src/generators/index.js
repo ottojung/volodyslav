@@ -9,6 +9,7 @@ const {
     isMissingTimestamp,
     rebuildProjection: rebuildProjectionWith,
     skryniaSync,
+    browserStorage,
 } = require('./incremental_graph');
 
 /** @typedef {import('./interface').Interface} Interface */
@@ -30,4 +31,5 @@ module.exports = {
     isMissingTimestamp,
     rebuildProjection,
     skryniaSync,
+    browserStorage,
 };

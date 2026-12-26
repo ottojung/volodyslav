@@ -57,6 +57,25 @@ async function synchronizeQuietly(capabilities) {
     await sync.synchronizeAll(capabilities).catch((error) => {
         capabilities.logger.logError({ error }, "Synchronization with vau.place failed");
     });
+    // A synchronization replaces values, so blobs no stub names any more are deleted after it.
+    await generators.browserStorage.collectUnusedBlobs(capabilities).catch((error) => {
+        capabilities.logger.logError({ error }, "Could not delete unused blobs");
+    });
+}
+
+/**
+ * What this browser stores: Volodyslav's own count of its database, and what the
+ * browser reports for the whole site (`docs/specs/skrynia-local-storage-limit.md`,
+ * "Counting bytes").
+ * @param {Capabilities} capabilities
+ */
+async function storageReport(capabilities) {
+    const counted = await generators.browserStorage.storedBytesUsage(capabilities);
+    const estimate = await globalThis.navigator?.storage?.estimate?.().catch(() => undefined);
+    return {
+        counted: counted ?? null,
+        browser: estimate === undefined ? null : { usage: estimate.usage ?? null, quota: estimate.quota ?? null },
+    };
 }
 
 /**
@@ -86,6 +105,10 @@ async function onMessage(event) {
         if (type === "sync") {
             await synchronizeQuietly(capabilities);
             self.postMessage({ id, ok: true });
+            return;
+        }
+        if (type === "storage") {
+            self.postMessage({ id, ok: true, storage: await storageReport(capabilities) });
             return;
         }
         if (type === "request") {
