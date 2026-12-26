@@ -16,7 +16,7 @@ const { cleanUpInvitations, rememberInvitation } = require('./invitations');
 const deviceAdmin = require('./device_admin');
 const {
     doneName: mediaDoneName,
-    fetchDroppedMedia,
+    downloadDroppedMedia,
     fetchMissingMedia,
     isDroppedMediaMismatchError,
     mediaBytes,
@@ -46,7 +46,7 @@ module.exports = {
     deviceAdmin,
     SKRYNIA_TRANSPORT_WORKING_PATH,
     cleanUpInvitations,
-    fetchDroppedMedia,
+    downloadDroppedMedia,
     fetchMissingMedia,
     isDroppedMediaMismatchError,
     isJoinError,

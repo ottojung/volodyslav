@@ -148,11 +148,11 @@ describe("a browser's photo whose contents are dropped", () => {
         expect(await valueCache.dropMediaContents(browser.capabilities, PHOTO))
             .toMatchObject({ status: "refused", reason: expect.stringContaining("dropped already") });
 
-        expect(await skryniaSync.fetchDroppedMedia(browser.capabilities, "/vy/assets/" + PHOTO)).toBe("fetched");
+        expect(await valueCache.fetchMediaContents(browser.capabilities, "/vy/assets/" + PHOTO)).toBe("fetched");
         expect(await browser.capabilities.mediaLibrary.read(ITEM)).toEqual(photo);
         expect((await browser.vfs.promises.stat("/vy/assets/" + PHOTO)).mtimeMs).toBe(before.mtimeMs);
         expect((await browserStorage.storedBytesUsage(browser.capabilities)).fileBytes).toBe(usage.fileBytes);
-        expect(await skryniaSync.fetchDroppedMedia(browser.capabilities, "/vy/assets/" + PHOTO)).toBe("present");
+        expect(await valueCache.fetchMediaContents(browser.capabilities, "/vy/assets/" + PHOTO)).toBe("present");
     });
 
     test("an element request fetches it back online, and offline answers that it needs vau.place", async () => {

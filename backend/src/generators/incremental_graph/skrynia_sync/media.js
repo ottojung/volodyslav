@@ -98,7 +98,9 @@ async function uploadPendingMedia(capabilities, client, settings, store) {
 
 /**
  * The bytes of one media file: from this device when it holds them, else downloaded
- * from the store and kept.
+ * from the store and kept. A file whose contents are dropped is downloaded and checked,
+ * and its entry is left as it is: only `valueCache.fetchMediaContents` writes dropped
+ * contents back, pinned and under the exclusive lock.
  * @param {MediaCapabilities} capabilities
  * @param {GrantClient} client
  * @param {TransportSettings} settings
@@ -108,7 +110,7 @@ async function uploadPendingMedia(capabilities, client, settings, store) {
  */
 async function mediaBytes(capabilities, client, settings, store, item) {
     const dropped = await capabilities.mediaLibrary.droppedContents?.(item);
-    if (dropped !== undefined) return await restoreDropped(capabilities, client, settings, item, dropped);
+    if (dropped !== undefined) return await downloadChecked(client, settings, item, dropped);
     const local = await capabilities.mediaLibrary.read(item);
     if (local !== undefined) return local;
     const { bytes } = await skrynia.downloadMedia(client, settings.root, item);
@@ -119,19 +121,16 @@ async function mediaBytes(capabilities, client, settings, store, item) {
 }
 
 /**
- * Download a dropped file's contents and write them back into its entry, checked
- * against the hash it had.
- * @param {MediaCapabilities} capabilities
+ * Download a dropped file's contents, checked against the hash it had.
  * @param {GrantClient} client
  * @param {TransportSettings} settings
  * @param {MediaItem} item
  * @param {DroppedMedia} dropped
  * @returns {Promise<Uint8Array>}
  */
-async function restoreDropped(capabilities, client, settings, item, dropped) {
+async function downloadChecked(client, settings, item, dropped) {
     const { bytes } = await skrynia.downloadMedia(client, settings.root, item);
     if (skrynia.sha256Hex(bytes) !== dropped.sha256) throw new DroppedMediaMismatchError(item, dropped);
-    await capabilities.mediaLibrary.restoreContents?.(item, bytes);
     return bytes;
 }
 
@@ -174,15 +173,16 @@ function mediaItemOfFile(assetsDirectory, filePath) {
 /**
  * Make one media file available on this device, downloading it from the store when
  * this device does not hold it (`docs/specs/skrynia-media.md`, "Download and cache").
+ * A file whose contents are dropped is left to `valueCache.fetchMediaContents`.
  * @param {MediaCapabilities & import('./transport').TransportCapabilities} capabilities
  * @param {string} relativePath
- * @returns {Promise<boolean>} - Whether the file is now on this device.
+ * @returns {Promise<boolean>} - Whether the file's contents are now on this device.
  */
 async function fetchMissingMedia(capabilities, relativePath) {
     const item = mediaItemOfPath(relativePath);
     if (item === undefined) return false;
-    const dropped = await capabilities.mediaLibrary.droppedContents?.(item);
-    if (dropped === undefined && await capabilities.mediaLibrary.read(item) !== undefined) return true;
+    if (await capabilities.mediaLibrary.droppedContents?.(item) !== undefined) return false;
+    if (await capabilities.mediaLibrary.read(item) !== undefined) return true;
     const { store, settings, client } = await openJoinedTransport(capabilities);
     try {
         await mediaBytes(capabilities, client, settings, store, item);
@@ -193,23 +193,22 @@ async function fetchMissingMedia(capabilities, relativePath) {
 }
 
 /**
- * Bring back the dropped contents of the media file at `filePath`, an absolute path
- * under the assets directory, from the store (`docs/specs/skrynia-local-storage-limit.md`,
- * "Media"). A graph operation that met the file's `MissingDataError` calls this outside
- * every graph lock.
+ * Download the dropped contents of the media file at `filePath`, an absolute path under
+ * the assets directory, from the store, checked against the hash they had
+ * (`docs/specs/skrynia-local-storage-limit.md`, "Media"). Nothing is written: the
+ * caller writes them back. Answers `undefined` when the contents are not dropped.
  * @param {MediaCapabilities & import('./transport').TransportCapabilities} capabilities
  * @param {string} filePath
- * @returns {Promise<'present' | 'fetched'>} - `present` when its contents were here already.
+ * @returns {Promise<{ item: MediaItem, dropped: DroppedMedia, bytes: Uint8Array } | undefined>}
  */
-async function fetchDroppedMedia(capabilities, filePath) {
+async function downloadDroppedMedia(capabilities, filePath) {
     const item = mediaItemOfFile(capabilities.environment.eventLogAssetsDirectory(), filePath);
     if (item === undefined) throw new NotAMediaFileError(filePath);
     const dropped = await capabilities.mediaLibrary.droppedContents?.(item);
-    if (dropped === undefined) return 'present';
+    if (dropped === undefined) return undefined;
     const { store, settings, client } = await openJoinedTransport(capabilities);
     try {
-        await restoreDropped(capabilities, client, settings, item, dropped);
-        return 'fetched';
+        return { item, dropped, bytes: await downloadChecked(client, settings, item, dropped) };
     } finally {
         await store.close();
     }
@@ -232,7 +231,7 @@ async function storedEventMedia(capabilities, event) {
 
 module.exports = {
     doneName,
-    fetchDroppedMedia,
+    downloadDroppedMedia,
     fetchMissingMedia,
     isDroppedMediaMismatchError,
     mediaItemOfFile,

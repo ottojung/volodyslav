@@ -11,6 +11,7 @@ const {
     rebuildProjection: rebuildProjectionWith,
     skryniaSync,
     browserStorage,
+    valueCache,
 } = require('./incremental_graph');
 
 /** @typedef {import('./interface').Interface} Interface */
@@ -34,4 +35,5 @@ module.exports = {
     rebuildProjection,
     skryniaSync,
     browserStorage,
+    valueCache,
 };

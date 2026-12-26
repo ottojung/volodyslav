@@ -4,12 +4,12 @@
  * published, fetching it back by its hash, rebuilding it from its record when its cache
  * object is lost, and deleting cache objects no stub names. A graph fetches the values it
  * meets dropped through `makeMissingDataSource`; nothing else here runs by itself: the
- * drop pass that decides what to drop and when is its caller.
+ * drop pass (`storage_limit`) decides what to drop and when.
  */
 
 const { dropBlob, fetchBlob, fetchBlobInto } = require('./drop_fetch');
 const { makeMissingDataSource } = require('./missing_data_source');
-const { dropMediaContents } = require('./media');
+const { dropMediaContents, fetchMediaContents, mediaItemNameOf, noteMediaUse } = require('./media');
 const { cleanUpCacheFolder } = require('./cleanup');
 const { isCacheItemPinned, pinCacheItem, pinnedCacheItems } = require('./pins');
 const { LOST_ITEM_MESSAGE, isCacheItemLostError, lostItems } = require('./recovery');
@@ -28,11 +28,14 @@ module.exports = {
     dropMediaContents,
     fetchBlob,
     fetchBlobInto,
+    fetchMediaContents,
     isCacheItemLostError,
     isCacheItemPinned,
     keptLocalOf,
     lostItems,
     makeMissingDataSource,
+    mediaItemNameOf,
+    noteMediaUse,
     pinCacheItem,
     pinnedCacheItems,
 };

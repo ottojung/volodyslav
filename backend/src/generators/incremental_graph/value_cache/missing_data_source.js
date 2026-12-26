@@ -10,13 +10,13 @@
  * connection. A Node database drops nothing and has no source.
  *
  * A media file whose contents are dropped comes back from its asset objects on
- * vau.place (`skryniaSync.fetchDroppedMedia`), through the same queue of fetches.
+ * vau.place (`fetchMediaContents`), through the same queue of fetches.
  */
 
 const skrynia = require('../../../skrynia');
 const { makeUniqueFunctor } = require('../../../unique_functor');
-const { fetchDroppedMedia } = require('../skrynia_sync');
 const { fetchBlobInto } = require('./drop_fetch');
+const { fetchMediaContents } = require('./media');
 const { pinCacheItem } = require('./pins');
 
 /** @typedef {import('./media').MediaCacheCapabilities} MediaCacheCapabilities */
@@ -51,7 +51,7 @@ function makeMissingDataSource(capabilities, database) {
             await capabilities.sleeper.withMutex(FETCH_KEY, () => fetchBlobInto(capabilities, database, sha256));
         },
         fetchMedia: async (filePath) => {
-            await capabilities.sleeper.withMutex(FETCH_KEY, () => fetchDroppedMedia(capabilities, filePath));
+            await capabilities.sleeper.withMutex(FETCH_KEY, () => fetchMediaContents(capabilities, filePath));
         },
         isUnreachable,
         pin: pinCacheItem,

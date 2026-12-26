@@ -11,23 +11,12 @@
  */
 
 const express = require("express");
-const { skryniaSync } = require("../generators");
+const { skryniaSync, valueCache } = require("../generators");
+const { mediaItemPath } = require("../media_library");
 const skrynia = require("../skrynia");
 const { NEEDS_VAU_PLACE_MESSAGE } = require("./needs_vau_place");
 
 /** @typedef {import('../capabilities/root').Capabilities} Capabilities */
-
-/**
- * Whether the file an assets path names is on this device with its contents dropped.
- * @param {Capabilities} capabilities
- * @param {string} relativePath
- * @returns {Promise<boolean>}
- */
-async function isDropped(capabilities, relativePath) {
-    const item = skryniaSync.mediaItemOfPath(relativePath);
-    if (item === undefined) return false;
-    return await capabilities.mediaLibrary.droppedContents?.(item) !== undefined;
-}
 
 /**
  * @param {unknown} error
@@ -46,16 +35,24 @@ function makeRouter(capabilities) {
     const router = express.Router();
     const assetsDir = capabilities.environment.eventLogAssetsDirectory();
     router.use("/assets", async (req, res, next) => {
+        const item = skryniaSync.mediaItemOfPath(req.path);
+        /** @type {boolean} */
+        let dropped = false;
         try {
-            if (await skryniaSync.isSkryniaTransportSelected(capabilities)) {
-                if (capabilities.grantTransport.reachable?.() === false && await isDropped(capabilities, req.path)) {
+            if (item !== undefined && await skryniaSync.isSkryniaTransportSelected(capabilities)) {
+                dropped = await capabilities.mediaLibrary.droppedContents?.(item) !== undefined;
+                if (dropped && capabilities.grantTransport.reachable?.() === false) {
                     res.status(503).json({ error: NEEDS_VAU_PLACE_MESSAGE, needsVauPlace: true });
                     return;
                 }
-                await skryniaSync.fetchMissingMedia(capabilities, req.path);
+                // Dropped contents come back pinned and under the exclusive lock, like a
+                // pull's fetch; a file another device captured is downloaded and kept.
+                if (dropped) await valueCache.fetchMediaContents(capabilities, mediaItemPath(assetsDir, item));
+                else await skryniaSync.fetchMissingMedia(capabilities, req.path);
+                valueCache.noteMediaUse(capabilities, item);
             }
         } catch (error) {
-            if (await isDropped(capabilities, req.path)) {
+            if (dropped) {
                 if (isUnreachable(error)) {
                     res.status(503).json({ error: NEEDS_VAU_PLACE_MESSAGE, needsVauPlace: true });
                 } else {

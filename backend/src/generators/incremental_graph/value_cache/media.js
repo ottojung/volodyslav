@@ -9,12 +9,18 @@
  *
  * The step runs under the exclusive lock, like a value drop, and refuses contents that
  * an operation has pinned, so what a pull just fetched stays until it is done.
+ *
+ * Fetching the contents back (`fetchMediaContents`) is the one way they are written
+ * back, for the pull loop and for an element request alike: the download runs with no
+ * lock held and the contents pinned, the write runs under the exclusive lock, and the
+ * fetch is recorded so the next drop passes leave the file alone for a while.
  */
 
 const skrynia = require('../../../skrynia');
-const { openJoinedTransport, mediaDoneName, mediaItemOfPath } = require('../skrynia_sync');
+const { downloadDroppedMedia, openJoinedTransport, mediaDoneName, mediaItemOfFile, mediaItemOfPath } = require('../skrynia_sync');
 const { holidayActivity } = require('../lock');
-const { isCacheItemPinned } = require('./pins');
+const { accessTimes } = require('../database');
+const { isCacheItemPinned, pinCacheItem } = require('./pins');
 const { mediaItemPath } = require('../../../media_library');
 
 /** @typedef {import('./drop_fetch').ValueCacheCapabilities & { mediaLibrary: import('../../../media_library').MediaLibrary }} MediaCacheCapabilities */
@@ -61,6 +67,56 @@ async function dropMediaContents(capabilities, relativePath) {
     }
 }
 
+/**
+ * The access-table name of a media item's contents.
+ * @param {import('../../../skrynia').MediaItem} item
+ * @returns {string}
+ */
+function mediaItemNameOf(item) {
+    return accessTimes.mediaItemName([item.month, item.day, item.eventId, item.filename].join('/'));
+}
+
+/**
+ * Bring back the dropped contents of the media file at `filePath`, an absolute path
+ * under the assets directory: download them with no lock held and their hash pinned,
+ * check them, and write them back into the file's entry under the exclusive lock.
+ * @param {MediaCacheCapabilities} capabilities
+ * @param {string} filePath
+ * @returns {Promise<'present' | 'fetched'>} - `present` when the contents were here already.
+ */
+async function fetchMediaContents(capabilities, filePath) {
+    const library = capabilities.mediaLibrary;
+    const item = mediaItemOfFile(capabilities.environment.eventLogAssetsDirectory(), filePath);
+    const dropped = item === undefined ? undefined : await library.droppedContents?.(item);
+    // A path that names no media file is refused by the download.
+    if (item !== undefined && dropped === undefined) return 'present';
+    const release = dropped === undefined ? () => undefined : pinCacheItem(dropped.sha256);
+    try {
+        const downloaded = await downloadDroppedMedia(capabilities, filePath);
+        if (downloaded === undefined) return 'present';
+        const restoreContents = library.restoreContents;
+        if (restoreContents !== undefined) {
+            await holidayActivity(capabilities.sleeper, () => restoreContents(downloaded.item, downloaded.bytes));
+        }
+        accessTimes.accessTimesOf(capabilities).noteFetched(mediaItemNameOf(downloaded.item), capabilities.datetime.now().toMillis());
+        return 'fetched';
+    } finally {
+        release();
+    }
+}
+
+/**
+ * Record a use of a media file's contents, such as an element request, for the drop pass.
+ * @param {{ levelDatabase: object, datetime: import('../../../datetime').Datetime }} capabilities
+ * @param {import('../../../skrynia').MediaItem} item
+ */
+function noteMediaUse(capabilities, item) {
+    accessTimes.accessTimesOf(capabilities).touch(mediaItemNameOf(item));
+}
+
 module.exports = {
     dropMediaContents,
+    fetchMediaContents,
+    mediaItemNameOf,
+    noteMediaUse,
 };
