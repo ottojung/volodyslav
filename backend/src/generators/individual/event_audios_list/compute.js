@@ -12,6 +12,7 @@
 
 const path = require("path");
 const { fromISOString } = require("../../../datetime");
+const { isMissingDataError } = require("../../incremental_graph");
 
 /** @typedef {import('../../incremental_graph/database/types').EventAudiosListEntry} EventAudiosListEntry */
 /** @typedef {import('../../incremental_graph/database/types').EventEntry} EventEntry */
@@ -77,6 +78,11 @@ async function computeEventAudiosList(capabilities, serializedEvent) {
     try {
         files = await capabilities.scanner.scanDirectory(dirPath);
     } catch (error) {
+        // Data that only vau.place holds now is the pull's to fetch: an empty list here
+        // would be committed and published as this entry's audio.
+        if (isMissingDataError(error)) {
+            throw error;
+        }
         const errorMessage = error instanceof Error ? error.message : String(error);
         capabilities.logger.logError(
             { eventId, dirPath, error, errorMessage },

@@ -36,6 +36,7 @@ const { mergeOfNodeDefs } = require("../incremental_graph");
  * @property {import('../../environment').Environment} environment - An environment instance.
  * @property {import('../../datetime').Datetime} datetime - Datetime utilities.
  * @property {import('../../sleeper').SleepCapability} sleeper - A sleeper instance.
+ * @property {import('../../level_database').LevelDatabase} levelDatabase - Which kind of database this installation keeps.
  * @property {import('../../generators').Interface} interface - The incremental graph interface capability.
  */
 
@@ -79,6 +80,11 @@ const { mergeOfNodeDefs } = require("../incremental_graph");
  *   event(e) -> entry_description(e)
  *   config                                      [standalone, no graph inputs]
  *   ontology                                    [standalone, no graph inputs]
+ *
+ * `calories(e)` also reads `ontology` without taking it as an input, which its
+ * definition declares as a hidden read. A node declares how its computor uses its old
+ * value where it uses it only to compare or not at all, so a pull needs no dropped old
+ * value for it (`incremental_graph/types.js`, `NodeDef`).
  *
  * @param {Capabilities} capabilities - Various capabilities that computors use.
  * @param {import('../individual/config/wrapper').ConfigBox} configBox
@@ -126,6 +132,7 @@ function createDefaultGraphDefinition(capabilities, configBox, diarySummaryBox, 
              * count without iterating all events.
              */
             computor: eventsCount.computor,
+            oldValueUse: "ignored",
             isDeterministic: true,
             hasSideEffects: false,
         },
@@ -140,6 +147,7 @@ function createDefaultGraphDefinition(capabilities, configBox, diarySummaryBox, 
             output: "event_context",
             inputs: ["meta_events"],
             computor: eventContext.computor,
+            oldValueUse: "ignored",
             isDeterministic: true,
             hasSideEffects: false,
         },
@@ -147,6 +155,7 @@ function createDefaultGraphDefinition(capabilities, configBox, diarySummaryBox, 
             output: "event(e)",
             inputs: ["all_events"],
             computor: event.computor,
+            oldValueUse: "compared",
             isDeterministic: true,
             hasSideEffects: false,
         },
@@ -161,6 +170,8 @@ function createDefaultGraphDefinition(capabilities, configBox, diarySummaryBox, 
             output: "calories(e)",
             inputs: ["basic_context(e)"],
             computor: calories.makeComputor(capabilities),
+            hiddenReads: ["ontology"],
+            oldValueUse: "ignored",
             isDeterministic: false,
             hasSideEffects: true,
         },
@@ -168,6 +179,7 @@ function createDefaultGraphDefinition(capabilities, configBox, diarySummaryBox, 
             output: "transcription(a)",
             inputs: [],
             computor: transcription.makeComputor(capabilities),
+            oldValueUse: "ignored",
             isDeterministic: false,
             hasSideEffects: true,
         },
@@ -175,6 +187,7 @@ function createDefaultGraphDefinition(capabilities, configBox, diarySummaryBox, 
             output: "event_audios_list(e)",
             inputs: ["event(e)"],
             computor: eventAudiosList.makeComputor(capabilities),
+            oldValueUse: "ignored",
             isDeterministic: false,
             hasSideEffects: true,
         },
@@ -182,6 +195,7 @@ function createDefaultGraphDefinition(capabilities, configBox, diarySummaryBox, 
             output: "event_transcription(e, a)",
             inputs: ["event(e)", "transcription(a)"],
             computor: eventTranscription.makeComputor(capabilities),
+            oldValueUse: "ignored",
             isDeterministic: true,
             hasSideEffects: false,
         },
@@ -189,6 +203,7 @@ function createDefaultGraphDefinition(capabilities, configBox, diarySummaryBox, 
             output: "entry_description(e)",
             inputs: ["event(e)"],
             computor: entryDescription.computor,
+            oldValueUse: "ignored",
             isDeterministic: true,
             hasSideEffects: false,
         },

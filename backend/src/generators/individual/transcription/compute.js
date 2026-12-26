@@ -1,5 +1,6 @@
 const path = require("path");
 const transcribe = require("../../../transcribe");
+const { isMissingDataError } = require("../../incremental_graph");
 
 /** @typedef {import('../../incremental_graph/database/types').TranscriptionEntry} TranscriptionEntry */
 
@@ -12,6 +13,7 @@ const transcribe = require("../../../transcribe");
  * @property {import('../../../subprocess/command').Command} git
  * @property {import('../../../filesystem/reader').FileReader} reader
  * @property {import('../../../filesystem/checker').FileChecker} checker
+ * @property {import('../../../level_database').LevelDatabase} levelDatabase
  */
 
 class InvalidTranscriptionPathError extends Error {
@@ -77,6 +79,25 @@ function resolveAssetPath(capabilities, relativeAssetPath) {
 }
 
 /**
+ * Confirm that the audio's contents are on this device before the AI call. The call
+ * streams the file, and a node with side effects reads everything it needs before its
+ * side effect (`docs/specs/skrynia-local-storage-limit.md`, "Side effects run once"):
+ * a browser may keep only a file's entry, and then reading its contents throws
+ * `MissingDataError`, which must stop the pull here, with nothing sent, so that the pull
+ * fetches them and starts again. A Node installation keeps every file whole, so only a
+ * browser installation reads it.
+ * @param {TranscriptionCapabilities} capabilities
+ * @param {string} absoluteAssetPath
+ * @returns {Promise<void>}
+ */
+async function confirmAudioContents(capabilities, absoluteAssetPath) {
+    if (capabilities.levelDatabase.databaseKind !== "browser") {
+        return;
+    }
+    await capabilities.reader.readFileAsBuffer(absoluteAssetPath);
+}
+
+/**
  * Transcribes the audio file at the given asset-root-relative path.
  *
  * A missing file is a failure like a failed transcription: it throws, so the node
@@ -89,7 +110,12 @@ function resolveAssetPath(capabilities, relativeAssetPath) {
  */
 async function computeTranscriptionForAssetPath(relativeAssetPath, capabilities) {
     const absoluteAssetPath = resolveAssetPath(capabilities, relativeAssetPath);
-    const file = await capabilities.checker.instantiate(absoluteAssetPath).catch(() => null);
+    // A file that is not there is a failure of this node; data that only vau.place
+    // holds now is the pull's to fetch.
+    const file = await capabilities.checker.instantiate(absoluteAssetPath).catch((error) => {
+        if (isMissingDataError(error)) throw error;
+        return null;
+    });
 
     capabilities.logger.logDebug(
         {
@@ -103,6 +129,7 @@ async function computeTranscriptionForAssetPath(relativeAssetPath, capabilities)
         throw new TranscriptionAssetNotFoundError(relativeAssetPath);
     }
 
+    await confirmAudioContents(capabilities, absoluteAssetPath);
     const fileStream = capabilities.reader.createReadStream(file);
     const value = await transcribe.transcribeStream(capabilities, fileStream);
     capabilities.logger.logInfo(
