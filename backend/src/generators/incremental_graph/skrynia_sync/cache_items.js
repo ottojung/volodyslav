@@ -13,6 +13,8 @@
  * When the cache object is missing or damaged, the run is rebuilt from this device's
  * published segments and checked against the stub's hash (`published_records.js`).
  * When that fails too, the item is remembered as lost and `CacheItemLostError` says so.
+ * A range that cannot be fetched for want of a connection fails the pass with
+ * `NeedsVauPlaceError`, which says that it waits for vau.place.
  */
 
 const skrynia = require('../../../skrynia');
@@ -20,6 +22,7 @@ const { withJournalItemFetcher } = require('../journal_store');
 const { openJoinedTransport } = require('./transport');
 const { rangeFromPublished } = require('./published_records');
 const { CacheItemLostError, forgetLostItem, rememberLostItem } = require('./lost_items');
+const { makeMissingDataError, makeNeedsVauPlaceError } = require('../../../missing_data');
 
 /** @typedef {import('./transport').TransportCapabilities & { logger: import('../../../logger').Logger }} CacheItemCapabilities */
 /** @typedef {import('../../../skrynia').GrantClient} GrantClient */
@@ -89,6 +92,35 @@ function makeCacheItemFetcher(capabilities, client, settings, withStore) {
 }
 
 /**
+ * Whether a failed grant call failed for want of a connection: it got no answer.
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function isUnreachableError(error) {
+    return skrynia.isGrantUnknownOutcomeError(error) || skrynia.isGrantTransportError(error);
+}
+
+/**
+ * A fetcher that says, for a range it could not fetch for want of a connection, that
+ * the pass needs vau.place (`NeedsVauPlaceError`), so the page can say so. It asks
+ * nothing when the network is known to be down.
+ * @param {CacheItemCapabilities} capabilities
+ * @param {JournalItemFetcher} fetcher
+ * @returns {JournalItemFetcher}
+ */
+function needingVauPlace(capabilities, fetcher) {
+    return async (sha256, bytes, range) => {
+        const missing = () => makeMissingDataError(`dropped|${range.author}|${String(range.from)}|${String(range.to)}`, sha256, 'journal');
+        if (capabilities.grantTransport.reachable?.() === false) throw makeNeedsVauPlaceError(missing());
+        try {
+            return await fetcher(sha256, bytes, range);
+        } catch (error) {
+            throw isUnreachableError(error) ? makeNeedsVauPlaceError(missing(), error) : error;
+        }
+    };
+}
+
+/**
  * A fetcher that opens this installation's transport the first time it is asked.
  * @param {CacheItemCapabilities} capabilities
  * @returns {JournalItemFetcher}
@@ -120,7 +152,7 @@ function lazyCacheItemFetcher(capabilities) {
  */
 async function withMaintenanceFetching(capabilities, procedure) {
     if (capabilities.levelDatabase.databaseKind !== 'browser') return await procedure();
-    return await withJournalItemFetcher(lazyCacheItemFetcher(capabilities), procedure);
+    return await withJournalItemFetcher(needingVauPlace(capabilities, lazyCacheItemFetcher(capabilities)), procedure);
 }
 
 /**
@@ -142,6 +174,7 @@ async function withCacheFetching(capabilities, transport, procedure) {
 
 module.exports = {
     heldStore,
+    isUnreachableError,
     makeCacheItemFetcher,
     withCacheFetching,
     withMaintenanceFetching,

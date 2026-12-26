@@ -37,7 +37,7 @@ const {
 } = require('./transport');
 const errors = require('./errors');
 const { takeUpCacheFolder } = require('./cache_token');
-const { heldStore, makeCacheItemFetcher, withMaintenanceFetching } = require('./cache_items');
+const { heldStore, isUnreachableError, makeCacheItemFetcher, withMaintenanceFetching } = require('./cache_items');
 const lostItemsModule = require('./lost_items');
 
 /** @typedef {import('./synchronize').SkryniaCapabilities} SkryniaCapabilities */
@@ -53,6 +53,7 @@ module.exports = {
     downloadDroppedMedia,
     fetchMissingMedia,
     heldStore,
+    isUnreachableError,
     isDroppedMediaMismatchError,
     isJoinError,
     isResetTargetNotFoundError,

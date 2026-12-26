@@ -31,6 +31,7 @@ const {
     computedValueViolation,
     deserializeNodeKey,
     isComputedValue,
+    isValueStub,
     GRAPH_SCHEME_KEY,
     IDENTIFIERS_KEY,
     LAST_NODE_INDEX_KEY,
@@ -41,13 +42,14 @@ const { makeInvalidMigrationDecisionError } = require("./migration_errors");
 const { isJournalVersionCompatibilityError, restatedValue } = require("./journal");
 
 /** @typedef {import('./database').ReadableSchemaStorage} ReadableSchemaStorage */
+/** @typedef {import('./database/root_database').SchemaStorage} SchemaStorage */
+/** @typedef {import('./database/value_blobs').ValueStub} ValueStub */
 /** @typedef {import('./database/types').NodeIdentifier} NodeIdentifier */
 /** @typedef {import('./database/types').ComputedValue} ComputedValue */
 /** @typedef {import('./database/types').Freshness} Freshness */
 /** @typedef {import('./database/types').NodeKeyString} NodeKeyString */
 /** @typedef {import('./database/types').Version} Version */
 /** @typedef {import('./migration_storage').Decision} Decision */
-/** @typedef {import('./migration_storage').ReadableMigrationStorage} ReadableMigrationStorage */
 /** @typedef {import('./database/identifier_lookup').IdentifierLookup} IdentifierLookup */
 /** @typedef {import('./journal_rewrite').HistoryRewriter} HistoryRewriter */
 
@@ -79,7 +81,7 @@ function transportedComputedValue(key, value) {
  * keys() to check existence, once during readSource()) — this is an I/O
  * trade-off that avoids per-value memory retention.
  *
- * @param {ReadableMigrationStorage} prevStorage
+ * @param {SchemaStorage} prevStorage - The still-active source replica.
  * @param {IdentifierLookup} sourceLookup - The source replica's identifier lookup, which supplies
  *   the source NodeKey of every transported key.
  * @param {Map<NodeIdentifier, Decision>} decisions
@@ -103,29 +105,57 @@ function transportedComputedValue(key, value) {
  */
 function makeLazyMigrationSource(prevStorage, sourceLookup, decisions, desiredValid, targetFreshness, newVersion, maxAllocatedIndex, sourceLastNodeIndex, fingerprint, graphSchemeString, producedOccurrences, targetLookup, rewriter, mergeOf) {
     /**
+     * The value row the target gets: the decided value, or, for a value the migration
+     * carries unchanged, the source row's stub as it is.
      * @param {NodeIdentifier} key
      * @param {Decision} decision
-     * @returns {Promise<ComputedValue | undefined>}
+     * @returns {Promise<ComputedValue | ValueStub | undefined>}
      */
     async function readFinalValue(key, decision) {
-        const value = await readDecidedValue(key, decision);
         const targetKeyString = targetLookup.idToKey.get(String(key));
-        if (value === undefined || targetKeyString === undefined) {
-            return value;
-        }
         // A node with a merge rule holds what its rule makes of its merge records, and
         // the migration's merge records restate this value, so the graph holds the
         // value replay gives the restatement.
-        const merge = mergeOf(deserializeNodeKey(targetKeyString));
-        return merge === undefined ? value : requireComputedValue(restatedValue(merge, value, String(targetKeyString)));
+        const merge = targetKeyString === undefined ? undefined : mergeOf(deserializeNodeKey(targetKeyString));
+        const sourceRow = await readSourceRow(key, decision, merge === undefined);
+        if (isValueStub(sourceRow)) {
+            return sourceRow;
+        }
+        const value = await readDecidedValue(key, decision, sourceRow);
+        if (value === undefined || targetKeyString === undefined || merge === undefined) {
+            return value;
+        }
+        return requireComputedValue(restatedValue(merge, value, String(targetKeyString)));
+    }
+
+    /**
+     * The source replica's row of a value the migration transports, or `undefined` for a
+     * value it produces. A codec that keeps every record's text keeps every value's, so a
+     * large row of a node with no merge rule is carried as its stub: a dropped value
+     * stays dropped and is not fetched (`docs/specs/skrynia-local-storage-limit.md`,
+     * "Migrations, rebuild and reset"). Any other row is read whole, which inside the
+     * migration's pass fetches a dropped one.
+     * @param {NodeIdentifier} key
+     * @param {Decision} decision
+     * @param {boolean} carriable - Whether the node has no merge rule, whose restatement needs the value.
+     * @returns {Promise<ComputedValue | ValueStub | undefined>}
+     */
+    async function readSourceRow(key, decision, carriable) {
+        if (decision.kind === "create" || decision.kind === "replace") {
+            return undefined;
+        }
+        return carriable && rewriter.preservesRecordText
+            ? await prevStorage.values.getRow(key)
+            : await prevStorage.values.get(key);
     }
 
     /**
      * @param {NodeIdentifier} key
      * @param {Decision} decision
+     * @param {ComputedValue | undefined} sourceValue - The source replica's value of `key`.
      * @returns {Promise<ComputedValue | undefined>}
      */
-    async function readDecidedValue(key, decision) {
+    async function readDecidedValue(key, decision, sourceValue) {
         if (decision.kind === "create" || decision.kind === "replace") {
             const occurrence = producedOccurrences.get(key);
             if (occurrence !== undefined) {
@@ -133,7 +163,6 @@ function makeLazyMigrationSource(prevStorage, sourceLookup, decisions, desiredVa
             }
             throw makeInvalidMigrationDecisionError(`Migration value producer for ${String(key)} did not return a computed value`);
         }
-        const sourceValue = await prevStorage.values.get(key);
         if (sourceValue === undefined) {
             return undefined;
         }

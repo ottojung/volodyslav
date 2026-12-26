@@ -168,7 +168,7 @@ async function restoreLocalBlob(db, sha256, text) {
 /**
  * The hash a stub would name for a row holding `value`: the SHA-256 of the text the
  * `values` sublevel stores for it, which is its JSON.
- * @param {import('./types').ComputedValue} value
+ * @param {unknown} value
  * @returns {string}
  */
 function storedValueHash(value) {

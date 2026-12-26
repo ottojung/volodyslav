@@ -32,6 +32,7 @@ function makeInMemoryDb() {
     return {
         store,
         async get(key) { return store.get(key); },
+        async getRow(key) { return store.get(key); },
         async put(key, value) { store.set(key, value); },
         async noFlushPut(key, value) { store.set(key, value); },
         async del(key) { store.delete(key); },

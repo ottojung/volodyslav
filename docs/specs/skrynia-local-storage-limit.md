@@ -194,9 +194,11 @@ everything else, not from the synced Journal.
    names, under the exclusive lock (`database/stored_bytes_open.js:104-132`).
 9. **Some batch code wraps errors.** The unifier that migrations use wraps
    every read error in `UnificationReadError`
-   (`database/unification/core.js:255-294`), and reads both sides' values
-   through the stub-resolving `get` (`database/unification/db_to_db.js:193`,
-   `:205`), the target's only to compare it (`equals`, `:213`).
+   (`database/unification/core.js`), except `MissingDataError` and
+   `NeedsVauPlaceError`, which it lets through (built). It reads the source's
+   values through the stub-resolving `get` and the target's row as stored,
+   only to compare it by hash where either side is a stub (`equals`,
+   `database/unification/db_to_db.js`, built).
 10. **Publishing rereads old local records.** A publish reads this device's
     records through `localRecordTexts` and `localRecordText`
     (`skrynia_sync/local_cut.js:121-146`). Besides the new records, it
@@ -1105,6 +1107,25 @@ own pass:
   work and commits it at the end (the inactive replica and a pointer switch,
   or one batch). The next start or sync tries again.
 
+**As built (version migrations).** The engine's start runs the migration
+inside two fetchers: `withMaintenanceFetching` for dropped Journal ranges and
+`valueCache.withMaintenanceValueFetching` (`value_cache/pass_fetch.js`) for
+dropped values (`interface/lifecycle.js`). A value read inside the pass whose
+blob is dropped (`value_blobs.js`, through `database/value_item_fetcher.js`) is
+read from the cache folder by its hash, checked, used and let go of; it is
+neither written back nor pinned, and a missing or damaged cache object is rebuilt
+from the value's record as outside a pass. The unifier passes
+`MissingDataError` and `NeedsVauPlaceError` through unwrapped
+(`unification/core.js`, `passesUnwrapped` in `missing_data/index.js`), reads the
+target's value row as stored (`getRow`), and compares a stub with another row by
+hash (`db_to_db.js`, `storeSameText`). With no connection (the grant transport
+says the network is down, or a fetch got no answer) both fetchers fail with
+`NeedsVauPlaceError`, before the cutover, so the old replica stays in use; the
+routes answer it with 503 and `needsVauPlace`, and the screens show their
+"needs vau.place" message until the next request after the browser is online
+runs the migration again. Tests: `storage_limit_migration.test.js`,
+`unification_missing_data.test.js`.
+
 ## Saving an entry never needs a dropped value
 
 `POST /entries` (`event_log_storage/transaction.js:150`) reads:
@@ -1166,8 +1187,7 @@ Settings shows the floor next to the limit and refuses a limit below it.
   through the unifier (fact 9). With dropped data it works like this:
   - **History, identity codec.** (Built, stage 3b: a codec that declares no
     transform says so, `preservesRecordText`, and the carry copies range and
-    header stubs as they are; any other codec refuses a dropped entry, because
-    fetching and rewriting dropped rows in the carry is not built.)
+    header stubs as they are.)
     Every migration in the release lineage
     today uses the identity codec (`interface/lifecycle.js:250`), which
     leaves every record's text as it was. The carry then copies a range
@@ -1176,15 +1196,24 @@ Settings shows the floor next to the limit and refuses a limit below it.
     and no new upload is needed. A test checks, for the identity codec, that
     a carried row's text equals its source row's text, which is what makes
     copying the stub correct.
-  - **History, any other codec.** The carry fetches each dropped range or
+  - **History, any other codec.** (Built, `migration_journal_dropped.js`.)
+    The carry fetches each dropped range or
     row inside its pass, one at a time, rewrites its records and writes them
-    as full rows. They are new bytes, not yet published at the new version,
+    as full rows, and writes neither the range stub nor the header stubs inside
+    it; a header stub that no dropped range covers is refused. They are new bytes, not yet published at the new version,
     so they stay local until the first publish at that version confirms
     them; the store may go over the limit until then, and Settings says why.
     The old cache objects become garbage once no replica's stubs name them.
-  - **Values.** A value the migration keeps is carried as its stub, so a
+  - **Values.** (Built, `migration_source.js`.) Under a codec that keeps
+    every record's text (`preservesRecordText`), a value the migration keeps
+    or invalidates, on a node with no merge rule, is carried as its stub,
+    whether or not its blob is stored, so a
     dropped one stays dropped and is not fetched. The unifier compares the
-    target's value by hash (section "Fetching ...", maintenance passes). A
+    target's value by hash (section "Fetching ...", maintenance passes), and
+    so does the verification (`migration_verification.js`), which compares a
+    stub with the hash of the replayed payload's JSON. Any other codec rewrites
+    every value it transports, so it reads each one whole and fetches a dropped
+    one inside the pass, once. A
     value the migration's callback reads to transform is fetched inside the
     pass. Today's callback only keeps, invalidates or deletes ordinary nodes,
     and reads only the merge nodes' values, which are never dropped
@@ -1212,13 +1241,16 @@ Settings shows the floor next to the limit and refuses a limit below it.
     the carry only.)
   - **Offline.** A migration of a database with no dropped Journal rows
     fetches nothing, so it runs offline exactly as today. A migration that
-    does need a fetch and has no connection fails with `MissingDataError`
+    does need a fetch and has no connection fails with `NeedsVauPlaceError`
+    (built; a `MissingDataError` wrapped in it)
     before its cutover, so the old replica is untouched. But the engine
     serves nothing meanwhile: the new build can't open the old version's
     graph, the migration runs inside the first graph access, and every
     request retries it (fact 11). So reads and entry saves wait until the
     browser is online, and the page says "This update needs vau.place once.
-    Your data is safe." Coordinator's pick, marked as such: keeping the old
+    Your data is safe." (As built, the screens show their own "needs
+    vau.place" message, the one every 503 with `needsVauPlace` gets; a page
+    of its own for an update is not built.) Coordinator's pick, marked as such: keeping the old
     database in use until then would mean holding a downloaded build back
     from starting, which the service worker doesn't do today
     (`frontend/src/sw.js:21-29`). It only matters for a future migration
@@ -1476,14 +1508,14 @@ deleted, or, in the second test, overwritten. Every value (read through
 pulls on a cold graph), every Journal record of both replicas and every photo
 equals what the same scenario gives with no limit, and nothing counts as
 lost; the same holds after syncs both ways, and after an identity migration
-of one engine and the first publish after it. The migration runs as in a
-browser, with no Git checkpoint ([skrynia-browser-runtime.md](skrynia-browser-runtime.md),
-"Installing and updating the app"). One thing in that last step is not the
-browser's real path: the engine's dropped values are fetched back before it,
-because a migration cannot carry a dropped value yet (its unifier, its
-transported occurrences and its verification read every value whole; section
-"Stages"). Dropped Journal ranges are carried as stubs and read back from the
-published segments.
+of one engine and the first publish after it. The migration runs as the
+engine's start runs it: with no Git checkpoint ([skrynia-browser-runtime.md](skrynia-browser-runtime.md),
+"Installing and updating the app"), inside the fetchers of a maintenance
+pass, with dropped values and dropped Journal ranges carried as stubs; the
+ranges are read back from the published segments.
+`storage_limit_migration.test.js` runs migrations of the same dropped scenario
+under the identity codec and under a codec that rewrites values, online and
+offline (section "Fetching ...", "As built (version migrations)").
 
 ## Why not the synced Journal
 
@@ -1673,8 +1705,8 @@ and drops so the numbers can be checked.
 | 2 | the `blobs` table, the byte count, the local blob cleanup after each sync, the `storage` message | built (`533965da`, `febcd6ae`) |
 | 3 | `G_cache` for new and already-joined browsers, the room check, removal and restore that revoke it and empty its folder (spec 03, "What the code does"); cache keys in `skrynia/layout.js` | built, except raising a cap |
 | 3a | the cache folder client (`skrynia/cache_folder.js`: put by hash with `head` settling, chunks, checked get, list, delete with the hash `head` reports); for values, `dropBlob` with the synced test, `fetchBlob`, rebuilding from the local record, the lost-item state, pins and the cache cleanup (`value_cache/`), which the drop pass of stage 6a calls | built |
-| 4 | the access-time table; the drop pass for values, calling stage 3a; running the cache cleanup after syncs; the pull loop and its rethrows; carrying value stubs through migrations and comparing by hash in the unifier; the end-to-end test that empties the cache folder | the pull loop and its rethrows built (section "Fetching without holding the graph lock", "As built (stage 4, the pull loop)"), with hidden reads, the old value compared by hash, reads outside a pull and the screens' "needs vau.place"; the access times, the drop pass and the cache cleanup after syncs built in stage 6a; the end-to-end test built in stage 6b; carrying value stubs through migrations and comparing by hash in the unifier not built: a version migration of a browser with a dropped value fails (`UnificationReadError` wrapping `MissingDataError`) before its cutover, so the old replica is untouched |
-| 3b | for the Journal, as calls the drop pass of stage 6a makes: range stubs (a large row as a range of one row) and header stubs (`journal_store/journal_stub.js`); every reader in the table above reading through `dropped_rows.js`, fetching only inside a maintenance pass (`skrynia_sync/cache_items.js`); `dropJournalRange`, `fetchJournalRange` and the candidates a drop pass would pick (`journal_cache/`); the head invariant in the shard writer and the cold-start fallback; carrying Journal stubs through an identity migration and fetching them in the first publish after it; exact byte counting of drops and restores; cache cleanup counting range stubs | built, except: writing the header stub back in the fallback; the repair before the next commit after a cold read met a head without one; fetching and rewriting dropped rows for a codec that changes records |
+| 4 | the access-time table; the drop pass for values, calling stage 3a; running the cache cleanup after syncs; the pull loop and its rethrows; carrying value stubs through migrations and comparing by hash in the unifier; the end-to-end test that empties the cache folder | the pull loop and its rethrows built (section "Fetching without holding the graph lock", "As built (stage 4, the pull loop)"), with hidden reads, the old value compared by hash, reads outside a pull and the screens' "needs vau.place"; the access times, the drop pass and the cache cleanup after syncs built in stage 6a; the end-to-end test built in stage 6b; carrying value stubs through migrations and comparing by hash in the unifier built after stage 6b (section "Fetching ...", "As built (version migrations)") |
+| 3b | for the Journal, as calls the drop pass of stage 6a makes: range stubs (a large row as a range of one row) and header stubs (`journal_store/journal_stub.js`); every reader in the table above reading through `dropped_rows.js`, fetching only inside a maintenance pass (`skrynia_sync/cache_items.js`); `dropJournalRange`, `fetchJournalRange` and the candidates a drop pass would pick (`journal_cache/`); the head invariant in the shard writer and the cold-start fallback; carrying Journal stubs through an identity migration and fetching them in the first publish after it; exact byte counting of drops and restores; cache cleanup counting range stubs | built, except: writing the header stub back in the fallback; the repair before the next commit after a cold read met a head without one (fetching and rewriting dropped rows for a codec that changes records: built after stage 6b) |
 | 5 | the drop pass over Journal ranges, with the end-to-end test that empties the cache folder | built: the drop pass over Journal runs in stage 6a; rebuilding a lost range from the published segments and the end-to-end test in stage 6b |
 | 6 | dropping the contents of uploaded media | built (section "Media", "As built"): the marker in the file's entry, `dropMediaContents`, `MissingDataError` for item `media`, fetching back through the pull loop and the assets route, the page's "Needs vau.place", files in the byte count; also the entry save's declared reads (`ENTRY_SAVE_READS`) that the value drop refuses; the drop pass of stage 6a is what drops them |
 | 6a | the access times; the drop pass over values, Journal runs and media; its schedule in the engine; the cache cleanup after syncs; the limit setting read by the worker; the assets route's fetch-back pinned and under the exclusive lock | built (sections "Access times", "What gets dropped, and when", "Cleaning up" and "Media", each "As built"), with a test that runs the same two-browser scenario with and without a limit of one byte and finds the same values, records, published objects and photos |

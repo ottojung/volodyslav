@@ -9,6 +9,7 @@
 
 const { dropBlob, fetchBlob, fetchBlobInto } = require('./drop_fetch');
 const { makeMissingDataSource } = require('./missing_data_source');
+const { withMaintenanceValueFetching } = require('./pass_fetch');
 const { dropMediaContents, fetchMediaContents, mediaItemNameOf, noteMediaUse } = require('./media');
 const { cleanUpCacheFolder } = require('./cleanup');
 const { isCacheItemPinned, pinCacheItem, pinnedCacheItems } = require('./pins');
@@ -43,4 +44,5 @@ module.exports = {
     noteMediaUse,
     pinCacheItem,
     pinnedCacheItems,
+    withMaintenanceValueFetching,
 };

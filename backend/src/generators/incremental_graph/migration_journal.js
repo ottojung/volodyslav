@@ -38,10 +38,12 @@ const {
 } = require("./journal");
 const { makeBoundedBatchWriter } = require("./journal_publish");
 const { rewriteJournalEntry } = require("./journal_rewrite");
+const { carryDroppedRanges, isCarriedDroppedEntry } = require("./migration_journal_dropped");
 const { repairMigrationJournal } = require("./migration_repair");
 const { mergeIntentsOf } = require("./migration_merge");
 const {
     journalKeyToString,
+    journalTextToString,
     stringToJournalKey,
     stringToJournalText,
 } = require("./database");
@@ -100,8 +102,17 @@ async function carryRetainedJournal(sourceStorage, targetStorage, rewriter) {
     }
     await targetJournal.clear({ ...RECORD_KEYS, reverse: true });
     const writer = makeBoundedBatchWriter(targetStorage);
+    // A codec that rewrites records cannot carry a dropped row's stub, whose bytes are
+    // the source's: the dropped ranges are fetched and written as rewritten rows first.
+    const carriedDropped = rewriter.preservesRecordText
+        ? undefined
+        : await carryDroppedRanges(sourceStorage.journal, targetJournal, writer, rewriter);
     for (const range of [RECORD_KEYS, ...KEYS_BESIDE_RECORDS]) {
         for await (const [sourceKey, value] of sourceStorage.journal.entries(range)) {
+            if (carriedDropped !== undefined
+                && isCarriedDroppedEntry(carriedDropped, journalKeyToString(sourceKey), journalTextToString(value))) {
+                continue;
+            }
             const rewritten = rewriteJournalEntry(journalKeyToString(sourceKey), value, rewriter);
             if (rewritten instanceof Error) {
                 throw rewritten;

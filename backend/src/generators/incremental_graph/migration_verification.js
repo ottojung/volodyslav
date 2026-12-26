@@ -20,7 +20,9 @@
  * occurrence's payload, its `NodeIdentifier`, its `createdAt`/`modifiedAt`
  * (§§11a.3, 15, 19), and the freshness and validity edges M2 (§16) and M3 (§17)
  * encode. Those are the occurrence facts this module compares exactly, alongside
- * the replay-determined local allocator watermark and persisted global counter.
+ * the replay-determined local allocator watermark and persisted global counter. A
+ * payload the graph stores as a stub is compared by the hash of its stored text, which
+ * is the replayed payload's JSON when the two agree.
  *
  * Comparing freshness and validity here is what makes M2 and M3 load-bearing: a
  * cutover which authored the target occurrences but not the proof and persistent
@@ -40,7 +42,8 @@ const {
 
 const { readCommittedWriterState, readRetainedJournalSource, readRetainedRecord } = require("./journal_store");
 const {
-    deriveCurrentInputKeys, nodeIdentifierToString, nodeKeyStringToString, stringToNodeKeyString, LAST_NODE_INDEX_KEY } = require("./database");
+    deriveCurrentInputKeys, isValueStub, nodeIdentifierToString, nodeKeyStringToString, storedValueHash, stringToNodeKeyString,
+    LAST_NODE_INDEX_KEY } = require("./database");
 
 /** @typedef {import('./journal/errors').AnyJournalError} JournalError */
 /** @typedef {import('./journal/types').JournalAuthor} JournalAuthor */
@@ -78,7 +81,9 @@ function makeCurrentInputKeysOfNode(graphScheme) {
  * The occurrence facts of one semantic node, as the target graph persists them.
  *
  * @typedef {object} PersistedOccurrence
- * @property {import('./journal').JsonValue} payload
+ * @property {import('./journal').JsonValue | import('./database/value_blobs').ValueStub} payload - The value row
+ *   as stored: the value, or the stub of a large row, which is compared by hash so that a
+ *   dropped value is not fetched to be compared.
  * @property {import('./database/types').NodeIdentifier} nodeIdentifier
  * @property {string} createdAt
  * @property {string} modifiedAt
@@ -104,7 +109,7 @@ async function readTargetOccurrences(targetStorage, targetLookup, graphScheme) {
     for (const [nodeIdentifier, nodeKeyString] of targetLookup.serialized) {
         const [timestamps, value, freshness] = await Promise.all([
             targetStorage.timestamps.get(nodeIdentifier),
-            targetStorage.values.get(nodeIdentifier),
+            targetStorage.values.getRow(nodeIdentifier),
             targetStorage.freshness.get(nodeIdentifier),
         ]);
         if (timestamps === undefined || value === undefined) {
@@ -267,7 +272,10 @@ function describeDisagreement(replayed, graph) {
         return "the replayed occurrence records modifiedAt " + replayed.modifiedAt +
             " while the graph records " + graph.modifiedAt;
     }
-    if (JSON.stringify(replayed.payload) !== JSON.stringify(graph.payload)) {
+    const samePayload = isValueStub(graph.payload)
+        ? storedValueHash(replayed.payload) === graph.payload.sha256
+        : JSON.stringify(replayed.payload) === JSON.stringify(graph.payload);
+    if (!samePayload) {
         return "the replayed occurrence carries a payload the graph does not persist";
     }
     if (replayed.fresh !== graph.fresh) {

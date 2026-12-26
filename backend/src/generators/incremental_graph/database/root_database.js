@@ -169,7 +169,14 @@ function assertNeverReplicaName(name) {
  * Value: the computed value (object with type field)
  * `droppedStub` answers the stub a row is when the blob it names is not stored locally
  * (`value_blobs.js`), without reading the value, and `undefined` for any other row.
- * @typedef {GenericDatabase<ComputedValue, NodeIdentifier> & { droppedStub: (key: NodeIdentifier) => Promise<import('./value_blobs').ValueStub | undefined> }} ValuesDatabase
+ * `getRow` reads a row as it is stored: an inline value, or the stub of a large row,
+ * whose blob is not read. `noFlushPutStub` writes a stub row as it is (a browser
+ * database only), for a migration that carries a stub.
+ * @typedef {GenericDatabase<ComputedValue, NodeIdentifier> & {
+ *   droppedStub: (key: NodeIdentifier) => Promise<import('./value_blobs').ValueStub | undefined>,
+ *   getRow: (key: NodeIdentifier) => Promise<ComputedValue | import('./value_blobs').ValueStub | undefined>,
+ *   noFlushPutStub: (key: NodeIdentifier, stub: import('./value_blobs').ValueStub) => Promise<void>,
+ * }} ValuesDatabase
  */
 
 /**

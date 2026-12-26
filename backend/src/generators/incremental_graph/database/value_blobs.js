@@ -13,7 +13,11 @@
  *
  * Reads go through `makeBlobBackedValuesDatabase`, which answers a stub with the blob's
  * value, so code above the database layer reads exactly the value that was written, and
- * records the blob's use in memory for the drop pass (`access_times.js`).
+ * records the blob's use in memory for the drop pass (`access_times.js`). A stub whose
+ * blob is dropped reads as `MissingDataError`, or, inside a maintenance pass that
+ * installed a fetcher (`value_item_fetcher.js`), as the value fetched from the cache
+ * folder. `getRow` reads the row as it is stored, a stub unread, for code that only
+ * compares rows by hash or carries a stub as it is, and `noFlushPutStub` writes one.
  *
  * A stub cannot be mistaken for a computed value: every `ComputedValue` carries a
  * `type`, and a stub has exactly the keys `stub`, `sha256` and `bytes`.
@@ -21,6 +25,8 @@
 
 const { MissingDataError, isMissingDataError, makeMissingDataError } = require('../../../missing_data');
 const { makeTypedDatabase } = require('./typed_database');
+const { currentValueItemFetcher } = require('./value_item_fetcher');
+const { isComputedValue } = require('./computed_value');
 const { SYNC_STAGING_SUBLEVEL_NAME, declaredValueEncodingForSublevelName } = require('./sublevel_encoding');
 const { valueItemName } = require('./access_times');
 
@@ -84,6 +90,23 @@ class ValueStubClass {
 }
 
 /** @typedef {ValueStubClass} ValueStub */
+
+/**
+ * @param {unknown} object
+ * @returns {object is ValueStub}
+ */
+function isValueStub(object) {
+    return object instanceof ValueStubClass;
+}
+
+/** Thrown when a write meets a row shape the database it writes to does not keep. */
+class ValueRowError extends Error {
+    /** @param {string} message */
+    constructor(message) {
+        super(message);
+        this.name = 'ValueRowError';
+    }
+}
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
@@ -159,14 +182,33 @@ function makeBlobBackedValuesDatabase(valuesSublevel, blobs, accessTimes) {
             return value;
         }
         const blob = await blobs.get(stub.sha256);
-        if (blob === undefined) {
+        if (blob !== undefined) {
+            accessTimes.touch(valueItemName(stub.sha256));
+            return blob;
+        }
+        const fetcher = currentValueItemFetcher();
+        if (fetcher === undefined) {
             throw new MissingDataError(String(key), stub.sha256, 'value');
         }
-        accessTimes.touch(valueItemName(stub.sha256));
-        return blob;
+        // Inside a maintenance pass the dropped bytes are read from the cache folder,
+        // used, and let go of; they are not written back.
+        const fetched = JSON.parse(await fetcher(stub.sha256, stub.bytes, String(key)));
+        if (!isComputedValue(fetched)) {
+            throw new ValueRowError(`the fetched bytes of the value at '${String(key)}' are not a computed value`);
+        }
+        return fetched;
     }
     return {
         get: async (key) => await resolve(key, await rows.get(key)),
+        getRow: async (key) => {
+            const value = await rows.get(key);
+            return parseValueStub(value) ?? value;
+        },
+        noFlushPutStub: async (key, stub) => {
+            // The JSON encoding writes exactly the stub's stored text (`valueStubText`).
+            const options = { sync: false, keyEncoding: undefined };
+            await valuesSublevel.put(key, { stub: 1, sha256: stub.sha256, bytes: stub.bytes }, options);
+        },
         droppedStub: async (key) => {
             const stub = parseValueStub(await rows.get(key));
             if (stub === undefined) {
@@ -211,7 +253,14 @@ function makeBlobBackedValuesDatabase(valuesSublevel, blobs, accessTimes) {
  * @returns {ValuesDatabase}
  */
 function makeInlineValuesDatabase(valuesSublevel) {
-    return Object.assign(makeTypedDatabase(valuesSublevel), { droppedStub: async () => undefined });
+    const rows = makeTypedDatabase(valuesSublevel);
+    return Object.assign(rows, {
+        droppedStub: async () => undefined,
+        getRow: (/** @type {NodeIdentifier} */ key) => rows.get(key),
+        noFlushPutStub: async (/** @type {NodeIdentifier} */ key) => {
+            throw new ValueRowError(`a Node database keeps every value inline, so no stub is written at '${String(key)}'`);
+        },
+    });
 }
 
 /**
@@ -241,6 +290,7 @@ module.exports = {
     MissingDataError,
     inlineValueRows,
     isMissingDataError,
+    isValueStub,
     makeMissingDataError,
     parseValueStub,
     sharedBlobValueRows,

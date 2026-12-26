@@ -11,8 +11,7 @@
  * segments, a photo from its asset objects, and nothing counts as lost. The same then
  * holds after synchronizations both ways, and after an identity migration of one
  * engine and the first publish after it, which encodes every segment again. Its
- * dropped Journal runs are carried through the migration as they are; its dropped
- * values are brought back first, because a migration cannot carry those yet.
+ * dropped Journal runs and dropped values are carried through the migration as they are.
  */
 
 // Node's Level loads before `fs` is replaced, as the browser build loads browser-level.
@@ -48,33 +47,19 @@ async function publishAtOlderVersion(engine) {
     await sync(engine).catch((error) => { if (!isSyncMergeAggregateError(error)) throw error; });
 }
 
-/**
- * Bring every dropped value back. A migration cannot carry a dropped value yet: its
- * unifier, its transported occurrences and its verification read every value whole.
- * @param {*} engine
- */
-async function fetchDroppedValues(engine) {
-    const dropped = await withDb(engine, async (db) => {
-        const storage = db.browserStorage();
-        const stored = storage.storedBlobs();
-        return [...(await storage.namedValueBlobs()).keys()].filter((sha256) => !stored.has(sha256));
-    });
-    for (const sha256 of dropped) await valueCache.fetchBlob(engine.capabilities, sha256);
-}
-
 /** An identity migration, as the engine's start runs one. @param {*} engine */
 async function migrate(engine) {
     switchTo(engine);
     await skryniaSync.withMaintenanceFetching(engine.capabilities, async () => {
         const db = await getRootDatabase(engine.capabilities);
         try {
-            const migrated = await runMigration(engine.capabilities, db, nodeDefs(engine), async (storage) => {
-                for await (const identifier of storage.listMaterializedNodes()) await storage.keep(identifier);
-            }, makeIdentityJournalFormatCodec());
-            await migrated.close();
-        } catch (error) {
-            await db.close().catch(() => undefined);
-            throw error;
+            await valueCache.withMaintenanceValueFetching(engine.capabilities, db, async () => {
+                await runMigration(engine.capabilities, db, nodeDefs(engine), async (storage) => {
+                    for await (const identifier of storage.listMaterializedNodes()) await storage.keep(identifier);
+                }, makeIdentityJournalFormatCodec());
+            });
+        } finally {
+            await db.close();
         }
     });
 }
@@ -92,7 +77,6 @@ async function afterwards({ a, b }) {
         await sync(a);
         const synced = await viewOf(a, b);
         await publishAtOlderVersion(a);
-        await fetchDroppedValues(a);
         await migrate(a);
         await sync(a);
         await sync(b);

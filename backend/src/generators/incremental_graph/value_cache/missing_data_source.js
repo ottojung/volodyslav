@@ -13,7 +13,7 @@
  * vau.place (`fetchMediaContents`), through the same queue of fetches.
  */
 
-const skrynia = require('../../../skrynia');
+const { isUnreachableError } = require('../skrynia_sync');
 const { makeUniqueFunctor } = require('../../../unique_functor');
 const { fetchBlobInto } = require('./drop_fetch');
 const { fetchMediaContents } = require('./media');
@@ -28,14 +28,6 @@ const { pinCacheItem } = require('./pins');
  * one holder at a time.
  */
 const FETCH_KEY = makeUniqueFunctor('value-cache-graph-fetch').instantiate([]);
-
-/**
- * @param {unknown} error
- * @returns {boolean}
- */
-function isUnreachable(error) {
-    return skrynia.isGrantUnknownOutcomeError(error) || skrynia.isGrantTransportError(error);
-}
 
 /**
  * The source of a graph that runs on `database`, or `undefined` for a Node database.
@@ -53,7 +45,7 @@ function makeMissingDataSource(capabilities, database) {
         fetchMedia: async (filePath) => {
             await capabilities.sleeper.withMutex(FETCH_KEY, () => fetchMediaContents(capabilities, filePath));
         },
-        isUnreachable,
+        isUnreachable: isUnreachableError,
         pin: pinCacheItem,
     };
 }
