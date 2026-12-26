@@ -10,9 +10,13 @@ fetching it back, rebuilding it from its record and the cache cleanup, as
 calls nothing makes yet (stage 3a), and, for the Journal, range stubs (a
 large row being a range of one row), header stubs for heads, dropping a run
 of rows, fetching it back, and every local reader of Journal rows reading
-through them (stage 3b), and pulls and screens that meet a dropped value
+through them (stage 3b), pulls and screens that meet a dropped value
 fetching it outside the graph lock and starting again (stage 4, the pull
-loop). Nothing is dropped by itself yet.
+loop), and, for media, dropping a synced file's contents while its entry
+stays, a read of them throwing `MissingDataError`, the pull loop and the
+assets route fetching them back, and the entry save's declared reads that
+are never dropped (stage 6, section "Media", "As built"). Nothing is
+dropped by itself yet.
 Section "Stages" lists what is built and what is not. Picks are listed in [skrynia-README.md](skrynia-README.md).
 
 ## Plain summary
@@ -697,7 +701,53 @@ found", and the fetch is spec 05's download (`skryniaSync.fetchMissingMedia`,
 
 Spec 05 says so too: a captured file is the only copy until its manifest is
 on vau.place, and never dropped before; after that, the device that captured
-it may drop its contents like any other device.
+it may drop its contents like any other device. A kept download (spec 05,
+"Download and cache") is the same: its manifest is on vau.place by
+definition, so it may be dropped and fetched back like a captured file.
+
+**As built (stage 6).** Nothing is uploaded and no cache object is made:
+
+- **Where the marker lives.** In the file's own entry in the browser's
+  virtual file system (`browser/virtual_fs.js`): `dropContents` deletes the
+  contents row and, in the same batch, rewrites the entry with
+  `dropped: { sha256, source }`, the hash of the contents and the manifest's
+  key on vau.place. Name, size and time stay, so `stat`, `readdir`, a
+  directory scan and the entry's asset list see the same file. The media
+  library of a browser (`browser/media_library.js`, installed by the host)
+  exposes it as `dropContents`, `droppedContents`, `restoreContents` and
+  `storedFileBytes`; a Node installation's library has none of them and
+  keeps every file whole.
+- **When.** `valueCache.dropMediaContents(path)` refuses a file whose
+  `media-done` marker is not in the transport store (written after the
+  manifest's `create` succeeded, or after a checked download), a file that
+  is not on this device or is dropped already, and contents an operation has
+  pinned (by their hash). The step runs under the exclusive lock, and the
+  file system refuses it if the entry changed while the contents were read
+  and hashed. Nothing calls it by itself yet: the drop pass is its caller.
+- **Reading.** A read of the contents throws `MissingDataError` with item
+  `media`, the file's path as its key and the contents' hash. The class now
+  lives in `backend/src/missing_data`, because the file system and the file
+  reader capability, which wraps every other read error in `ReaderError`,
+  pass it too. A Node file system never throws it.
+- **Fetching.** The pull loop fetches item `media` like a value: its source's
+  `fetchMedia` calls `skryniaSync.fetchDroppedMedia` (spec 05's download,
+  each chunk and the whole file checked), checks the bytes against the hash
+  in the entry, writes them back into the same entry (`restoreContents`,
+  which checks size and hash again and keeps the time), pins the hash and
+  starts again. Offline it gives up at once with `NeedsVauPlaceError`, as
+  for a value. Transcription's read before the AI call
+  (`confirmAudioContents`) is what meets the error, so a dropped recording
+  is fetched before the call and the AI is called once.
+- **Element requests.** The service worker hands an `<img>` or `<audio>`
+  request to the engine as before (spec 05). The assets route fetches a
+  dropped file back from vau.place before it serves it; offline, or when
+  vau.place doesn't answer, it answers 503 with `needsVauPlace`, and the
+  entry page shows "Needs vau.place" in place of the photo or player and
+  loads it again when the browser comes back online
+  (`frontend/src/EntryDetail/AssetMedia.jsx`). Another failure of a dropped
+  file's fetch answers 502.
+- **A publish** skips a dropped file in its upload of pending media: only a
+  file already in the store is ever dropped.
 
 ## Access times
 
@@ -762,6 +812,13 @@ to that number.
   batch), or with the drift bound past 16 MB or a twentieth of the total;
   and after a cleanup that finds the bound past that. Otherwise an open
   reads the total and the recorded sizes, a few thousand rows.
+- **Files count too (built, stage 6).** The limit applies to one number:
+  `browserStorage.storedBytesUsage` adds to the database's count the bytes
+  of every file's contents the browser's virtual file system stores (photos
+  and recordings, the log, the release name), and reports both parts
+  (`databaseBytes`, `fileBytes`). The file system keeps every entry's size
+  in memory, so this costs no read; dropped contents count nothing, so
+  dropping a file brings the total down by its size.
 - **Where it shows.** The engine worker answers a `storage` message with the
   count (stored bytes, bytes in `blobs`, and for now the bytes outside
   `blobs` as the floor) and with `navigator.storage.estimate()`, which
@@ -957,9 +1014,18 @@ for a fetch or for an upload.
 As built (stage 4), a test drops every value of a default-graph browser
 database but the merge nodes', and saves an entry's reads and writes offline
 with a source that records fetches: none is asked for and nothing throws
-(`backend/tests/missing_data_entry_save.test.js`). The entry save does not yet
-declare or pin config; a config under 4 KiB is inline and can't be dropped,
-and the drop pass (not built) must keep it until the declaration exists.
+(`backend/tests/missing_data_entry_save.test.js`).
+
+As built (stage 6), the entry save declares what it reads besides the merge
+nodes: `ENTRY_SAVE_READS` in `backend/src/entry.js`, today only `config`.
+The value drop's synced test takes the values that stay on the device as a
+rule, `valueCache.keptLocalOf(mergeOf, ENTRY_SAVE_READS)`, and refuses a
+blob any row of which belongs to a merge node or to a declared read, so
+neither the drop step nor the drop pass names a node. A test saves a config
+of more than 4 KiB, drops everything that rule lets go, and saves an entry
+offline; without the declaration the same config is dropped and an offline
+read of it says it needs vau.place
+(`backend/tests/missing_data_entry_save_config.test.js`).
 
 ## The floor
 
@@ -1408,12 +1474,12 @@ and drops so the numbers can be checked.
 | 4 | the access-time table; the drop pass for values, calling stage 3a; running the cache cleanup after syncs; the pull loop and its rethrows; carrying value stubs through migrations and comparing by hash in the unifier; the end-to-end test that empties the cache folder | the pull loop and its rethrows built (section "Fetching without holding the graph lock", "As built (stage 4, the pull loop)"), with hidden reads, the old value compared by hash, reads outside a pull and the screens' "needs vau.place"; the rest not built |
 | 3b | for the Journal, as calls nothing makes yet: range stubs (a large row as a range of one row) and header stubs (`journal_store/journal_stub.js`); every reader in the table above reading through `dropped_rows.js`, fetching only inside a maintenance pass (`skrynia_sync/cache_items.js`); `dropJournalRange`, `fetchJournalRange` and the candidates a drop pass would pick (`journal_cache/`); the head invariant in the shard writer and the cold-start fallback; carrying Journal stubs through an identity migration and fetching them in the first publish after it; exact byte counting of drops and restores; cache cleanup counting range stubs | built, except: rebuilding a lost range from the published segments; writing the header stub back in the fallback; the repair before the next commit after a cold read met a head without one; fetching and rewriting dropped rows for a codec that changes records |
 | 5 | the drop pass over Journal ranges, with the end-to-end test that empties the cache folder | not built |
-| 6 | dropping the contents of uploaded media | not built |
+| 6 | dropping the contents of uploaded media | built (section "Media", "As built"): the marker in the file's entry, `dropMediaContents`, `MissingDataError` for item `media`, fetching back through the pull loop and the assets route, the page's "Needs vau.place", files in the byte count; also the entry save's declared reads (`ENTRY_SAVE_READS`) that the value drop refuses; nothing drops by itself yet |
 | 7 | Settings: the limit, the floor, the memory setting and the warnings | not built |
 
 Stage 4 can start right after stage 3: value stubs are already in their
-final form. Until stage 5, only values and (after stage 6) media can be
-dropped.
+final form. Until stage 5, only values and media can be dropped, and only by
+calling the drop steps: the drop pass that calls them is not built.
 
 ## What the review of Dec 25 changed
 

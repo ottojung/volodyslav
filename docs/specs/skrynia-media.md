@@ -90,6 +90,11 @@ device's other new entries until it finishes.
   needs the bytes (transcription). The device reads the manifest, then the
   chunks, checks each chunk's SHA-256 and the whole file's, and keeps it
   with `keep`. A kept file is not uploaded again.
+- A kept file's manifest is on vau.place, so a browser under its storage
+  limit may drop its contents again like any synced original (spec 12,
+  "Media"): the entry stays, and the contents come back the same way, checked
+  against the hash they had. The assets route fetches a dropped file back
+  before it serves it, and answers 503 with `needsVauPlace` offline.
 - The screens keep using `/api/assets/...` paths. The assets route
   downloads a file this device lacks before serving it
   (`skryniaSync.fetchMissingMedia`). In a browser, the service worker

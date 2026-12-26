@@ -147,7 +147,12 @@ build. The Node server build is unchanged.
 - **Files** (`backend/src/browser/virtual_fs.js`): a file system over one
   IndexedDB Level database. A directory that a Level database opens is
   *mounted* on its own IndexedDB database; renaming the directory remaps
-  the mount, which is how a staged replica is swapped in.
+  the mount, which is how a staged replica is swapped in. A file's contents
+  can be dropped while its entry stays, and its media library
+  (`backend/src/browser/media_library.js`) drops and restores a synced
+  photo's or recording's contents
+  ([skrynia-local-storage-limit.md](skrynia-local-storage-limit.md),
+  "Media").
 - **Host** (`backend/src/browser/host.js`): installs that file system,
   sets the environment and returns root capabilities.
 - **Worker** (`frontend/src/engine/worker.js`, built as
