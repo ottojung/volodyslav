@@ -165,7 +165,7 @@ async function issueDevice(client, ownerToken, ownerGrantId, root, browser) {
         } catch (error) {
             if (!isRefusal(error, "object_not_found")) throw error;
         }
-        const roomRefused = browser ? await checkCacheRoom(client, owner, device, DEFAULT_CACHE_CAP) : undefined;
+        const roomRefused = browser ? await checkCacheRoom(client, owner, device, DEFAULT_CACHE_CAP, DEVICE_GRANTS.length) : undefined;
         /** @type {Partial<DeviceTokens>} */
         const tokens = {};
         /** @type {Partial<DeviceIssuers>} */

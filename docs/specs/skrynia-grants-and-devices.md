@@ -434,9 +434,15 @@ never gets one, which costs only the unused grant.
   `cacheRefused` when a browser's link comes without a cache folder.
 - The room check sums `G_app`'s use (`inspect`), the caps of every admin
   object not marked `removed` (with the new cap in place of the device's
-  own), the 2048 bytes of a new grant, and the largest device folder,
-  measured by listing `R/d/*` and a `head` of each key. It compares bytes
-  and objects separately with `G_app`'s limits.
+  own), the default cap for every admin object that does not parse, the
+  2048 bytes of a new grant and of each grant made with it (a new device's
+  five), and the largest device folder (`skrynia/device_folder_size.js`).
+  A folder is measured by listing `R/d/*` once and reading its newest state
+  and that state's pages, which name every segment with its size; only an
+  object they don't name (a big record's chunks and manifest, an object an
+  older state left) gets a `head`, and a folder whose state or pages don't
+  read gets a `head` of every key. It compares bytes and objects separately
+  with `G_app`'s limits.
 - `freezeDevice` (restore) revokes the user tokens of the five roles and
   `revokeGrant`s `G_cache` and any grant it `replaces`. Restore marks the
   old device `removed` first and empties its cache folder after the link

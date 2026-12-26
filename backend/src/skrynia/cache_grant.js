@@ -14,6 +14,7 @@
 
 const { listAll } = require("./client");
 const { isRefusal } = require("./errors");
+const { largestDeviceFolder } = require("./device_folder_size");
 const layout = require("./layout");
 const { isDeviceAdminFormatError, readDeviceAdmin } = require("./device_admin_object");
 
@@ -28,9 +29,8 @@ const { isDeviceAdminFormatError, readDeviceAdmin } = require("./device_admin_ob
 /** The cache cap a browser gets unless an owner device gives another. */
 const DEFAULT_CACHE_CAP = Object.freeze({ maxBytes: 1024 * 1024 * 1024, maxObjects: 100000 });
 
-/** What a grant costs its parent, and what the grant service charges per object. */
+/** What a grant costs its parent. */
 const GRANT_BYTES = 2048;
-const OBJECT_OVERHEAD_BYTES = 512;
 
 /** The owner token and its grant, which only an owner device holds. */
 /** @typedef {{ ownerToken: string, ownerGrantId: string, root: Root }} OwnerAccess */
@@ -100,15 +100,17 @@ function textOf(value, name) {
 }
 
 /**
- * Every device's admin object, by device name. Objects that cannot be read are left
- * out, so one damaged object does not stop device management.
+ * Every device's admin object, by device name, and how many listed admin objects do
+ * not parse. Objects that cannot be read are left out of the map, so one damaged object
+ * does not stop device management.
  * @param {GrantClient} client
  * @param {OwnerAccess} owner
- * @returns {Promise<Map<string, DeviceAdmin>>}
+ * @returns {Promise<{ admins: Map<string, DeviceAdmin>, unreadable: number }>}
  */
-async function readAllDeviceAdmins(client, owner) {
+async function readDeviceAdmins(client, owner) {
     /** @type {Map<string, DeviceAdmin>} */
     const admins = new Map();
+    let unreadable = 0;
     const prefix = owner.root.text + "/admin/";
     for (const key of await listAll(client, owner.ownerToken, layout.adminScope(owner.root))) {
         const name = key.slice(prefix.length);
@@ -116,69 +118,59 @@ async function readAllDeviceAdmins(client, owner) {
         try {
             admins.set(name, await readDeviceAdmin(client, owner.root, layout.parseDeviceName(name)));
         } catch (error) {
-            if (isRefusal(error, "object_not_found") || isDeviceAdminFormatError(error)) continue;
-            throw error;
-        }
-    }
-    return admins;
-}
-
-/**
- * The bytes and objects of the largest device folder, as the grant service charges
- * them: the margin for one extra full copy of it after a migration.
- * @param {GrantClient} client
- * @param {OwnerAccess} owner
- * @returns {Promise<{ bytes: number, objects: number }>}
- */
-async function largestDeviceFolder(client, owner) {
-    /** @type {Map<string, { bytes: number, objects: number }>} */
-    const folders = new Map();
-    const prefix = owner.root.text + "/d/";
-    for (const key of await listAll(client, owner.ownerToken, layout.deviceFoldersScope(owner.root))) {
-        const device = key.slice(prefix.length).split("/")[0] ?? "";
-        let bytes;
-        try {
-            bytes = (await client.head(key)).bytes;
-        } catch (error) {
+            if (isDeviceAdminFormatError(error)) {
+                unreadable += 1;
+                continue;
+            }
             if (isRefusal(error, "object_not_found")) continue;
             throw error;
         }
-        const folder = folders.get(device) ?? { bytes: 0, objects: 0 };
-        folders.set(device, { bytes: folder.bytes + bytes + OBJECT_OVERHEAD_BYTES, objects: folder.objects + 1 });
     }
-    let largest = { bytes: 0, objects: 0 };
-    for (const folder of folders.values()) {
-        largest = { bytes: Math.max(largest.bytes, folder.bytes), objects: Math.max(largest.objects, folder.objects) };
-    }
-    return largest;
+    return { admins, unreadable };
+}
+
+/**
+ * Every device's admin object that can be read, by device name.
+ * @param {GrantClient} client
+ * @param {OwnerAccess} owner
+ * @returns {Promise<Map<string, DeviceAdmin>>}
+ */
+async function readAllDeviceAdmins(client, owner) {
+    return (await readDeviceAdmins(client, owner)).admins;
 }
 
 /**
  * The room check: whether `G_app` holds room for every live cache cap at once, with
- * `cap` given to `device` in place of the cap it has now. `newGrant` says whether a new
- * grant is delegated for it, which costs `G_app` the grant itself.
+ * `cap` given to `device` in place of the cap it has now. The new cache grant costs
+ * `G_app` the grant itself, and `alsoDelegated` grants made with it (a new device's
+ * five) cost as much each.
  *
  * It counts what is already in live cache folders twice (in `G_app`'s use and in their
- * caps), which errs toward refusing.
+ * caps), and an admin object it cannot read as one more browser with the default cap,
+ * which errs toward refusing.
  * @param {GrantClient} client
  * @param {OwnerAccess} owner
  * @param {DeviceName} device
  * @param {CacheCap} cap
+ * @param {number} [alsoDelegated]
  * @returns {Promise<CacheRoomError | undefined>}
  */
-async function checkCacheRoom(client, owner, device, cap) {
+async function checkCacheRoom(client, owner, device, cap, alsoDelegated = 0) {
     const view = await client.operation("inspect", { token: owner.ownerToken, id: owner.ownerGrantId });
     const usage = field(view, "usage");
     const limit = { bytes: numberOf(view, "maxBytes"), objects: numberOf(view, "maxObjects") };
-    const needed = { bytes: numberOf(usage, "bytes") + GRANT_BYTES, objects: numberOf(usage, "objects") };
-    for (const [name, admin] of await readAllDeviceAdmins(client, owner)) {
+    const needed = { bytes: numberOf(usage, "bytes") + GRANT_BYTES * (1 + alsoDelegated), objects: numberOf(usage, "objects") };
+    const { admins, unreadable } = await readDeviceAdmins(client, owner);
+    for (const [name, admin] of admins) {
         if (name === device.name || admin.removed || admin.cache === undefined) continue;
         needed.bytes += admin.cache.maxBytes;
         needed.objects += admin.cache.maxObjects;
     }
+    needed.bytes += unreadable * DEFAULT_CACHE_CAP.maxBytes;
+    needed.objects += unreadable * DEFAULT_CACHE_CAP.maxObjects;
     needed.bytes += cap.maxBytes;
     needed.objects += cap.maxObjects;
-    const margin = await largestDeviceFolder(client, owner);
+    const margin = await largestDeviceFolder(client, owner.ownerToken, owner.root);
     needed.bytes += margin.bytes;
     needed.objects += margin.objects;
     if (needed.bytes > limit.bytes || needed.objects > limit.objects) {
