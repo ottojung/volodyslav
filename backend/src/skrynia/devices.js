@@ -5,20 +5,26 @@
  * root (operator)
  * ├── G_app     R/*        create modify delete list delegate subscribe
  * │   └── per device: own R/d/<dev>/* (create modify delete), reg R/dev/<dev> (create),
- * │                   media R/a/* (create), jobs R/jobs/* (create modify), read R/* (list)
+ * │                   media R/a/* (create), jobs R/jobs/* (create modify), read R/* (list),
+ * │                   and for a browser cache R/c/<dev>/* (create delete list)
  * └── G_invite  vy-join/*  create delete
  * ```
  *
  * Five narrow grants per device (decision D4) make the server itself enforce that only
- * a device writes its own folder. The owner token (`G_app`'s user token) stays on owner
- * devices (decision D5) and is used only here, never to publish. Each device's issuer
- * tokens are kept in `R/admin/<dev>` so any owner device can manage any device (D20).
+ * a device writes its own folder. A browser has a sixth, `G_cache`, its cache folder
+ * (`cache_grant.js`), with limits of its own and no user token from the owner. The
+ * owner token (`G_app`'s user token) stays on owner devices (decision D5) and is used
+ * only for device management, never to publish. Each device's issuer tokens are kept
+ * in `R/admin/<dev>` so any owner device can manage any device (D20).
  */
 
-const { bytesToHex, fromUtf8, randomBytes, randomLetters, utf8 } = require("./bytes");
+const { bytesToHex, randomBytes, randomLetters, utf8 } = require("./bytes");
 const { isRefusal } = require("./errors");
 const layout = require("./layout");
 const { createInvitation } = require("./invitation");
+const { DEVICE_ROLES, readDeviceAdmin } = require("./device_admin_object");
+const { DEFAULT_CACHE_CAP, checkCacheRoom, delegateCacheGrant, isCacheRoomError, revokeGrantOnce } = require("./cache_grant");
+const { emptyRemovedCacheFolder, markDeviceRemoved } = require("./cache_folder_admin");
 
 /** @typedef {import('./client').GrantClient} GrantClient */
 /** @typedef {import('./layout').Root} Root */
@@ -26,8 +32,11 @@ const { createInvitation } = require("./invitation");
 /** @typedef {import('./settings').TransportSettings} TransportSettings */
 /** @typedef {import('./settings').DeviceTokens} DeviceTokens */
 /** @typedef {{ maxBytes: number, maxObjects: number }} GrantLimits */
-/** @typedef {{ grantId: string, issuerToken: string, userId: string }} IssuedRole */
-/** @typedef {Record<keyof DeviceTokens, IssuedRole>} DeviceIssuers */
+/** @typedef {import('./device_admin_object').IssuedRole} IssuedRole */
+/** @typedef {import('./device_admin_object').DeviceIssuers} DeviceIssuers */
+/** @typedef {import('./device_admin_object').DeviceAdmin} DeviceAdmin */
+/** @typedef {import('./device_admin_object').CacheEntry} CacheEntry */
+/** @typedef {import('./cache_grant').CacheRoomError} CacheRoomError */
 
 /** @typedef {keyof DeviceTokens} DeviceRole */
 
@@ -103,14 +112,29 @@ async function ownerLimits(client, ownerToken, ownerGrantId) {
 }
 
 /**
- * Make the five grants of a new device and keep their issuer tokens in `R/admin/<dev>`.
+ * The cache grant of a new browser, after the room check, or the check's refusal.
+ * @param {GrantClient} client
+ * @param {{ ownerToken: string, ownerGrantId: string, root: Root }} owner
+ * @param {DeviceName} device
+ * @returns {Promise<CacheEntry | CacheRoomError>}
+ */
+async function newBrowserCacheGrant(client, owner, device) {
+    const refused = await checkCacheRoom(client, owner, device, DEFAULT_CACHE_CAP);
+    if (isCacheRoomError(refused)) return refused;
+    return await delegateCacheGrant(client, owner, device, DEFAULT_CACHE_CAP);
+}
+
+/**
+ * Make the grants of a new device and keep their issuer tokens in `R/admin/<dev>`: the
+ * five every device holds and, for a browser whose cache cap fits `G_app`, `G_cache`.
  * @param {GrantClient} client
  * @param {string} ownerToken
  * @param {string} ownerGrantId
  * @param {Root} root
- * @returns {Promise<{ device: DeviceName, tokens: DeviceTokens, issuers: DeviceIssuers }>}
+ * @param {boolean} browser - Whether the new installation is a browser.
+ * @returns {Promise<{ device: DeviceName, tokens: DeviceTokens, issuers: DeviceIssuers, cache: CacheEntry | CacheRoomError | undefined }>}
  */
-async function issueDevice(client, ownerToken, ownerGrantId, root) {
+async function issueDevice(client, ownerToken, ownerGrantId, root, browser) {
     const limits = await ownerLimits(client, ownerToken, ownerGrantId);
     for (;;) {
         const device = layout.parseDeviceName(randomLetters(16));
@@ -137,75 +161,56 @@ async function issueDevice(client, ownerToken, ownerGrantId, root) {
         }
         /** @type {DeviceIssuers} */
         const complete = { own: i.own, reg: i.reg, media: i.media, jobs: i.jobs, read: i.read };
-        await client.create(ownerToken, layout.adminKey(root, device), utf8(JSON.stringify({ format: 1, issuers: complete })));
-        return { device, tokens: { own, reg, media, jobs, read }, issuers: complete };
+        const cache = browser ? await newBrowserCacheGrant(client, { ownerToken, ownerGrantId, root }, device) : undefined;
+        const admin = cache === undefined || isCacheRoomError(cache) ? { format: 1, issuers: complete } : { format: 1, issuers: complete, cache };
+        await client.create(ownerToken, layout.adminKey(root, device), utf8(JSON.stringify(admin)));
+        return { device, tokens: { own, reg, media, jobs, read }, issuers: complete, cache };
     }
 }
 
 /**
+ * Stop a device writing before its writer continues elsewhere: revoke the user token
+ * of each of its five grants, and revoke its `G_cache` whole, because the device could
+ * issue itself a new cache token from the issuer token it can read. Its folder is then
+ * frozen; its records stay readable.
  * @param {GrantClient} client
- * @param {Root} root
- * @param {DeviceName} device
- * @returns {Promise<DeviceIssuers>}
+ * @param {DeviceAdmin} admin
  */
-async function readDeviceIssuers(client, root, device) {
-    const value = JSON.parse(fromUtf8((await client.get(layout.adminKey(root, device))).value));
-    const issuers = value !== null && typeof value === "object" ? Reflect.get(value, "issuers") : undefined;
-    /** @param {DeviceRole} role @returns {IssuedRole} */
-    const role = (role) => {
-        const entry = issuers !== null && typeof issuers === "object" ? Reflect.get(issuers, role) : undefined;
-        return { grantId: textField(entry, "grantId"), issuerToken: textField(entry, "issuerToken"), userId: textField(entry, "userId") };
-    };
-    return { own: role("own"), reg: role("reg"), media: role("media"), jobs: role("jobs"), read: role("read") };
-}
-
-/**
- * Stop a device writing: revoke the user token of each of its grants. Its folder is
- * then frozen; its records stay readable.
- * @param {GrantClient} client
- * @param {DeviceIssuers} issuers
- */
-async function freezeDevice(client, issuers) {
-    for (const issued of Object.values(issuers)) {
+async function freezeDevice(client, admin) {
+    for (const role of DEVICE_ROLES) {
+        const issued = admin.issuers[role];
         try {
             await client.operation("revokeToken", { token: issued.issuerToken, id: issued.grantId, userId: issued.userId });
         } catch (error) {
             if (!isRefusal(error, "user_not_found") && !isRefusal(error, "grant_not_found")) throw error;
         }
     }
-}
-
-/**
- * Remove a device: revoke its grants. Its folder stays (`revokeGrant` never deletes).
- * @param {GrantClient} client
- * @param {DeviceIssuers} issuers
- */
-async function removeDevice(client, issuers) {
-    for (const issued of Object.values(issuers)) {
-        try {
-            await client.operation("revokeGrant", { token: issued.issuerToken, id: issued.grantId });
-        } catch (error) {
-            if (!isRefusal(error, "grant_not_found")) throw error;
-        }
-    }
+    if (admin.cache !== undefined) await revokeGrantOnce(client, admin.cache);
+    if (admin.replaces !== undefined) await revokeGrantOnce(client, admin.replaces);
 }
 
 /**
  * "Add a device" (and, with `restoreFrom`, "Restore device") on an owner device.
+ *
+ * A restore marks the old device removed and freezes it before the new device is made,
+ * and empties the old device's cache folder after the link exists; a restored browser
+ * starts with an empty cache folder of its own. When that emptying is interrupted, the
+ * old device stays marked removed and any owner device finishes it later.
  * @param {GrantClient} client
  * @param {TransportSettings} settings - An owner device's settings.
- * @param {{ appUrl: string, label: string, expires: string, restoreFrom?: DeviceName, owner?: boolean }} request
- * @returns {Promise<{ link: string, device: DeviceName, invitationKey: string }>}
+ * @param {{ appUrl: string, label: string, expires: string, browser: boolean, restoreFrom?: DeviceName, owner?: boolean }} request
+ * @returns {Promise<{ link: string, device: DeviceName, invitationKey: string, cacheRefused: CacheRoomError | undefined }>}
  */
 async function inviteDevice(client, settings, request) {
     const { ownerToken, ownerGrantId, inviteToken } = settings;
     if (ownerToken === undefined || ownerGrantId === undefined || inviteToken === undefined) {
         throw new GrantReplyError("only an owner device can add devices");
     }
+    const owner = { ownerToken, ownerGrantId, root: settings.root };
     if (request.restoreFrom !== undefined) {
-        await freezeDevice(client, await readDeviceIssuers(client, settings.root, request.restoreFrom));
+        await freezeDevice(client, await markDeviceRemoved(client, owner, request.restoreFrom));
     }
-    const made = await issueDevice(client, ownerToken, ownerGrantId, settings.root);
+    const made = await issueDevice(client, ownerToken, ownerGrantId, settings.root, request.browser);
     const { link, key } = await createInvitation(client, inviteToken, request.appUrl, settings.programId, {
         root: settings.root.text,
         device: made.device.name,
@@ -217,7 +222,10 @@ async function inviteDevice(client, settings, request) {
         restoreFrom: request.restoreFrom === undefined ? null : request.restoreFrom.name,
         expires: request.expires,
     });
-    return { link, device: made.device, invitationKey: key };
+    if (request.restoreFrom !== undefined) {
+        await emptyRemovedCacheFolder(client, owner, request.restoreFrom).catch(() => false);
+    }
+    return { link, device: made.device, invitationKey: key, cacheRefused: isCacheRoomError(made.cache) ? made.cache : undefined };
 }
 
 /**
@@ -241,7 +249,6 @@ module.exports = {
     freezeDevice,
     inviteDevice,
     issueDevice,
-    readDeviceIssuers,
-    removeDevice,
+    readDeviceAdmin,
     setupInstallation,
 };

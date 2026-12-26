@@ -25,6 +25,7 @@ const {
     openTransportStore,
 } = require('./transport');
 const errors = require('./errors');
+const { takeUpCacheFolder } = require('./cache_token');
 
 /** @typedef {import('./synchronize').SkryniaCapabilities} SkryniaCapabilities */
 /** @typedef {import('./media').MediaLibrary} MediaLibrary */
@@ -54,5 +55,6 @@ module.exports = {
     skryniaInstallationRecoverySource,
     storedEventMedia,
     synchronizeSkryniaNoLock,
+    takeUpCacheFolder,
     uploadPendingMedia,
 };

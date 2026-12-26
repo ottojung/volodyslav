@@ -10,6 +10,8 @@
  * R/a/<YYYY-MM>/<DD>/<eventId>/<name>/c<i>       media chunk i
  * R/jobs/<job>                                   job lease (CAS)
  * R/admin/<device>                               issuer tokens of that device's grants
+ * R/c/<device>/<sha256>                          a browser's cache object, up to 4 MiB
+ * R/c/<device>/<sha256>.<i>                      chunk i of a larger cache object
  * vy-join/<sha256(k)>                            encrypted invitation
  * ```
  *
@@ -144,6 +146,8 @@ function stateKey(root, device) { return root.text + "/d/" + device.name + "/sta
 function objectKey(root, device, hash) { return root.text + "/d/" + device.name + "/s/" + requireHash(hash); }
 /** @param {Root} root @param {DeviceName} device */
 function deviceFolderScope(root, device) { return root.text + "/d/" + device.name + "/*"; }
+/** @param {Root} root */
+function deviceFoldersScope(root) { return root.text + "/d/*"; }
 /** @param {Root} root @param {DeviceName} device */
 function adminKey(root, device) { return root.text + "/admin/" + device.name; }
 /** @param {Root} root */
@@ -154,6 +158,44 @@ function mediaScope(root) { return root.text + "/a/*"; }
 function jobsScope(root) { return root.text + "/jobs/*"; }
 /** @param {Root} root */
 function rootScope(root) { return root.text + "/*"; }
+/** @param {Root} root @param {DeviceName} device */
+function cacheScope(root, device) { return root.text + "/c/" + device.name + "/*"; }
+
+/**
+ * The key of one cache object: the item of hash `hash`, or its chunk `chunk` when the
+ * item is cut into chunks (`docs/specs/skrynia-local-storage-limit.md`, "The cache folder").
+ * @param {Root} root
+ * @param {DeviceName} device
+ * @param {string} hash
+ * @param {number | undefined} chunk
+ * @returns {string}
+ */
+function cacheObjectKey(root, device, hash, chunk) {
+    const name = root.text + "/c/" + device.name + "/" + requireHash(hash);
+    if (chunk === undefined) return name;
+    if (!Number.isSafeInteger(chunk) || chunk < 0) {
+        throw new InvalidLayoutValueError("cache chunk", String(chunk));
+    }
+    return name + "." + String(chunk);
+}
+
+/**
+ * The item hash and chunk a key of this device's cache folder names, or `undefined` for
+ * a key that is not a cache object name.
+ * @param {Root} root
+ * @param {DeviceName} device
+ * @param {string} key
+ * @returns {{ hash: string, chunk: number | undefined } | undefined}
+ */
+function cacheObjectOfKey(root, device, key) {
+    const prefix = root.text + "/c/" + device.name + "/";
+    if (!key.startsWith(prefix)) return undefined;
+    const match = /^([0-9a-f]{64})(?:\.(0|[1-9][0-9]{0,8}))?$/.exec(key.slice(prefix.length));
+    if (match === null) return undefined;
+    const hash = match[1];
+    if (hash === undefined) return undefined;
+    return { hash, chunk: match[2] === undefined ? undefined : Number(match[2]) };
+}
 
 /**
  * @param {Root} root
@@ -230,7 +272,11 @@ module.exports = {
     INVITATIONS_SCOPE,
     adminKey,
     adminScope,
+    cacheObjectKey,
+    cacheObjectOfKey,
+    cacheScope,
     deviceFolderScope,
+    deviceFoldersScope,
     deviceOfRegistrationKey,
     invitationKey,
     isDeviceName,

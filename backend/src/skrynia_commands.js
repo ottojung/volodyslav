@@ -63,9 +63,11 @@ async function setup(capabilities, options) {
         endpoint, programId, root: install.root, device: skrynia.parseDeviceName("ownerownerownerx"), label, installation: "",
         tokens: { own: "", reg: "", media: "", jobs: "", read: "" },
         ownerToken: install.app.ownerToken, ownerGrantId: install.app.issued.grantId,
-        inviteToken: install.invite.token, restoreFrom: undefined,
+        inviteToken: install.invite.token, restoreFrom: undefined, cache: undefined,
     };
-    const { link } = await skrynia.inviteDevice(client, owner, { appUrl, label, expires: expiresIn(capabilities), owner: true });
+    const { link } = await skrynia.inviteDevice(client, owner, {
+        appUrl, label, expires: expiresIn(capabilities), owner: true, browser: true,
+    });
     capabilities.logger.printf(`Issuer tokens written to ${issuerFile}. Owner link (open it once):\n${link}`);
 }
 
@@ -97,6 +99,7 @@ async function addDevice(capabilities, options, restoreFrom) {
     const label = requiredOption(options["label"], "label");
     const { link, device } = await skryniaSync.deviceAdmin.addDevice(capabilities, {
         appUrl: requiredOption(options["appUrl"], "app-url"), label, owner: options["owner"] === true, restoreFrom,
+        browser: options["computer"] !== true,
     });
     capabilities.logger.printf(`Device ${device} ("${label}"). Its link (open it once, within ${INVITATION_DAYS} days):\n${link}`);
 }
@@ -108,6 +111,15 @@ async function addDevice(capabilities, options, restoreFrom) {
 async function removeDevice(capabilities, name) {
     await skryniaSync.deviceAdmin.removeDevice(capabilities, name);
     capabilities.logger.printf(`Device ${name} can no longer write. Its records stay readable by every device.`);
+}
+
+/**
+ * @param {Capabilities} capabilities
+ * @param {string} name
+ */
+async function addCacheFolder(capabilities, name) {
+    await skryniaSync.deviceAdmin.addCacheFolder(capabilities, name);
+    capabilities.logger.printf(`Device ${name} has a cache folder; it takes it up at its next synchronization.`);
 }
 
 /**
@@ -132,10 +144,12 @@ function register(program, capabilities) {
         .action(() => run(() => devices(capabilities))());
     program.command("add-device").description("On an owner device: make an invitation link for a new device")
         .requiredOption("--label <name>").requiredOption("--app-url <url>").option("--owner")
+        .option("--computer", "the new device is a computer running Node (volodyslav join), not a browser")
         .action((options) => run(() => addDevice(capabilities, options, undefined))());
     program.command("restore-device").argument("<device>")
         .description("On an owner device: freeze a lost device and make a link that continues its writer")
         .requiredOption("--label <name>").requiredOption("--app-url <url>")
+        .option("--computer", "the new device is a computer running Node (volodyslav join), not a browser")
         .action((device, options) => run(() => addDevice(capabilities, options, String(device)))());
     program.command("skrynia-volume")
         .description("Measure this installation's Journal and media, read-only, to size the grants")
@@ -145,6 +159,9 @@ function register(program, capabilities) {
         })());
     program.command("remove-device").argument("<device>").description("On an owner device: stop a device writing")
         .action((device) => run(() => removeDevice(capabilities, String(device)))());
+    program.command("add-cache-folder").argument("<device>")
+        .description("On an owner device: give a browser that joined without one its cache folder on vau.place")
+        .action((device) => run(() => addCacheFolder(capabilities, String(device)))());
 }
 
 module.exports = {

@@ -3,8 +3,10 @@
  * (`docs/specs/skrynia-grants-and-devices.md`). Only on the Skrynia transport; adding
  * and removing devices only on an owner device.
  *
- * - GET    /devices        → { owner, devices: [{ device, label, self }] }
- * - POST   /devices        { label, appUrl, owner?, restoreFrom? } → { link, device, expires }
+ * - GET    /devices        → { owner, devices: [{ device, label, self, cache }] }
+ * - POST   /devices        { label, appUrl, owner?, restoreFrom?, browser? } → { link, device, expires, cacheRefused }
+ *   (`browser` is true unless it is `false`: a link for a computer running Node gets no cache folder)
+ * - POST   /devices/:name/cache → 204: give a browser that joined without one its cache folder
  * - DELETE /devices/:name  → 204
  */
 
@@ -57,8 +59,14 @@ function makeRouter(capabilities) {
             }
             const restoreFrom = typeof body.restoreFrom === "string" && body.restoreFrom !== "" ? body.restoreFrom : undefined;
             res.status(201).json(await skryniaSync.deviceAdmin.addDevice(capabilities, {
-                appUrl, label, owner: body.owner === true, restoreFrom,
+                appUrl, label, owner: body.owner === true, restoreFrom, browser: body.browser !== false,
             }));
+        });
+    });
+    router.post("/devices/:name/cache", async (req, res) => {
+        await answer(capabilities, res, async () => {
+            await skryniaSync.deviceAdmin.addCacheFolder(capabilities, String(req.params["name"]));
+            res.sendStatus(204);
         });
     });
     router.delete("/devices/:name", async (req, res) => {

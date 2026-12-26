@@ -66,6 +66,7 @@ async function joinWithInvitationLink(capabilities, link) {
             ownerGrantId: invitation.ownerGrantId ?? undefined,
             inviteToken: invitation.invite ?? undefined,
             restoreFrom: invitation.restoreFrom === null ? undefined : skrynia.parseDeviceName(invitation.restoreFrom),
+            cache: undefined,
         };
         // A registration that already exists belongs to whoever opened this link first.
         const client = makeClient(capabilities, settings);

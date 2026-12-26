@@ -39,13 +39,14 @@ async function makeSkryniaWorld(options = {}) {
         ownerGrantId: install.app.issued.grantId,
         inviteToken: install.invite.token,
         restoreFrom: undefined,
+        cache: undefined,
     };
     /**
      * @param {string} label
-     * @param {{ restoreFrom?: import('../src/skrynia').DeviceName, owner?: boolean }} [extra]
+     * @param {{ restoreFrom?: import('../src/skrynia').DeviceName, owner?: boolean, browser?: boolean }} [extra]
      */
     const invite = async (label, extra = {}) =>
-        await skrynia.inviteDevice(client, owner, { appUrl: APP_URL, label, expires: EXPIRES, ...extra });
+        await skrynia.inviteDevice(client, owner, { appUrl: APP_URL, label, expires: EXPIRES, browser: false, ...extra });
     return { store, client, install, owner, invite };
 }
 
@@ -59,7 +60,8 @@ async function makeSkryniaWorld(options = {}) {
 async function joinHost(capabilities, world, label, extra = {}) {
     capabilities.grantTransport = world.store.transport;
     capabilities.mediaLibrary = makeMemoryMediaLibrary();
-    const { link, device } = await world.invite(label, extra);
+    const browser = capabilities.levelDatabase.databaseKind === "browser";
+    const { link, device } = await world.invite(label, { browser, ...extra });
     await skryniaSync.joinWithInvitationLink(capabilities, link);
     return { link, device };
 }

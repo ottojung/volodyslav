@@ -7,6 +7,10 @@
  */
 
 const bytes = require("./bytes");
+const cacheFolder = require("./cache_folder");
+const cacheFolderAdmin = require("./cache_folder_admin");
+const cacheGrant = require("./cache_grant");
+const deviceAdminObject = require("./device_admin_object");
 const { listAll, makeGrantClient } = require("./client");
 const devices = require("./devices");
 const errors = require("./errors");
@@ -39,6 +43,13 @@ const stateCodec = require("./state_codec");
 /** @typedef {import('./media').MediaItem} MediaItem */
 /** @typedef {import('./invitation').Invitation} Invitation */
 /** @typedef {import('./devices').DeviceIssuers} DeviceIssuers */
+/** @typedef {import('./device_admin_object').DeviceAdmin} DeviceAdmin */
+/** @typedef {import('./device_admin_object').CacheEntry} CacheEntry */
+/** @typedef {import('./cache_grant').CacheRoomError} CacheRoomError */
+/** @typedef {import('./cache_grant').OwnerAccess} OwnerAccess */
+/** @typedef {import('./cache_folder_admin').PendingCacheGrants} PendingCacheGrants */
+/** @typedef {import('./settings').CacheToken} CacheToken */
+/** @typedef {import('./cache_folder').CacheFolder} CacheFolder */
 /** @typedef {import('./segments').SegmentLine} SegmentLine */
 /** @typedef {import('./layout').Root} Root */
 /** @typedef {import('./layout').DeviceName} DeviceName */
@@ -46,6 +57,10 @@ const stateCodec = require("./state_codec");
 
 module.exports = {
     ...bytes,
+    ...cacheFolder,
+    ...cacheFolderAdmin,
+    ...cacheGrant,
+    ...deviceAdminObject,
     ...devices,
     ...errors,
     ...invitation,

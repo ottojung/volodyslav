@@ -1,5 +1,6 @@
 /**
- * The devices of this installation's folder: list, add, restore and remove
+ * The devices of this installation's folder: list, add, restore and remove, and give a
+ * browser that joined without one its cache folder
  * (`docs/specs/skrynia-grants-and-devices.md`). Used by the command line and by the
  * devices route, so a browser owner device can add devices too.
  */
@@ -9,7 +10,7 @@ const { fromDays } = require('../../../datetime');
 const { openJoinedTransport } = require('./transport');
 const { rememberInvitation } = require('./invitations');
 
-/** @typedef {import('./transport').TransportCapabilities & { datetime: import('../../../datetime').Datetime }} DeviceAdminCapabilities */
+/** @typedef {import('./transport').TransportCapabilities & { datetime: import('../../../datetime').Datetime, logger: import('../../../logger').Logger }} DeviceAdminCapabilities */
 
 /** How long an invitation link can be opened. */
 const INVITATION_DAYS = 7;
@@ -34,11 +35,40 @@ function isDeviceAdminError(object) {
 /**
  * @param {skrynia.TransportSettings} settings
  * @param {string} what
+ * @returns {skrynia.OwnerAccess}
  */
 function requireOwner(settings, what) {
-    if (settings.ownerToken === undefined || settings.inviteToken === undefined) {
+    if (settings.ownerToken === undefined || settings.ownerGrantId === undefined || settings.inviteToken === undefined) {
         throw new DeviceAdminError('only an owner device can ' + what);
     }
+    return { ownerToken: settings.ownerToken, ownerGrantId: settings.ownerGrantId, root: settings.root };
+}
+
+/** Where an owner device keeps the cache grants it delegated and has not yet named. */
+const PENDING_CACHE_PREFIX = 'pending-cache-grant/';
+
+/**
+ * @param {skrynia.LocalStore} store
+ * @returns {skrynia.PendingCacheGrants}
+ */
+function pendingCacheGrants(store) {
+    return {
+        async list() {
+            /** @type {Array<{ device: string, grantId: string, issuerToken: string }>} */
+            const out = [];
+            for (const [, value] of await store.listValues(PENDING_CACHE_PREFIX)) {
+                const device = value !== null && typeof value === 'object' ? Reflect.get(value, 'device') : undefined;
+                const grantId = value !== null && typeof value === 'object' ? Reflect.get(value, 'grantId') : undefined;
+                const issuerToken = value !== null && typeof value === 'object' ? Reflect.get(value, 'issuerToken') : undefined;
+                if (typeof device === 'string' && typeof grantId === 'string' && typeof issuerToken === 'string') {
+                    out.push({ device, grantId, issuerToken });
+                }
+            }
+            return out;
+        },
+        async remember(grant) { await store.writeValue(PENDING_CACHE_PREFIX + grant.grantId, grant); },
+        async forget(grantId) { await store.deleteValue(PENDING_CACHE_PREFIX + grantId); },
+    };
 }
 
 /**
@@ -61,6 +91,8 @@ async function withTransport(capabilities, procedure) {
  * @property {string} device
  * @property {string} label
  * @property {boolean} self - Whether it is this installation.
+ * @property {'none' | 'active' | 'removed' | 'removed, cache not yet emptied' | 'unknown'} cache - What an
+ *   owner device knows of its cache folder from `R/admin/<device>`; `unknown` elsewhere.
  */
 
 /**
@@ -69,6 +101,7 @@ async function withTransport(capabilities, procedure) {
  */
 async function listDevices(capabilities) {
     return await withTransport(capabilities, async ({ client, settings }) => {
+        const admins = await ownerViewOfCaches(capabilities, client, settings);
         const keys = await skrynia.listAll(client, settings.tokens.read, skrynia.registrationsScope(settings.root));
         /** @type {Array<DeviceListing>} */
         const devices = [];
@@ -78,50 +111,100 @@ async function listDevices(capabilities) {
             const fields = registration !== null && typeof registration === 'object' ? registration : {};
             const device = 'device' in fields ? String(fields.device) : key.slice(key.lastIndexOf('/') + 1);
             const label = 'label' in fields ? String(fields.label) : '';
-            devices.push({ device, label, self: device === settings.device.name });
+            devices.push({ device, label, self: device === settings.device.name, cache: cacheStatusOf(admins, device) });
         }
         return { owner: settings.inviteToken !== undefined, devices };
     });
 }
 
 /**
+ * On an owner device: finish removals left unfinished, then read every admin object, so
+ * the listing can say which devices have a cache folder. Elsewhere `undefined`.
+ * @param {DeviceAdminCapabilities} capabilities
+ * @param {skrynia.GrantClient} client
+ * @param {skrynia.TransportSettings} settings
+ * @returns {Promise<Map<string, skrynia.DeviceAdmin> | undefined>}
+ */
+async function ownerViewOfCaches(capabilities, client, settings) {
+    if (settings.ownerToken === undefined || settings.ownerGrantId === undefined) return undefined;
+    const owner = { ownerToken: settings.ownerToken, ownerGrantId: settings.ownerGrantId, root: settings.root };
+    try {
+        await skrynia.finishRemovedDevices(client, owner);
+        return await skrynia.readAllDeviceAdmins(client, owner);
+    } catch (error) {
+        capabilities.logger.logWarning({ error }, 'Could not read or finish device removals; trying again next time');
+        return undefined;
+    }
+}
+
+/**
+ * @param {Map<string, skrynia.DeviceAdmin> | undefined} admins
+ * @param {string} device
+ * @returns {DeviceListing['cache']}
+ */
+function cacheStatusOf(admins, device) {
+    const admin = admins?.get(device);
+    if (admin === undefined) return 'unknown';
+    if (admin.removed) return admin.emptied ? 'removed' : 'removed, cache not yet emptied';
+    return admin.cache === undefined ? 'none' : 'active';
+}
+
+/**
  * On an owner device: an invitation link for a new device, or, with `restoreFrom`, for
  * one that continues a lost device's writer.
  * @param {DeviceAdminCapabilities} capabilities
- * @param {{ appUrl: string, label: string, owner?: boolean, restoreFrom?: string }} request
- * @returns {Promise<{ link: string, device: string, expires: string }>}
+ * @param {{ appUrl: string, label: string, browser: boolean, owner?: boolean, restoreFrom?: string }} request
+ * @returns {Promise<{ link: string, device: string, expires: string, cacheRefused: string | null }>}
  */
 async function addDevice(capabilities, request) {
     return await withTransport(capabilities, async ({ client, settings, store }) => {
         requireOwner(settings, 'add devices');
         if (request.label.trim() === '') throw new DeviceAdminError('a new device needs a name');
         const expires = capabilities.datetime.now().advance(fromDays(INVITATION_DAYS)).toISOString();
-        const { link, device, invitationKey } = await skrynia.inviteDevice(client, settings, {
-            appUrl: request.appUrl, label: request.label, expires, owner: request.owner === true,
+        const { link, device, invitationKey, cacheRefused } = await skrynia.inviteDevice(client, settings, {
+            appUrl: request.appUrl, label: request.label, expires, owner: request.owner === true, browser: request.browser,
             restoreFrom: request.restoreFrom === undefined ? undefined : skrynia.parseDeviceName(request.restoreFrom),
         });
         // Deleted by this device's synchronization once the new device registers.
         await rememberInvitation(store, { key: invitationKey, device: device.name, expires });
-        return { link, device: device.name, expires };
+        return { link, device: device.name, expires, cacheRefused: cacheRefused === undefined ? null : cacheRefused.message };
     });
 }
 
 /**
- * On an owner device: stop a device writing. Its records stay readable.
+ * On an owner device: stop a device writing and empty its cache folder. Its records stay
+ * readable.
  * @param {DeviceAdminCapabilities} capabilities
  * @param {string} name
  * @returns {Promise<void>}
  */
 async function removeDevice(capabilities, name) {
     await withTransport(capabilities, async ({ client, settings }) => {
-        requireOwner(settings, 'remove devices');
+        const owner = requireOwner(settings, 'remove devices');
         if (name === settings.device.name) throw new DeviceAdminError('this device cannot remove itself');
-        await skrynia.removeDevice(client, await skrynia.readDeviceIssuers(client, settings.root, skrynia.parseDeviceName(name)));
+        await skrynia.removeDeviceAndCache(client, owner, skrynia.parseDeviceName(name));
+    });
+}
+
+/**
+ * On an owner device: give a browser that joined without one its cache folder. The
+ * browser takes it up at its next synchronization.
+ * @param {DeviceAdminCapabilities} capabilities
+ * @param {string} name
+ * @returns {Promise<void>}
+ */
+async function addCacheFolder(capabilities, name) {
+    await withTransport(capabilities, async ({ client, settings, store }) => {
+        const owner = requireOwner(settings, 'add cache folders');
+        const added = await skrynia.addCacheFolder(client, owner, skrynia.parseDeviceName(name),
+            skrynia.DEFAULT_CACHE_CAP, pendingCacheGrants(store));
+        if (skrynia.isCacheRoomError(added)) throw new DeviceAdminError(added.message);
     });
 }
 
 module.exports = {
     INVITATION_DAYS,
+    addCacheFolder,
     addDevice,
     isDeviceAdminError,
     listDevices,

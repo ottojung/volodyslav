@@ -37,6 +37,17 @@ const { parseDeviceName, parseRoot } = require("./layout");
  * @property {string | undefined} inviteToken - Only on owner devices: create, delete on `vy-join/*`.
  * @property {DeviceName | undefined} restoreFrom - The folder this device continues, when
  *   it was re-issued (decision D6). Read once, at its first start.
+ * @property {CacheToken | undefined} cache - Only on a browser that holds a cache folder:
+ *   the user token it issued itself on its `G_cache` grant, with that grant's id.
+ */
+
+/**
+ * The browser's own token on its cache folder grant `G_cache` (create, delete, list on
+ * `R/c/<device>/*`), issued by the browser itself from the issuer token kept in
+ * `R/admin/<device>`, once per grant id.
+ * @typedef {object} CacheToken
+ * @property {string} grantId
+ * @property {string} token
  */
 
 class TransportSettingsFormatError extends Error {
@@ -103,6 +114,7 @@ function parseTransportSettings(value) {
     if (r["format"] !== 1) throw new TransportSettingsFormatError("unknown format");
     const tokens = asRecord(r["tokens"]);
     const restoreFrom = optionalText(r, "restoreFrom");
+    const cache = r["cache"] === undefined ? undefined : asRecord(r["cache"]);
     return {
         endpoint: requiredText(r, "endpoint"),
         programId: requiredText(r, "programId"),
@@ -121,6 +133,7 @@ function parseTransportSettings(value) {
         ownerGrantId: optionalText(r, "ownerGrantId"),
         inviteToken: optionalText(r, "inviteToken"),
         restoreFrom: restoreFrom === undefined ? undefined : parseDeviceName(restoreFrom),
+        cache: cache === undefined ? undefined : { grantId: requiredText(cache, "grantId"), token: requiredText(cache, "token") },
     };
 }
 
@@ -142,6 +155,9 @@ function serializeTransportSettings(settings) {
         ownerGrantId: settings.ownerGrantId ?? null,
         inviteToken: settings.inviteToken ?? null,
         restoreFrom: settings.restoreFrom === undefined ? null : settings.restoreFrom.name,
+        // Written only when present, so the settings of a device without a cache folder
+        // are stored exactly as they are without one.
+        ...(settings.cache === undefined ? {} : { cache: { grantId: settings.cache.grantId, token: settings.cache.token } }),
     };
 }
 
