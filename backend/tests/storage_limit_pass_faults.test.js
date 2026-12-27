@@ -13,12 +13,14 @@ jest.doMock("fs", () => require("../src/browser/shims/fs"));
 jest.doMock("express", () => require("../src/browser/shims/express"));
 jest.doMock("multer", () => require("../src/browser/shims/multer"));
 
-const { isNeedsVauPlaceError, skryniaSync } = require("../src/generators/incremental_graph");
+const { browserStorage, isNeedsVauPlaceError, skryniaSync, storageLimit } = require("../src/generators/incremental_graph");
 const skrynia = require("../src/skrynia");
 const { decodeFrame, encodeFrame, PROTOCOL_VERSION } = require("../src/skrynia/frame");
 const { fromDays } = require("../src/datetime/duration");
 const { makeSkryniaWorld } = require("./skrynia_helpers");
-const { bytesOf, capture, dropPass, openBrowser, requestAsset, sync, switchTo, withGraph } = require("./storage_limit_helpers");
+const {
+    KEPT_LOCAL, bytesOf, capture, dropPass, openBrowser, requestAsset, sync, switchTo, withGraph,
+} = require("./storage_limit_helpers");
 
 jest.setTimeout(600000);
 
@@ -105,6 +107,46 @@ describe("a drop pass when vau.place answers with an error", () => {
         answering(world, engine, (header) => (isOn(header, "create", "/c/") ? "grant_not_found" : undefined));
         const pass = await dropPass(engine, 1);
         expect(pass.stopped).toBe("cache-refused");
+    });
+});
+
+describe("a pull and a synchronization while a pass uploads", () => {
+    test("open the transport store the pass holds, and all three finish", async () => {
+        const { world, engine } = await syncedBrowser(2500);
+        // A first pass drops values, so the pull below fetches them back.
+        expect((await dropPass(engine, 1)).dropped.value.count).toBeGreaterThan(0);
+        await readNotes(engine, ["t0", "t1", "t2"]);
+        await sync(engine);
+        engine.capabilities.datetime.advanceByDuration(fromDays(2));
+        const inner = world.store.transport;
+        /** @type {() => void} */
+        let open = () => undefined;
+        const gate = new Promise((resolve) => { open = () => resolve(undefined); });
+        let held = false;
+        engine.capabilities.grantTransport = {
+            post: async (/** @type {string} */ endpoint, /** @type {Uint8Array} */ body) => {
+                if (!held && isOn(decodeFrame(body.subarray(32)).header, "create", "/c/")) {
+                    held = true;
+                    await gate;
+                }
+                return await inner.post(endpoint, body);
+            },
+        };
+        /** @type {unknown} */
+        let ended = undefined;
+        // Each step opens the live database and closes it again, so a synchronization can
+        // open it during the upload here as it can in a browser, where IndexedDB takes
+        // several connections; the transport store stays open for the whole pass.
+        const access = browserStorage.liveDatabaseAccess(engine.capabilities);
+        const pass = storageLimit.runDropPass(engine.capabilities, { limitBytes: 1, keptLocal: KEPT_LOCAL, access });
+        pass.then((result) => { ended = result; }, (error) => { ended = error; });
+        while (!held && ended === undefined) await new Promise((resolve) => setTimeout(resolve, 20));
+        expect({ held, ended }).toEqual({ held: true, ended: undefined });
+        await readNotes(engine, NOTES);
+        await sync(engine);
+        expect(ended).toBeUndefined();
+        open();
+        expect((await pass).dropped.value.count).toBeGreaterThan(0);
     });
 });
 

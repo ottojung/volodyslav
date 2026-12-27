@@ -802,6 +802,17 @@ when:
   needs vau.place (`NeedsVauPlaceError`, 503 on the assets route), and a
   missing cache object goes to the recovery from the published Journal.
   Test: `storage_limit_pass_faults.test.js`.
+- **The transport store during a pass.** The pass keeps this browser's
+  transport store open from its first upload to its end, with no lock held
+  while it uploads, so a synchronization, a reset or a pull's fetch may open
+  the store meanwhile. In a browser each engine could open its own IndexedDB
+  connection anyway; inside one engine every holder shares one connection,
+  which closes with its last holder (`openTransportStore`,
+  `skrynia_sync/transport.js`), so a Level database that opens only once,
+  as Node's does in the tests, never sees a second open. Every write to the
+  store is one `put`, `del` or `batch`, so holders see each other's writes
+  whole. Test: a pull and a synchronization during a pass's upload
+  (`storage_limit_pass_faults.test.js`).
 - **The result:** `{ limitBytes, before, after, dropped: { value, journal,
   media } (count and bytes each), refused, protectedBytes, stopped }`, where
   `stopped` is `nothing-left` when every candidate was tried and the total is

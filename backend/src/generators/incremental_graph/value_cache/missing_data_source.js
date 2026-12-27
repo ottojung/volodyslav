@@ -24,8 +24,8 @@ const { pinCacheItem } = require('./pins');
 /** @typedef {import('../missing_data').MissingDataSource} MissingDataSource */
 
 /**
- * Fetches of one browser run one at a time: each opens the transport store, which has
- * one holder at a time.
+ * Fetches of one browser run one at a time, so a value or file several reads ask for is
+ * fetched once.
  */
 const FETCH_KEY = makeUniqueFunctor('value-cache-graph-fetch').instantiate([]);
 

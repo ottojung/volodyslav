@@ -161,9 +161,8 @@ async function withMaintenanceFetching(capabilities, procedure) {
 
 /**
  * Run a maintenance pass that has opened the transport itself with that transport's
- * cache folder fetcher installed, in a browser database. A transport store is opened
- * by one holder at a time, so a pass that holds it must not leave the fetcher to open
- * it again.
+ * cache folder fetcher installed, in a browser database. The fetcher uses the pass's
+ * store rather than opening it again for every range.
  * @template T
  * @param {CacheItemCapabilities} capabilities
  * @param {{ store: LocalStore, client: GrantClient, settings: TransportSettings }} transport
