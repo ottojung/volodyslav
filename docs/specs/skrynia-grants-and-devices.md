@@ -363,7 +363,11 @@ On an owner device:
    is also in the published Journal, so the owner device deletes it with
    the owner token: `list R/c/<dev>/*`, then for each key `head` it and
    `delete` it with `ifSha256` set to the hash `head` reported (a damaged
-   object doesn't hash to its name; spec 12, "Cleaning up").
+   object doesn't hash to its name; spec 12, "Cleaning up"). The owner
+   token may delete anything under `R`, so only a key that names an object
+   of that device's cache folder (`layout.cacheObjectOfKey`) is deleted,
+   whatever `list` answers; any other key is left alone
+   (`emptyCacheFolder`, `skrynia/cache_folder_admin.js`).
 4. Mark it `emptied` (`modify` with `ifSha256`) once nothing is left.
 
 If this stops after step 1 (closed tab, offline), any owner device's Devices

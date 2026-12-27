@@ -152,6 +152,31 @@ describe("the cache folder grant", () => {
         expect(item.bytes).toBe(5000);
     });
 
+    test("emptying a cache folder deletes only that folder's objects, whatever list answers", async () => {
+        const world = await makeSkryniaWorld();
+        const browser = await world.invite("laptop", { browser: true });
+        const other = await world.invite("phone", { browser: true });
+        const { token } = await cacheToken(world, browser.device);
+        const folder = skrynia.makeCacheFolder(world.client, { root: world.install.root, device: browser.device, token });
+        await folder.put(new Uint8Array(5000).fill(1));
+        const foreign = [
+            skrynia.cacheObjectKey(world.install.root, other.device, "ab".repeat(32), undefined),
+            world.install.root.text + "/c/" + browser.device.name + "-x/" + "ab".repeat(32),
+        ];
+        for (const key of foreign) world.store.poke(key, "not this folder's");
+        const client = {
+            ...world.client,
+            list: async (/** @type {string} */ t, /** @type {string} */ locations, /** @type {string | undefined} */ after) => {
+                const page = await world.client.list(t, locations, after);
+                return { keys: [...page.keys, ...foreign], next: page.next };
+            },
+        };
+        const emptied = await skrynia.emptyCacheFolder(client, ownerAccess(world), browser.device);
+        expect(emptied).toEqual({ deleted: 1, left: 0 });
+        for (const key of foreign) expect(world.store.peek(key)).toBeDefined();
+        expect(await skrynia.listAll(world.client, world.install.app.ownerToken, skrynia.cacheScope(world.install.root, browser.device))).toEqual([]);
+    });
+
     test("a removal stopped after its mark is finished by the next owner device's sweep", async () => {
         const world = await makeSkryniaWorld();
         const browser = await world.invite("laptop", { browser: true });

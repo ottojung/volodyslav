@@ -78,7 +78,10 @@ async function deviceGrantsRevoked(client, admin) {
 /**
  * Delete every object of a device's cache folder with the owner token: each key is
  * deleted with the hash `head` reports, so a damaged object, whose bytes do not hash to
- * its name, is deleted too. A key already gone counts as deleted.
+ * its name, is deleted too. A key already gone counts as deleted. The owner token may
+ * delete anything under the root, so only a key that names an object of this device's
+ * cache folder (`layout.cacheObjectOfKey`) is deleted, whatever `list` answers; any
+ * other key is no cache object of this device, so it is left alone and not counted.
  * @param {GrantClient} client
  * @param {OwnerAccess} owner
  * @param {DeviceName} device
@@ -88,6 +91,7 @@ async function emptyCacheFolder(client, owner, device) {
     let deleted = 0;
     let left = 0;
     for (const key of await listAll(client, owner.ownerToken, layout.cacheScope(owner.root, device))) {
+        if (layout.cacheObjectOfKey(owner.root, device, key) === undefined) continue;
         try {
             const meta = await client.head(key);
             await client.delete(owner.ownerToken, key, meta.sha256);
