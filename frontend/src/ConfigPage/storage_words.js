@@ -11,6 +11,13 @@ const MEGABYTE = 1000 * 1000;
 export const MEMORY_TEXT = "This caps what Volodyslav keeps in memory to go faster. " +
     "One large operation, such as an update of the app's data format, can need more for a while.";
 
+/**
+ * Why the browser's own figure is usually smaller than Volodyslav's: the limit counts
+ * bytes as Volodyslav writes them, and the browser compresses what it stores.
+ */
+export const UNCOMPRESSED_TEXT = "The limit counts what Volodyslav stores before the browser compresses it, " +
+    "so the browser's own figure is usually smaller, often by half or more for text.";
+
 /** What Settings says of items that could not come back from vau.place. */
 export const LOST_TEXT = "Some older data kept on vau.place for this browser can't be read back.";
 

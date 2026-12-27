@@ -70,6 +70,26 @@ function isStorageLimitBelowFloorError(object) {
 }
 
 /**
+ * Thrown when the limit is set before what this browser stores could be counted, so
+ * that the smallest limit it may have is not known. The message is what Settings shows.
+ */
+class StorageLimitUncountedError extends Error {
+    constructor() {
+        super('Volodyslav has not counted what this browser stores yet, so the limit cannot be changed now. ' +
+            'Try again once your entries have loaded.');
+        this.name = 'StorageLimitUncountedError';
+    }
+}
+
+/**
+ * @param {unknown} object
+ * @returns {object is StorageLimitUncountedError}
+ */
+function isStorageLimitUncountedError(object) {
+    return object instanceof StorageLimitUncountedError;
+}
+
+/**
  * @param {unknown} value
  * @returns {value is number}
  */
@@ -117,8 +137,10 @@ async function writeStorageLimit(capabilities, limitBytes, minimumBytes = 1) {
 
 module.exports = {
     DEFAULT_LIMIT_BYTES,
+    StorageLimitUncountedError,
     isInvalidStorageLimitError,
     isStorageLimitBelowFloorError,
+    isStorageLimitUncountedError,
     readStorageLimit,
     writeStorageLimit,
 };

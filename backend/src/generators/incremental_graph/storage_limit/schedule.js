@@ -26,7 +26,7 @@ const {
     knownStoredBytesUsage, liveDatabaseAccess, passDatabaseAccess, storedBytesUsage, tidyBeforeCounting, tidyIfWritten,
     withLiveBrowserDatabase,
 } = require('../browser_storage');
-const { readStorageLimit, writeStorageLimit } = require('./limit_setting');
+const { StorageLimitUncountedError, readStorageLimit, writeStorageLimit } = require('./limit_setting');
 const { runCacheCleanup, runDropPass } = require('./drop_pass');
 const { storageReport } = require('./report');
 const { applyStoredMemoryCap, readMemoryCap, writeMemoryCap } = require('./memory_setting');
@@ -183,12 +183,14 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
         readLimit: () => readStorageLimit(capabilities),
         /**
          * Set the limit, refusing one below the smallest that what must stay on this
-         * device leaves (`report.js`).
+         * device leaves (`report.js`), and any while that smallest limit is unknown
+         * because nothing could be counted yet (`StorageLimitUncountedError`).
          * @param {unknown} limitBytes
          * @returns {Promise<number>}
          */
         async setLimit(limitBytes) {
             const report = await storageReport(capabilities, keptLocal, await readStorageLimit(capabilities), lastPass);
+            if (report.minimumLimitBytes === undefined) throw new StorageLimitUncountedError();
             return await writeStorageLimit(capabilities, limitBytes, report.minimumLimitBytes);
         },
         /**

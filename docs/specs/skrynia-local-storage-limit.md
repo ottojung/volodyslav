@@ -1881,7 +1881,11 @@ the engine worker (`storage`, `storage-limit`, `memory` messages) and shows:
   beside it. A smaller one is refused on the page and again by the worker
   (`StorageLimitBelowFloorError`). The smallest is the floor divided by 0.9
   (a pass drops to 90% of the limit) plus 10 MB of room to grow, rounded up
-  to whole MB (`storage_limit/report.js`, `minimumLimitFor`).
+  to whole MB (`storage_limit/report.js`, `minimumLimitFor`). While nothing
+  can be counted (no database yet), the smallest is unknown and the worker
+  refuses any change with a message Settings shows
+  (`StorageLimitUncountedError`, `schedule.js`); before the test round of
+  Dec 27 it accepted any limit then, with no floor check.
 - **What Volodyslav counts**: the total and its data and file parts; of it,
   what may be moved to vau.place now (every candidate a pass would try,
   values only when they pass the synced test), what is not on vau.place yet
@@ -1889,6 +1893,11 @@ the engine worker (`storage`, `storage-limit`, `memory` messages) and shows:
   recordings without `media-done`), and the floor, the rest.
 - **What the browser reports** for the whole site
   (`navigator.storage.estimate()`), and that it counts its own overhead too.
+  It also says that the limit counts bytes as Volodyslav writes them, before
+  the browser compresses them, so the browser's figure is usually smaller
+  (`UNCOMPRESSED_TEXT`): in the test round of Dec 27 Chrome reported 2.5 to
+  3.5 times less than Volodyslav counted for text-heavy data. What is
+  counted is unchanged.
   What the cache folder on vau.place holds is not shown: it is not known
   without listing the folder.
 - **The last drop pass** since the app opened, in plain words: when, how many
@@ -1896,9 +1905,11 @@ the engine worker (`storage`, `storage-limit`, `memory` messages) and shows:
   when that was not "nothing left".
 - **Over the limit, and why**: by how much, and one sentence per reason:
   offline, not joined, no cache folder yet, vau.place did not answer, the
-  cache folder is full, everything that can go has gone, data not sent yet,
-  or the floor alone past 90% of the limit; with none of these (no pass has
-  run yet), that the next pass makes room within a few minutes.
+  cache folder is full, everything that can go has gone, more stored than
+  the last pass counted on (it runs again within a minute), data opened in
+  the last day that does not fit, data not sent yet, or the floor alone past
+  90% of the limit; with none of these (no pass has run yet), that the next
+  pass makes room within a few minutes.
 - **Lost items**: how many, the message above, and how to reset today.
 - **The memory setting** (section "Memory").
 

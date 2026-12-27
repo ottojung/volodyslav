@@ -7,7 +7,8 @@
 const { TARGET_SHARE, runCacheCleanup, runDropPass } = require('./drop_pass');
 const { FETCH_PROTECTION_MILLIS, orderCandidates } = require('./order');
 const {
-    DEFAULT_LIMIT_BYTES, isInvalidStorageLimitError, isStorageLimitBelowFloorError, readStorageLimit, writeStorageLimit,
+    DEFAULT_LIMIT_BYTES, isInvalidStorageLimitError, isStorageLimitBelowFloorError, isStorageLimitUncountedError,
+    readStorageLimit, writeStorageLimit,
 } = require('./limit_setting');
 const { FLOOR_MARGIN_BYTES, minimumLimitFor, overReasons, storageReport } = require('./report');
 const { AGAIN_SOON_MILLIS, DROP_PASS_INTERVAL_MILLIS, IDLE_WRITE_OUT_MILLIS, makeStorageLimitSchedule } = require('./schedule');
@@ -31,6 +32,7 @@ module.exports = {
     isInvalidMemoryCapError,
     isInvalidStorageLimitError,
     isStorageLimitBelowFloorError,
+    isStorageLimitUncountedError,
     makeStorageLimitSchedule,
     minimumLimitFor,
     overReasons,

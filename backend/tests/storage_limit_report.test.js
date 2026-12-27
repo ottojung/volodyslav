@@ -126,6 +126,18 @@ describe("the storage report", () => {
         expect(storageLimit.isInvalidStorageLimitError(await schedule.setLimit("12").catch((e) => e))).toBe(true);
     });
 
+    test("refuses to change the limit while nothing can be counted, and says why", async () => {
+        const world = await makeSkryniaWorld();
+        const fresh = await openBrowser(world, "fresh", 3000);
+        switchTo(fresh);
+        const schedule = storageLimit.makeStorageLimitSchedule(fresh.capabilities, KEPT_LOCAL);
+        expect((await schedule.report()).counted).toBeUndefined();
+        const refused = await schedule.setLimit(1000000).catch((e) => e);
+        expect(storageLimit.isStorageLimitUncountedError(refused)).toBe(true);
+        expect(refused.message).toMatch(/cannot be changed now/);
+        expect(await schedule.readLimit()).toBe(storageLimit.DEFAULT_LIMIT_BYTES);
+    });
+
     test("says why the total is over the limit: offline, then nothing left, and the floor", async () => {
         const { a, schedule } = await syncedEngine();
         await storageLimit.writeStorageLimit(a.capabilities, 1);

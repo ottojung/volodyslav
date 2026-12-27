@@ -5,8 +5,8 @@ import { useToast } from "../toast.jsx";
 import { isBrowserBuild } from "../engine/device_keys.js";
 import { fetchMemory, fetchStorage, saveMemoryCap, saveStorageLimit } from "./storage_api.js";
 import {
-    ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, UNSENT_UNKNOWN_TEXT, lastPassText, lostCountText,
-    megabytesOf, overReasonText, parseMegabytes, sizeText, unsentLostText,
+    ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, UNCOMPRESSED_TEXT, UNSENT_UNKNOWN_TEXT,
+    lastPassText, lostCountText, megabytesOf, overReasonText, parseMegabytes, sizeText, unsentLostText,
 } from "./storage_words.js";
 
 /** @typedef {import('./storage_api.js').StorageReport} StorageReport */
@@ -74,7 +74,7 @@ function Counts({ report }) {
                 <Text color="gray.500">
                     The browser counts {sizeText(browser.usage)} for this site
                     {browser.quota === undefined ? "" : ", of " + sizeText(browser.quota) + " it allows"}. It counts its own
-                    overhead too, so it differs from Volodyslav&apos;s number.
+                    overhead too, so it differs from Volodyslav&apos;s number. {UNCOMPRESSED_TEXT}
                 </Text>
             )}
         </VStack>
