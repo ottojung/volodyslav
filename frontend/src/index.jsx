@@ -45,6 +45,9 @@ async function startBrowserEngine() {
     if (engine.status === 'elsewhere') {
         return 'Volodyslav is open in another tab. Close it there to use it here.';
     }
+    if (engine.status === 'no-locks') {
+        return 'This browser cannot make sure Volodyslav runs in one tab only, so it does not start here. Open it in a current version of Chrome, Firefox or Safari.';
+    }
     const hash = globalThis.location.hash;
     if (hash.includes('k=')) {
         const link = globalThis.location.href;

@@ -74,6 +74,13 @@ in IndexedDB.
   here" button, which asks the first tab to close its engine and waits
   for the lock to be released (decision D14). It never takes the lock
   while the old engine may still be writing.
+- A browser without Web Locks (`navigator.locks`) gets no engine at all:
+  the tab says the browser cannot make sure Volodyslav runs in one tab only
+  and names current browsers (`startEngine`, `frontend/src/engine/bridge.js`).
+  Until the test round of Dec 27 such a browser started an engine in every
+  tab, and two engines keep separate counts of which blob each row names
+  (`database/stub_index.js`), so one could delete a blob the other had just
+  named.
 - The service worker never runs the engine.
 
 ## Screens to engine: the local adapter

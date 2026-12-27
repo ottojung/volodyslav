@@ -144,13 +144,17 @@ function engineCall() {
 }
 
 /**
- * Start the engine in this tab, or report that another tab runs it.
- * @returns {Promise<{ status: 'running', joined: boolean, call: (message: Record<string, unknown>) => Promise<EngineAnswer> } | { status: 'elsewhere' }>}
+ * Start the engine in this tab, or report that another tab runs it, or that this
+ * browser has no Web Locks to make sure no other tab does. Two engines on one profile
+ * would each keep their own count of which blob each row names, and could delete a
+ * blob the other had just named (the test round of Dec 27), so none starts without
+ * the lock.
+ * @returns {Promise<{ status: 'running', joined: boolean, call: (message: Record<string, unknown>) => Promise<EngineAnswer> } | { status: 'elsewhere' } | { status: 'no-locks' }>}
  */
 async function startEngine() {
     const locks = globalThis.navigator?.locks;
+    if (locks === undefined || typeof locks.request !== "function") return { status: "no-locks" };
     const held = await new Promise((resolve) => {
-        if (locks === undefined) { resolve(true); return; }
         locks.request("volodyslav-engine", { ifAvailable: true }, (lock) => {
             if (lock === null) { resolve(false); return undefined; }
             resolve(true);
