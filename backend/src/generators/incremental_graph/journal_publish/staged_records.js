@@ -45,6 +45,7 @@ const {
     forEachRetainedRecord,
     makeJournalRecordKey,
 } = require('../journal_store');
+const { stageRetainedRows } = require('./staged_stub_rows');
 
 /**
  * A `SchemaStorage.batch` writer which never queues more than one bounded chunk.
@@ -122,14 +123,25 @@ function makeBoundedBatchWriter(target) {
  * `makeError` names the failure a record whose storage key the Journal sublevel
  * rejects is reported as, so each front reports the failure against its own outcome.
  *
+ * When `retainedJournal` is given and may hold dropped rows (a browser's), the records
+ * are staged from its rows instead, and a dropped range travels as its stub
+ * (`staged_stub_rows.js`), so staging fetches nothing and fills nothing back.
+ *
  * @param {SchemaStorage} target
  * @param {JournalSource} retainedSource - The activated replica's retained journal,
  *   read through its per-writer streaming readers.
  * @param {(recordKey: string) => Error} makeError
+ * @param {import('../journal_store/sublevel_source').JournalRanges} [retainedJournal] - The
+ *   same replica's Journal rows, as stored.
  * @returns {Promise<void>}
  */
-async function stageRetainedRecords(target, retainedSource, makeError) {
+async function stageRetainedRecords(target, retainedSource, makeError, retainedJournal) {
     const writer = makeBoundedBatchWriter(target);
+    if (retainedJournal !== undefined && retainedJournal.keepsEveryRow !== true) {
+        await stageRetainedRows(target, writer, retainedSource, retainedJournal, makeError);
+        await writer.flush();
+        return;
+    }
     const failure = await forEachRetainedRecord(retainedSource, async (record) => {
         const key = makeJournalRecordKey(record.id.author, record.id.sequence);
         if (key instanceof Error) {

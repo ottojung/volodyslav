@@ -292,6 +292,7 @@ async function syncJournalReceiverToSource(request) {
         publication: {
             target: sourceStorage,
             retainedSource: receiver,
+            retainedJournal: database.replicaJournalSublevel(receiverReplica),
             receiverVersion,
             receiverGraphScheme,
             receiverFingerprint,

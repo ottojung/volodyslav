@@ -92,6 +92,9 @@ function isResetPublicationError(object) {
  * @property {JournalSource} retainedSource - The activated replica's retained journal,
  *   read through its per-writer streaming readers, which reset retains rather than
  *   replaces.
+ * @property {import('../journal_store/sublevel_source').JournalRanges} [retainedJournal] - The
+ *   activated replica's Journal rows as stored, so that dropped ranges are staged as
+ *   their stubs (`staged_stub_rows.js`).
  * @property {string} receiverVersion - The activated replica's persisted version.
  * @property {string} receiverGraphScheme - The activated replica's persisted graph
  *   scheme.
@@ -156,7 +159,7 @@ async function planResetPublication(request) {
  */
 async function publishResetOutcome(request) {
     const makeError = (/** @type {string} */ recordKey) => new ResetPublicationError(recordKey);
-    await stageRetainedRecords(request.target, request.retainedSource, makeError);
+    await stageRetainedRecords(request.target, request.retainedSource, makeError, request.retainedJournal);
     await stageGrowthRecords(request.target, request.outcome.recordGrowth, makeError);
     await request.target.batch(await planResetPublication(request));
 }
