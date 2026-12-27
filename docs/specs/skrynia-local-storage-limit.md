@@ -1,8 +1,10 @@
 # 12. A storage limit for the browser, with vau.place behind it
 
-Status: proposal, revised 2026-12-26 (section "What changed on Dec 26",
-and its list "Changed after the second review").
-Partly built, on branch `next-waterfall-skrynia`: head records by reference
+Status: built on branch `next-waterfall-skrynia`, except what the next
+paragraph names as not built; revised 2026-12-26 (section "What changed on
+Dec 26", and its list "Changed after the second review") and after the test
+round of Dec 27.
+Built: head records by reference
 and the narrowed sync reads (stages 1 and 1b), the shared `blobs` table, the
 byte count and the local blob cleanup (stage 2), the cache folder grant
 (stage 3), and, for values, the cache folder client, dropping one value,
@@ -24,9 +26,11 @@ limit, the floor, the warnings and lost items, the memory setting, a pass
 that opens the database once, rebuilding a lost cache item from the
 published Journal, and the end-to-end test that empties the cache folder
 (stage 6b, sections "Settings", "Memory", "When things go wrong" and "Why
-losing the cache folder loses nothing", each "As built"). Not built: a
-migration that carries a dropped value, and Reset this browser from
-vau.place (section "Stages").
+losing the cache folder loses nothing", each "As built"), and migrations
+that carry dropped values and dropped Journal ranges as they are, or fetch
+them when their codec rewrites records (`migration_source.js`,
+`readSourceRow`; section "Migrations, rebuild and reset"). Not built: Reset
+this browser from vau.place, and raising a cache cap (section "Stages").
 Section "Stages" lists what is built and what is not. Picks are listed in [skrynia-README.md](skrynia-README.md).
 
 ## Plain summary
@@ -152,46 +156,49 @@ everything else, not from the synced Journal.
    (`skrynia-store-layout.md`, "What is not published"). The `values`
    sublevel is a local projection of those records.
 2. **The Journal is the bigger store.** A `value` record carries the node's
-   whole value as JSON (`journal/codec.js:105`), and records are never
+   whole value as JSON (`journal/codec.js:110`), and records are never
    compacted. So the Journal holds every past value of every node, while
    `values` holds only the current one.
 3. **Everything is held twice.** The browser keeps two replicas, `x` and
    `y` (live and inactive). Each holds its own full `values` and `journal`
-   (`database/root_database.js:266`). Since stage 2, large value rows of both
+   (`buildSchemaStorage`, `database/root_database.js:281`). Since stage 2, large value rows of both
    share one copy in `blobs` (fact 8).
 4. **Merge nodes are different.** `all_events` and `deleted_entries` have
-   merge rules (`interface/default_graph.js:109`). Their records carry a
+   merge rules (`interface/default_graph.js:115`). Their records carry a
    change, never the whole value (`journal/merge_record.js:23`), so their
    current value is not the payload of any one record.
 5. **Values are read one at a time, under the graph lock.** A pull reads the
-   node's old value before its inputs (`recompute.js:193`) while holding the
+   node's old value before its inputs (`recompute.js:213-216`) while holding the
    "nighttime" mode and a per-node mutex (`locking-design.md`).
 6. **A cold start reads every head row, and keeps only its header** (stage
    1). The retained replay state keeps, for each node, the head record
    without its payload plus the record's hash
    (`journal_retained/head_header.js`). A cold start still reads each head
    row whole once, checks its hash and decodes it, in one function,
-   `readHeadHeader` (`journal_store/retained_shard_reader.js:45-79`). A
+   `readHeadHeader` (`journal_store/retained_shard_reader.js:55-91`). A
    staged sync reads only the head rows it publishes (stage 1b).
 7. **The grant client has the operations this needs** (`skrynia/client.js`):
-   `get` and `head` by key with no token (`:136`, `:145`), `create`
-   (`:157`), `delete` with an optional `ifSha256` (`:179`) and paged `list`
-   (`:189`, `listAll` at `:226`). Every acknowledgement of `create` and
-   `get` is checked against the bytes sent or received (`:123-129`), which
+   `get` and `head` by key with no token (`:138`, `:147`), `create`
+   (`:159`), `delete` with an optional `ifSha256` (`:181`) and paged `list`
+   (`:191`, `listAll` at `:228`). Every acknowledgement of `create` and
+   `get` is checked against the bytes sent or received (`checkedAck`, `:125-131`), which
    proves the transfer, not that the object's name is its hash. A transport
-   failure is an unknown outcome (`GrantUnknownOutcomeError`, `:80-90`) and
+   failure is an unknown outcome (`GrantUnknownOutcomeError`, in `call`, `:83-95`) and
    is never replayed by the client. Each object costs its size plus 512
    bytes and one object against every grant whose scope matches it, and a
    write over any ancestor's limit is refused with `grant_quota_exceeded`
-   (`skrynia/memory_store_model.js:200-233`).
+   (`usage` and `checkCapacity`, `skrynia/memory_store_model.js:203-235`).
 8. **Large value rows are already stubs locally** (stage 2). In a browser
    database a `values` row of 4 KiB or more is stored as
    `{"stub":1,"sha256":...,"bytes":N}` and its bytes go to the root `blobs`
-   sublevel in the same batch (`database/value_blobs.js:25`, `:91-106`,
-   `database/stored_bytes_hook.js:254`). A read answers a stub with its
+   sublevel in the same batch (`VALUE_BLOB_THRESHOLD_BYTES` and
+   `parseValueStub`, `database/value_blobs.js:34`, `:125-142`; `hookOperation`,
+   `database/stored_bytes_hook.js:335-376`). A read answers a stub with its
    blob, and a stub without its blob reads as `MissingDataError`
-   (`value_blobs.js:175-185`). `collectUnusedBlobs` deletes blobs no stub
-   names, under the exclusive lock (`database/stored_bytes_open.js:104-132`).
+   (`makeBlobBackedValuesDatabase`, `value_blobs.js:179-215`). Since Dec 27
+   the write hook deletes a blob with its last name (`database/stub_index.js`),
+   and `collectUnusedBlobs` deletes any it missed, under the exclusive lock
+   (`database/stored_bytes_open.js:123`).
 9. **Some batch code wraps errors.** The unifier that migrations use wraps
    every read error in `UnificationReadError`
    (`database/unification/core.js`), except `MissingDataError` and
@@ -201,7 +208,7 @@ everything else, not from the synced Journal.
    `database/unification/db_to_db.js`, built).
 10. **Publishing rereads old local records.** A publish reads this device's
     records through `localRecordTexts` and `localRecordText`
-    (`skrynia_sync/local_cut.js:121-146`). Besides the new records, it
+    (`skrynia_sync/local_cut.js:117-162`). Besides the new records, it
     rereads (a) the record at each author's last published end, to check
     nothing was rolled back (`publish.js:160`); (b) every record of the
     author's tail segments whenever the tail reaches 32 segments or 1 MiB,
@@ -216,17 +223,20 @@ everything else, not from the synced Journal.
     locally" (`plan.js:102`).
 11. **Sync and migrations already run with the database closed.** A
     synchronization closes the graph and its database, then publishes and
-    imports while holding the exclusive lock (`interface/lifecycle.js:342`,
-    `:376-398`, `skrynia_sync/synchronize.js:104`), so it already talks to
+    imports while holding the exclusive lock (`internalSynchronizeDatabase`,
+    `interface/lifecycle.js:349-400`; `synchronizeSkryniaNoLock`,
+    `skrynia_sync/synchronize.js:136`), so it already talks to
     vau.place with no entry save running. A version migration runs inside the
     first graph access after the engine starts, before any graph exists, under
-    the same exclusive lock (`interface/lifecycle.js:78`, `:201-262`, called
+    the same exclusive lock (`internalEnsureInitialized` and
+    `internalEnsureInitializedWithMigration`, `interface/lifecycle.js:75`,
+    `:206-262`, called
     lazily through `ensureInitialized`); until it finishes, the engine answers
     no request, and if it fails, the next request tries again. The service
     worker takes over with a new build as soon as it is downloaded
     (`frontend/src/sw.js:21-29`), so the first start of a new build can happen
     offline. Every migration in the release lineage today uses the identity
-    codec (`interface/lifecycle.js:250`).
+    codec (`interface/lifecycle.js:255`).
 
 **Orders of magnitude** for one replica of an upgraded database with a
 history of roughly ten thousand entries:
@@ -314,7 +324,7 @@ never stores a stub without its blob, and the only delete of a blob a stub
 still names is the drop step's, after the upload is confirmed. A blob row
 is at least 4 KiB, so the count records its size, and deleting it
 subtracts exactly what it held. A stub has exactly these three keys
-(`value_blobs.js:95`), and every computed value has a `type`, so the two
+(`parseValueStub`, `value_blobs.js:125`), and every computed value has a `type`, so the two
 can't be confused.
 
 **A range stub** for small Journal rows. The rows of author A with
@@ -471,14 +481,14 @@ come from the cache folder:
 
 | Reader | Where | With a dropped range or row |
 | --- | --- | --- |
-| writer lengths from the last record key | `journal_store/sublevel_source.js:148-200` | unaffected, because the last range is never dropped |
+| writer lengths from the last record key | `readRetainedLengths`, `journal_store/sublevel_source.js:130` | unaffected, because the last range is never dropped |
 | writer head and committed frontier checks | `writer_head.js:40-87`, `retained_source.js:50-58` | unaffected, for the same reason |
-| prefix and suffix readers, which refuse holes | `sublevel_source.js:218-235` | read a range stub as its rows and a row stub as its row: fetch them by key, or throw `MissingDataError` |
-| x/y catch-up, which compares the text at the inactive replica's frontier | `journal_publish/journal_suffix_keys.js:209-216` | compares the stub rows; copies a stub row as a row, with the range stub covering it (`catch_up_stubs.js`); falls back to a whole-replica copy only for a range it cannot carry, which no drop makes (below) |
-| `holdsSameRecords` | `journal_publish/incorporated_source.js:202` | compares hashes where either side holds a stub |
-| a cold start's head reads | `retained_shard_reader.js:45-79` | reads the header from a head stub, with no fetch; falls back to fetching the covering range when a head has no row and no header stub (above) |
-| the publish's record reader, one author's records in order | `skrynia_sync/local_cut.js:121-133` (`localRecordTexts`) | checks that each row's key is the coordinate it expects (today it only counts); refuses a row stub, a header stub and a hole with `MissingDataError`, never yields a stub's text as a record; and, only when its caller asks for it (after a migration, below), fetches a range or row stub from the cache folder and yields its rows, one range in memory at a time |
-| the publish's single-record reader | `local_cut.js:142-146` (`localRecordText`) | refuses a stub with `MissingDataError` instead of returning its text; never answers `undefined` for a dropped row, because `undefined` means "rolled back" to its callers (`publish.js:160`, `:218`); a text that starts as a stub and is none (damaged) throws `LocalCutError` (review of Dec 26), as does a header stub no range covers, which `resolvedRecordRows` refuses too (`DroppedRangeError`) instead of yielding its text |
+| prefix and suffix readers, which refuse holes | `makeSyncJournalSource` and `readerOverRange`, `sublevel_source.js:220`, `:316` | read a range stub as its rows and a row stub as its row: fetch them by key, or throw `MissingDataError` |
+| x/y catch-up, which compares the text at the inactive replica's frontier | `keysChangedSince`, `journal_publish/journal_suffix_keys.js:190` | compares the stub rows; copies a stub row as a row, with the range stub covering it (`catch_up_stubs.js`); falls back to a whole-replica copy only for a range it cannot carry, which no drop makes (below) |
+| `holdsSameRecords` | `journal_publish/incorporated_source.js:239` | compares hashes where either side holds a stub |
+| a cold start's head reads | `readHeadHeader`, `retained_shard_reader.js:55-91` | reads the header from a head stub, with no fetch; falls back to fetching the covering range when a head has no row and no header stub (above) |
+| the publish's record reader, one author's records in order | `skrynia_sync/local_cut.js:117-131` (`localRecordTexts`) | checks that each row's key is the coordinate it expects (today it only counts); refuses a row stub, a header stub and a hole with `MissingDataError`, never yields a stub's text as a record; and, only when its caller asks for it (after a migration, below), fetches a range or row stub from the cache folder and yields its rows, one range in memory at a time |
+| the publish's single-record reader | `local_cut.js:141-162` (`localRecordText`) | refuses a stub with `MissingDataError` instead of returning its text; never answers `undefined` for a dropped row, because `undefined` means "rolled back" to its callers (`publish.js:160`, `:220`); a text that starts as a stub and is none (damaged) throws `LocalCutError` (review of Dec 26), as does a header stub no range covers, which `resolvedRecordRows` refuses too (`DroppedRangeError`) instead of yielding its text |
 | the rollback check at each author's last published end | `skrynia_sync/publish.js:160` | the row at a published end is never dropped (section "What may be dropped"), so it reads a full row |
 | the tail merge, at 32 tail segments or 1 MiB | `skrynia/plan.js:152-157` | reads only rows in tail segments, which are never dropped |
 | the re-encoding after a migration | `plan.js:171-196`, called at `publish.js:209-213` | after a migration that carried stubs, fetches the dropped ranges from the cache folder in one streaming pass inside the publish (section "Migrations, rebuild and reset") |
@@ -615,8 +625,8 @@ cold start read and kept every head row. Then:
 Stage 1 (`6e127a14`) keeps a header for each head in the retained state and
 reads the head's payload only when a step needs it. The header holds what
 other code reads from a head without the payload: its id, kind, node,
-identifier (read at `local_projection.js:44-50`), authority time (read when
-a new head is admitted, `retained.js:297-306`), timestamps and hash.
+identifier (read by `projectLocalRetainedReplay`, `local_projection.js:60-90`), authority time (read when
+a new head is admitted, `admitRetainedHead`, `retained.js:319`), timestamps and hash.
 Projecting the graph reads timestamps and payloads
 (`oracle/projection.js:320-342`); sync and reset load the head records they
 need after forking (`journal_retained/head_records.js`). Stage 1b
@@ -939,7 +949,7 @@ media library keeps the file's entry (name, size, directory listing) and
 drops only its contents, so a directory scan sees the same files as before.
 Reading the contents of a dropped file throws `MissingDataError`, never "not
 found", and the fetch is spec 05's download (`skryniaSync.fetchMissingMedia`,
-`skrynia_sync/media.js:100`), which checks each chunk and the whole file.
+`skrynia_sync/media.js:205`), which checks each chunk and the whole file.
 
 Spec 05 says so too: a captured file is the only copy until its manifest is
 on vau.place, and never dropped before; after that, the device that captured
@@ -1022,7 +1032,7 @@ definition, so it may be dropped and fetched back like a captured file.
   minutes, and on `pagehide` as a best effort. A write batch already in the
   database layer carries them; no extra round trip.
 - **An item with no time.** Nothing stored with an item holds a time: a
-  value stub has exactly three keys (`value_blobs.js:95`), a blob holds only
+  value stub has exactly three keys (`parseValueStub`, `value_blobs.js:125`), a blob holds only
   the row's text, and range and row stubs hold only a hash and a size. So
   when the drop pass meets a candidate with no row in the access table (it
   is new since the last write-out, or the table is new), it writes "first
@@ -1106,7 +1116,8 @@ to that number.
   range first, with a recount marker set until the total is written again.
 - **Recounts.** A full count reads every row. It runs when a database opens
   with no total, with the marker left (a crash in a clear, or a failed
-  batch), or with the drift bound past 16 MB or a twentieth of the total;
+  batch), or with the drift bound past the larger of 16 MiB and a twentieth
+  of the total (`driftCallsForRecount`, `stored_bytes.js`);
   and after a cleanup that finds the bound past that. Otherwise an open
   reads the total and the recorded sizes, a few thousand rows. Before the
   engine's tick, the end of a sync and a drop pass read the total, they
@@ -1158,7 +1169,7 @@ A pull never waits for the network while it holds the lock.
    gets declared). It fetches those and pins them in memory.
 2. **Under the lock, a stub read throws** `MissingDataError`, naming what to
    fetch. Nothing is half written: the pull's changes live in its in-memory
-   overlay until it commits (`graph_state.js:584`), and the locks are
+   overlay until it commits (`withTransaction`, `graph_state.js:577`), and the locks are
    released in `finally`. Nested pulls that finished have already committed
    (Lemko's Dec 21 rule), so their work is kept.
 3. **The top-level pull catches it**, fetches outside every lock, pins what
@@ -1171,7 +1182,7 @@ A pull never waits for the network while it holds the lock.
    only a missing node, so the error passes through.
 4. **Nobody catches it but the pull loop.** `MissingDataError` passes every
    other `catch`. Two computors swallow errors today and need a rethrow for
-   it: transcription around `instantiate` (`transcription/compute.js:92`) and
+   it: transcription around `instantiate` (`transcription/compute.js:115`) and
    `event_audios_list`, which returns an empty list when the scan fails
    (`event_audios_list/compute.js:68-86`). Otherwise a dropped file would
    commit a wrong value, and the Journal would publish it to every device.
@@ -1189,7 +1200,7 @@ A pull never waits for the network while it holds the lock.
 6. **No livelock.** The drop pass never runs while a pull holds the lock and
    never drops pinned items, so what a restart fetched is there when it runs.
 7. **No wasted fetches.** A recompute reads the node's old value first
-   (`recompute.js:193`), even when the computor ignores it (calories,
+   (`recompute.js:213-216`), even when the computor ignores it (calories,
    `wrapper.js:18`). An old value that is a stub is not fetched for that:
    where the old value is only compared with the new one, the stub's hash is
    compared with the new row's hash. To check when building: every use of
@@ -1305,7 +1316,7 @@ own pass:
   each range at most once (`storage_limit_migration.test.js`).
 - **Equality by hash.** Where a pass only needs to know whether two rows
   are equal (the unifier's `equals` on the target's value,
-  `db_to_db.js:213`; the catch-up's comparison at the frontier;
+  `db_to_db.js:245`; the catch-up's comparison at the frontier;
   `holdsSameRecords`), it compares the stub's hash with the hash of the
   other row's stored text, and fetches nothing. The unifier's adapter reads
   the target side raw for this, not through the resolving `get`.
@@ -1339,12 +1350,12 @@ runs the migration again. Tests: `storage_limit_migration.test.js`,
 
 | Read | Where | Can it be dropped? |
 | --- | --- | --- |
-| config, whole, to apply shortcuts | `event/from_input.js:83` | No: the entry save declares the values it reads, and those are pinned (today only config, a few KB) |
+| config, whole, to apply shortcuts | `event/from_input.js:83` | No: the entry save declares the values it reads, and those are kept on the device by rule, never offered to a drop pass (`keptLocalOf`, `value_cache/synced.js`; today only config, a few KB) |
 | the entry list, whole, and again in the merge | `transaction.js:161`, `pull.js:88/99`, `merge.js:148-149` | No: merge node |
 | the deleted list, on delete or restore only | | No: merge node |
 | `valid` of the entry list; `freshness` and `valid` of every dependent the change reaches; occurrence rows of newly stale dependents | invalidation | No: floor |
-| at commit: valid sets, Journal state, global version and graph scheme, retained-state metadata, the shards of affected nodes | `graph_state.js:584` | No: floor |
-| at commit with a cold retained cache: every shard and every head row | `retained_shard_reader.js:45-79` | No: a dropped head row keeps its header, which is all a cold start keeps (stage 1) |
+| at commit: valid sets, Journal state, global version and graph scheme, retained-state metadata, the shards of affected nodes | `withTransaction`, `graph_state.js:577` | No: floor |
+| at commit with a cold retained cache: every shard and every head row | `readHeadHeader`, `retained_shard_reader.js:55-91` | No: a dropped head row keeps its header, which is all a cold start keeps (stage 1) |
 
 Invalidation marks dependents stale and reads none of their values. So an
 entry save reads only floor rows and headers, works offline, and never waits
@@ -1461,7 +1472,7 @@ changes the retained state's format, so it is left to Lemko.
     transform says so, `preservesRecordText`, and the carry copies range and
     header stubs as they are.)
     Every migration in the release lineage
-    today uses the identity codec (`interface/lifecycle.js:250`), which
+    today uses the identity codec (`interface/lifecycle.js:255`), which
     leaves every record's text as it was. The carry then copies a range
     stub, a row stub or a header stub as it is, with no fetch: the bytes it
     stands for are unchanged, so the same cache object still holds them,
@@ -1657,10 +1668,14 @@ itself, with no question to the user:
 - a value: read the node's head record (local, or from this device's
   published segments when its row is dropped too), lower its payload as the
   device does when it writes its own value, and check the hash against the
-  stub. This is what the value-row test guarantees. As built (stage 3a,
-  `value_cache/recovery.js`), the record is read locally only, through each
-  replica's occurrence index; reading it from published segments comes with
-  stage 5, when a head row can be dropped too.
+  stub. This is what the value-row test guarantees. As built
+  (`value_cache/recovery.js`, `recordSourcesOf` and
+  `rebuildBlobFromSources`), the record is found through each replica's
+  occurrence index; a stored record is read locally, and one whose row is
+  dropped is read from its range through the cache folder's fetcher, which
+  falls back to this device's published segments when the range's own cache
+  object is gone too (`skrynia_sync/cache_items.js`, `makeCacheItemFetcher`;
+  next item).
 - a range or a large row: read the records from the segments this device's
   current published state names for that author (spec 02), find each one by
   its coordinate, and check the hash. As built (stage 6b,
@@ -2079,7 +2094,7 @@ and drops so the numbers can be checked.
 | 3 | `G_cache` for new and already-joined browsers, the room check, removal and restore that revoke it and empty its folder (spec 03, "What the code does"); cache keys in `skrynia/layout.js` | built, except raising a cap |
 | 3a | the cache folder client (`skrynia/cache_folder.js`: put by hash with `head` settling, chunks, checked get, list, delete with the hash `head` reports); for values, `dropBlob` with the synced test, `fetchBlob`, rebuilding from the local record, the lost-item state, pins and the cache cleanup (`value_cache/`), which the drop pass of stage 6a calls | built |
 | 4 | the access-time table; the drop pass for values, calling stage 3a; running the cache cleanup after syncs; the pull loop and its rethrows; carrying value stubs through migrations and comparing by hash in the unifier; the end-to-end test that empties the cache folder | the pull loop and its rethrows built (section "Fetching without holding the graph lock", "As built (stage 4, the pull loop)"), with hidden reads, the old value compared by hash, reads outside a pull and the screens' "needs vau.place"; the access times, the drop pass and the cache cleanup after syncs built in stage 6a; the end-to-end test built in stage 6b; carrying value stubs through migrations and comparing by hash in the unifier built after stage 6b (section "Fetching ...", "As built (version migrations)") |
-| 3b | for the Journal, as calls the drop pass of stage 6a makes: range stubs (a large row as a range of one row) and header stubs (`journal_store/journal_stub.js`); every reader in the table above reading through `dropped_rows.js`, fetching only inside a maintenance pass (`skrynia_sync/cache_items.js`); `dropJournalRange`, `fetchJournalRange` and the candidates a drop pass would pick (`journal_cache/`); the head invariant in the shard writer and the cold-start fallback; carrying Journal stubs through an identity migration and fetching them in the first publish after it; exact byte counting of drops and restores; cache cleanup counting range stubs | built, except: writing the header stub back in the fallback; the repair before the next commit after a cold read met a head without one (fetching and rewriting dropped rows for a codec that changes records: built after stage 6b) |
+| 3b | for the Journal, as calls the drop pass of stage 6a makes: range stubs (a large row as a range of one row) and header stubs (`journal_store/journal_stub.js`); every reader in the table above reading through `dropped_rows.js`, fetching only inside a maintenance pass (`skrynia_sync/cache_items.js`); `dropJournalRange`, `fetchJournalRange` and the candidates a drop pass would pick (`journal_cache/`); the head invariant in the shard writer and the cold-start fallback; carrying Journal stubs through an identity migration and fetching them in the first publish after it; exact byte counting of drops and restores; cache cleanup counting range stubs | built (fetching and rewriting dropped rows for a codec that changes records: built after stage 6b; the fallback's log and header-stub write-back: built after the test round of Dec 27, and a commit's cold read that meets a head without one is mended at the next maintenance pass's cold read, section "And a fallback") |
 | 5 | the drop pass over Journal ranges, with the end-to-end test that empties the cache folder | built: the drop pass over Journal runs in stage 6a; rebuilding a lost range from the published segments and the end-to-end test in stage 6b |
 | 6 | dropping the contents of uploaded media | built (section "Media", "As built"): the marker in the file's entry, `dropMediaContents`, `MissingDataError` for item `media`, fetching back through the pull loop and the assets route, the page's "Needs vau.place", files in the byte count; also the entry save's declared reads (`ENTRY_SAVE_READS`) that the value drop refuses; the drop pass of stage 6a is what drops them |
 | 6a | the access times; the drop pass over values, Journal runs and media; its schedule in the engine; the cache cleanup after syncs; the limit setting read by the worker; the assets route's fetch-back pinned and under the exclusive lock | built (sections "Access times", "What gets dropped, and when", "Cleaning up" and "Media", each "As built"), with a test that runs the same two-browser scenario with and without a limit of one byte and finds the same values, records, published objects and photos |

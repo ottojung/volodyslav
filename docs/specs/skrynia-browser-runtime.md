@@ -207,9 +207,14 @@ a browser.
   migration itself: it builds the new version in the inactive replica and
   switches the replica pointer only once that replica is verified, so a
   failed or interrupted update leaves the old replica in use, and the next
-  start runs it again. After the switch the old version's replica stays as
-  the inactive one until the next synchronization stages over it, and the
-  device's published Journal on vau.place is its record beyond that.
+  start runs it again. After the switch a browser clears the old version's
+  replica (`cutOverMigration`, and at the next start
+  `clearReplicaLeftByCutOver` when a crash stopped the cut-over before the
+  clear, both in `migration_checkpoint.js`): no drop may free its rows, and
+  the next staged synchronization would replace it whole anyway. The
+  device's published Journal on vau.place is its record of the old version
+  beyond that. A Node installation keeps the old replica as the inactive
+  one until the next synchronization stages over it.
   `browser_version_change.test.js` runs such an update through the browser
   host with Git unavailable, on two browsers with entries, and checks that
   every entry, value and Journal record is kept and that the two synchronize
