@@ -71,6 +71,8 @@ class NeedsVauPlaceError extends Error {
         this.status = 503;
         this.missing = missing;
         this.cause = cause;
+        /** The operation's own words for the page, when it has them (an update has). */
+        this.ownWords = message;
     }
 }
 

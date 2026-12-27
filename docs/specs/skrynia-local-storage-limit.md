@@ -1381,10 +1381,15 @@ Settings shows the floor next to the limit and refuses a limit below it.
     serves nothing meanwhile: the new build can't open the old version's
     graph, the migration runs inside the first graph access, and every
     request retries it (fact 11). So reads and entry saves wait until the
-    browser is online, and the page says "This update needs vau.place once.
-    Your data is safe." (As built, the screens show their own "needs
-    vau.place" message, the one every 503 with `needsVauPlace` gets; a page
-    of its own for an update is not built.) Coordinator's pick, marked as such: keeping the old
+    browser is online, and the page says the update's words given above
+    ("This update needs vau.place once, which cannot be reached now. It
+    starts again once this browser is online."). As built (review of Dec 27):
+    the `NeedsVauPlaceError` keeps them as its `ownWords`, the routes' 503
+    answer (`answerNeedsVauPlace`, `routes/needs_vau_place.js`) sends them as
+    `error` with `ownWords: true`, and the entry list and the
+    entry page show them in place of their own "needs vau.place" message
+    (`frontend/src/Search/api.js`); a page of its own for an update is not
+    built. Coordinator's pick, marked as such: keeping the old
     database in use until then would mean holding a downloaded build back
     from starting, which the service worker doesn't do today
     (`frontend/src/sw.js:21-29`). It only matters for a future migration

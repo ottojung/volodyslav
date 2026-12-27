@@ -24,23 +24,34 @@ function parseEntries(results) {
 
 /**
  * What a read answers when the server keeps the data on vau.place only and vau.place
- * cannot be reached now. The page shows `NEEDS_VAU_PLACE_TEXT` and asks again once the
- * browser is online.
+ * cannot be reached now: the words the page shows, and it asks again once the browser
+ * is online.
+ * @typedef {{ needsVauPlace: string }} NeedsVauPlace
  */
-export const NEEDS_VAU_PLACE = "needs-vau-place";
 
 /** The message a page shows while it waits for vau.place. */
 export const NEEDS_VAU_PLACE_TEXT = "This needs vau.place, which cannot be reached now. It loads again once you are online.";
 
 /**
- * Whether a response says the request needs vau.place.
- * @param {Response} response
- * @returns {Promise<boolean>}
+ * @param {unknown} value
+ * @returns {value is NeedsVauPlace}
  */
-async function needsVauPlace(response) {
-    if (response.status !== 503) return false;
+export function isNeedsVauPlace(value) {
+    return value !== null && typeof value === "object" && "needsVauPlace" in value && typeof value.needsVauPlace === "string";
+}
+
+/**
+ * The words to show when a response says the request needs vau.place, `undefined`
+ * otherwise: the server's own when it marks them so (an update that needs vau.place
+ * once, `docs/specs/skrynia-local-storage-limit.md`), else `NEEDS_VAU_PLACE_TEXT`.
+ * @param {Response} response
+ * @returns {Promise<string | undefined>}
+ */
+async function needsVauPlaceText(response) {
+    if (response.status !== 503) return undefined;
     const data = await response.json().catch(() => null);
-    return data !== null && typeof data === "object" && data.needsVauPlace === true;
+    if (data === null || typeof data !== "object" || data.needsVauPlace !== true) return undefined;
+    return data.ownWords === true && typeof data.error === "string" ? data.error : NEEDS_VAU_PLACE_TEXT;
 }
 
 /** The number of entries on one page of search results. */
@@ -118,8 +129,9 @@ async function fetchEntriesPage(pattern, page, limit, deleted) {
             return { results: parseEntries(data.results), hasMore: data.next != null };
         }
 
-        if (await needsVauPlace(response)) {
-            return { results: [], hasMore: false, error: NEEDS_VAU_PLACE_TEXT, needsVauPlace: true };
+        const waitText = await needsVauPlaceText(response);
+        if (waitText !== undefined) {
+            return { results: [], hasMore: false, error: waitText, needsVauPlace: true };
         }
 
         logger.warn("Failed to search entries:", response.status);
@@ -192,7 +204,7 @@ export async function fetchAdditionalProperties(id, propertyName) {
 /**
  * Fetches a single entry by its id.
  * @param {string} id - The entry id.
- * @returns {Promise<Entry|null|typeof NEEDS_VAU_PLACE>} - `NEEDS_VAU_PLACE` when the entry is kept on vau.place only and it cannot be reached now.
+ * @returns {Promise<Entry|null|NeedsVauPlace>} - `NeedsVauPlace` when the entry is kept on vau.place only and it cannot be reached now.
  */
 export async function fetchEntryById(id) {
     try {
@@ -203,8 +215,9 @@ export async function fetchEntryById(id) {
             return makeEntry(data.entry);
         }
 
-        if (await needsVauPlace(response)) {
-            return NEEDS_VAU_PLACE;
+        const waitText = await needsVauPlaceText(response);
+        if (waitText !== undefined) {
+            return { needsVauPlace: waitText };
         }
 
         logger.warn("Failed to fetch entry by id:", response.status);

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useParams, useLocation, useNavigate, Link } from "react-router-dom";
 import { Container, VStack, Card, HStack, Text, Spinner, Box, Badge, Button } from "@chakra-ui/react";
-import { fetchEntryById, deleteEntryById, fetchAdditionalProperties, fetchEntryAssets, NEEDS_VAU_PLACE, NEEDS_VAU_PLACE_TEXT } from "../Search/api.js";
+import { fetchEntryById, deleteEntryById, fetchAdditionalProperties, fetchEntryAssets, isNeedsVauPlace } from "../Search/api.js";
 import { useOnlineRetry } from "../online_retry.js";
 import { getEntryParsed } from "../DescriptionEntry/entry.js";
 import { formatRelativeDate } from "../DescriptionEntry/utils.js";
@@ -41,8 +41,9 @@ export default function EntryDetail() {
     const [entry, setEntry] = useState(stateEntry);
     const [isLoading, setIsLoading] = useState(stateEntry === null);
     const [notFound, setNotFound] = useState(false);
-    const [waitsForVauPlace, setWaitsForVauPlace] = useState(false);
-    const onlineAttempt = useOnlineRetry(waitsForVauPlace);
+    // What the page says while the entry waits for vau.place; "" when it does not wait.
+    const [waitText, setWaitText] = useState("");
+    const onlineAttempt = useOnlineRetry(waitText !== "");
     const [isDeleting, setIsDeleting] = useState(false);
     const [showDerivedFields, setShowDerivedFields] = useState(false);
 
@@ -63,10 +64,10 @@ export default function EntryDetail() {
         setIsLoading(true);
         fetchEntryById(id).then((fetched) => {
             if (!isActive) return;
-            setWaitsForVauPlace(fetched === NEEDS_VAU_PLACE);
+            setWaitText(isNeedsVauPlace(fetched) ? fetched.needsVauPlace : "");
             if (fetched === null) {
                 setNotFound(true);
-            } else if (fetched !== NEEDS_VAU_PLACE) {
+            } else if (!isNeedsVauPlace(fetched)) {
                 setEntry(fetched);
             }
             setIsLoading(false);
@@ -147,12 +148,12 @@ export default function EntryDetail() {
         );
     }
 
-    if (waitsForVauPlace && entry === null) {
+    if (waitText !== "" && entry === null) {
         return (
             <Container maxW={SIZES.containerMaxW} px={4} py={SPACING.xxl}>
                 <Card.Root {...CARD_STYLES.secondary}>
                     <Card.Body p={SPACING.lg}>
-                        <Text {...TEXT_STYLES.helper} textAlign="center">{NEEDS_VAU_PLACE_TEXT}</Text>
+                        <Text {...TEXT_STYLES.helper} textAlign="center">{waitText}</Text>
                     </Card.Body>
                 </Card.Root>
             </Container>

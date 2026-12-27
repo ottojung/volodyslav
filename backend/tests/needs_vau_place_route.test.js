@@ -7,6 +7,7 @@
 const { makeMissingDataError } = require("../src/generators/incremental_graph/database");
 const { withMissingDataRestarts } = require("../src/generators/incremental_graph/missing_data");
 const { answerNeedsVauPlace } = require("../src/routes/needs_vau_place");
+const { UPDATE_NEEDS_VAU_PLACE_MESSAGE, withUpdateWording } = require("../src/generators/interface/update_wording");
 
 const SHA = (n) => String(n).padStart(64, "0");
 
@@ -38,5 +39,16 @@ describe("the answer of a route that needs vau.place", () => {
         const other = fakeResponse();
         expect(answerNeedsVauPlace(other, new Error("boom"))).toBe(false);
         expect(other.body).toBeUndefined();
+    });
+
+    test("gives an update's own words, marked so the page shows them", async () => {
+        const needs = await withUpdateWording(() => withMissingDataRestarts(
+            OFFLINE,
+            async () => { throw makeMissingDataError("node", SHA(2), "value"); }
+        )).catch((e) => e);
+        const res = fakeResponse();
+        expect(answerNeedsVauPlace(res, needs)).toBe(true);
+        expect(res.statusCode).toBe(503);
+        expect(res.body).toEqual({ error: UPDATE_NEEDS_VAU_PLACE_MESSAGE, needsVauPlace: true, ownWords: true });
     });
 });

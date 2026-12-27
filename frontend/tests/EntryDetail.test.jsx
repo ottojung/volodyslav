@@ -11,6 +11,7 @@ jest.mock("../src/Search/api", () => ({
     deleteEntryById: jest.fn(),
     fetchAdditionalProperties: jest.fn(),
     fetchEntryAssets: jest.fn(),
+    isNeedsVauPlace: jest.requireActual("../src/Search/api").isNeedsVauPlace,
 }));
 
 // Mock the api_base_url module
