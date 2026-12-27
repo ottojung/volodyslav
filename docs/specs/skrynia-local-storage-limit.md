@@ -647,6 +647,24 @@ all of these hold:
     device's folder. (Another device's record could also count as synced as
     soon as it was read from vau.place; this one test waits at most one
     publish longer. Coordinator's pick, marked as such.)
+  - **A browser that synced another device's history** (test round of
+    Dec 27). A synchronization publishes before it imports, so until the
+    browser's next synchronization its own state named none of the records
+    it imported: a browser that had just joined and synced 4,017 entries
+    counted 102.7 MB with nothing droppable. Counting a row synced by its
+    author's own published state instead was weighed and not chosen: this
+    device republishes every author's records, those in its tail are read
+    again by its publish, so it would need to fetch rows it dropped to
+    publish them byte for byte, and a lost cache object would then be
+    rebuilt from another device's folder, which that device may rewrite (a
+    migration encodes every segment again) or remove. Instead a browser
+    publishes again at the end of a synchronization that imported something
+    (`skrynia-journal-sync.md`, "Read peers and import"), so the one test
+    holds right after it, for values whose record is another author's too.
+    Journal rows of an author the inactive replica does not hold yet wait one
+    import more: the run must be below the other replica's last kept row
+    (`keptLimit`), and the inactive replica catches up at the next import
+    that stages on it (`storage_limit_joined_browser.test.js`).
   - Why the version matters: within one database version, the bytes of the
     record at a coordinate never change, so a sealed segment published at
     that version holds exactly the row's bytes. A migration may change them,
@@ -1407,6 +1425,25 @@ for the rows of new nodes. At about twenty entries a day that is several MB
 a year. In the simulation the floor doubled in three years, and a limit under
 about 100 MB stops working within a few years for this reason alone.
 Settings shows the floor next to the limit and refuses a limit below it.
+
+**Long entries (measured after the test round of Dec 27).** The kilobyte per
+entry holds for short entries. The floor grows with each entry's text, because
+the text is in it several times: twice in the entry list (`original` and
+`input`), which is a merge-node value and stays, and again in the entry list's
+retained proof shard of each replica, which keeps every merged change, the
+whole entry each time. A Node-side run of the default graph with 400 entries,
+50 of them of 12,000 characters, synced and then dropped until nothing was
+left, kept 2.85 MB: the entry list's blob 1.32 MB and the retained shards
+1.45 MB (one replica held them then), the other 0.1 MB being stubs and
+bookkeeping; about 55 KB, or 4.6 times its text, per long entry. With both
+replicas holding the shard that is about 6 to 7 times the text, so the test
+round's 500 entries of 12,000 characters (and 300 deleted and restored
+entries, each a merged change of the whole entry twice) account for most of
+the 23 KB per entry its writing browser kept. That is the design, not a row
+the pass fails to offer: in the run every row left was the entry list's
+value, a retained shard, a stub or small bookkeeping. Keeping the shard's
+merged changes by reference, or folding old changes, would cut it, but it
+changes the retained state's format, so it is left to Lemko.
 
 ## Migrations, rebuild and reset
 

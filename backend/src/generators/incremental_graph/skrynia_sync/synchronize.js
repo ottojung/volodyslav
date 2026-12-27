@@ -8,6 +8,15 @@
  * only the records the receiver is missing, stages on the inactive replica and moves the
  * replica pointer. One peer's failure is recorded and the others continue.
  *
+ * A browser that imported something publishes once more at the end, so the records it
+ * got from other devices are in its own folder now rather than at its next
+ * synchronization: until then its storage limit may drop none of them, nor any value
+ * whose record is one of them (`docs/specs/skrynia-local-storage-limit.md`, "What may
+ * be dropped"). That publish is the one the next synchronization would make first, so
+ * what vau.place holds is the same; a failure to reach vau.place there is logged and
+ * left to the next synchronization, which resumes it from the outbox. A Node install
+ * keeps everything locally and publishes as before.
+ *
  * Callers hold the engine's lock for the whole call, as for every synchronization.
  */
 
@@ -27,7 +36,7 @@ const { JournalRequiredError, StoreIntegrityError } = require('./errors');
 const { uploadPendingMedia } = require('./media');
 const { cleanUpInvitations } = require('./invitations');
 const { takeUpCacheFolder } = require('./cache_token');
-const { withCacheFetching } = require('./cache_items');
+const { isUnreachableError, withCacheFetching } = require('./cache_items');
 
 /** @typedef {import('../database/synchronize').Capabilities & import('./transport').TransportCapabilities & import('./media').MediaCapabilities} SkryniaCapabilities */
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
@@ -99,6 +108,24 @@ async function importPeer(capabilities, state, client, root, pinned, options) {
 }
 
 /**
+ * A browser's publish after its imports (see the header). A failure to reach vau.place
+ * is left to the next synchronization; any other failure fails the synchronization.
+ * @param {SkryniaCapabilities} capabilities
+ * @param {RootDatabase} rootDatabase
+ * @param {import('./publish').PublishContext} context
+ * @returns {Promise<void>}
+ */
+async function republishImported(capabilities, rootDatabase, context) {
+    try {
+        const again = await publishLocalJournal(rootDatabase, context);
+        capabilities.logger.logInfo({ published: again.published, counter: again.counter }, 'Published what was imported to vau.place');
+    } catch (error) {
+        if (!isUnreachableError(error)) throw error;
+        capabilities.logger.logWarning({ error }, 'Could not publish what was imported; the next synchronization does');
+    }
+}
+
+/**
  * Synchronize with vau.place. The caller holds the exclusive lock, so this is a
  * maintenance pass, and a dropped Journal range it meets is fetched from this browser's
  * cache folder (`cache_items.js`).
@@ -135,12 +162,14 @@ async function synchronizeInPass(capabilities, options, transport) {
         // database has the fingerprint that becomes the folder's writer.
         await claimRegistration(client, settings, store, state.rootDatabase.getFingerprint(),
             capabilities.datetime.now().toISOString());
-        const published = await publishLocalJournal(state.rootDatabase, {
+        const context = {
             client, settings, store,
             nowMillis: () => capabilities.datetime.now().toMillis(),
             mediaReady: async () => { await uploadPendingMedia(capabilities, client, settings, store); },
-        });
+        };
+        const published = await publishLocalJournal(state.rootDatabase, context);
         capabilities.logger.logInfo({ published: published.published, counter: published.counter }, 'Published to vau.place');
+        let imported = false;
         for (const device of await listPeers(client, settings)) {
             try {
                 for (let attempt = 0; ; attempt += 1) {
@@ -148,6 +177,7 @@ async function synchronizeInPass(capabilities, options, transport) {
                     if (pinned === 'absent') break;
                     try {
                         if (await importPeer(capabilities, state, client, settings.root, pinned, options)) {
+                            imported = true;
                             await state.rootDatabase.close();
                             state.rootDatabase = await getRootDatabase(capabilities);
                         }
@@ -163,6 +193,9 @@ async function synchronizeInPass(capabilities, options, transport) {
                 failures.push({ hostname: device.name, message: error instanceof Error ? error.message : String(error) });
                 capabilities.logger.logInfo({ device: device.name, error }, 'Failed to import peer; continuing with the others');
             }
+        }
+        if (capabilities.levelDatabase.databaseKind === 'browser' && imported) {
+            await republishImported(capabilities, state.rootDatabase, context);
         }
         if (capabilities.levelDatabase.databaseKind === 'browser') {
             // A browser takes up the cache folder an owner device gave it; a Node

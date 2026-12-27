@@ -168,6 +168,20 @@ Runs after publish. For each peer `D` from `list R/dev/*` (skipping self):
 One failing peer does not stop the others; every failure is reported at
 the end in one `SyncMergeAggregateError`, as with Git.
 
+**A browser publishes again after it imported** (built after the test round
+of Dec 27, `republishImported` in `skrynia_sync/synchronize.js`). When some
+import changed its active replica, a browser runs the publish once more at
+the end of the same synchronization, so the records it got from peers are in
+its own folder now and not only after its next synchronization. Its storage
+limit counts a Journal row or a value as synced only when this device's own
+published state covers it (spec 12, "What may be dropped"), so a browser that
+had just joined and synced 4,017 entries of another device could drop none of
+them. The publish is the one the next synchronization would make first, so
+what vau.place ends up holding is the same; a failure to reach vau.place there
+is logged and resumed from the outbox at the next synchronization, and any
+other failure fails the synchronization. A Node install publishes only first,
+as before.
+
 **Removed limit.** `HELD_IMPORT_BOUND = 4096` exists only because Git
 scanned a directory per key. Here every key is a direct read, so the held
 path handles any import size.
