@@ -414,8 +414,9 @@ On an owner device, the Devices page lists every device whose
 **Add cache folder**. The page can't tell a browser from a Node install
 (neither the registration nor `R/admin/<dev>` says), so the owner picks the
 browsers by their labels; a Node install given one never uses it, which
-costs the grant's 2048 bytes and its cap in the room check, and the page
-offers to remove it again. For each one it:
+costs the grant's 2048 bytes and its cap in the room check until the
+device is removed (the page has no action that removes a cache folder
+alone; "Node installs" below). For each one it:
 
 1. runs the room check ("Limits") with the new cap, and stops with its
    message if it fails;
@@ -543,6 +544,17 @@ can instead be set up directly by `volodyslav skrynia-setup`.
 A Node install gets the five grants and no `G_cache`: a Node database
 stores everything locally (spec 12, "Only browser databases do this"), so
 "Add a device" makes a computer's link without one.
+
+**A Node install that opens a browser's link** keeps the `G_cache` the
+link's device was given, and never uses it: nothing gives it back, so it
+costs the grant's 2048 bytes and its cap in every room check until the
+device is removed. Nothing tells the two apart afterwards (neither the
+registration nor `R/admin/<dev>` says what kind of installation joined),
+so the Devices page lists it as a device with a cache folder. "Add a
+device" says so beside a browser's link: open it in a browser, and make a
+computer's link for a computer (`AddDeviceCard.jsx`). The same holds for a
+Node install given a cache folder by "Add cache folder"; the page has no
+action that removes a cache folder alone (only "Remove device").
 
 ## Identity summary
 

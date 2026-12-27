@@ -21,6 +21,7 @@ export function AddDeviceCard({ devices, onAdded, onError }) {
     const [browser, setBrowser] = useState(true);
     const [restoreFrom, setRestoreFrom] = useState(NEW_DEVICE);
     const [added, setAdded] = useState(NOTHING_ADDED);
+    const [addedForBrowser, setAddedForBrowser] = useState(true);
     const [busy, setBusy] = useState(false);
     // A removed device stays listed: a restore that stopped after marking the old device
     // removed and before making the link is made again from here (`inviteDevice` takes
@@ -39,6 +40,7 @@ export function AddDeviceCard({ devices, onAdded, onError }) {
         addDevice(request)
             .then((made) => {
                 setAdded(made);
+                setAddedForBrowser(request.browser);
                 setLabel("");
                 setOwner(false);
                 setBrowser(true);
@@ -90,6 +92,13 @@ export function AddDeviceCard({ devices, onAdded, onError }) {
                                 Open this link once on the new device, before {added.expires.slice(0, 10)}. Anyone with it can join.
                             </Text>
                             <Input readOnly value={added.link} onFocus={(e) => e.target.select()} />
+                            {addedForBrowser && added.cacheRefused === null && (
+                                <Text fontSize="sm">
+                                    Open it in a browser. A computer running volodyslav join that opens it gets a cache
+                                    folder on vau.place it never uses, which takes room from the others until the device
+                                    is removed; make a computer&apos;s link for one instead.
+                                </Text>
+                            )}
                             {added.cacheRefused !== null && (
                                 <Text fontSize="sm">
                                     This browser joins without a cache folder on vau.place: {added.cacheRefused}.

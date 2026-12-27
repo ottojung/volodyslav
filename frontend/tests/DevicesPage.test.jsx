@@ -71,6 +71,8 @@ describe("the Devices page", () => {
         await waitFor(() => expect(addDevice).toHaveBeenCalledWith({ label: "server", owner: false, browser: false }));
         // The form empties once the link is shown.
         expect(await screen.findByDisplayValue("https://x/#k=1")).toBeInTheDocument();
+        // Only a browser's link warns that a computer opening it keeps an unused cache folder.
+        expect(screen.queryByText(/Open it in a browser/)).toBeNull();
 
         fireEvent.change(screen.getByLabelText("Name"), { target: { value: "laptop again" } });
         const restore = screen.getByLabelText("Continues");
@@ -116,5 +118,14 @@ describe("the Devices page", () => {
         fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "laptop" } });
         fireEvent.click(screen.getByRole("button", { name: "Make link" }));
         expect(await screen.findByText(/joins without a cache folder on vau.place: no room/)).toBeInTheDocument();
+        expect(screen.queryByText(/Open it in a browser/)).toBeNull();
+    });
+
+    it("says beside a browser's link that a computer opening it keeps a cache folder it never uses", async () => {
+        addDevice.mockResolvedValue({ link: "https://x/#k=1", device: "d", expires: "2999-01-01T00:00:00Z", cacheRefused: null });
+        renderPage();
+        fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "phone" } });
+        fireEvent.click(screen.getByRole("button", { name: "Make link" }));
+        expect(await screen.findByText(/Open it in a browser\. A computer running volodyslav join that opens it gets a cache/)).toBeInTheDocument();
     });
 });
