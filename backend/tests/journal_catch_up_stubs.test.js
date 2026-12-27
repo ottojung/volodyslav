@@ -27,11 +27,13 @@ function rangeInner(from, to) {
 const RANGE_TEXT = journalStore.journalStubText(journalStore.rangeStubOf(SHA, 10));
 const HEADER_TEXT = JSON.stringify({ stub: 1, sha256: "b".repeat(64), header: "h" });
 
+/** A browser database: only a browser drops rows, so only its Journal holds range stubs. */
 async function makeDatabase() {
     const capabilities = getMockedRootCapabilities();
     stubEnvironment(capabilities);
     stubDatetime(capabilities);
     stubLogger(capabilities);
+    capabilities.levelDatabase = { ...capabilities.levelDatabase, databaseKind: "browser" };
     return await getRootDatabase(capabilities);
 }
 
