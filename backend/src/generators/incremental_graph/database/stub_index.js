@@ -6,16 +6,21 @@
  *
  * The index is part of the count's own bookkeeping, in the uncounted `storage`
  * sublevel: `storage/stub|<key>` holds the hash that the stub row at raw key `<key>`
- * names, written in the same batch as the row, and `storage/stubs-indexed` says that
- * the index covers every stub row. In memory it is shared, like the count, by every
- * open root database of one location (`StoredBytesState.stubs`), together with how
- * many rows name each hash (`StoredBytesState.blobRefs`). A blob that a stub names is
- * referenced whether its bytes are stored or dropped.
+ * names, written in the same batch as the row, and `storage/stubs-indexed` holds the
+ * app version that last checked the index against the rows. In memory it is shared,
+ * like the count, by every open root database of one location
+ * (`StoredBytesState.stubs`), together with how many rows name each hash
+ * (`StoredBytesState.blobRefs`). A blob that a stub names is referenced whether its
+ * bytes are stored or dropped.
  *
- * A database opened without the marker, written before the index existed or cleared
- * whole, is indexed by one scan of its `values` rows. The full cleanup of blobs no
- * stub names (`collectUnusedBlobs`) rebuilds the index from the same scan, so an index
- * that went wrong mends itself there.
+ * The index rows are never trusted on their own: every load of the count (the first
+ * open of a location in a process) checks them against one scan of the `values` rows
+ * and mends what differs, before anything deletes a blob by them. A wrong index would
+ * delete a blob a row still names, and it goes wrong when a version without the index
+ * writes stubs (a rollback), when a crash falls between a range clear and the batch
+ * that takes the cleared rows out of it, or when a row is damaged (the test round of
+ * Dec 27). The full cleanup of blobs no stub names (`collectUnusedBlobs`) rebuilds the
+ * index from the same scan.
  */
 
 const { VALUE_BLOB_THRESHOLD_BYTES, valueStubOfText } = require('./value_blobs');
@@ -179,15 +184,16 @@ function isIndexedKey(state, rawKey) {
 
 /**
  * Index the stub rows the database holds now: scan them, write the index rows that
- * differ from them and the marker, and replace the index in memory. The caller holds
- * the database so that nothing writes a `values` row meanwhile (it is opening, or the
- * caller holds the exclusive lock).
+ * differ from them and, when it holds another version, the marker, and replace the
+ * index in memory. The caller holds the database so that nothing writes a `values` row
+ * meanwhile (it is opening, or the caller holds the exclusive lock).
  * @param {RootLevelType} db
  * @param {RawBatch} rawBatch
  * @param {StoredBytesState} state
+ * @param {string} version - The running app version, for the marker.
  * @returns {Promise<{ changed: number }>}
  */
-async function rebuildStubIndex(db, rawBatch, state) {
+async function rebuildStubIndex(db, rawBatch, state, version) {
     /** @type {Map<string, string>} */
     const found = new Map();
     for await (const row of stubRows(db)) found.set(valuesRowKey(row.namespace, row.identifier), row.stub.sha256);
@@ -208,40 +214,23 @@ async function rebuildStubIndex(db, rawBatch, state) {
     for (let start = 0; start < operations.length; start += INDEX_BATCH_SIZE) {
         await rawBatch(operations.slice(start, start + INDEX_BATCH_SIZE));
     }
-    await rawBatch([{ type: 'put', key: STUBS_INDEXED_KEY, value: 'true', keyEncoding: 'utf8', valueEncoding: 'utf8' }]);
+    let marked = false;
+    for await (const [key, value] of rawRows(db, { gte: STUBS_INDEXED_KEY, lte: STUBS_INDEXED_KEY })) {
+        if (key === STUBS_INDEXED_KEY && storedText(value) === version) marked = true;
+    }
+    if (!marked) {
+        await rawBatch([{ type: 'put', key: STUBS_INDEXED_KEY, value: version, keyEncoding: 'utf8', valueEncoding: 'utf8' }]);
+    }
     state.stubs.clear();
     state.blobRefs.clear();
     for (const [rawKey, sha256] of found) setInMemory(state, rawKey, sha256);
     return { changed: operations.length };
 }
 
-/**
- * Load the index into memory when a database opens: from its index rows when the
- * marker says they are complete, else by `rebuildStubIndex`.
- * @param {RootLevelType} db
- * @param {RawBatch} rawBatch
- * @param {StoredBytesState} state
- * @returns {Promise<void>}
- */
-async function loadStubIndex(db, rawBatch, state) {
-    let indexed = false;
-    for await (const [key] of rawRows(db, { gte: STUBS_INDEXED_KEY, lte: STUBS_INDEXED_KEY })) {
-        if (key === STUBS_INDEXED_KEY) indexed = true;
-    }
-    if (!indexed) {
-        await rebuildStubIndex(db, rawBatch, state);
-        return;
-    }
-    for await (const [indexKey, value] of rawRows(db, { gte: STUB_INDEX_PREFIX, lt: STUB_INDEX_UPPER_BOUND })) {
-        setInMemory(state, rawKeyOfStubIndexKey(indexKey), storedText(value));
-    }
-}
-
 module.exports = {
     STUBS_INDEXED_KEY,
     afterClear,
     isIndexedKey,
-    loadStubIndex,
     nameBlob,
     rebuildStubIndex,
     stubHashOfStored,

@@ -1667,7 +1667,7 @@ async function makeRootDatabase(capabilities, databasePath, options = {}) {
     const accessTimes = accessTimesOfLevel(capabilities.levelDatabase);
     /** @type {DatabaseLayout} */
     const layout = capabilities.levelDatabase.databaseKind === 'browser'
-        ? { kind: 'browser', valueRows: sharedBlobValueRows(db, accessTimes), storage: installBrowserStorage(db, accessTimes) }
+        ? { kind: 'browser', valueRows: sharedBlobValueRows(db, accessTimes), storage: installBrowserStorage(db, accessTimes, versionToString(version)) }
         : { kind: 'node', valueRows: inlineValueRows() };
 
     // Try several times to open the database.

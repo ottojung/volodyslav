@@ -1,0 +1,163 @@
+/**
+ * The index of which blob each `values` row of a browser database names is checked
+ * against the rows whenever the count is loaded, so a wrong index never deletes a blob a
+ * row still names (`docs/specs/skrynia-local-storage-limit.md`, "Where the bytes live
+ * locally", "Which blob each row names"). The cases come from the test round of Dec 27.
+ */
+
+const crypto = require("crypto");
+const { ClassicLevel } = require("classic-level");
+const { getRootDatabase } = require("../src/generators/incremental_graph/database");
+const { measureStoredBytes } = require("../src/generators/incremental_graph/database/stored_bytes_recount");
+const { getMockedRootCapabilities } = require("./spies");
+const { stubEnvironment, stubDatetime, stubLogger } = require("./stubs");
+
+jest.setTimeout(60000);
+
+async function openBrowserDatabase() {
+    const capabilities = getMockedRootCapabilities();
+    stubEnvironment(capabilities);
+    stubDatetime(capabilities);
+    stubLogger(capabilities);
+    capabilities.levelDatabase = { ...capabilities.levelDatabase, databaseKind: "browser" };
+    const db = await getRootDatabase(capabilities);
+    await db.setGlobalVersion(db.getVersion());
+    return { capabilities, db };
+}
+
+/** A computed value whose stored JSON is about 10 KiB. @param {string} mark */
+function bigValue(mark) {
+    return { type: "entry_description", description: mark.repeat(10 * 1024) };
+}
+
+/** @param {unknown} value */
+function blobKeyOf(value) {
+    return "!blobs!" + crypto.createHash("sha256").update(JSON.stringify(value), "utf8").digest("hex");
+}
+
+const ID = "1-aaaaaaaaa";
+const INDEX_ROW_OF_Y = "!storage!stub|%21y%21%21values%21" + ID;
+
+/** Every raw row of the database, as text. */
+async function rawRows(db) {
+    /** @type {Map<string, string>} */
+    const rows = new Map();
+    for await (const [key, value] of db.db.iterator({ keyEncoding: "utf8", valueEncoding: "utf8" })) rows.set(key, value);
+    return rows;
+}
+
+/** @param {Map<string, string>} rows */
+function blobKeys(rows) {
+    return [...rows.keys()].filter((key) => key.startsWith("!blobs!")).sort();
+}
+
+/** The index rows, as the row key each names, against the stub rows. */
+async function expectIndexMatchesRows(db) {
+    const rows = await rawRows(db);
+    const index = new Map();
+    const stubs = new Map();
+    for (const [key, value] of rows) {
+        if (key.startsWith("!storage!stub|")) index.set(key.slice("!storage!stub|".length).replace(/%21/g, "!").replace(/%25/g, "%"), value);
+        else if (/^!(x|y|sync_staging)!!values!/.test(key) && value.startsWith("{\"stub\":1,")) stubs.set(key, JSON.parse(value).sha256);
+    }
+    expect(index).toEqual(stubs);
+    const usage = db.storedBytesUsage();
+    const measured = await measureStoredBytes(db.db);
+    expect(usage.blobBytes).toBe(measured.blobBytes);
+}
+
+describe("the stub index of a browser database", () => {
+    test("is mended at the next open when a row of it is lost, so a clear keeps a blob a row still names", async () => {
+        const { capabilities, db: first } = await openBrowserDatabase();
+        const value = bigValue("a");
+        await first.db.batch([first.getSchemaStorage().values.putOp(ID, value)]);
+        await first.copyWholeReplica("x", "y");
+        await first.db.del(INDEX_ROW_OF_Y, { keyEncoding: "utf8" });
+        await first.close();
+        const db = await getRootDatabase(capabilities);
+        try {
+            await expectIndexMatchesRows(db);
+            await db.clearReplicaStorage("y");
+            expect(await db.getSchemaStorage().values.get(ID)).toEqual(value);
+            expect(blobKeys(await rawRows(db))).toEqual([blobKeyOf(value)]);
+            await expectIndexMatchesRows(db);
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("is mended at the next open when it misses a copied row, so an overwrite keeps the copy's blob", async () => {
+        const { capabilities, db: first } = await openBrowserDatabase();
+        const value = bigValue("b");
+        await first.db.batch([first.getSchemaStorage().values.putOp(ID, value)]);
+        await first.copyReplicaKeys("x", "y", ["!values!" + ID]);
+        await first.db.del(INDEX_ROW_OF_Y, { keyEncoding: "utf8" });
+        await first.close();
+        const db = await getRootDatabase(capabilities);
+        try {
+            await db.db.batch([db.getSchemaStorage().values.putOp(ID, bigValue("c"))]);
+            expect(await db.schemaStorageForReplica("y").values.get(ID)).toEqual(value);
+            await expectIndexMatchesRows(db);
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("is mended at the next open after an older build wrote a stub row without its index row", async () => {
+        const { capabilities, db: first } = await openBrowserDatabase();
+        const value = bigValue("o");
+        await first.db.batch([first.getSchemaStorage().values.putOp(ID, value)]);
+        const location = first.db.location;
+        const stub = (await rawRows(first)).get("!x!!values!" + ID);
+        const marker = (await rawRows(first)).get("!storage!stubs-indexed");
+        expect(marker).toBe(String(first.getVersion()));
+        await first.close();
+        // An older build knows no index: it writes the stub row as it is, and leaves the
+        // marker this version wrote.
+        const older = new ClassicLevel(location);
+        await older.put("!y!!values!" + ID, stub, { keyEncoding: "utf8", valueEncoding: "utf8" });
+        await older.close();
+        const db = await getRootDatabase(capabilities);
+        try {
+            await db.db.batch([db.getSchemaStorage().values.putOp(ID, bigValue("p"))]);
+            expect(await db.schemaStorageForReplica("y").values.get(ID)).toEqual(value);
+            await expectIndexMatchesRows(db);
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("loses no stale row to a crash between a range clear and the batch after it", async () => {
+        const { capabilities, db: first } = await openBrowserDatabase();
+        const value = bigValue("s");
+        await first.db.batch([first.getSchemaStorage().values.putOp(ID, value)]);
+        await first.copyReplicaKeys("x", "y", ["!values!" + ID]);
+        const level = first.db;
+        const prototype = Object.getPrototypeOf(level);
+        let cleared = false;
+        level._clear = async function (...args) {
+            const out = await prototype._clear.apply(this, args);
+            cleared = true;
+            return out;
+        };
+        level._batch = async function (...args) {
+            if (cleared) throw new Error("simulated crash");
+            return await prototype._batch.apply(this, args);
+        };
+        await expect(first.clearReplicaStorage("y")).rejects.toThrow("simulated crash");
+        delete level._batch;
+        delete level._clear;
+        expect((await rawRows(first)).has(INDEX_ROW_OF_Y)).toBe(true);
+        await first.close();
+        const db = await getRootDatabase(capabilities);
+        try {
+            await expectIndexMatchesRows(db);
+            // With the stale row gone, overwriting the last name deletes the blob at once.
+            const next = bigValue("t");
+            await db.db.batch([db.getSchemaStorage().values.putOp(ID, next)]);
+            expect(blobKeys(await rawRows(db))).toEqual([blobKeyOf(next)]);
+        } finally {
+            await db.close();
+        }
+    });
+});

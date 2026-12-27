@@ -201,7 +201,7 @@ describe("value rows of a browser database", () => {
             await db.close();
             reopened = await getRootDatabase(capabilities);
             const rows = await rawRows(reopened);
-            expect(rows.get("!storage!stubs-indexed")).toBe("true");
+            expect(rows.get("!storage!stubs-indexed")).toBe(String(reopened.getVersion()));
             expect([...rows.keys()].filter((key) => key.startsWith("!storage!stub|"))).toHaveLength(2);
             await put(reopened.getSchemaStorage(), ID, { type: "entry_description", description: "small" });
             expect(blobKeys(await rawRows(reopened)).sort()).toEqual(

@@ -577,21 +577,34 @@ puts the blob back, because the hook always adds it.
 **Which blob each row names (built after the test round of Dec 27,
 `database/stub_index.js`).** The hook also keeps an index of which hash each
 stub row names: `storage/stub|<row key>` holds the hash, written in the batch
-that writes the row, and `storage/stubs-indexed` says the index is complete.
+that writes the row, and `storage/stubs-indexed` says it was checked (below).
 In memory it is shared like the count, with the number of rows naming each
 hash. A put or delete of a `values` row moves the row's name; a stub copied
 as a row (the replica catch-up, a migration's carry) is a name too. When a
 batch takes away the last name of a blob that is stored locally, the hook
 deletes that blob in the same batch, at its end, so a batch that names the
-blob again later (a delete and a put of the same value) keeps it. A write
-outside a batch deletes it at once; a range clear deletes the names of the
+blob again later (a delete and a put of the same value) keeps it. A put or
+delete outside a batch is a batch to the store too; a range clear deletes the names of the
 rows it removes and then the blobs left with none; a failed batch takes its
 changes to the index back with the count. So no save leaves a blob nothing
 names. The index rows are bookkeeping in `storage` and not counted, about
 150 bytes per stub row; in memory it costs about as much per stub row as
-the recorded sizes do per large row. A database opened without the marker
-(written by a version without the index, or cleared whole) is indexed by one
-scan of its `values` rows when it opens. A read that finds a stub whose blob
+the recorded sizes do per large row. The index rows are never trusted on
+their own: every open that loads the count (the first open of the database
+in a process) checks them against one scan of the `values` rows and mends
+what differs, and `storage/stubs-indexed` holds the app version that checked
+them last. A wrong index deletes a blob a row still names: the test round
+of Dec 27 lost a value that way, on test data, after an index row went
+missing and after a stub row was written without one, as an older version
+would (a rollback, or the older version's migration); a crash between a range clear and the batch after it
+leaves rows in the index that no row backs, which kept their blobs as
+garbage. The scan costs about 20 ms for 6,000 `values` rows and 140 ms for
+60,000 on Node's Level, on top of reading the index and size rows; an open
+of a database another holder in the process keeps open reads nothing. A
+check before each delete instead would need such a scan for every delete:
+no row records which hash a stub row names except the index itself (stub
+rows are too small for a recorded size, and a recorded size holds no hash).
+A read that finds a stub whose blob
 is gone reads the row again before it treats the value as dropped, up to
 three times: a write that replaced the row between the two reads took the
 blob with it, and the row read again names the newer value

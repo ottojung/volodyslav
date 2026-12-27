@@ -12,7 +12,7 @@ const { BLOBS_PREFIX } = require('./stored_bytes');
 const { FETCHED_PREFIX, USED_PREFIX, parseAccessRows } = require('./access_times');
 const blobRows = require('./value_blob_rows');
 const journalRows = require('./journal_rows_raw');
-const { loadStubIndex, rebuildStubIndex } = require('./stub_index');
+const { rebuildStubIndex } = require('./stub_index');
 
 /** @typedef {import('./types').RootLevelType} RootLevelType */
 /** @typedef {import('./journal_rows_raw').JournalRowChange} JournalRowChange */
@@ -84,7 +84,7 @@ class BrowserStorageClass {
         const location = this.db.location;
         let entry = openCounts.get(location);
         if (entry === undefined) {
-            entry = { holders: 0, ready: loadCount(this.db, this.counting.rawBatch) };
+            entry = { holders: 0, ready: loadCount(this.db, this.counting) };
             openCounts.set(location, entry);
         }
         entry.holders += 1;
@@ -123,7 +123,7 @@ class BrowserStorageClass {
     async collectUnusedBlobs() {
         const writes = valueIndexWriteCount();
         const state = requireState(this.counting);
-        const { changed } = await rebuildStubIndex(this.db, this.counting.rawBatch, state);
+        const { changed } = await rebuildStubIndex(this.db, this.counting.rawBatch, state, this.counting.version);
         const blobsPrefix = '!' + BLOBS_SUBLEVEL_NAME + '!';
         /** @type {string[]} */
         const unused = [];
@@ -304,14 +304,16 @@ class BrowserStorageClass {
 
 /**
  * Load the count of a database that opens, and the index of which blob each stub row
- * names (`stub_index.js`).
+ * names, checked against the rows (`stub_index.js`). The check reads every `values`
+ * row once: about 20 ms for 6,000 rows and 140 ms for 60,000 on Node's Level in the
+ * test round of Dec 27, on top of reading the index and size rows.
  * @param {RootLevelType} db
- * @param {(operations: Array<Record<string, unknown>>) => Promise<void>} rawBatch
+ * @param {StoredBytesCounting} counting
  * @returns {Promise<StoredBytesState>}
  */
-async function loadCount(db, rawBatch) {
-    const state = await loadStoredBytes(db, rawBatch);
-    await loadStubIndex(db, rawBatch, state);
+async function loadCount(db, counting) {
+    const state = await loadStoredBytes(db, counting.rawBatch);
+    await rebuildStubIndex(db, counting.rawBatch, state, counting.version);
     return state;
 }
 
@@ -319,10 +321,11 @@ async function loadCount(db, rawBatch) {
  * Install the browser write path on a root Level database, before it opens.
  * @param {RootLevelType} db
  * @param {AccessTimes} accessTimes - The engine's access times.
+ * @param {string} version - The running app version.
  * @returns {BrowserStorage}
  */
-function installBrowserStorage(db, accessTimes) {
-    return new BrowserStorageClass(db, installStoredBytesCounting(db, accessTimes), accessTimes);
+function installBrowserStorage(db, accessTimes, version) {
+    return new BrowserStorageClass(db, installStoredBytesCounting(db, accessTimes, version), accessTimes);
 }
 
 module.exports = {

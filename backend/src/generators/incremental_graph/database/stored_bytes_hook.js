@@ -144,10 +144,20 @@ class StoredBytesCountingClass {
      * @type {StoreBatch}
      */
     store;
+    /**
+     * The app version this process runs, which the stub index's marker records
+     * (`stub_index.js`).
+     * @type {string}
+     */
+    version;
 
-    /** @param {StoreBatch} store */
-    constructor(store) {
+    /**
+     * @param {StoreBatch} store
+     * @param {string} version
+     */
+    constructor(store, version) {
         this.store = store;
+        this.version = version;
     }
 
     /**
@@ -456,14 +466,15 @@ async function writeCounted(counting, operations, options, failed) {
  * Install the browser write path on a root Level database, before it opens.
  * @param {RootLevelType} db
  * @param {AccessTimes} accessTimes - The engine's access times, written out with every batch.
+ * @param {string} version - The running app version.
  * @returns {StoredBytesCounting}
  */
-function installStoredBytesCounting(db, accessTimes) {
+function installStoredBytesCounting(db, accessTimes, version) {
     const originalBatch = db.batch;
     const previousClear = db.clear;
     const counting = new StoredBytesCountingClass(async (operations, options) => {
         await Reflect.apply(originalBatch, db, [operations, options]);
-    });
+    }, version);
     db.hooks.prewrite.add((op, batch) => {
         hookOperation(counting, op, (extra) => { Reflect.apply(batch.add, batch, [extra]); });
     });
@@ -499,7 +510,7 @@ function installStoredBytesCounting(db, accessTimes) {
         // The stub rows cleared take their names with them; a blob left with none goes too.
         const stubs = stubIndex.afterClear(state, removed.noticed);
         await rewriteAfterClear(state, counting.rawBatch, removed, stubs.operations);
-        if (stubs.rebuild) await stubIndex.rebuildStubIndex(db, counting.rawBatch, state);
+        if (stubs.rebuild) await stubIndex.rebuildStubIndex(db, counting.rawBatch, state, counting.version);
     }
     Object.defineProperty(db, 'batch', { value: countedBatch, writable: true, configurable: true });
     Object.defineProperty(db, 'clear', { value: countedClear, writable: true, configurable: true });
