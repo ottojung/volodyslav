@@ -92,12 +92,16 @@ function makeCacheItemFetcher(capabilities, client, settings, withStore) {
 }
 
 /**
- * Whether a failed grant call failed for want of a connection: it got no answer.
+ * Whether a failed grant call failed for want of vau.place, so the same call may succeed
+ * later: it got no answer, or the service said it could not serve it now (busy past the
+ * client's retries, or an internal error). A refusal of the token, or of the key, is not
+ * this: it says something is wrong that waiting does not mend.
  * @param {unknown} error
  * @returns {boolean}
  */
 function isUnreachableError(error) {
-    return skrynia.isGrantUnknownOutcomeError(error) || skrynia.isGrantTransportError(error);
+    return skrynia.isGrantUnknownOutcomeError(error) || skrynia.isGrantTransportError(error) ||
+        skrynia.isTemporaryRefusal(error);
 }
 
 /**

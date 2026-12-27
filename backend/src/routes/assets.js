@@ -13,18 +13,9 @@
 const express = require("express");
 const { skryniaSync, valueCache } = require("../generators");
 const { mediaItemPath } = require("../media_library");
-const skrynia = require("../skrynia");
 const { NEEDS_VAU_PLACE_MESSAGE } = require("./needs_vau_place");
 
 /** @typedef {import('../capabilities/root').Capabilities} Capabilities */
-
-/**
- * @param {unknown} error
- * @returns {boolean}
- */
-function isUnreachable(error) {
-    return skrynia.isGrantTransportError(error) || skrynia.isGrantUnknownOutcomeError(error);
-}
 
 /**
  * Call `release` once the response is sent or abandoned: the browser's express answers
@@ -73,7 +64,7 @@ function makeRouter(capabilities) {
             }
         } catch (error) {
             if (dropped) {
-                if (isUnreachable(error)) {
+                if (skryniaSync.isUnreachableError(error)) {
                     res.status(503).json({ error: NEEDS_VAU_PLACE_MESSAGE, needsVauPlace: true });
                 } else {
                     capabilities.logger.logError({ path: req.path, error }, "Could not fetch a dropped media file back from vau.place");

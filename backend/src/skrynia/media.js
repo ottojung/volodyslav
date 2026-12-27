@@ -95,13 +95,27 @@ async function uploadMedia(client, token, root, item, bytes) {
 }
 
 /**
+ * A stored manifest's JSON, or a `MediaIntegrityError` when its bytes are not JSON text,
+ * as a damaged or foreign object's are.
+ * @param {Uint8Array} bytes
+ * @param {string} what - The manifest, for the message.
+ * @returns {unknown}
+ */
+function manifestJson(bytes, what) {
+    try {
+        return JSON.parse(fromUtf8(bytes));
+    } catch (error) {
+        throw new MediaIntegrityError(what + " is not readable: " + String(error));
+    }
+}
+
+/**
  * @param {Uint8Array} bytes
  * @param {MediaItem} item
  * @returns {MediaManifest}
  */
 function parseManifest(bytes, item) {
-    /** @type {unknown} */
-    const value = JSON.parse(fromUtf8(bytes));
+    const value = manifestJson(bytes, "manifest of " + item.filename);
     if (value === null || typeof value !== "object" || Array.isArray(value)) throw new MediaIntegrityError("malformed manifest");
     const name = "name" in value ? value.name : undefined;
     const type = "type" in value ? value.type : undefined;
@@ -176,8 +190,7 @@ async function listEventMedia(client, token, root, event) {
     const names = [];
     for (const key of keys) {
         if (!key.endsWith("/m")) continue;
-        /** @type {unknown} */
-        const value = JSON.parse(fromUtf8((await client.get(key)).value));
+        const value = manifestJson((await client.get(key)).value, "manifest " + key);
         const name = value !== null && typeof value === "object" && "name" in value ? value.name : undefined;
         if (typeof name !== "string") throw new MediaIntegrityError("manifest " + key + " has no name");
         if (mediaFolder(root, { ...event, filename: name }) + "/m" !== key) {

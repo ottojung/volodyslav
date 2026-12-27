@@ -28,7 +28,7 @@ const skrynia = require('../../../skrynia');
 const { makeUniqueFunctor } = require('../../../unique_functor');
 const { accessTimes } = require('../database');
 const { liveDatabaseAccess, passDatabaseAccess, storedBytesUsage, tidyBeforeCounting } = require('../browser_storage');
-const { isSkryniaTransportSelected, openJoinedTransport } = require('../skrynia_sync');
+const { isSkryniaTransportSelected, isUnreachableError, openJoinedTransport } = require('../skrynia_sync');
 const { dropJournalRange } = require('../journal_cache');
 const { cleanUpCacheFolder, dropBlob, dropMediaContents, isCacheItemPinned, makeBlobIndex } = require('../value_cache');
 const { gatherCandidates } = require('./candidates');
@@ -94,11 +94,13 @@ function emptyResult(limitBytes, before) {
 }
 
 /**
+ * Whether a step failed for want of vau.place: no answer, or busy or failing past the
+ * client's retries (`isUnreachableError`).
  * @param {unknown} error
  * @returns {boolean}
  */
 function isUnreachable(error) {
-    return skrynia.isCacheUnreachableError(error) || skrynia.isGrantUnknownOutcomeError(error) || skrynia.isGrantTransportError(error);
+    return skrynia.isCacheUnreachableError(error) || isUnreachableError(error);
 }
 
 /**
@@ -125,9 +127,12 @@ async function dropOne(capabilities, candidate, keptLocal, access, shared) {
 
 /**
  * Try one candidate: the bytes it freed, `undefined` when it stays, or why the pass must
- * stop. An upload the cache folder could not settle under its name is skipped and logged;
- * any other refusal of vau.place's (the cache token revoked or expired) stops the pass,
- * since every later upload would be refused the same way.
+ * stop. vau.place busy or failing past the client's retries stops it as unreachable, and
+ * a refusal for the grant's limits as a full cache folder. An upload the cache folder
+ * could not settle under its name, or an object the step reads that is not there, is
+ * skipped and logged. A refusal of the cache token (revoked or expired, or not covering
+ * the key) or any other refusal stops the pass as refused, since every later upload
+ * would be refused the same way.
  * @param {StorageLimitCapabilities} capabilities
  * @param {Candidate} candidate
  * @param {KeptLocal} keptLocal
@@ -140,7 +145,11 @@ async function attempt(capabilities, candidate, keptLocal, access, shared) {
         return await dropOne(capabilities, candidate, keptLocal, access, shared);
     } catch (error) {
         if (isUnreachable(error)) return 'cache-unreachable';
-        if (skrynia.isCacheFolderFullError(error)) return 'cache-full';
+        if (skrynia.isCacheFolderFullError(error) || skrynia.isRefusal(error, 'grant_quota_exceeded')) return 'cache-full';
+        if (skrynia.isRefusal(error, 'object_not_found')) {
+            capabilities.logger.logWarning({ item: candidate.item, error }, 'An object a drop step reads is not on vau.place; the item stays local');
+            return undefined;
+        }
         if (skrynia.isGrantRefusedError(error)) {
             capabilities.logger.logWarning({ item: candidate.item, error }, 'vau.place refused an upload to the cache folder; the pass stops');
             return 'cache-refused';

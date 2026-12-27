@@ -42,6 +42,22 @@ function isRefusal(object, code) {
     return isGrantRefusedError(object) && object.code === code;
 }
 
+/**
+ * Refusals that say the service could not serve the call now, not that it refused the
+ * caller: `busy` once the client's retries ran out (`client.js`), and `internal`. The
+ * call did not commit, and the same call may succeed later.
+ */
+const TEMPORARY_REFUSALS = ["busy", "internal"];
+
+/**
+ * Whether `object` is a refusal that says the service could not serve the call now.
+ * @param {unknown} object
+ * @returns {boolean}
+ */
+function isTemporaryRefusal(object) {
+    return isGrantRefusedError(object) && TEMPORARY_REFUSALS.includes(object.code);
+}
+
 class GrantUnknownOutcomeError extends Error {
     /**
      * @param {string} operation
@@ -89,4 +105,5 @@ module.exports = {
     isGrantTransportError,
     isGrantUnknownOutcomeError,
     isRefusal,
+    isTemporaryRefusal,
 };

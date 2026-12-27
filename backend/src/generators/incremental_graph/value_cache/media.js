@@ -38,17 +38,24 @@ function refused(reason) {
 
 /**
  * The hash of the bytes the manifest of `item` on vau.place names, or `undefined` when
- * there is no readable manifest. Other errors, such as no answer, are thrown.
+ * there is no readable manifest: none is there, or it is damaged, which is logged. Either
+ * way the contents are not provably uploaded, so they stay, and a drop pass goes on with
+ * its next item. Other errors, such as no answer, are thrown.
+ * @param {import('../../../logger').Logger} logger
  * @param {skrynia.GrantClient} client
  * @param {skrynia.Root} root
  * @param {skrynia.MediaItem} item
  * @returns {Promise<string | undefined>}
  */
-async function uploadedHash(client, root, item) {
+async function uploadedHash(logger, client, root, item) {
     try {
         return (await skrynia.readMediaManifest(client, root, item)).sha256;
     } catch (error) {
-        if (skrynia.isRefusal(error, 'object_not_found') || skrynia.isMediaIntegrityError(error)) return undefined;
+        if (skrynia.isRefusal(error, 'object_not_found')) return undefined;
+        if (skrynia.isMediaIntegrityError(error)) {
+            logger.logWarning({ item, error }, 'The manifest of a media file on vau.place is damaged; its contents stay on this device');
+            return undefined;
+        }
         throw error;
     }
 }
@@ -78,7 +85,7 @@ async function dropMediaContents(capabilities, relativePath, transport = undefin
         }
         // The marker says a manifest is there, not that it holds these bytes: the file
         // could have been written again since. Only the bytes the manifest names go.
-        const uploaded = await uploadedHash(client, settings.root, item);
+        const uploaded = await uploadedHash(capabilities.logger, client, settings.root, item);
         if (uploaded === undefined) return refused('its manifest on vau.place cannot be read');
         const source = skrynia.mediaFolder(settings.root, item) + '/m';
         const dropped = await holidayActivity(capabilities.sleeper, () =>

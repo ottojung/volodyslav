@@ -787,12 +787,21 @@ when:
   limit; it measures the total again at the end. A
   refused candidate is counted and skipped; an upload the cache folder can't
   settle under its name (`CacheUploadError`) is logged and skipped.
-- **When the cache folder fails.** An upload with no answer stops the pass
-  with `cache-unreachable`. A full folder runs the cache cleanup and tries
-  the same item once more; still full, the pass stops with `cache-full`.
-  Any other refusal from vau.place (the cache token revoked or expired)
+- **When the cache folder fails.** An upload with no answer, or one
+  vau.place answers `busy` until the client's retries run out, or `internal`,
+  stops the pass with `cache-unreachable`, since it may succeed later
+  (`isTemporaryRefusal`, `skrynia/errors.js`; `isUnreachableError`). A full
+  folder (`grant_quota_exceeded`, wrapped or not) runs the cache cleanup and
+  tries the same item once more; still full, the pass stops with
+  `cache-full`. An object a step reads that is not there (`object_not_found`)
+  keeps that item, logged, and the pass goes on. Any other refusal from
+  vau.place (the cache token revoked or expired, or not covering the key)
   stops the pass with `cache-refused`, which Settings shows as "vau.place no
-  longer lets this browser use its space there".
+  longer lets this browser use its space there". Reading an item back
+  classifies the same way: busy or failing past the retries says the item
+  needs vau.place (`NeedsVauPlaceError`, 503 on the assets route), and a
+  missing cache object goes to the recovery from the published Journal.
+  Test: `storage_limit_pass_faults.test.js`.
 - **The result:** `{ limitBytes, before, after, dropped: { value, journal,
   media } (count and bytes each), refused, protectedBytes, stopped }`, where
   `stopped` is `nothing-left` when every candidate was tried and the total is
@@ -866,7 +875,11 @@ definition, so it may be dropped and fetched back like a captured file.
   manifest (one small `get`) and drops only contents whose hash is the one
   the manifest names, since the marker says only that a manifest exists and
   the file could have been written since; a missing or malformed manifest is
-  a refusal, no answer stops the pass as `cache-unreachable`. The step runs under the exclusive lock, and the
+  a refusal, no answer stops the pass as `cache-unreachable`. A manifest
+  whose bytes are not even JSON (damaged on vau.place) is malformed too
+  (`MediaIntegrityError`, `skrynia/media.js`), so that file stays and is
+  logged and the pass goes on with its next item; before, the parse error
+  stopped every pass at that file. The step runs under the exclusive lock, and the
   file system refuses it if the entry changed while the contents were read
   and hashed. The drop pass (stage 6a) is its caller.
 - **Reading.** A read of the contents throws `MissingDataError` with item
