@@ -1964,6 +1964,26 @@ before #1750 needed a heap of several hundred MB; #1750 cut the peak at
 40,000 records from 134 to 57 MB. A phone tab is the number to measure
 first.
 
+**Memory over time (after the test round of Dec 27).** In that round a
+browser's renderer grew from 245 to 444 MB over 65 minutes of light use, and
+to 1.09 GB after fetching about 130 photos back and a pass, while the page's
+own heap stayed small. A Node-side test repeats the engine's work 24 times
+(a drop pass of everything, every value and photo fetched back, a
+synchronization every sixth time) and measures the heap after garbage
+collection: it levels off within a few cycles, at about 20 KB a cycle after
+that, with the bytes held outside the heap flat too
+(`storage_limit_memory.test.js`). A first run grew 1.3 MB a cycle, all of it
+the test's own mocked capabilities recording every call. So the engine's
+caches, pins, access times, fetched ranges and blob index are bounded. One
+thing the browser keeps that Node does not: each log line went to the
+worker's console as the logged object itself, and a console keeps its
+messages' arguments alive while an inspector is attached (DevTools, or the
+test driver, which read the console), so every logged result and error, and
+what it held, stayed. The browser's logger now writes each line as one
+string of at most 4,000 characters (`browser/shims/pino.js`). Whether that
+was the growth has to be measured on a browser again; IndexedDB's own
+memory is the browser's, not the engine's.
+
 ## What the simulation says
 
 A short script replayed three years of plausible use, day by day: about twenty
