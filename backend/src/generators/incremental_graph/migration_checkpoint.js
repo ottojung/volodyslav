@@ -59,7 +59,48 @@ async function cutOverMigration(capabilities, rootDatabase, fromReplica, toRepli
     await rootDatabase.clearReplicaStorage(fromReplica);
 }
 
+/**
+ * Whether the replica `name` holds any row.
+ * @param {RootDatabase} rootDatabase
+ * @param {import('./database/root_database').ReplicaName} name
+ * @returns {Promise<boolean>}
+ */
+async function replicaHoldsRows(rootDatabase, name) {
+    for await (const _key of rootDatabase.replicaNamespaceSublevel(name).keys({ limit: 1 })) {
+        return true;
+    }
+    return false;
+}
+
+/**
+ * Clear the replica a browser migration's cutover left behind, when the cutover stopped
+ * after the pointer moved and before that replica was cleared (`cutOverMigration`). Such
+ * a replica holds rows, is not the faithful mirror of anything (the pointer move dropped
+ * its marker), and is at another version than the active replica. Until it is cleared it
+ * holds a second copy of the data, and its rows, at a version no published state names,
+ * keep every value they name from being dropped (`value_cache/synced.js`). Clearing it
+ * loses nothing: a staged synchronization makes a replica that is no faithful mirror a
+ * whole copy of the active one anyway (`replica_catch_up.js`). The caller holds the
+ * exclusive lock, as an engine's start does. A Node database keeps its inactive replica.
+ * @param {CheckpointCapabilities} capabilities
+ * @param {RootDatabase} rootDatabase
+ * @returns {Promise<boolean>} Whether a replica was cleared.
+ */
+async function clearReplicaLeftByCutOver(capabilities, rootDatabase) {
+    if (capabilities.levelDatabase.databaseKind !== 'browser') return false;
+    if (await rootDatabase.inactiveReplicaIsFaithful()) return false;
+    const inactive = rootDatabase.otherReplicaName();
+    const inactiveVersion = await rootDatabase.schemaStorageForReplica(inactive).global.get('version');
+    const activeVersion = await rootDatabase.getSchemaStorage().global.get('version');
+    if (inactiveVersion === activeVersion) return false;
+    if (!(await replicaHoldsRows(rootDatabase, inactive))) return false;
+    await rootDatabase.clearReplicaStorage(inactive);
+    await rootDatabase._rawSync();
+    return true;
+}
+
 module.exports = {
     checkpointMigrationWhereKept,
+    clearReplicaLeftByCutOver,
     cutOverMigration,
 };

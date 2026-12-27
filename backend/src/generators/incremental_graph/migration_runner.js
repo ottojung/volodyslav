@@ -39,7 +39,7 @@ const { makeLazyMigrationSource } = require("./migration_source");
 const { canonicalJournalTimestamp, makeJournalAuthor, makeJournalVersionCompatibilityError } = require("./journal");
 const { readMergeTargets } = require("./migration_merge");
 const { readCurrentOccurrence } = require("./journal_store");
-const { checkpointMigrationWhereKept, cutOverMigration } = require("./migration_checkpoint");
+const { checkpointMigrationWhereKept, clearReplicaLeftByCutOver, cutOverMigration } = require("./migration_checkpoint");
 const { unifyStores, makeDbToDbAdapter, deserializeNodeKey } = require("./database");
 const { fromISOString } = require("../../datetime");
 const {
@@ -242,7 +242,14 @@ async function runMigrationUnsafe(capabilities, rootDatabase, nodeDefs, callback
             { prevVersion, currentVersion, activeReplica },
             'Migration not required: stored version already matches current application version'
         );
-        // Already on the current version.
+        // Already on the current version. A browser cutover that stopped before it
+        // cleared the replica it left is finished here (`migration_checkpoint.js`).
+        if (await clearReplicaLeftByCutOver(capabilities, rootDatabase)) {
+            capabilities.logger.logInfo(
+                { activeReplica, clearedReplica: inactiveReplica },
+                'Cleared the replica an interrupted migration cutover left behind'
+            );
+        }
         return rootDatabase;
     }
 
