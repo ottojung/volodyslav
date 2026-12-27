@@ -42,7 +42,10 @@ const MEGABYTE = 1000 * 1000;
  * @property {number} databaseBytes
  * @property {number} fileBytes
  * @property {number} droppableBytes - What a drop pass may move to vau.place now.
- * @property {number} unsentBytes - What is not on vau.place yet.
+ * @property {number} unsentBytes - What is not on vau.place yet, as far as it could be counted.
+ * @property {boolean} unsentKnown - False when this device's Journal state could not be
+ *   read, so nobody can tell what is unsent: Settings then never says that everything is
+ *   on vau.place.
  * @property {number} floorBytes - What stays on this device whatever the limit.
  */
 
@@ -137,15 +140,16 @@ async function countStorage(capabilities, keptLocal, limitBytes) {
         if (usage === undefined) return undefined;
         const base = { storedBytes: usage.storedBytes, databaseBytes: usage.databaseBytes, fileBytes: usage.fileBytes };
         if (!(await isSkryniaTransportSelected(capabilities))) {
-            return { counts: { ...base, droppableBytes: 0, unsentBytes: 0, floorBytes: usage.storedBytes }, lost: 0 };
+            return { counts: { ...base, droppableBytes: 0, unsentBytes: 0, unsentKnown: true, floorBytes: usage.storedBytes }, lost: 0 };
         }
         const transport = await openJoinedTransport(capabilities);
         try {
             const shared = { transport, index: makeBlobIndex() };
             const droppable = await droppableBytes(capabilities, keptLocal, pass.access, shared);
-            const unsent = await unsentJournalBytes(capabilities, pass.access, transport) + await unsentMediaBytes(capabilities, transport);
+            const journalUnsent = await unsentJournalBytes(capabilities, pass.access, transport);
+            const unsent = (journalUnsent ?? 0) + await unsentMediaBytes(capabilities, transport);
             const floorBytes = Math.max(0, usage.storedBytes - droppable - unsent);
-            const counts = { ...base, droppableBytes: droppable, unsentBytes: unsent, floorBytes };
+            const counts = { ...base, droppableBytes: droppable, unsentBytes: unsent, unsentKnown: journalUnsent !== undefined, floorBytes };
             return { counts, lost: (await lostItems(transport.store)).length };
         } finally {
             await transport.store.close();

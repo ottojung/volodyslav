@@ -1568,9 +1568,16 @@ message, and the transport store keeps the item under `cache-lost/<sha256>`
 shows how many items are lost and whether the entries are safe: only when
 nothing is unsent does it say that everything this browser saved is on
 vau.place; otherwise it says how much is not there yet, and to keep the
-browser open and online until a sync sends it. Since Reset this browser
-from vau.place is not built, it gives the steps that work today
-(`ConfigPage/storage_words.js`): wait until nothing is unsent; on another
+browser open and online until a sync sends it. When this device's Journal
+writer state can't be read, nobody can tell what is unsent: the count is
+then unknown, never 0 (`journal_cache/unsent.js` answers `undefined`, the
+report's `unsentKnown` is false), and Settings says plainly that it could
+not tell whether everything is on vau.place, under the counts and in this
+warning, and never says that the entries are safe (review of Dec 27). A
+Journal with no writer state yet has written nothing, and counts as 0. Since
+Reset this browser from vau.place is not built, it gives the steps that work
+today (`ConfigPage/storage_words.js`): wait until it says that everything
+this browser saved is on vau.place; on another
 owner device, make a restore link that continues this browser (spec 03,
 "Restore"); clear this site's data in this browser; open the link here.
 Making the link freezes this browser, so anything saved here after it is

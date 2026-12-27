@@ -17,6 +17,11 @@ export const LOST_TEXT = "Some older data kept on vau.place for this browser can
 /** What is safe, when everything this browser saved is on vau.place. */
 export const ALL_SENT_TEXT = "Everything this browser saved is on vau.place, so your entries are safe there.";
 
+/** What Settings says when it could not tell what is not on vau.place yet. */
+export const UNSENT_UNKNOWN_TEXT = "Volodyslav could not tell whether everything this browser saved is on vau.place, " +
+    "so some of it may exist only here. Keep this browser open and online until a sync succeeds, " +
+    "and do not clear this site's data before this section says that everything is on vau.place.";
+
 /**
  * What is not safe yet, when some of what this browser saved is not on vau.place.
  * @param {number} unsentBytes
@@ -29,7 +34,7 @@ export function unsentLostText(unsentBytes) {
 
 /** How to load everything again into this browser: the steps that work today. */
 export const RESET_STEPS = [
-    "Wait until this section no longer says that something is not on vau.place yet.",
+    "Wait until this section says that everything this browser saved is on vau.place.",
     "On another owner device, open the Devices page and under “Add a device” choose that it continues this browser, " +
         "then press “Make restore link”. Tick “It can add and remove devices too” if this browser could.",
     "In this browser, clear this site's data.",

@@ -5,8 +5,8 @@ import { useToast } from "../toast.jsx";
 import { isBrowserBuild } from "../engine/device_keys.js";
 import { fetchMemory, fetchStorage, saveMemoryCap, saveStorageLimit } from "./storage_api.js";
 import {
-    ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, lastPassText, lostCountText, megabytesOf,
-    overReasonText, parseMegabytes, sizeText, unsentLostText,
+    ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, UNSENT_UNKNOWN_TEXT, lastPassText, lostCountText,
+    megabytesOf, overReasonText, parseMegabytes, sizeText, unsentLostText,
 } from "./storage_words.js";
 
 /** @typedef {import('./storage_api.js').StorageReport} StorageReport */
@@ -36,6 +36,17 @@ function Warning({ children, label }) {
 }
 
 /**
+ * Whether what this browser saved is safe on vau.place: said only when everything was
+ * counted and nothing is unsent.
+ * @param {StorageReport['counted']} counted
+ * @returns {string}
+ */
+function safetyText(counted) {
+    if (counted === undefined || !counted.unsentKnown) return UNSENT_UNKNOWN_TEXT;
+    return counted.unsentBytes > 0 ? unsentLostText(counted.unsentBytes) : ALL_SENT_TEXT;
+}
+
+/**
  * What Volodyslav counts and what the browser reports.
  * @param {{ report: StorageReport }} props
  * @returns {React.JSX.Element}
@@ -56,6 +67,7 @@ function Counts({ report }) {
                     <Text>Of this, {sizeText(counted.floorBytes)} must stay on this device whatever the limit.</Text>
                     <Text>{sizeText(counted.droppableBytes)} can be moved to vau.place now.</Text>
                     {counted.unsentBytes > 0 && <Text>{sizeText(counted.unsentBytes)} is not on vau.place yet.</Text>}
+                    {!counted.unsentKnown && <Text>{UNSENT_UNKNOWN_TEXT}</Text>}
                 </>
             )}
             {browser?.usage !== undefined && (
@@ -202,10 +214,7 @@ export function StorageCard() {
                                 <Warning label="Lost items">
                                     <Text fontWeight="semibold" fontSize="sm">{lostCountText(report.lostItems)}</Text>
                                     <Text fontSize="sm">{LOST_TEXT}</Text>
-                                    <Text fontSize="sm">
-                                        {report.counted !== undefined && report.counted.unsentBytes > 0
-                                            ? unsentLostText(report.counted.unsentBytes) : ALL_SENT_TEXT}
-                                    </Text>
+                                    <Text fontSize="sm">{safetyText(report.counted)}</Text>
                                     <Text fontSize="sm">To load it all again into this browser:</Text>
                                     <ol style={{ fontSize: "0.875rem", paddingLeft: "1.25rem" }}>
                                         {RESET_STEPS.map((step) => <li key={step}>{step}</li>)}

@@ -20,18 +20,23 @@ const { publishedCover } = require('./eligibility');
 /**
  * The stored bytes (key and text) of this device's own Journal rows that its last
  * confirmed published state does not cover, read under the exclusive lock. 0 when
- * there is no live browser database.
+ * there is no live browser database. `undefined` when the Journal's writer state can't
+ * be read: then nobody can tell what is unsent, and Settings must not say that
+ * everything is on vau.place.
  * @param {JournalCacheCapabilities} capabilities
  * @param {ExclusiveDatabase} access
  * @param {JoinedTransport} [transport] - A transport the caller keeps open; by default one is opened.
- * @returns {Promise<number>}
+ * @returns {Promise<number | undefined>}
  */
 async function unsentJournalBytes(capabilities, access, transport = undefined) {
     const cover = await withJoinedTransport(capabilities, transport, async ({ store }) => publishedCover(await store.readPublished()));
+    // `null` when the writer state can't be read; `undefined` when there is no database.
     const counted = await access(async (db) => {
         const journal = db.schemaStorageForReplica(db.currentReplicaName()).journal;
-        const state = await readCommittedWriterState(journal, db.getFingerprint(), true);
-        if (isJournalError(state)) return 0;
+        // A Journal with no writer state yet has written nothing: its rows of this writer,
+        // if any, are counted as unsent below. One whose state is there but unreadable is unknown.
+        const state = await readCommittedWriterState(journal, db.getFingerprint());
+        if (isJournalError(state)) return null;
         const author = journalAuthorToString(state.localWriter);
         const end = cover?.authors.get(author)?.end ?? BigInt(0);
         let bytes = 0;
@@ -43,7 +48,8 @@ async function unsentJournalBytes(capabilities, access, transport = undefined) {
         }
         return bytes;
     });
-    return counted ?? 0;
+    if (counted === undefined) return 0;
+    return counted === null ? undefined : counted;
 }
 
 module.exports = {

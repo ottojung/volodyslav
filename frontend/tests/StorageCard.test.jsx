@@ -15,7 +15,7 @@ jest.mock("../src/ConfigPage/storage_api.js", () => ({
 import { StorageCard } from "../src/ConfigPage/StorageCard.jsx";
 import { fetchMemory, fetchStorage, parseMemorySetting, parseStorageReport, saveMemoryCap, saveStorageLimit } from "../src/ConfigPage/storage_api.js";
 import {
-    ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, overReasonText, unsentLostText,
+    ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, UNSENT_UNKNOWN_TEXT, overReasonText, unsentLostText,
 } from "../src/ConfigPage/storage_words.js";
 
 const MB = 1000 * 1000;
@@ -27,7 +27,7 @@ function workerReport(overrides = {}) {
         minimumLimitBytes: 40 * MB,
         counted: {
             storedBytes: 150 * MB, databaseBytes: 100 * MB, fileBytes: 50 * MB,
-            droppableBytes: 90 * MB, unsentBytes: 0, floorBytes: 25 * MB,
+            droppableBytes: 90 * MB, unsentBytes: 0, unsentKnown: true, floorBytes: 25 * MB,
         },
         lastPass: undefined,
         over: [],
@@ -61,7 +61,7 @@ describe("Settings' storage section", () => {
     });
 
     it("shows the limit, what is counted, the floor and what the browser reports", async () => {
-        answer({ counted: { storedBytes: 150 * MB, databaseBytes: 100 * MB, fileBytes: 50 * MB, droppableBytes: 90 * MB, unsentBytes: 35 * MB, floorBytes: 25 * MB } });
+        answer({ counted: { storedBytes: 150 * MB, databaseBytes: 100 * MB, fileBytes: 50 * MB, droppableBytes: 90 * MB, unsentBytes: 35 * MB, unsentKnown: true, floorBytes: 25 * MB } });
         renderWithProviders(<StorageCard />);
         expect(await screen.findByLabelText("Storage limit (MB)")).toHaveValue("200");
         expect(screen.getByText(/Volodyslav stores 150 MB: 100 MB of data and 50 MB of photos/)).toBeInTheDocument();
@@ -145,7 +145,7 @@ describe("Settings' storage section", () => {
     });
 
     it("says entries are safe on vau.place only when nothing is unsent", async () => {
-        const counted = { storedBytes: 150 * MB, databaseBytes: 100 * MB, fileBytes: 50 * MB, droppableBytes: 90 * MB, unsentBytes: 3 * MB, floorBytes: 25 * MB };
+        const counted = { storedBytes: 150 * MB, databaseBytes: 100 * MB, fileBytes: 50 * MB, droppableBytes: 90 * MB, unsentBytes: 3 * MB, unsentKnown: true, floorBytes: 25 * MB };
         answer({ lostItems: 1, counted });
         renderWithProviders(<StorageCard />);
         const warning = await screen.findByRole("alert", { name: "Lost items" });
@@ -153,6 +153,18 @@ describe("Settings' storage section", () => {
         expect(warning).toHaveTextContent("3.0 MB that this browser saved is not on vau.place yet");
         expect(warning).not.toHaveTextContent(ALL_SENT_TEXT);
         expect(warning).not.toHaveTextContent("safe");
+    });
+
+    it("never says entries are safe when what is unsent could not be counted", async () => {
+        const counted = { storedBytes: 150 * MB, databaseBytes: 100 * MB, fileBytes: 50 * MB, droppableBytes: 90 * MB, unsentBytes: 0, unsentKnown: false, floorBytes: 25 * MB };
+        answer({ lostItems: 1, counted });
+        renderWithProviders(<StorageCard />);
+        const warning = await screen.findByRole("alert", { name: "Lost items" });
+        expect(warning).toHaveTextContent(UNSENT_UNKNOWN_TEXT);
+        expect(warning).not.toHaveTextContent(ALL_SENT_TEXT);
+        expect(screen.getAllByText(UNSENT_UNKNOWN_TEXT)).toHaveLength(2);
+        // An answer without the mark is unknown too.
+        expect(parseStorageReport(workerReport({ counted: { ...counted, unsentKnown: undefined } })).counted?.unsentKnown).toBe(false);
     });
 
     it("shows the memory setting with its text, and saves it", async () => {

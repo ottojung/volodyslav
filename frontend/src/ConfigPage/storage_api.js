@@ -14,6 +14,7 @@ import { engineCall } from "../engine/bridge.js";
  * @property {number} fileBytes
  * @property {number} droppableBytes
  * @property {number} unsentBytes
+ * @property {boolean} unsentKnown - Whether `unsentBytes` counts everything unsent.
  * @property {number} floorBytes
  */
 
@@ -96,6 +97,8 @@ function parseCounts(value) {
     return {
         storedBytes: at("storedBytes"), databaseBytes: at("databaseBytes"), fileBytes: at("fileBytes"),
         droppableBytes: at("droppableBytes"), unsentBytes: at("unsentBytes"), floorBytes: at("floorBytes"),
+        // Anything but a plain `true` means nobody could tell: never claim safety then.
+        unsentKnown: record["unsentKnown"] === true,
     };
 }
 
