@@ -12,7 +12,7 @@ jest.mock("../src/DevicesPage/api.js", () => ({
 }));
 
 import DevicesPage from "../src/DevicesPage/DevicesPage.jsx";
-import { addCacheFolder, addDevice, fetchDevices } from "../src/DevicesPage/api.js";
+import { addCacheFolder, addDevice, fetchDevices, removeDevice } from "../src/DevicesPage/api.js";
 
 const LISTING = {
     owner: true,
@@ -21,6 +21,7 @@ const LISTING = {
         { device: "oldlaptopoldlapt", label: "old laptop", self: false, cache: "none" },
         { device: "goneggoneggonegg", label: "gone", self: false, cache: "removed" },
         { device: "revokedrevokedre", label: "revoked", self: false, cache: "removed, grants revoked" },
+        { device: "busybusybusybusy", label: "busy", self: false, cache: "unknown" },
     ],
 };
 
@@ -30,7 +31,7 @@ function renderPage() {
 
 describe("the Devices page", () => {
     beforeEach(() => {
-        for (const mock of [fetchDevices, addDevice, addCacheFolder]) mock.mockReset();
+        for (const mock of [fetchDevices, addDevice, addCacheFolder, removeDevice]) mock.mockReset();
         fetchDevices.mockResolvedValue(LISTING);
         globalThis.confirm = jest.fn(() => true);
     });
@@ -49,6 +50,18 @@ describe("the Devices page", () => {
         expect(await screen.findByText("old laptop takes up its cache folder at its next sync.")).toBeInTheDocument();
     });
 
+    it("finishes removing a device an older build removed, and says when a device's state is not known", async () => {
+        removeDevice.mockResolvedValue(undefined);
+        renderPage();
+        expect(await screen.findByText("cache folder not known right now")).toBeInTheDocument();
+        const finish = screen.getAllByRole("button", { name: "Finish removal" });
+        expect(finish).toHaveLength(1);
+        fireEvent.click(finish[0]);
+        await waitFor(() => expect(removeDevice).toHaveBeenCalledWith("revokedrevokedre"));
+        // Remove is offered for live and unknown devices only.
+        expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(2);
+    });
+
     it("makes a computer's link, and a restore link for a device whose data was lost", async () => {
         addDevice.mockResolvedValue({ link: "https://x/#k=1", device: "d", expires: "2999-01-01T00:00:00Z", cacheRefused: null });
         renderPage();
@@ -61,7 +74,9 @@ describe("the Devices page", () => {
 
         fireEvent.change(screen.getByLabelText("Name"), { target: { value: "laptop again" } });
         const restore = screen.getByLabelText("Continues");
-        expect([...restore.querySelectorAll("option")].map((o) => o.value)).toEqual(["", "oldlaptopoldlapt"]);
+        // Removed devices stay listed, so a restore that stopped halfway is made again.
+        expect([...restore.querySelectorAll("option")].map((o) => o.value)).toEqual(["", "oldlaptopoldlapt", "goneggoneggonegg", "revokedrevokedre", "busybusybusybusy"]);
+        expect(restore.querySelector('option[value="goneggoneggonegg"]')).toHaveTextContent("gone (removed), whose data was lost");
         fireEvent.change(restore, { target: { value: "oldlaptopoldlapt" } });
         fireEvent.click(screen.getByRole("button", { name: "Make restore link" }));
         await waitFor(() => expect(addDevice).toHaveBeenLastCalledWith({

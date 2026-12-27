@@ -330,6 +330,19 @@ This is continuation-safe in the sense of `docs/specs/database-lifecycle.md`
 §4.1: the old folder's state never moved backwards, it is frozen, and the
 writer continues in exactly one place.
 
+A restore that stops after step 1 (a dropped connection while the new
+device's grants are made) leaves the old device marked `removed` and frozen
+with no link. Making the link again from the Devices page is safe: step 1
+takes a device already marked and frozen as it is (`grant_not_found` and
+`user_not_found` count as done), so "Continues" lists removed devices too.
+What must not happen is a second restore of a device whose first link was
+opened, which would make two copies of one writer: "Add a device" refuses a
+restore of a device that a device which joined later already continues (its
+registration names the same writer; `continuedBy` in
+`skrynia_sync/device_admin.js`). A first link that was made and never opened
+can't be seen this way; it is never shown when the answer was lost, so
+nobody opens it.
+
 The link is always made on another owner device: a device can't make a
 restore link for itself (`inviteDevice` refuses it), so a folder whose only
 owner device is the one to restore first adds a second owner device. A
@@ -464,10 +477,23 @@ never gets one, which costs only the unused grant.
   removed, removed with its cache not yet emptied, and removed for a device
   whose grants are revoked with no `removed` mark: "it can no longer reach
   vau.place"), and "Add cache folder"
-  beside every device that has none and is not removed. "Add a device" asks
+  beside every device that has none and is not removed. A device removed by
+  an older build (grants revoked, no `removed` mark) may still hold a live
+  `G_cache`, which the room check counts and nothing empties; the page
+  offers "Finish removal" for it, which runs `removeDeviceAndCache` (marks
+  it, revokes every grant, `G_cache` included, and empties its cache
+  folder). A device that a device which joined later continues (an older
+  build's restore revoked its tokens and left its grants, so the probe reads
+  it as live) is shown the same way, gets "Finish removal" and no "Add cache
+  folder", and `addCacheFolder` refuses it. A restore an older build made
+  whose new device never joined can't be told from a live device, so it
+  still reads as live. A probe that fails (busy, unanswered) shows that
+  device's cache status as not known right now instead of failing the whole
+  page. "Add a device" asks
   whether the new device is a browser (the default) or a computer, and
-  whether it continues a device whose data was lost ("Continues"); with a
-  device chosen it makes a restore link ("Restore device"). It shows
+  whether it continues a device whose data was lost ("Continues", which
+  lists every other device, removed ones too, see "Restoring a device");
+  with a device chosen it makes a restore link ("Restore device"). It shows
   `cacheRefused` beside the link. A device can't restore itself
   (`inviteDevice` refuses a `restoreFrom` naming the device that makes the
   link).

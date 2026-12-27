@@ -18,6 +18,17 @@ const CACHE_WORDS = {
 };
 
 /**
+ * What the page says of a device's cache folder. Only an owner device reads the admin
+ * objects, so only there does `unknown` mean that vau.place did not answer just now.
+ * @param {import('./api.js').CacheStatus} cache
+ * @param {boolean} owner
+ * @returns {string}
+ */
+function cacheWords(cache, owner) {
+    return owner && cache === "unknown" ? "cache folder not known right now" : CACHE_WORDS[cache];
+}
+
+/**
  * The devices of this folder on vau.place. An owner device can add, restore and remove
  * them, and give a browser that joined without one its cache folder.
  * @returns {React.JSX.Element}
@@ -35,6 +46,18 @@ export default function DevicesPage() {
     /** @param {string} device */
     const handleRemove = (device) => {
         if (!globalThis.confirm(`Stop device ${device} from writing? Its entries stay.`)) return;
+        removeDevice(device).then(load, (e) => setError(String(e.message ?? e)));
+    };
+
+    /**
+     * A device whose grants an older build revoked without the `removed` mark may keep a
+     * live cache grant; removing it again marks it, revokes that grant and empties its
+     * cache folder (`docs/specs/skrynia-grants-and-devices.md`, "Removing a device").
+     * @param {string} device
+     */
+    const handleFinishRemoval = (device) => {
+        if (!globalThis.confirm(`Finish removing device ${device}? Its cache folder on vau.place is emptied; its entries stay.`)) return;
+        setError("");
         removeDevice(device).then(load, (e) => setError(String(e.message ?? e)));
     };
 
@@ -66,7 +89,9 @@ export default function DevicesPage() {
                                     <HStack key={device} justify="space-between">
                                         <VStack gap={0} align="start">
                                             <Text>{name || device}{self ? " (this device)" : ""}</Text>
-                                            {CACHE_WORDS[cache] !== "" && <Text fontSize="xs" color="fg.muted">{CACHE_WORDS[cache]}</Text>}
+                                            {cacheWords(cache, listing.owner) !== "" && (
+                                                <Text fontSize="xs" color="fg.muted">{cacheWords(cache, listing.owner)}</Text>
+                                            )}
                                         </VStack>
                                         <HStack gap={2}>
                                             {listing.owner && cache === "none" && (
@@ -77,6 +102,11 @@ export default function DevicesPage() {
                                             {listing.owner && !self && !cache.startsWith("removed") && (
                                                 <Button size="xs" variant="outline" colorPalette="red" onClick={() => handleRemove(device)}>
                                                     Remove
+                                                </Button>
+                                            )}
+                                            {listing.owner && !self && cache === "removed, grants revoked" && (
+                                                <Button size="xs" variant="outline" colorPalette="red" onClick={() => handleFinishRemoval(device)}>
+                                                    Finish removal
                                                 </Button>
                                             )}
                                         </HStack>

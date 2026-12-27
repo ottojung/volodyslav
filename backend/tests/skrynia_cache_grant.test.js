@@ -181,6 +181,37 @@ describe("the cache folder grant", () => {
         expect((await skrynia.readDeviceAdmin(world.client, world.install.root, restored.device)).cache).toBeDefined();
     });
 
+    test("a restore stopped after the old device was marked and frozen is made again", async () => {
+        const world = await makeSkryniaWorld();
+        const old = await world.invite("laptop", { browser: true });
+        // The connection drops at the new device's first grant, after the old one is frozen.
+        world.store.setFaults(({ op }) => op === "delegate" ? "lose-reply-before-commit" : undefined);
+        await expect(world.invite("laptop again", { browser: true, restoreFrom: old.device })).rejects.toThrow();
+        world.store.setFaults(undefined);
+        expect(await skrynia.readDeviceAdmin(world.client, world.install.root, old.device)).toMatchObject({ removed: true });
+        // An owner device's sweep may finish the removal in between.
+        await skrynia.finishRemovedDevices(world.client, ownerAccess(world));
+        const restored = await world.invite("laptop again", { browser: true, restoreFrom: old.device });
+        expect(restored.link).toEqual(expect.any(String));
+        expect((await skrynia.readDeviceAdmin(world.client, world.install.root, restored.device)).cache).toBeDefined();
+    });
+
+    test("a device an older build removed (grants revoked, no mark) is removed again: its cache grant goes", async () => {
+        const world = await makeSkryniaWorld();
+        const browser = await world.invite("laptop", { browser: true });
+        const { admin, token } = await cacheToken(world, browser.device);
+        const folder = skrynia.makeCacheFolder(world.client, { root: world.install.root, device: browser.device, token });
+        await folder.put(new Uint8Array(5000).fill(1));
+        for (const role of ["own", "reg", "media", "jobs", "read"]) {
+            await world.client.operation("revokeGrant", { token: admin.issuers[role].issuerToken, id: admin.issuers[role].grantId });
+        }
+        expect(await skrynia.deviceGrantsRevoked(world.client, admin)).toBe(true);
+        await skrynia.removeDeviceAndCache(world.client, ownerAccess(world), browser.device);
+        await expect(folder.put(new Uint8Array(5000).fill(2))).rejects.toThrow();
+        expect(await skrynia.listAll(world.client, world.install.app.ownerToken, skrynia.cacheScope(world.install.root, browser.device))).toEqual([]);
+        expect(await skrynia.readDeviceAdmin(world.client, world.install.root, browser.device)).toMatchObject({ removed: true, emptied: true });
+    });
+
     test("a device cannot make a restore link for itself", async () => {
         const world = await makeSkryniaWorld();
         const before = world.store.snapshot().grants.size;

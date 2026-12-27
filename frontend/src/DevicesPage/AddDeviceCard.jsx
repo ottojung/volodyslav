@@ -22,7 +22,10 @@ export function AddDeviceCard({ devices, onAdded, onError }) {
     const [restoreFrom, setRestoreFrom] = useState(NEW_DEVICE);
     const [added, setAdded] = useState(NOTHING_ADDED);
     const [busy, setBusy] = useState(false);
-    const restorable = devices.filter((d) => !d.self && !d.cache.startsWith("removed"));
+    // A removed device stays listed: a restore that stopped after marking the old device
+    // removed and before making the link is made again from here (`inviteDevice` takes
+    // an already removed and frozen device as it is).
+    const restorable = devices.filter((d) => !d.self);
     const restoring = restoreFrom !== NEW_DEVICE;
 
     const handleAdd = () => {
@@ -71,7 +74,9 @@ export function AddDeviceCard({ devices, onAdded, onError }) {
                     <select id="new-device-restore" value={restoreFrom} onChange={(e) => setRestoreFrom(e.target.value)}>
                         <option value={NEW_DEVICE}>nothing: a new device</option>
                         {restorable.map((d) => (
-                            <option key={d.device} value={d.device}>{d.label || d.device}, whose data was lost</option>
+                            <option key={d.device} value={d.device}>
+                                {d.label || d.device}{d.cache.startsWith("removed") ? " (removed)" : ""}, whose data was lost
+                            </option>
                         ))}
                     </select>
                     <Button size="sm" alignSelf="flex-start" onClick={handleAdd} loading={busy} disabled={label.trim() === ""}>
