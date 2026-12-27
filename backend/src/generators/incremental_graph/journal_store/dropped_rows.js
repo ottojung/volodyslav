@@ -41,7 +41,7 @@ const UPPER = '\uFFFF';
  * @returns {JournalRanges}
  */
 function rangesOfJournal(journalDatabase) {
-    return { iterator: (options) => journalDatabase.entries(options) };
+    return { iterator: (options) => journalDatabase.entries(options), keepsEveryRow: journalDatabase.keepsEveryRow === true };
 }
 
 /** Thrown when a fetched range does not hold the rows its stub key names. */
@@ -93,13 +93,15 @@ function sequenceOfRecordKey(key) {
 }
 
 /**
- * The range stub covering `author`'s coordinate `sequence`, or `undefined`.
+ * The range stub covering `author`'s coordinate `sequence`, or `undefined`. A Journal
+ * that keeps every row (a Node database's) holds no range stub, so it is not read.
  * @param {JournalRanges} ranges
  * @param {string} author
  * @param {bigint} sequence
  * @returns {Promise<StoredRange | undefined>}
  */
 async function coveringRange(ranges, author, sequence) {
+    if (ranges.keepsEveryRow === true) return undefined;
     const prefix = RANGE_STUB_KEY_PREFIX + author + '|';
     const bound = prefix + encodeRecordCoordinate(sequence.toString()) + '|' + UPPER;
     for await (const [rawKey, rawText] of ranges.iterator({
@@ -125,6 +127,7 @@ async function coveringRange(ranges, author, sequence) {
  * @returns {Promise<boolean>}
  */
 async function overlapsDroppedRange(ranges, author, from, to) {
+    if (ranges.keepsEveryRow === true) return false;
     if (await coveringRange(ranges, author, from) !== undefined) return true;
     const prefix = RANGE_STUB_KEY_PREFIX + author + '|';
     const lower = prefix + encodeRecordCoordinate(from.toString());

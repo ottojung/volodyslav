@@ -48,6 +48,8 @@
  *
  * @typedef {object} JournalRanges
  * @property {(options: {gte: JournalKey, lte?: JournalKey, limit?: number, reverse?: boolean}) => AsyncIterable<[JournalKey, JournalText]>} iterator
+ * @property {boolean} [keepsEveryRow] - Set on a Journal none of whose rows is ever
+ *   dropped (a Node database's): its readers look for no range stub (`dropped_rows.js`).
  */
 
 const {

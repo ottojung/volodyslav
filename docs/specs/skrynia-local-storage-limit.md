@@ -379,6 +379,14 @@ it writes the header stub in the same batch. The header comes from the retained
 state itself, which holds every head's header, so nothing is fetched. It looks
 among the range stubs first, so a head outside every dropped range costs one
 seek there and no read of its record row (commits keep reading no head record).
+A Node database never drops a row, so its Journal says so (`keepsEveryRow`,
+set from the database's `ValueRows` on its typed Journal and on
+`replicaJournalSublevel`), and neither this check nor a reader's search for
+the range covering a missing coordinate (`coveringRange`,
+`overlapsDroppedRange` in `dropped_rows.js`) seeks at all there; a test
+counts the seeks of a Node database's saves and reads
+(`journal_node_range_seeks.test.js`). Before, a save of a synced Node
+device paid about 17 empty seeks, and a sync's reads of head records one more each.
 A header stub whose hash disagrees with the head refuses the batch. The x/y catch-up
 copies keys raw and writes no shards of its own; it can only give the inactive
 replica heads the active replica holds, and a drop writes header stubs for the

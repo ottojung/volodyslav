@@ -212,7 +212,9 @@ function assertNeverReplicaName(name) {
  * Database for storing Journal records and Journal committed-pair metadata.
  * Key: an opaque Journal storage key (see `journal_store/journal_database.js`)
  * Value: canonical current-format record text, or the JSON committed-pair metadata
- * @typedef {GenericDatabase<import('./types').JournalText, import('./types').JournalKey>} JournalDatabase
+ * `keepsEveryRow` is set on the Journal of a database none of whose rows is ever
+ * dropped (`ValueRows`).
+ * @typedef {GenericDatabase<import('./types').JournalText, import('./types').JournalKey> & { keepsEveryRow?: boolean }} JournalDatabase
  */
 
 /**
@@ -320,7 +322,9 @@ function buildSchemaStorage(namespaceSublevel, globalSublevel, version, valueRow
         valid: makeTypedDatabase(validSublevel),
         timestamps: makeTypedDatabase(timestampsSublevel),
         global: makeTypedDatabase(globalSublevel),
-        journal: makeTypedDatabase(journalSublevel),
+        journal: valueRows.keepsEveryRow
+            ? Object.assign(makeTypedDatabase(journalSublevel), { keepsEveryRow: true })
+            : makeTypedDatabase(journalSublevel),
     };
 }
 
@@ -1038,12 +1042,16 @@ class RootDatabaseClass {
      * A reader which needs ordered range iteration over a writer's own record keys, such
      * as the streaming synchronization/reset source, reads this sublevel rather than the
      * typed `journal` wrapper: the wrapper exposes point reads and key iteration, and the
-     * range iterator lives on the sublevel the wrapper wraps.
+     * range iterator lives on the sublevel the wrapper wraps. On a Node database, none of
+     * whose rows is ever dropped, it says so (`keepsEveryRow`), so its readers make no
+     * seek for range stubs (`journal_store/dropped_rows.js`).
      * @param {ReplicaName} name
-     * @returns {JournalSublevelType}
+     * @returns {JournalSublevelType & { keepsEveryRow: boolean }}
      */
     replicaJournalSublevel(name) {
-        return this.replicaNamespaceSublevel(name).sublevel('journal', { valueEncoding: declaredValueEncodingForSublevelName('journal') });
+        /** @type {JournalSublevelType} */
+        const sublevel = this.replicaNamespaceSublevel(name).sublevel('journal', { valueEncoding: declaredValueEncodingForSublevelName('journal') });
+        return Object.assign(sublevel, { keepsEveryRow: this._layout.valueRows.keepsEveryRow });
     }
 
     /**

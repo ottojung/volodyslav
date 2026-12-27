@@ -240,10 +240,13 @@ function makeBlobBackedValuesDatabase(valuesSublevel, blobs, accessTimes) {
 
 /**
  * How a database stores its `values` rows: `makeValuesDatabase` builds the `values`
- * database of one replica or staging namespace.
+ * database of one replica or staging namespace. `keepsEveryRow` says that nothing of
+ * the database is ever dropped (a Node database), neither a value nor a Journal row,
+ * so a reader of its Journal need not look for range stubs (`dropped_rows.js`).
  *
  * @typedef {object} ValueRows
  * @property {(valuesSublevel: SimpleSublevel<ComputedValue, NodeIdentifier>) => ValuesDatabase} makeValuesDatabase
+ * @property {boolean} keepsEveryRow
  */
 
 /**
@@ -268,7 +271,7 @@ function makeInlineValuesDatabase(valuesSublevel) {
  * @returns {ValueRows}
  */
 function inlineValueRows() {
-    return { makeValuesDatabase: (valuesSublevel) => makeInlineValuesDatabase(valuesSublevel) };
+    return { makeValuesDatabase: (valuesSublevel) => makeInlineValuesDatabase(valuesSublevel), keepsEveryRow: true };
 }
 
 /**
@@ -280,7 +283,10 @@ function inlineValueRows() {
 function sharedBlobValueRows(db, accessTimes) {
     /** @type {BlobsSublevel} */
     const blobs = db.sublevel(BLOBS_SUBLEVEL_NAME, { valueEncoding: declaredValueEncodingForSublevelName(BLOBS_SUBLEVEL_NAME) });
-    return { makeValuesDatabase: (valuesSublevel) => makeBlobBackedValuesDatabase(valuesSublevel, blobs, accessTimes) };
+    return {
+        makeValuesDatabase: (valuesSublevel) => makeBlobBackedValuesDatabase(valuesSublevel, blobs, accessTimes),
+        keepsEveryRow: false,
+    };
 }
 
 module.exports = {
