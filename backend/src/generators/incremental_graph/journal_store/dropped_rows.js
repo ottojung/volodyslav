@@ -35,6 +35,9 @@ const { rowsOfPassRange } = require('./fetched_ranges');
 
 const UPPER = '\uFFFF';
 
+/** The first coordinate of every writer's stream. */
+const FIRST_SEQUENCE = BigInt(1);
+
 /**
  * The range reads of a replica's journal, for a caller which holds its `JournalDatabase`.
  * @param {JournalDatabase} journalDatabase
@@ -114,6 +117,29 @@ async function coveringRange(ranges, author, sequence) {
             throw new DroppedRangeError('the range stub ' + key + ' is malformed');
         }
         return named.to >= sequence ? { key, author, from: named.from, to: named.to, stub } : undefined;
+    }
+    return undefined;
+}
+
+/**
+ * Where the first range stub of `author` that starts after `sequence` starts, or
+ * `undefined` when there is none.
+ * @param {JournalRanges} ranges
+ * @param {string} author
+ * @param {bigint} sequence
+ * @returns {Promise<bigint | undefined>}
+ */
+async function nextRangeFrom(ranges, author, sequence) {
+    if (ranges.keepsEveryRow === true) return undefined;
+    const prefix = RANGE_STUB_KEY_PREFIX + author + '|';
+    const lower = prefix + encodeRecordCoordinate((sequence + BigInt(1)).toString());
+    for await (const [rawKey] of ranges.iterator({ gte: stringToJournalKey(lower), lte: stringToJournalKey(prefix + UPPER), limit: 1 })) {
+        const key = journalKeyToString(rawKey);
+        const named = parseRangeStubKey(key);
+        if (named === undefined || named.author !== author) {
+            throw new DroppedRangeError('the range stub ' + key + ' is malformed');
+        }
+        return named.from;
     }
     return undefined;
 }
@@ -226,7 +252,11 @@ function rangeHolder(ranges, author, fetcher) {
 /**
  * One writer's rows `start..end` in coordinate order, dropped ones read from their
  * ranges. A stored row is yielded as it is stored, so a reader decodes and checks it as
- * before. A coordinate that is absent and covered by no range is skipped.
+ * before. A coordinate that is absent and covered by no range is skipped, and the rows
+ * after it are read on, from the next range or row. Coordinates start at 1, so a read
+ * from 0 starts there: a writer whose first rows are dropped, with no row left at 1, is
+ * read from its first range (the test round of Dec 27 met a reset that refused such a
+ * Journal as having a hole at 1).
  * @param {JournalRanges} ranges
  * @param {string} author
  * @param {bigint} start
@@ -236,7 +266,7 @@ function rangeHolder(ranges, author, fetcher) {
  */
 async function* resolvedRecordRows(ranges, author, start, end, fetcher) {
     const inRange = rangeHolder(ranges, author, fetcher);
-    let expected = start;
+    let expected = start < FIRST_SEQUENCE ? FIRST_SEQUENCE : start;
     /**
      * @param {bigint} until
      * @returns {AsyncGenerator<[JournalKey, string]>}
@@ -245,8 +275,9 @@ async function* resolvedRecordRows(ranges, author, start, end, fetcher) {
         while (expected < until) {
             const held = await inRange(expected);
             if (held === undefined) {
-                expected = until;
-                return;
+                const next = await nextRangeFrom(ranges, author, expected);
+                expected = next !== undefined && next < until ? next : until;
+                continue;
             }
             const last = held.range.to < until - BigInt(1) ? held.range.to : until - BigInt(1);
             for (let s = expected; s <= last; s += BigInt(1)) {

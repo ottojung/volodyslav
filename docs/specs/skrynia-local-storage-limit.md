@@ -493,6 +493,16 @@ come from the cache folder:
 | the tail merge, at 32 tail segments or 1 MiB | `skrynia/plan.js:152-157` | reads only rows in tail segments, which are never dropped |
 | the re-encoding after a migration | `plan.js:171-196`, called at `publish.js:209-213` | after a migration that carried stubs, fetches the dropped ranges from the cache folder in one streaming pass inside the publish (section "Migrations, rebuild and reset") |
 
+All of these that read a run of rows go through `resolvedRecordRows`
+(`journal_store/dropped_rows.js`). It reads from coordinate 1 even when asked
+from 0, and when no range covers a coordinate and no row holds it, it goes on
+from the next range or row rather than skipping to the next row, so a writer
+whose first records are dropped with no row left at 1 is read from its
+first range. Before the test round of Dec 27 it skipped from 0 straight to
+the first stored row, so a reader of the whole prefix refused such a Journal
+as having a hole at 1: the test round met it after a migration and a drop
+pass, and every reset after that refused.
+
 Each replica keeps its own Journal stubs; the drop pass drops a range in each
 replica whose rows pack to the same bytes, and both stubs name one cache
 object. Rows are packed only when unpacking gives back exactly the same rows
