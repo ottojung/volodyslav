@@ -144,17 +144,41 @@ function mediaItemOfParts(parts) {
         return undefined;
     }
     if (!/^[0-9]{4}-[0-9]{2}$/.test(month) || !/^[0-9]{2}$/.test(day) || !/^[A-Za-z0-9_-]+$/.test(eventId)) return undefined;
-    if (filename === '.' || filename === '..') return undefined;
+    if (filename === '.' || filename === '..' || filename.includes('/') || filename.includes('\\')) return undefined;
     return { month, day, eventId, filename };
 }
 
 /**
- * The media item an assets path names, such as `/2027-01/05/<eventId>/photo.jpg`.
+ * A path segment of an URL decoded, or `undefined` when it is not valid percent-encoding.
+ * @param {string} segment
+ * @returns {string | undefined}
+ */
+function decodedSegment(segment) {
+    try {
+        return decodeURIComponent(segment);
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * The media item an assets path names, such as `/2027-01/05/<eventId>/photo.jpg`, or
+ * `undefined` for any other path. A segment is decoded after the path is split, so a
+ * filename whose decoded form holds `/` or `\` (`%2F`, `%5C`), which could reach out of
+ * the event's folder, names no media item, and neither does a segment that is not valid
+ * percent-encoding.
  * @param {string} relativePath
  * @returns {MediaItem | undefined}
  */
 function mediaItemOfPath(relativePath) {
-    return mediaItemOfParts(relativePath.split('/').filter((p) => p !== '').map(decodeURIComponent));
+    const decoded = relativePath.split('/').filter((p) => p !== '').map(decodedSegment);
+    /** @type {Array<string>} */
+    const parts = [];
+    for (const part of decoded) {
+        if (part === undefined) return undefined;
+        parts.push(part);
+    }
+    return mediaItemOfParts(parts);
 }
 
 /**

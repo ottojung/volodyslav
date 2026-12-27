@@ -18,6 +18,22 @@ const { NEEDS_VAU_PLACE_MESSAGE } = require("./needs_vau_place");
 /** @typedef {import('../capabilities/root').Capabilities} Capabilities */
 
 /**
+ * Whether an assets path is not valid percent-encoding, so it names no file. A segment
+ * that decodes to a `/` or `\` names no media item either (`mediaItemOfPath`), so it
+ * is never fetched from vau.place, and the static files answer it as before.
+ * @param {string} requestPath
+ * @returns {boolean}
+ */
+function isMalformedPath(requestPath) {
+    try {
+        decodeURIComponent(requestPath);
+        return false;
+    } catch {
+        return true;
+    }
+}
+
+/**
  * Call `release` once the response is sent or abandoned: the browser's express answers
  * `onFinish`, Node's emits `finish` or `close`.
  * @param {express.Response} res
@@ -42,6 +58,10 @@ function makeRouter(capabilities) {
     const router = express.Router();
     const assetsDir = capabilities.environment.eventLogAssetsDirectory();
     router.use("/assets", async (req, res, next) => {
+        if (isMalformedPath(req.path)) {
+            res.status(400).json({ error: "This is not the path of a file." });
+            return;
+        }
         const item = skryniaSync.mediaItemOfPath(req.path);
         /** @type {boolean} */
         let dropped = false;

@@ -99,7 +99,11 @@ device's other new entries until it finishes.
   downloads a file this device lacks before serving it
   (`skryniaSync.fetchMissingMedia`). In a browser, the service worker
   (`frontend/src/sw.js`) hands such a request from an `<img>`, `<audio>` or
-  link to the tab that runs the engine.
+  link to the tab that runs the engine. A path names a media file only as
+  `<YYYY-MM>/<DD>/<eventId>/<name>` with each segment decoded after the
+  split, and a name that decodes to hold `/` or `\` names none
+  (`mediaItemOfPath`), so nothing is fetched or written outside its event's
+  folder; a path that is not valid percent-encoding is answered 400.
 - `GET /entries/:id/assets` lists the files this device holds and, on this
   transport, the files whose manifests the store holds for the event
   (`skryniaSync.storedEventMedia`), so a photo taken on another device shows
