@@ -35,6 +35,7 @@ const stateCodec = require("./state_codec");
 /** @typedef {import('./memory_store').MemoryGrantStore} MemoryGrantStore */
 /** @typedef {import('./plan').AuthorLayout} AuthorLayout */
 /** @typedef {import('./plan').RecordTexts} RecordTexts */
+/** @typedef {import('./plan').UnchangedRun} UnchangedRun */
 /** @typedef {import('./settings').TransportSettings} TransportSettings */
 /** @typedef {import('./settings').DeviceTokens} DeviceTokens */
 /** @typedef {import('./state_codec').DeviceState} DeviceState */

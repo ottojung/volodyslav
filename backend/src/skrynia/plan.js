@@ -161,27 +161,65 @@ async function extendLayout(author, previous, previousEnd, end, texts) {
 }
 
 /**
+ * Whether the records `start..end` of an author are known to be exactly the records a
+ * published segment over those coordinates holds, without reading them.
+ * @typedef {(start: bigint, end: bigint) => Promise<boolean>} UnchangedRun
+ */
+
+/**
  * Re-encode every segment and page of `layout` from local records along the same
- * boundaries, for a database version whose records may have other bytes.
+ * boundaries, for a database version whose records may have other bytes. A segment
+ * whose records `unchanged` vouches for keeps its reference and is not read: the
+ * publisher's local records there may not be held locally at all. Re-encoded and kept
+ * segments never mix with changed ones, because a run is vouched for only when the
+ * records kept their bytes, and then every segment encodes to the bytes it had.
  * @param {string} author
  * @param {AuthorLayout} layout
  * @param {RecordTexts} texts
+ * @param {UnchangedRun} [unchanged]
  * @returns {Promise<{ layout: AuthorLayout, objects: Array<PlannedObject> }>}
  */
-async function reencodeLayout(author, layout, texts) {
+async function reencodeLayout(author, layout, texts, unchanged = async () => false) {
     /** @type {Array<PlannedObject>} */
     const objects = [];
+    let kept = false;
+    let changed = false;
     /**
-     * @param {Array<SegmentRef>} refs
+     * @param {Array<SegmentRef>} refs - Consecutive segments, all read again.
      * @returns {Promise<Array<SegmentRef>>}
      */
-    const again = async (refs) => {
+    const cutAgain = async (refs) => {
         const first = refs[0];
         const last = refs[refs.length - 1];
         if (first === undefined || last === undefined) return [];
         const bounds = refs.map((r) => ({ start: BigInt(r.start), end: BigInt(r.end) }));
         const cut = await cutSegments(author, BigInt(first.start), BigInt(last.end), texts, objects, bounds);
+        cut.forEach((c, index) => { if (c.ref.sha !== refs[index]?.sha) changed = true; });
         return cut.map((c) => c.ref);
+    };
+    /**
+     * @param {Array<SegmentRef>} refs
+     * @returns {Promise<Array<SegmentRef>>}
+     */
+    const again = async (refs) => {
+        /** @type {Array<SegmentRef>} */
+        const out = [];
+        /** @type {Array<SegmentRef>} */
+        let run = [];
+        for (const ref of refs) {
+            if (await unchanged(BigInt(ref.start), BigInt(ref.end))) {
+                out.push(...await cutAgain(run), { ...ref });
+                run = [];
+                kept = true;
+            } else {
+                run.push(ref);
+            }
+        }
+        out.push(...await cutAgain(run));
+        if (kept && changed) {
+            throw new Error(`planning ${author}: a segment kept as published lies beside records whose bytes changed`);
+        }
+        return out;
     };
     /** @type {AuthorLayout} */
     const out = { pages: [], sealed: await again(layout.sealed), tail: await again(layout.tail) };

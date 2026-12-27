@@ -30,7 +30,7 @@ const {
 } = require("../src/generators/incremental_graph");
 const { makeJournalFormatCodec } = require("../src/generators/incremental_graph/migration_codec");
 const { fromDays } = require("../src/datetime/duration");
-const { nodeDefs, scenario, seededRandom, viewOf } = require("./storage_limit_scenario");
+const { nodeDefs, published, scenario, seededRandom, viewOf } = require("./storage_limit_scenario");
 const { dropPass, sync, switchTo, withDb } = require("./storage_limit_helpers");
 
 jest.setTimeout(1800000);
@@ -129,13 +129,14 @@ async function fetchesDuring(procedure) {
  * `codec`, as both devices take up a new release, and then both synchronize again, with
  * the same randomness in every run. A codec that rewrites records leaves the two
  * unable to synchronize until both have migrated. `beforeMigration` runs just before
- * engine `a` migrates, and the hashes of the cache objects its migration read go to
- * `fetched`.
- * @param {{ a: *, b: * }} run
+ * engine `a` migrates, the hashes of the cache objects its migration read go to
+ * `fetched`, and those its first publish after the migration read to `publishFetched`.
+ * The answer holds the views and everything vau.place holds outside the cache folders.
+ * @param {{ a: *, b: *, world: * }} run
  * @param {*} codec
- * @param {{ fetched?: Array<string>, beforeMigration?: () => Promise<void> }} [options]
+ * @param {{ fetched?: Array<string>, publishFetched?: Array<string>, beforeMigration?: () => Promise<void> }} [options]
  */
-async function migratedAndSynced({ a, b }, codec, options = {}) {
+async function migratedAndSynced({ a, b, world }, codec, options = {}) {
     const spy = jest.spyOn(globalThis.crypto, "getRandomValues").mockImplementation(seededRandom(11));
     try {
         await sync(a);
@@ -149,10 +150,13 @@ async function migratedAndSynced({ a, b }, codec, options = {}) {
         await migrate(b, codec);
         const migrated = await viewOf(a, b);
         // Engine `b` has not published at the running version yet, so importing it fails, and only that.
-        await sync(a).catch((error) => { if (!isSyncMergeAggregateError(error)) throw error; });
+        const publishFetched = await fetchesDuring(async () => {
+            await sync(a).catch((error) => { if (!isSyncMergeAggregateError(error)) throw error; });
+        });
+        options.publishFetched?.push(...publishFetched);
         await sync(b);
         await sync(a);
-        return { migrated, synced: await viewOf(a, b) };
+        return { migrated, synced: await viewOf(a, b), published: published(world) };
     } finally {
         spy.mockRestore();
     }
@@ -179,22 +183,29 @@ describe("a version migration of a browser database with dropped data", () => {
         expected.rewriting = await migratedAndSynced(await scenario(undefined), rewritingCodec());
     });
 
-    test("under the identity codec it carries every dropped value as its stub and fetches none", async () => {
+    test("under the identity codec it carries every dropped value as its stub, fetches each dropped range once, and its first publish fetches nothing", async () => {
         const run = await droppedRun();
         /** @type {Array<string>} */
         let dropped = [];
         /** @type {Array<string>} */
         const fetched = [];
+        /** @type {Array<string>} */
+        const publishFetched = [];
         const result = await migratedAndSynced(run, makeIdentityJournalFormatCodec(), {
             fetched,
+            publishFetched,
             beforeMigration: async () => { dropped = (await activeRows(run.a)).dropped; },
         });
+        // What vau.place holds outside the cache folders is byte for byte what a browser that never dropped publishes.
         expect(result).toEqual(expected.identity);
         expect(dropped.length).toBeGreaterThan(2);
         expect(fetched.filter((sha256) => dropped.includes(sha256))).toEqual([]);
-        // Its whole-history scans read dropped Journal ranges record by record, and fetch each range once.
+        // Its whole-history checks (the allocator witness scan, the merge folds, the repair
+        // and the verification) read every record, so they fetch each dropped range, once.
         expect(fetched.length).toBeGreaterThan(0);
         expect(fetched.length).toBe(new Set(fetched).size);
+        // The publish keeps every published segment over a dropped row as it is.
+        expect(publishFetched).toEqual([]);
         expect({ a: await lost(run.a), b: await lost(run.b) }).toEqual({ a: [], b: [] });
     });
 
@@ -246,7 +257,10 @@ describe("a version migration of a browser database with dropped data", () => {
     });
 
     test.each([
-        ["the identity codec", "identity"],
+        // Even an identity migration reads every record in its whole-history checks, and
+        // the dropped Journal ranges come from the cache folder: an update after drops
+        // waits for a connection.
+        ["the identity codec, after Journal drops", "identity"],
         ["a codec that rewrites values", "rewriting"],
     ])("offline under %s it needs vau.place, leaves the old replica as it was, and completes online", async (_name, kind) => {
         const codecOf = kind === "identity" ? makeIdentityJournalFormatCodec : rewritingCodec;
