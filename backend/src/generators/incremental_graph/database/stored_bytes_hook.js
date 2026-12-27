@@ -41,6 +41,7 @@ const {
     utf8ByteLength,
 } = require('./stored_bytes');
 const { countRange, rewriteAfterClear } = require('./stored_bytes_recount');
+const stubIndex = require('./stub_index');
 
 /** @typedef {import('./types').RootLevelType} RootLevelType */
 /** @typedef {import('./stored_bytes').StoredBytesState} StoredBytesState */
@@ -117,6 +118,14 @@ class BatchDeltaClass {
     driftBytes = 0;
     /** @type {Map<string, number | undefined>} */
     priorSizes = new Map();
+    /** @type {Map<string, string | undefined>} */
+    priorStubs = new Map();
+    /**
+     * The hashes whose last naming row the batch overwrote or deleted. Their blobs are
+     * deleted at the batch's end, unless a later operation of the batch names them again.
+     * @type {Set<string>}
+     */
+    released = new Set();
 }
 
 /**
@@ -288,6 +297,36 @@ function knownPriorBytes(op) {
 }
 
 /**
+ * Delete, through `add`, the stored blobs among `released` that no row names now.
+ * @param {StoredBytesCounting} counting
+ * @param {Iterable<string>} released
+ * @param {(extra: Record<string, unknown>) => void} add
+ */
+function deleteUnnamedBlobs(counting, released, add) {
+    for (const key of stubIndex.unnamedStoredBlobKeys(requireState(counting), released)) {
+        add({ type: 'del', key, keyEncoding: 'utf8' });
+        countDelete(counting, key, add, undefined);
+    }
+}
+
+/**
+ * Record which blob the `values` row at `rawKey` names after this operation. A blob
+ * whose last name goes is deleted at the end of the batch (`BatchDeltaClass.released`),
+ * or at once by a write outside a batch, so no write leaves a blob nothing names.
+ * @param {StoredBytesCounting} counting
+ * @param {string} rawKey
+ * @param {string | undefined} sha256
+ * @param {(extra: Record<string, unknown>) => void} add
+ */
+function nameBlob(counting, rawKey, sha256, add) {
+    const delta = counting.delta;
+    const released = stubIndex.nameBlob(requireState(counting), rawKey, sha256, add, delta?.priorStubs);
+    if (released === undefined) return;
+    if (delta !== undefined) delta.released.add(released);
+    else deleteUnnamedBlobs(counting, [released], add);
+}
+
+/**
  * The prewrite hook's work for one operation.
  * @param {StoredBytesCounting} counting
  * @param {HookOperation} op
@@ -297,6 +336,8 @@ function hookOperation(counting, op, add) {
     const rawKey = rawKeyOf(op);
     if (rawKey.startsWith(STORAGE_PREFIX)) {
         if (op[TOTAL_OPERATION] === true) {
+            const delta = counting.delta;
+            if (delta !== undefined) deleteUnnamedBlobs(counting, delta.released, add);
             op['value'] = totalText(requireState(counting));
             op['valueEncoding'] = 'utf8';
         }
@@ -308,22 +349,31 @@ function hookOperation(counting, op, add) {
     if (isUncountedKey(rawKey)) {
         return;
     }
+    const valuesRow = VALUES_ROW_PREFIXES.some((prefix) => rawKey.startsWith(prefix));
     if (op['type'] === 'del') {
         countDelete(counting, rawKey, add, knownPriorBytes(op));
+        if (valuesRow) nameBlob(counting, rawKey, undefined, add);
         return;
     }
     const { stored, format } = encodeInPlace(op);
     let row = stored;
     const valueBytes = storedByteLength(stored);
-    if (valueBytes >= VALUE_BLOB_THRESHOLD_BYTES && VALUES_ROW_PREFIXES.some((prefix) => rawKey.startsWith(prefix))) {
+    /** @type {string | undefined} */
+    let named = undefined;
+    if (valueBytes >= VALUE_BLOB_THRESHOLD_BYTES && valuesRow) {
         const sha256 = crypto.createHash('sha256').update(stored).digest('hex');
         const blobKey = '!' + BLOBS_SUBLEVEL_NAME + '!' + sha256;
         add({ type: 'put', key: blobKey, value: stored, keyEncoding: 'utf8', valueEncoding: format });
         countPut(counting, blobKey, utf8ByteLength(blobKey) + valueBytes, add, undefined);
         row = inFormat(valueStubText(sha256, valueBytes), format);
         op['value'] = row;
+        named = sha256;
+    } else if (valuesRow) {
+        // A stub copied as a row (the replica catch-up, a migration's carry) names its blob too.
+        named = stubIndex.stubHashOfStored(stored);
     }
     countPut(counting, rawKey, utf8ByteLength(rawKey) + storedByteLength(row), add, knownPriorBytes(op));
+    if (valuesRow) nameBlob(counting, rawKey, named, add);
 }
 
 /**
@@ -345,6 +395,7 @@ async function takeBack(counting, delta) {
             state.sizes.set(rawKey, prior);
         }
     }
+    stubIndex.takeBackStubs(state, delta.priorStubs);
     await counting.rawBatch([{ type: 'put', key: RECOUNT_KEY, value: 'true', keyEncoding: 'utf8', valueEncoding: 'utf8' }])
         .catch(() => undefined);
 }
@@ -407,9 +458,13 @@ function installStoredBytesCounting(db, accessTimes) {
         valueIndexWrites += 1;
         storedWrites += 1;
         await counting.rawBatch([{ type: 'put', key: RECOUNT_KEY, value: 'true', keyEncoding: 'utf8', valueEncoding: 'utf8' }]);
-        const removed = await countRange(db, options);
+        const state = requireState(counting);
+        const removed = await countRange(db, options, (rawKey) => stubIndex.isIndexedKey(state, rawKey));
         await Reflect.apply(previousClear, db, args);
-        await rewriteAfterClear(requireState(counting), counting.rawBatch, removed);
+        // The stub rows cleared take their names with them; a blob left with none goes too.
+        const stubs = stubIndex.afterClear(state, removed.noticed);
+        await rewriteAfterClear(state, counting.rawBatch, removed, stubs.operations);
+        if (stubs.rebuild) await stubIndex.rebuildStubIndex(db, counting.rawBatch, state);
     }
     Object.defineProperty(db, 'batch', { value: countedBatch, writable: true, configurable: true });
     Object.defineProperty(db, 'clear', { value: countedClear, writable: true, configurable: true });

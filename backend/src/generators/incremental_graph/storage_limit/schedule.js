@@ -9,14 +9,14 @@
  *   pull holds the graph; an entry save that comes while a step holds the lock waits.
  * - The cache cleanup runs after a successful synchronization, at most once a day, and
  *   inside a pass when the cache folder is full.
- * - Blobs no value names any more are deleted by the tick and after a synchronization at
- *   most once an hour, when this process wrote since the last time; before every pass,
- *   whenever the total is over the limit; and before every report (`tidyIfWritten`,
- *   `tidyBeforeCounting`). Finding them scans every `values` row, so it is not done on
- *   every tick after a save; garbage counted meanwhile only raises the total, which is
- *   measured again after a collection before a pass starts. A tick that finds nothing
- *   written since opens no database: it reads the count kept from the last time
- *   (`knownStoredBytesUsage`).
+ * - The write hook deletes a blob in the batch that takes its last name away
+ *   (`database/stub_index.js`). The full scan for blobs no value names, the safety net,
+ *   runs on the tick and after a synchronization at most once an hour, when this
+ *   process wrote since the last time; before every pass, whenever the total is over
+ *   the limit; and before every report (`tidyIfWritten`, `tidyBeforeCounting`). It
+ *   reads every `values` row, so it is not done on every tick after a save. A tick that
+ *   finds nothing written since opens no database: it reads the count kept from the
+ *   last time (`knownStoredBytesUsage`).
  * - Access times not yet written out are written after five idle minutes, and when the
  *   page goes away (`writeOutAccessTimes`), as a best effort.
  */

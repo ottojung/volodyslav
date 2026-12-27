@@ -8,6 +8,7 @@
 
 // Node's Level loads before `fs` is replaced, as the browser build loads browser-level.
 require("level");
+const crypto = require("crypto");
 
 jest.doMock("fs", () => require("../src/browser/shims/fs"));
 jest.doMock("express", () => require("../src/browser/shims/express"));
@@ -18,6 +19,7 @@ const { makeConcreteNodeCache } = require("../src/generators/incremental_graph/l
 const registry = require("../src/generators/incremental_graph/journal_store/retained_registry");
 const { fromMinutes } = require("../src/datetime/duration");
 const { makeSkryniaWorld } = require("./skrynia_helpers");
+const { measureStoredBytes } = require("../src/generators/incremental_graph/database/stored_bytes_recount");
 const { KEPT_LOCAL, bytesOf, capture, openBrowser, sync, switchTo, withDb, withGraph } = require("./storage_limit_helpers");
 
 jest.setTimeout(600000);
@@ -49,6 +51,25 @@ async function blobCounts(engine) {
         const named = await storage.namedValueBlobs();
         const stored = [...storage.storedBlobs().keys()];
         return { stored: stored.length, named: stored.filter((sha256) => named.has(sha256)).length };
+    });
+}
+
+/** How many blobs `plant` has written, so each is new. */
+let planted = 0;
+
+/**
+ * Write `count` blobs no value names, as a version without the write hook's index left
+ * them: the write hook itself deletes a blob with its last name, so none arises otherwise.
+ * @param {*} engine
+ * @param {number} count
+ */
+async function plant(engine, count) {
+    await withDb(engine, async (db) => {
+        for (let i = 0; i < count; i += 1) {
+            planted += 1;
+            const text = JSON.stringify({ type: "entry_description", description: "garbage " + String(planted) + "g".repeat(6000) });
+            await db.browserStorage().restoreLocalBlob(crypto.createHash("sha256").update(text, "utf8").digest("hex"), text);
+        }
     });
 }
 
@@ -176,18 +197,31 @@ describe("the storage report", () => {
 });
 
 describe("blobs no value names any more", () => {
-    test("are deleted, without a synchronization, before the report counts, before a pass counts, and on the tick", async () => {
+    test("never arise from saves: each rewrite deletes the blob it replaces", async () => {
+        const { a } = await syncedEngine();
+        const before = await blobCounts(a);
+        expect(before.stored).toBe(before.named);
+        await rewrite(a, "n0", 10);
+        expect(await blobCounts(a)).toEqual(before);
+        const usage = await withDb(a, async (db) => db.storedBytesUsage());
+        const measured = await withDb(a, async (db) => await measureStoredBytes(db.db));
+        expect(usage.blobBytes).toBe(measured.blobBytes);
+    });
+
+    test("left over are deleted, without a synchronization, before the report counts, before a pass counts, and on the tick", async () => {
         const { a, schedule } = await syncedEngine();
-        await rewrite(a, "n0", 4);
+        await plant(a, 3);
+        await rewrite(a, "n0", 1);
         const rewritten = await blobCounts(a);
-        expect(rewritten.stored - rewritten.named).toBeGreaterThanOrEqual(3);
+        expect(rewritten.stored - rewritten.named).toBe(3);
         switchTo(a);
         const counted = (await schedule.report()).counted;
         expect(await blobCounts(a)).toEqual({ stored: rewritten.named, named: rewritten.named });
         switchTo(a);
         expect((await browserStorage.storedBytesUsage(a.capabilities)).storedBytes).toBe(counted.storedBytes);
 
-        await rewrite(a, "n1", 3);
+        await plant(a, 2);
+        await rewrite(a, "n1", 1);
         expect((await blobCounts(a)).stored).toBeGreaterThan(rewritten.named);
         switchTo(a);
         const pass = await storageLimit.runDropPass(a.capabilities, { limitBytes: 1e12, keptLocal: KEPT_LOCAL });
@@ -196,7 +230,8 @@ describe("blobs no value names any more", () => {
         switchTo(a);
         expect(pass.before).toBe((await browserStorage.storedBytesUsage(a.capabilities)).storedBytes);
 
-        await rewrite(a, "n2", 2);
+        await plant(a, 2);
+        await rewrite(a, "n2", 1);
         expect((await blobCounts(a)).stored).toBeGreaterThan(afterPass.named);
         switchTo(a);
         await schedule.tick();
@@ -207,7 +242,8 @@ describe("blobs no value names any more", () => {
     test("are collected by the tick at most once an hour, and before a pass whenever the total is over the limit", async () => {
         const { a, schedule } = await syncedEngine();
         await schedule.tick();
-        await rewrite(a, "n0", 3);
+        await plant(a, 3);
+        await rewrite(a, "n0", 1);
         switchTo(a);
         await schedule.tick();
         const waiting = await blobCounts(a);
@@ -217,7 +253,8 @@ describe("blobs no value names any more", () => {
         await schedule.tick();
         const collected = await blobCounts(a);
         expect(collected.stored).toBe(collected.named);
-        await rewrite(a, "n1", 3);
+        await plant(a, 3);
+        await rewrite(a, "n1", 1);
         switchTo(a);
         const withGarbage = (await browserStorage.storedBytesUsage(a.capabilities)).storedBytes;
         await storageLimit.writeStorageLimit(a.capabilities, withGarbage - 1);
@@ -228,7 +265,8 @@ describe("blobs no value names any more", () => {
 
     test("alone start no pass, and a pass that would only find them is not shown", async () => {
         const { a, schedule } = await syncedEngine();
-        await rewrite(a, "n0", 6);
+        await plant(a, 6);
+        await rewrite(a, "n0", 1);
         switchTo(a);
         const withGarbage = (await browserStorage.storedBytesUsage(a.capabilities)).storedBytes;
         await storageLimit.writeStorageLimit(a.capabilities, withGarbage - 1);

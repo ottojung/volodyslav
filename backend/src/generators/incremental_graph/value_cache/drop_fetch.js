@@ -198,6 +198,8 @@ async function fetchBlobWith(capabilities, sha256, exclusive, bytes = undefined)
     try {
         const local = await exclusive(async (_db, storage) => {
             if (await storage.readLocalBlob(sha256) !== undefined) return { present: true, size: 0 };
+            // A value replaced since its stub was read took the blob's last name away: nothing to fetch.
+            if (!storage.blobIsNamed(sha256)) return undefined;
             if (bytes !== undefined) return { present: false, size: bytes };
             const rows = await storage.valueRowsNamingBlob(sha256);
             const size = rows[0]?.stub.bytes;
@@ -225,9 +227,12 @@ async function fetchBlobWith(capabilities, sha256, exclusive, bytes = undefined)
         }
         const rebuilt = text;
         const written = rebuilt === undefined ? false : await exclusive(async (_db, storage) => {
+            // A blob whose last name went while it was fetched is not written back as garbage.
+            if (!storage.blobIsNamed(sha256)) return 'unnamed';
             await storage.restoreLocalBlob(sha256, rebuilt);
             return true;
         });
+        if (written === 'unnamed') return 'unnamed';
         if (written !== true) {
             await rememberLostItem(store, sha256, local.size);
             throw new CacheItemLostError(sha256);

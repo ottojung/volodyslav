@@ -99,18 +99,23 @@ async function* rawKeys(db, range) {
  * @property {number} bytes
  * @property {number} blobBytes
  * @property {Map<string, number>} recorded - The rows of `RECORDED_ROW_BYTES` or more.
+ * @property {Array<string>} noticed - The keys the caller asked to be told of.
  */
 
 /**
  * Count the rows a range holds, leaving out the uncounted ones (`UNCOUNTED_PREFIXES`).
  * @param {RootLevelType} db
  * @param {Record<string, unknown>} range
+ * @param {(rawKey: string) => boolean} [notice] - Which keys to list in `noticed`, counted or not.
  * @returns {Promise<CountedRows>}
  */
-async function countRows(db, range) {
+async function countRows(db, range, notice = () => false) {
     /** @type {CountedRows} */
-    const counted = { bytes: 0, blobBytes: 0, recorded: new Map() };
+    const counted = { bytes: 0, blobBytes: 0, recorded: new Map(), noticed: [] };
     for await (const [key, value] of rawRows(db, range)) {
+        if (notice(key)) {
+            counted.noticed.push(key);
+        }
         if (isUncountedKey(key)) {
             continue;
         }
@@ -150,10 +155,11 @@ function rangeOfClearOptions(options) {
  * Count what a range clear with these options is about to remove.
  * @param {RootLevelType} db
  * @param {unknown} options
+ * @param {(rawKey: string) => boolean} [notice] - Which keys of the range to list in `noticed`.
  * @returns {Promise<CountedRows>}
  */
-async function countRange(db, options) {
-    return await countRows(db, rangeOfClearOptions(options));
+async function countRange(db, options, notice = undefined) {
+    return await countRows(db, rangeOfClearOptions(options), notice);
 }
 
 /**
@@ -165,28 +171,30 @@ async function countRange(db, options) {
  * @returns {Promise<void>}
  */
 async function writeEndingWithTotal(rawBatch, state, operations) {
-    const closing = [
-        { type: 'put', key: TOTAL_KEY, value: totalText(state), keyEncoding: 'utf8', valueEncoding: 'utf8' },
-        { type: 'del', key: RECOUNT_KEY, keyEncoding: 'utf8' },
-    ];
     for (let start = 0; start < operations.length; start += RECOUNT_BATCH_SIZE) {
         await rawBatch(operations.slice(start, start + RECOUNT_BATCH_SIZE));
     }
-    await rawBatch(closing);
+    // The total is read only now: a delete among the operations is counted as it is written.
+    await rawBatch([
+        { type: 'put', key: TOTAL_KEY, value: totalText(state), keyEncoding: 'utf8', valueEncoding: 'utf8' },
+        { type: 'del', key: RECOUNT_KEY, keyEncoding: 'utf8' },
+    ]);
 }
 
 /**
- * Take a cleared range out of the count, once the clear is done.
+ * Take a cleared range out of the count, once the clear is done, and write `extra`
+ * (which the write hook counts) before the total.
  * @param {StoredBytesState} state
  * @param {RawBatch} rawBatch
  * @param {CountedRows} removed
+ * @param {ReadonlyArray<Record<string, unknown>>} [extra]
  * @returns {Promise<void>}
  */
-async function rewriteAfterClear(state, rawBatch, removed) {
+async function rewriteAfterClear(state, rawBatch, removed, extra = []) {
     state.bytes -= removed.bytes;
     state.blobBytes -= removed.blobBytes;
     /** @type {Array<Record<string, unknown>>} */
-    const operations = [];
+    const operations = [...extra];
     for (const rawKey of removed.recorded.keys()) {
         state.sizes.delete(rawKey);
         operations.push({ type: 'del', key: sizeKeyFor(rawKey), keyEncoding: 'utf8' });

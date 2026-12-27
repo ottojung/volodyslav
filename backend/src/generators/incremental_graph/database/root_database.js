@@ -1471,10 +1471,10 @@ class RootDatabaseClass {
     /**
      * Delete the blobs no stub names (`stored_bytes_open.js`). A Node database has none.
      * The caller holds the exclusive ("holiday") lock.
-     * @returns {Promise<{ removedBlobs: number }>}
+     * @returns {Promise<{ removedBlobs: number, indexChanged: number }>}
      */
     async collectUnusedBlobs() {
-        return this._layout.kind === 'browser' ? await this._layout.storage.collectUnusedBlobs() : { removedBlobs: 0 };
+        return this._layout.kind === 'browser' ? await this._layout.storage.collectUnusedBlobs() : { removedBlobs: 0, indexChanged: 0 };
     }
 
     /**

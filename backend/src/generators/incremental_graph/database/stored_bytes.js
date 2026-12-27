@@ -152,6 +152,16 @@ class StoredBytesStateClass {
     /** @type {Map<string, number>} */
     sizes = new Map();
     /**
+     * The hash each stub row names, by the row's raw key (`stub_index.js`).
+     * @type {Map<string, string>}
+     */
+    stubs = new Map();
+    /**
+     * How many stub rows name each hash; a hash no row names is absent.
+     * @type {Map<string, number>}
+     */
+    blobRefs = new Map();
+    /**
      * The count of writes to value-index rows (`valueIndexWriteCount`) when the blobs no
      * stub names were last deleted, or `undefined` before that: held in memory only.
      * @type {number | undefined}

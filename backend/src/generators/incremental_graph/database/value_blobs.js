@@ -33,6 +33,13 @@ const { valueItemName } = require('./access_times');
 /** A `values` row of this many stored bytes or more is kept in the `blobs` table. */
 const VALUE_BLOB_THRESHOLD_BYTES = 4096;
 
+/**
+ * How many times a read that found a stub without its blob reads the row again. A write
+ * that replaces the row between the two reads deletes the blob with its last name
+ * (`stub_index.js`), so the row read again names what the read should answer.
+ */
+const ROW_REREADS = 3;
+
 /** The root-level sublevel holding the bytes of large value rows, keyed by SHA-256. */
 const BLOBS_SUBLEVEL_NAME = 'blobs';
 
@@ -172,11 +179,23 @@ function valueStubOfText(text) {
 function makeBlobBackedValuesDatabase(valuesSublevel, blobs, accessTimes) {
     const rows = makeTypedDatabase(valuesSublevel);
     /**
+     * The row at `key` read again when it no longer names `sha256`, or `undefined` when
+     * it still does, so the blob is missing because it was dropped.
+     * @param {NodeIdentifier} key
+     * @param {string} sha256
+     * @returns {Promise<{ value: ComputedValue | undefined } | undefined>}
+     */
+    async function replaced(key, sha256) {
+        const again = await rows.get(key);
+        return parseValueStub(again)?.sha256 === sha256 ? undefined : { value: again };
+    }
+    /**
      * @param {NodeIdentifier} key
      * @param {ComputedValue | undefined} value
+     * @param {number} [rereads] - How many times the row was read again already.
      * @returns {Promise<ComputedValue | undefined>}
      */
-    async function resolve(key, value) {
+    async function resolve(key, value, rereads = 0) {
         const stub = parseValueStub(value);
         if (stub === undefined) {
             return value;
@@ -185,6 +204,10 @@ function makeBlobBackedValuesDatabase(valuesSublevel, blobs, accessTimes) {
         if (blob !== undefined) {
             accessTimes.touch(valueItemName(stub.sha256));
             return blob;
+        }
+        const newer = rereads < ROW_REREADS ? await replaced(key, stub.sha256) : undefined;
+        if (newer !== undefined) {
+            return await resolve(key, newer.value, rereads + 1);
         }
         const fetcher = currentValueItemFetcher();
         if (fetcher === undefined) {
@@ -210,14 +233,17 @@ function makeBlobBackedValuesDatabase(valuesSublevel, blobs, accessTimes) {
             await valuesSublevel.put(key, { stub: 1, sha256: stub.sha256, bytes: stub.bytes }, options);
         },
         droppedStub: async (key) => {
-            const stub = parseValueStub(await rows.get(key));
-            if (stub === undefined) {
-                return undefined;
+            let value = await rows.get(key);
+            for (let rereads = 0; ; rereads += 1) {
+                const stub = parseValueStub(value);
+                if (stub === undefined) return undefined;
+                for await (const found of blobs.keys({ gte: stub.sha256, lte: stub.sha256 })) {
+                    if (found === stub.sha256) return undefined;
+                }
+                const newer = rereads < ROW_REREADS ? await replaced(key, stub.sha256) : undefined;
+                if (newer === undefined) return stub;
+                value = newer.value;
             }
-            for await (const found of blobs.keys({ gte: stub.sha256, lte: stub.sha256 })) {
-                if (found === stub.sha256) return undefined;
-            }
-            return stub;
         },
         put: (key, value) => rows.put(key, value),
         noFlushPut: (key, value) => rows.noFlushPut(key, value),

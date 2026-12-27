@@ -12,6 +12,7 @@ const { BLOBS_PREFIX } = require('./stored_bytes');
 const { FETCHED_PREFIX, USED_PREFIX, parseAccessRows } = require('./access_times');
 const blobRows = require('./value_blob_rows');
 const journalRows = require('./journal_rows_raw');
+const { loadStubIndex, rebuildStubIndex } = require('./stub_index');
 
 /** @typedef {import('./types').RootLevelType} RootLevelType */
 /** @typedef {import('./journal_rows_raw').JournalRowChange} JournalRowChange */
@@ -83,7 +84,7 @@ class BrowserStorageClass {
         const location = this.db.location;
         let entry = openCounts.get(location);
         if (entry === undefined) {
-            entry = { holders: 0, ready: loadStoredBytes(this.db, this.counting.rawBatch) };
+            entry = { holders: 0, ready: loadCount(this.db, this.counting.rawBatch) };
             openCounts.set(location, entry);
         }
         entry.holders += 1;
@@ -111,19 +112,23 @@ class BrowserStorageClass {
 
     /**
      * Delete every blob that no stub in either replica or in the synchronization staging
-     * namespace names, then recount if the count has drifted past its bound. The caller
-     * holds the exclusive ("holiday") lock, so no write can name a blob between the scan
-     * and the delete.
-     * @returns {Promise<{ removedBlobs: number }>}
+     * namespace names, then recount if the count has drifted past its bound. The write
+     * hook already deletes a blob in the batch that takes its last name away
+     * (`stub_index.js`), so this is the safety net: it scans every stub row, mends the
+     * index from the scan (logged by the caller through `indexChanged`) and deletes what
+     * the index missed. The caller holds the exclusive ("holiday") lock, so no write can
+     * name a blob between the scan and the delete.
+     * @returns {Promise<{ removedBlobs: number, indexChanged: number }>}
      */
     async collectUnusedBlobs() {
         const writes = valueIndexWriteCount();
-        const named = await blobRows.namedValueBlobs(this.db);
+        const state = requireState(this.counting);
+        const { changed } = await rebuildStubIndex(this.db, this.counting.rawBatch, state);
         const blobsPrefix = '!' + BLOBS_SUBLEVEL_NAME + '!';
         /** @type {string[]} */
         const unused = [];
         for await (const key of rawKeys(this.db, { gte: blobsPrefix, lt: '!' + BLOBS_SUBLEVEL_NAME + '"' })) {
-            if (!named.has(key.slice(blobsPrefix.length))) {
+            if (!state.blobRefs.has(key.slice(blobsPrefix.length))) {
                 unused.push(key);
             }
         }
@@ -131,12 +136,11 @@ class BrowserStorageClass {
             const operations = unused.slice(start, start + CLEANUP_BATCH_SIZE).map((key) => ({ type: 'del', key, keyEncoding: 'utf8' }));
             await Reflect.apply(this.db.batch, this.db, [operations, { keyEncoding: 'utf8' }]);
         }
-        const state = requireState(this.counting);
         state.blobsCleanAtWrites = writes;
         if (driftCallsForRecount(state)) {
             await recountStoredBytes(this.db, this.counting.rawBatch, state);
         }
-        return { removedBlobs: unused.length };
+        return { removedBlobs: unused.length, indexChanged: changed };
     }
 
     /**
@@ -145,10 +149,10 @@ class BrowserStorageClass {
      * have become garbage since. A drop pass, the storage report and the engine's tick
      * run it, so the counted total never holds garbage for long and the totals Settings
      * shows hold none. The caller holds the exclusive ("holiday") lock.
-     * @returns {Promise<{ removedBlobs: number }>}
+     * @returns {Promise<{ removedBlobs: number, indexChanged: number }>}
      */
     async collectUnusedBlobsIfWritten() {
-        if (requireState(this.counting).blobsCleanAtWrites === valueIndexWriteCount()) return { removedBlobs: 0 };
+        if (requireState(this.counting).blobsCleanAtWrites === valueIndexWriteCount()) return { removedBlobs: 0, indexChanged: 0 };
         return await this.collectUnusedBlobs();
     }
 
@@ -179,6 +183,16 @@ class BrowserStorageClass {
      */
     valueIndexWriteCount() {
         return valueIndexWriteCount();
+    }
+
+    /**
+     * Whether some stub row names the blob of hash `sha256`, its bytes stored or dropped,
+     * as the write hook's index says, without reading the database.
+     * @param {string} sha256
+     * @returns {boolean}
+     */
+    blobIsNamed(sha256) {
+        return requireState(this.counting).blobRefs.has(sha256);
     }
 
     /**
@@ -287,6 +301,19 @@ class BrowserStorageClass {
 }
 
 /** @typedef {BrowserStorageClass} BrowserStorage */
+
+/**
+ * Load the count of a database that opens, and the index of which blob each stub row
+ * names (`stub_index.js`).
+ * @param {RootLevelType} db
+ * @param {(operations: Array<Record<string, unknown>>) => Promise<void>} rawBatch
+ * @returns {Promise<StoredBytesState>}
+ */
+async function loadCount(db, rawBatch) {
+    const state = await loadStoredBytes(db, rawBatch);
+    await loadStubIndex(db, rawBatch, state);
+    return state;
+}
 
 /**
  * Install the browser write path on a root Level database, before it opens.

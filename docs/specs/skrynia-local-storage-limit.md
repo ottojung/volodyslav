@@ -548,6 +548,37 @@ shares the blob. A blob holds the row's stored JSON text, so every read of
 the database never sees a stub. A write of a value whose blob was dropped
 puts the blob back, because the hook always adds it.
 
+**Which blob each row names (built after the test round of Dec 27,
+`database/stub_index.js`).** The hook also keeps an index of which hash each
+stub row names: `storage/stub|<row key>` holds the hash, written in the batch
+that writes the row, and `storage/stubs-indexed` says the index is complete.
+In memory it is shared like the count, with the number of rows naming each
+hash. A put or delete of a `values` row moves the row's name; a stub copied
+as a row (the replica catch-up, a migration's carry) is a name too. When a
+batch takes away the last name of a blob that is stored locally, the hook
+deletes that blob in the same batch, at its end, so a batch that names the
+blob again later (a delete and a put of the same value) keeps it. A write
+outside a batch deletes it at once; a range clear deletes the names of the
+rows it removes and then the blobs left with none; a failed batch takes its
+changes to the index back with the count. So no save leaves a blob nothing
+names. The index rows are bookkeeping in `storage` and not counted, about
+150 bytes per stub row; in memory it costs about as much per stub row as
+the recorded sizes do per large row. A database opened without the marker
+(written by a version without the index, or cleared whole) is indexed by one
+scan of its `values` rows when it opens. A read that finds a stub whose blob
+is gone reads the row again before it treats the value as dropped, up to
+three times: a write that replaced the row between the two reads took the
+blob with it, and the row read again names the newer value
+(`value_blobs.js`, `ROW_REREADS`); `droppedStub` does the same. A fetch of a
+dropped value checks, under the exclusive lock, that some row still names
+it, before it fetches and again before it writes the blob back
+(`fetchBlobWith`, `blobIsNamed`), so a value replaced meanwhile is neither
+fetched nor written back as garbage. The test round of Dec 27 had found
+every save leaving a copy of the whole entry list behind (10 saves of a
+17 MB list: 170 MB of garbage) and, during a drop pass of four minutes, a
+counted total of 3.1 GB that was 39 MB after a cleanup
+(`database_value_blobs.test.js`, `storage_limit_saves_during_pass.test.js`).
+
 **Merge-node values** (`all_events`, `deleted_entries`) are written like any
 other row: one of 4 KiB or more is a stub, so the two replicas share one copy
 of the entry list. The database layer doesn't know which node a row belongs
@@ -558,15 +589,12 @@ any one record, so a lost cache object could not be rebuilt from a record
 node definitions, skips rows of nodes with a merge rule. They stay local and
 are part of the floor. The entry list is a few MB for ten thousand entries,
 about 300 bytes per entry. Each entry save writes the entry list under a new
-hash, so the copy it replaces stays as garbage until the next cleanup. Since
-the end-to-end drive of Dec 26 (where garbage reached 161 MB between
-synchronizations) that cleanup runs on the engine's tick, and before every drop
-pass and every storage report, not only after a synchronization (section
-"Cleaning up"). Keeping merge-node values inline instead would leave no garbage
-behind, but each replica would then hold its own copy of the entry list, and the
-write hook would have to know which node a row belongs to; the blob keeps one
-copy for both replicas, so they stay blobs. Node installs keep every value
-inline either way.
+hash, and the batch that writes it deletes the copy it replaces (above).
+Keeping merge-node values inline instead would leave no garbage behind either,
+but each replica would then hold its own copy of the entry list, and the write
+hook would have to know which node a row belongs to; the blob keeps one copy
+for both replicas, so they stay blobs, and the index keeps them clean. Node
+installs keep every value inline either way.
 
 ## Head records by reference (built, stages 1 and 1b)
 
@@ -1482,14 +1510,19 @@ Settings shows the floor next to the limit and refuses a limit below it.
 
 ## Cleaning up
 
-**Local blobs (built, stage 2).** A `blobs` row that no stub refers to any
-more is garbage: a value was replaced, a node was deleted, or a replica was
-cleared. Cleanup runs under the exclusive ("holiday") lock, from the browser
-runtime after every synchronization: it scans the stubs of both replicas and
-of the sync staging namespace (`sublevel_encoding.js:64`) and the rows pinned
-in memory (none until fetching exists), then deletes the blobs nobody names
-(`stored_bytes_open.js`). The scan reads only `values` rows, which
-are all small once large ones are stubs, and the keys of `blobs`.
+**Local blobs (built, stage 2; deleted with their last name since Dec 27).**
+A `blobs` row that no stub refers to any more is garbage: a value was
+replaced, a node was deleted, or a replica was cleared. The write hook
+deletes such a blob in the batch that takes its last name away (section
+"Where the bytes live locally", "Which blob each row names"), so none is left
+by a save, a sync or a clear. The full cleanup stays as a safety net, for
+blobs a version without the index left and for any the index missed: under
+the exclusive ("holiday") lock it scans the stubs of both replicas and of the
+sync staging namespace (`SYNC_STAGING_SUBLEVEL_NAME`, `sublevel_encoding.js`),
+mends the index from that scan, then deletes the blobs nobody names
+(`collectUnusedBlobs`, `stored_bytes_open.js`), and the caller logs what it
+deleted or mended. The scan reads only `values` rows, which are all small
+once large ones are stubs, and the keys of `blobs`.
 
 It also runs on the engine's tick and at a synchronization's end, at most
 once an hour (`GARBAGE_INTERVAL_MILLIS`, `storage_limit/schedule.js`); at
@@ -1498,17 +1531,13 @@ total is over the limit; and before every storage report. Each time it
 holds the exclusive lock, and it scans only when some `values` row or a
 replica's `global` row was written since it last ran
 (`collectUnusedBlobsIfWritten`, the write hook's value-index count), so a
-quiet engine scans nothing. Each entry save writes the entry list under a
-new hash, so each save leaves a copy of the entry list as garbage (161 MB
-in a test drive when nothing collected it). The scan reads every
-`values` row, which is why it does not run on every tick after a save.
-Garbage lasts at most an hour, and it is never in a total that starts a
-pass, or in the floor or the smallest limit Settings shows: a total over
-the limit is measured again after a collection. Deciding by a threshold of
-garbage bytes instead would need that same scan to know the garbage, so the
-write count and the hour decide. A hash-to-stub count kept by the write hook
-would make the scan unnecessary, but the hook can't see which hash a row it
-overwrites or deletes named without reading it, so there is none.
+quiet engine scans nothing. The scan reads every `values` row, which is why
+it does not run on every tick after a save.
+Before Dec 27 each entry save left the entry list it replaced as garbage
+(161 MB in a test drive when nothing collected it, 3.1 GB counted during one
+drop pass in the test round of Dec 27), because the hook could not see which
+hash a row it overwrote or deleted named without reading it; the index now
+tells it.
 
 The tick and a synchronization's end don't open the database at all when
 this process wrote nothing since the count was last read

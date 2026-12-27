@@ -1,0 +1,250 @@
+/**
+ * Which blob each `values` row of a browser database names, kept by the write hook so
+ * that a blob is deleted in the batch that takes away its last name
+ * (`docs/specs/skrynia-local-storage-limit.md`, "Where the bytes live locally",
+ * "Cleaning up").
+ *
+ * The index is part of the count's own bookkeeping, in the uncounted `storage`
+ * sublevel: `storage/stub|<key>` holds the hash that the stub row at raw key `<key>`
+ * names, written in the same batch as the row, and `storage/stubs-indexed` says that
+ * the index covers every stub row. In memory it is shared, like the count, by every
+ * open root database of one location (`StoredBytesState.stubs`), together with how
+ * many rows name each hash (`StoredBytesState.blobRefs`). A blob that a stub names is
+ * referenced whether its bytes are stored or dropped.
+ *
+ * A database opened without the marker, written before the index existed or cleared
+ * whole, is indexed by one scan of its `values` rows. The full cleanup of blobs no
+ * stub names (`collectUnusedBlobs`) rebuilds the index from the same scan, so an index
+ * that went wrong mends itself there.
+ */
+
+const { VALUE_BLOB_THRESHOLD_BYTES, valueStubOfText } = require('./value_blobs');
+const { BLOBS_PREFIX, STORAGE_PREFIX, storedByteLength, storedText } = require('./stored_bytes');
+const { rawRows } = require('./stored_bytes_recount');
+const { stubRows, valuesRowKey } = require('./value_blob_rows');
+
+/** @typedef {import('./types').RootLevelType} RootLevelType */
+/** @typedef {import('./stored_bytes').StoredBytesState} StoredBytesState */
+/** @typedef {(operations: Array<Record<string, unknown>>) => Promise<void>} RawBatch */
+
+const STUB_INDEX_PREFIX = STORAGE_PREFIX + 'stub|';
+const STUB_INDEX_UPPER_BOUND = STORAGE_PREFIX + 'stub}';
+const STUBS_INDEXED_KEY = STORAGE_PREFIX + 'stubs-indexed';
+
+/** A stub's stored text is at most this long: `{"stub":1,"sha256":"<64>","bytes":<16 digits>}` is 111 bytes. */
+const MAX_STUB_TEXT_BYTES = 128;
+
+/** How many index rows one batch of a rebuild writes. */
+const INDEX_BATCH_SIZE = 4096;
+
+/**
+ * @param {string} rawKey
+ * @returns {string}
+ */
+function stubIndexKeyFor(rawKey) {
+    return STUB_INDEX_PREFIX + rawKey.replace(/%/g, '%25').replace(/!/g, '%21');
+}
+
+/**
+ * @param {string} indexKey
+ * @returns {string}
+ */
+function rawKeyOfStubIndexKey(indexKey) {
+    return indexKey.slice(STUB_INDEX_PREFIX.length).replace(/%21/g, '!').replace(/%25/g, '%');
+}
+
+/**
+ * The hash a `values` row stored as `stored` names, when it is a stub.
+ * @param {string | Uint8Array} stored
+ * @returns {string | undefined}
+ */
+function stubHashOfStored(stored) {
+    const bytes = storedByteLength(stored);
+    if (bytes > MAX_STUB_TEXT_BYTES || bytes >= VALUE_BLOB_THRESHOLD_BYTES) return undefined;
+    return valueStubOfText(storedText(stored))?.sha256;
+}
+
+/**
+ * Record in memory that the row at `rawKey` names `sha256` (or nothing), and answer
+ * the hash it named before when no row names that one any more.
+ * @param {StoredBytesState} state
+ * @param {string} rawKey
+ * @param {string | undefined} sha256
+ * @returns {string | undefined}
+ */
+function setInMemory(state, rawKey, sha256) {
+    const prior = state.stubs.get(rawKey);
+    if (prior === sha256) return undefined;
+    if (sha256 === undefined) {
+        state.stubs.delete(rawKey);
+    } else {
+        state.stubs.set(rawKey, sha256);
+        state.blobRefs.set(sha256, (state.blobRefs.get(sha256) ?? 0) + 1);
+    }
+    if (prior === undefined) return undefined;
+    const left = (state.blobRefs.get(prior) ?? 1) - 1;
+    if (left > 0) {
+        state.blobRefs.set(prior, left);
+        return undefined;
+    }
+    state.blobRefs.delete(prior);
+    return prior;
+}
+
+/**
+ * Record that the row at `rawKey` names `sha256` (or nothing), in memory and, through
+ * `add`, in the batch that writes the row. Answers the hash the row named before when
+ * no row names it any more.
+ * @param {StoredBytesState} state
+ * @param {string} rawKey
+ * @param {string | undefined} sha256
+ * @param {(extra: Record<string, unknown>) => void} add
+ * @param {Map<string, string | undefined> | undefined} priorStubs - Where a batch keeps what each row named before it, to take it back.
+ * @returns {string | undefined}
+ */
+function nameBlob(state, rawKey, sha256, add, priorStubs) {
+    const prior = state.stubs.get(rawKey);
+    if (prior === sha256) return undefined;
+    if (priorStubs !== undefined && !priorStubs.has(rawKey)) priorStubs.set(rawKey, prior);
+    if (sha256 === undefined) {
+        add({ type: 'del', key: stubIndexKeyFor(rawKey), keyEncoding: 'utf8' });
+    } else {
+        add({ type: 'put', key: stubIndexKeyFor(rawKey), value: sha256, keyEncoding: 'utf8', valueEncoding: 'utf8' });
+    }
+    return setInMemory(state, rawKey, sha256);
+}
+
+/**
+ * Put back in memory what a failed batch changed in the index.
+ * @param {StoredBytesState} state
+ * @param {Map<string, string | undefined>} priorStubs
+ */
+function takeBackStubs(state, priorStubs) {
+    for (const [rawKey, prior] of priorStubs) setInMemory(state, rawKey, prior);
+}
+
+/**
+ * The raw keys of the stored blobs among `released` that no row names now.
+ * @param {StoredBytesState} state
+ * @param {Iterable<string>} released
+ * @returns {Array<string>}
+ */
+function unnamedStoredBlobKeys(state, released) {
+    /** @type {Array<string>} */
+    const keys = [];
+    for (const sha256 of released) {
+        const key = BLOBS_PREFIX + sha256;
+        if (!state.blobRefs.has(sha256) && state.sizes.has(key)) keys.push(key);
+    }
+    return keys;
+}
+
+/**
+ * Take the rows a range clear removed out of the index in memory, and answer the
+ * operations that remove their index rows and the blobs no row names any more. When the
+ * clear removed the index itself (a clear of the whole database), the index is emptied
+ * and `rebuild` is set: the caller indexes the database again.
+ * @param {StoredBytesState} state
+ * @param {ReadonlyArray<string>} noticed - The keys of the cleared range that `isIndexedKey` picked.
+ * @returns {{ operations: Array<Record<string, unknown>>, rebuild: boolean }}
+ */
+function afterClear(state, noticed) {
+    if (noticed.includes(STUBS_INDEXED_KEY)) {
+        state.stubs.clear();
+        state.blobRefs.clear();
+        return { operations: [], rebuild: true };
+    }
+    /** @type {Array<Record<string, unknown>>} */
+    const operations = [];
+    /** @type {Array<string>} */
+    const released = [];
+    for (const rawKey of noticed) {
+        const sha256 = setInMemory(state, rawKey, undefined);
+        operations.push({ type: 'del', key: stubIndexKeyFor(rawKey), keyEncoding: 'utf8' });
+        if (sha256 !== undefined) released.push(sha256);
+    }
+    for (const key of unnamedStoredBlobKeys(state, released)) operations.push({ type: 'del', key, keyEncoding: 'utf8' });
+    return { operations, rebuild: false };
+}
+
+/**
+ * Whether a clear that removes the row at `rawKey` changes the index.
+ * @param {StoredBytesState} state
+ * @param {string} rawKey
+ * @returns {boolean}
+ */
+function isIndexedKey(state, rawKey) {
+    return rawKey === STUBS_INDEXED_KEY || state.stubs.has(rawKey);
+}
+
+/**
+ * Index the stub rows the database holds now: scan them, write the index rows that
+ * differ from them and the marker, and replace the index in memory. The caller holds
+ * the database so that nothing writes a `values` row meanwhile (it is opening, or the
+ * caller holds the exclusive lock).
+ * @param {RootLevelType} db
+ * @param {RawBatch} rawBatch
+ * @param {StoredBytesState} state
+ * @returns {Promise<{ changed: number }>}
+ */
+async function rebuildStubIndex(db, rawBatch, state) {
+    /** @type {Map<string, string>} */
+    const found = new Map();
+    for await (const row of stubRows(db)) found.set(valuesRowKey(row.namespace, row.identifier), row.stub.sha256);
+    /** @type {Array<Record<string, unknown>>} */
+    const operations = [];
+    /** @type {Set<string>} */
+    const onDisk = new Set();
+    for await (const [indexKey, value] of rawRows(db, { gte: STUB_INDEX_PREFIX, lt: STUB_INDEX_UPPER_BOUND })) {
+        const rawKey = rawKeyOfStubIndexKey(indexKey);
+        if (found.get(rawKey) === storedText(value)) onDisk.add(rawKey);
+        else if (!found.has(rawKey)) operations.push({ type: 'del', key: indexKey, keyEncoding: 'utf8' });
+    }
+    for (const [rawKey, sha256] of found) {
+        if (!onDisk.has(rawKey)) {
+            operations.push({ type: 'put', key: stubIndexKeyFor(rawKey), value: sha256, keyEncoding: 'utf8', valueEncoding: 'utf8' });
+        }
+    }
+    for (let start = 0; start < operations.length; start += INDEX_BATCH_SIZE) {
+        await rawBatch(operations.slice(start, start + INDEX_BATCH_SIZE));
+    }
+    await rawBatch([{ type: 'put', key: STUBS_INDEXED_KEY, value: 'true', keyEncoding: 'utf8', valueEncoding: 'utf8' }]);
+    state.stubs.clear();
+    state.blobRefs.clear();
+    for (const [rawKey, sha256] of found) setInMemory(state, rawKey, sha256);
+    return { changed: operations.length };
+}
+
+/**
+ * Load the index into memory when a database opens: from its index rows when the
+ * marker says they are complete, else by `rebuildStubIndex`.
+ * @param {RootLevelType} db
+ * @param {RawBatch} rawBatch
+ * @param {StoredBytesState} state
+ * @returns {Promise<void>}
+ */
+async function loadStubIndex(db, rawBatch, state) {
+    let indexed = false;
+    for await (const [key] of rawRows(db, { gte: STUBS_INDEXED_KEY, lte: STUBS_INDEXED_KEY })) {
+        if (key === STUBS_INDEXED_KEY) indexed = true;
+    }
+    if (!indexed) {
+        await rebuildStubIndex(db, rawBatch, state);
+        return;
+    }
+    for await (const [indexKey, value] of rawRows(db, { gte: STUB_INDEX_PREFIX, lt: STUB_INDEX_UPPER_BOUND })) {
+        setInMemory(state, rawKeyOfStubIndexKey(indexKey), storedText(value));
+    }
+}
+
+module.exports = {
+    STUBS_INDEXED_KEY,
+    afterClear,
+    isIndexedKey,
+    loadStubIndex,
+    nameBlob,
+    rebuildStubIndex,
+    stubHashOfStored,
+    takeBackStubs,
+    unnamedStoredBlobKeys,
+};

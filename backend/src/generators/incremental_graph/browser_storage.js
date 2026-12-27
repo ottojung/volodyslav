@@ -220,7 +220,12 @@ async function tidyBeforeCounting(capabilities, access, limitBytes, purpose) {
     const tidied = await access(async (db) => {
         const storage = db.browserStorage();
         if (storage === undefined) return undefined;
-        await storage.collectUnusedBlobsIfWritten();
+        const collected = await storage.collectUnusedBlobsIfWritten();
+        if (collected.removedBlobs > 0 || collected.indexChanged > 0) {
+            // The write hook deletes a blob with its last name; what is left here was missed
+            // by it (or left by a version without the index).
+            capabilities.logger.logInfo(collected, 'Deleted blobs no value names any more');
+        }
         const usage = storage.usage();
         const fileBytes = capabilities.mediaLibrary.storedFileBytes?.() ?? 0;
         if (recountCouldDecide(usage, fileBytes, purpose.thresholds)

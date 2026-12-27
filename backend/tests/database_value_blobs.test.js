@@ -132,7 +132,7 @@ describe("value rows of a browser database", () => {
         }
     });
 
-    test("cleanup deletes a blob only once no stub in either replica or staging names it", async () => {
+    test("a blob is deleted in the write that takes its last name away in either replica or staging", async () => {
         const { db } = await openDatabase("browser");
         try {
             const first = bigValue(10, "a");
@@ -141,25 +141,102 @@ describe("value rows of a browser database", () => {
             const x = db.getSchemaStorage();
             await put(x, ID, first);
             await db.copyReplicaKeys("x", "y", ["!values!" + ID]);
+            // y still names the first value, as a stub copied as a row.
             await put(x, ID, second);
             await put(db.syncStagingStorage(), OTHER, staged);
-            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0 });
             expect(blobKeys(await rawRows(db))).toHaveLength(3);
 
             // y no longer names the first value; staging still names the third.
             await put(db.schemaStorageForReplica("y"), ID, { type: "entry_description", description: "small" });
-            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 1 });
             let rows = await rawRows(db);
             expect(blobKeys(rows).sort()).toEqual(["!blobs!" + sha256(JSON.stringify(second)), "!blobs!" + sha256(JSON.stringify(staged))].sort());
             expect(await x.values.get(ID)).toEqual(second);
             expect(await db.syncStagingStorage().values.get(OTHER)).toEqual(staged);
 
+            // A range clear takes the names of the rows it removes.
             await db.clearSyncStaging();
+            expect(blobKeys(await rawRows(db))).toEqual(["!blobs!" + sha256(JSON.stringify(second))]);
             await x.batch([x.values.delOp(ID)]);
-            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 2 });
             rows = await rawRows(db);
             expect(blobKeys(rows)).toEqual([]);
+            expect([...rows.keys()].filter((key) => key.startsWith("!storage!stub|"))).toEqual([]);
+            // The full cleanup, the safety net, finds nothing the writes missed.
+            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0 });
             await expectCountMatches(db);
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("a batch that names a blob again after taking its last name keeps it", async () => {
+        const { db } = await openDatabase("browser");
+        try {
+            const value = bigValue(10, "k");
+            const x = db.getSchemaStorage();
+            await put(x, ID, value);
+            await x.batch([x.values.delOp(ID), x.values.putOp(OTHER, value)]);
+            expect(blobKeys(await rawRows(db))).toEqual(["!blobs!" + sha256(JSON.stringify(value))]);
+            expect(await x.values.get(OTHER)).toEqual(value);
+            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0 });
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("a database written before the index existed is indexed when it opens, and then leaves no garbage", async () => {
+        const { capabilities, db } = await openDatabase("browser");
+        let reopened;
+        try {
+            const old = bigValue(10, "o");
+            const kept = bigValue(10, "p");
+            const x = db.getSchemaStorage();
+            await put(x, ID, old);
+            await put(x, OTHER, kept);
+            // What an older version left: no index rows, no marker, and a blob nothing names.
+            const leftover = JSON.stringify(bigValue(10, "l"));
+            await db.db.put("!blobs!" + sha256(leftover), leftover, { keyEncoding: "utf8", valueEncoding: "utf8" });
+            for (const key of (await rawRows(db)).keys()) {
+                if (key.startsWith("!storage!stub")) await db.db.del(key, { keyEncoding: "utf8" });
+            }
+            await db.close();
+            reopened = await getRootDatabase(capabilities);
+            const rows = await rawRows(reopened);
+            expect(rows.get("!storage!stubs-indexed")).toBe("true");
+            expect([...rows.keys()].filter((key) => key.startsWith("!storage!stub|"))).toHaveLength(2);
+            await put(reopened.getSchemaStorage(), ID, { type: "entry_description", description: "small" });
+            expect(blobKeys(await rawRows(reopened)).sort()).toEqual(
+                ["!blobs!" + sha256(JSON.stringify(kept)), "!blobs!" + sha256(leftover)].sort());
+            // The leftover is the full cleanup's to delete.
+            expect(await reopened.collectUnusedBlobs()).toEqual({ removedBlobs: 1, indexChanged: 0 });
+            expect(blobKeys(await rawRows(reopened))).toEqual(["!blobs!" + sha256(JSON.stringify(kept))]);
+            await expectCountMatches(reopened);
+        } finally {
+            await (reopened ?? db).close();
+        }
+    });
+
+    test("a read that meets a stub whose blob went with a newer write reads the newer value", async () => {
+        const { db } = await openDatabase("browser");
+        try {
+            const x = db.getSchemaStorage();
+            const older = bigValue(10, "m");
+            const newer = bigValue(10, "n");
+            await put(x, ID, older);
+            const blobs = db.db.sublevel("blobs", { valueEncoding: "json" });
+            const prototype = Object.getPrototypeOf(blobs);
+            const get = prototype.get;
+            let calls = 0;
+            const spy = jest.spyOn(prototype, "get").mockImplementation(async function (...args) {
+                // The row is replaced between the read of the stub and the read of its blob.
+                calls += 1;
+                if (calls === 2) await put(x, ID, newer);
+                return await get.apply(this, args);
+            });
+            try {
+                expect(await x.values.get(ID)).toEqual(newer);
+            } finally {
+                spy.mockRestore();
+            }
         } finally {
             await db.close();
         }
@@ -384,7 +461,7 @@ describe("a Node database", () => {
                 await x.batch([x.values.putOp(OTHER, { type: "entry_description", description: "small" }), x.freshness.putOp(OTHER, "up-to-date")]);
                 await db.copyReplicaKeys("x", "y", ["!values!" + ID]);
                 await db.copyWholeReplica("x", "y");
-                expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0 });
+                expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0 });
             }
             const nodeRows = await rawRows(node.db);
             expect(nodeRows.get("!x!!values!" + ID)).toBe(JSON.stringify(bigValue(10)));

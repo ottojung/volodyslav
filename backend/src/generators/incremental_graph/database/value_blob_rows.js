@@ -53,6 +53,16 @@ function isBlobRowError(object) {
 }
 
 /**
+ * The raw key of the `values` row of `identifier` in `namespace`.
+ * @param {BlobNamespace} namespace
+ * @param {string} identifier
+ * @returns {string}
+ */
+function valuesRowKey(namespace, identifier) {
+    return '!' + namespace + '!!values!' + identifier;
+}
+
+/**
  * Every stub row of both replicas and the staging namespace.
  * @param {RootLevelType} db
  * @returns {AsyncIterable<BlobNamingRow>}
@@ -182,6 +192,8 @@ module.exports = {
     namedValueBlobs,
     readLocalBlob,
     restoreLocalBlob,
+    stubRows,
     valueRowsByBlob,
     valueRowsNamingBlob,
+    valuesRowKey,
 };
