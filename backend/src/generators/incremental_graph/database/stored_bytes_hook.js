@@ -128,6 +128,8 @@ class BatchDeltaClass {
     released = new Set();
 }
 
+/** @typedef {(operations: Array<unknown>, options: unknown) => Promise<void>} StoreBatch */
+
 /**
  * The counting installed on one root Level database. `state` is set once the shared count
  * is loaded (`stored_bytes_open.js`); `delta` collects the batch being hooked.
@@ -137,13 +139,26 @@ class StoredBytesCountingClass {
     state = undefined;
     /** @type {BatchDeltaClass | undefined} */
     delta = undefined;
-    /** @type {(operations: Array<Record<string, unknown>>) => Promise<void>} */
-    rawBatch;
+    /**
+     * The store's own batch, under the hook, without the access times and the total.
+     * @type {StoreBatch}
+     */
+    store;
 
-    /** @param {(operations: Array<Record<string, unknown>>) => Promise<void>} rawBatch */
-    constructor(rawBatch) {
-        this.rawBatch = rawBatch;
+    /** @param {StoreBatch} store */
+    constructor(store) {
+        this.store = store;
     }
+
+    /**
+     * Write bookkeeping and blob deletes in one batch, through the hook, taking back what
+     * the hook counted when the batch fails, as `batch` does.
+     * @param {Array<Record<string, unknown>>} operations
+     * @returns {Promise<void>}
+     */
+    rawBatch = async (operations) => {
+        await writeCounted(this, operations, { keyEncoding: 'utf8' }, () => undefined);
+    };
 }
 
 /** @typedef {StoredBytesCountingClass} StoredBytesCounting */
@@ -312,7 +327,8 @@ function deleteUnnamedBlobs(counting, released, add) {
 /**
  * Record which blob the `values` row at `rawKey` names after this operation. A blob
  * whose last name goes is deleted at the end of the batch (`BatchDeltaClass.released`),
- * or at once by a write outside a batch, so no write leaves a blob nothing names.
+ * so no write leaves a blob nothing names. Every write runs with a delta
+ * (`writeCounted`); one without would delete the blob at once.
  * @param {StoredBytesCounting} counting
  * @param {string} rawKey
  * @param {string | undefined} sha256
@@ -384,7 +400,9 @@ function hookOperation(counting, op, add) {
  * @returns {Promise<void>}
  */
 async function takeBack(counting, delta) {
-    const state = requireState(counting);
+    const state = counting.state;
+    // Before the count is loaded the hook counts nothing (it writes only bookkeeping then).
+    if (state === undefined) return;
     state.bytes -= delta.bytes;
     state.blobBytes -= delta.blobBytes;
     state.driftBytes -= delta.driftBytes;
@@ -396,8 +414,42 @@ async function takeBack(counting, delta) {
         }
     }
     stubIndex.takeBackStubs(state, delta.priorStubs);
-    await counting.rawBatch([{ type: 'put', key: RECOUNT_KEY, value: 'true', keyEncoding: 'utf8', valueEncoding: 'utf8' }])
+    // The marker is bookkeeping the hook does not count, so it is written as it is.
+    await counting.store([{ type: 'put', key: RECOUNT_KEY, value: 'true', keyEncoding: 'utf8', valueEncoding: 'utf8' }], { keyEncoding: 'utf8' })
         .catch(() => undefined);
+}
+
+/**
+ * Write `operations` with the hook counting them into a fresh delta, and take the delta
+ * back when the store refuses the batch. Every write of a browser database goes through
+ * here: `batch` (and so every `put` and `del`, which the store turns into a batch while a
+ * hook is installed) and the bookkeeping batches (`rawBatch`), so none that fails leaves
+ * the count in memory short or over until the next open.
+ * @param {StoredBytesCounting} counting
+ * @param {Array<unknown>} operations
+ * @param {unknown} options
+ * @param {() => void} failed - Called before the take-back when the batch fails.
+ * @returns {Promise<void>}
+ */
+async function writeCounted(counting, operations, options, failed) {
+    const delta = new BatchDeltaClass();
+    counting.delta = delta;
+    /** @type {Promise<void>} */
+    let written;
+    try {
+        // The hook runs for every operation before the store is called, so the
+        // whole batch is counted into `delta` by the time this call returns.
+        written = counting.store(operations, options);
+    } finally {
+        counting.delta = undefined;
+    }
+    try {
+        await written;
+    } catch (error) {
+        failed();
+        await takeBack(counting, delta);
+        throw error;
+    }
 }
 
 /**
@@ -409,8 +461,8 @@ async function takeBack(counting, delta) {
 function installStoredBytesCounting(db, accessTimes) {
     const originalBatch = db.batch;
     const previousClear = db.clear;
-    const counting = new StoredBytesCountingClass(async (operations) => {
-        await Reflect.apply(originalBatch, db, [operations, { keyEncoding: 'utf8' }]);
+    const counting = new StoredBytesCountingClass(async (operations, options) => {
+        await Reflect.apply(originalBatch, db, [operations, options]);
     });
     db.hooks.prewrite.add((op, batch) => {
         hookOperation(counting, op, (extra) => { Reflect.apply(batch.add, batch, [extra]); });
@@ -430,24 +482,7 @@ function installStoredBytesCounting(db, accessTimes) {
         storedWrites += 1;
         const total = { type: 'put', key: TOTAL_KEY, value: '', keyEncoding: 'utf8', valueEncoding: 'utf8', [TOTAL_OPERATION]: true };
         const times = accessTimes.takeWrites();
-        const delta = new BatchDeltaClass();
-        counting.delta = delta;
-        /** @type {Promise<void>} */
-        let written;
-        try {
-            // The hook runs for every operation before the store is called, so the
-            // whole batch is counted into `delta` by the time this call returns.
-            written = Reflect.apply(originalBatch, db, [[...operations, ...times, total], options]);
-        } finally {
-            counting.delta = undefined;
-        }
-        try {
-            await written;
-        } catch (error) {
-            accessTimes.writeFailed(times);
-            await takeBack(counting, delta);
-            throw error;
-        }
+        await writeCounted(counting, [...operations, ...times, total], options, () => { accessTimes.writeFailed(times); });
     }
     /**
      * @param {unknown[]} args

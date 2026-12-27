@@ -1124,6 +1124,14 @@ to that number.
   what it freed, and the drift bound does not grow.
 - **Clears.** The hook doesn't see a range clear, so a clear counts its
   range first, with a recount marker set until the total is written again.
+- **Failed writes.** Every write the hook counts, a `put` or `del` (which
+  the store turns into a batch while a hook is installed), a batch, and the
+  bookkeeping batches a clear, a recount or the index write
+  (`writeCounted`, `stored_bytes_hook.js`), is counted into its own delta,
+  which is taken back in memory when the store refuses the write, with the
+  recount marker left for the next open. Before the test round of Dec 27 a
+  bookkeeping batch that failed after a clear (the blobs left with no name)
+  left the count in memory short by those blobs until the next open.
 - **Recounts.** A full count reads every row. It runs when a database opens
   with no total, with the marker left (a crash in a clear, or a failed
   batch), or with the drift bound past the larger of 16 MiB and a twentieth
