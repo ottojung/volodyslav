@@ -17,7 +17,8 @@
  */
 
 const {
-    overlapsDroppedRange, rangesOfJournal, recordRowAt, sequenceOfRecordKey,
+    RETAINED_SHARD_KEY_PREFIX, overlapsDroppedRange, rangesOfJournal, recordKeyText, recordRowAt, retainedShardHead,
+    sequenceOfRecordKey,
 } = require('../journal_store');
 
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
@@ -82,6 +83,42 @@ async function withCoveringRangeStubs(database, active, inactive, keys) {
     return out;
 }
 
+/**
+ * `keys` with the head record of every copied node shard added where the active replica
+ * holds that head only as a header stub and the inactive replica has nothing at its key,
+ * so a shard never lands without its head's header stub ("Every head has a row or a
+ * header stub"). Pass the result to `withCoveringRangeStubs`, which brings the header
+ * stub's range stub along. One read of the shard and of its head's row per copied shard.
+ *
+ * Today no catch-up needs it: a head is a running maximum (`admitRetainedHead`), so a
+ * shard whose head changed names a record between the two frontiers, which is in `keys`
+ * already, and a shard whose head did not change names the head the inactive replica
+ * kept a row or a header stub for. It guards against a future change of that rule.
+ * @param {RootDatabase} database
+ * @param {ReplicaName} active
+ * @param {ReplicaName} inactive
+ * @param {Iterable<string>} keys - Inner keys of the replica namespace.
+ * @returns {Promise<Set<string>>}
+ */
+async function withCopiedHeadHeaders(database, active, inactive, keys) {
+    const activeRanges = rangesOfJournal(database.schemaStorageForReplica(active).journal);
+    const out = new Set(keys);
+    for (const innerKey of [...out]) {
+        if (!innerKey.startsWith(JOURNAL_INNER_PREFIX + RETAINED_SHARD_KEY_PREFIX)) continue;
+        const text = await database._rawTextInSublevel(active, innerKey);
+        const head = text === undefined ? undefined : retainedShardHead(text);
+        if (head === undefined) continue;
+        const headKey = JOURNAL_INNER_PREFIX + recordKeyText(head.author, head.sequence);
+        if (out.has(headKey)) continue;
+        const row = await recordRowAt(activeRanges, head.author, head.sequence);
+        if (row.status !== 'stub') continue;
+        if (await database._rawTextInSublevel(inactive, headKey) !== undefined) continue;
+        out.add(headKey);
+    }
+    return out;
+}
+
 module.exports = {
+    withCopiedHeadHeaders,
     withCoveringRangeStubs,
 };

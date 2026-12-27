@@ -4,7 +4,7 @@
  */
 
 const { getRootDatabase } = require("../src/generators/incremental_graph/database");
-const { withCoveringRangeStubs } = require("../src/generators/incremental_graph/journal_publish/catch_up_stubs");
+const { withCopiedHeadHeaders, withCoveringRangeStubs } = require("../src/generators/incremental_graph/journal_publish/catch_up_stubs");
 const journalStore = require("../src/generators/incremental_graph/journal_store");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubEnvironment, stubLogger } = require("./stubs");
@@ -85,6 +85,53 @@ describe("the catch-up's range stubs", () => {
             expect(await withCoveringRangeStubs(db, "x", "y", [recordInner(BigInt(1))])).toBeUndefined();
             await db._rawPut("!x!" + recordInner(BigInt(7)), HEADER_TEXT);
             expect(await withCoveringRangeStubs(db, "x", "y", [recordInner(BigInt(7))])).toBeUndefined();
+        } finally {
+            await db.close();
+        }
+    });
+});
+
+describe("the catch-up's head header stubs", () => {
+    const WRITER = "writerwriter";
+    /** @param {bigint} sequence */
+    const headInner = (sequence) => "!journal!" + journalStore.recordKeyText(WRITER, sequence);
+    /** @param {string} node */
+    const shardInner = (node) => "!journal!" + journalStore.retainedShardKeyText(node);
+    /** @param {string} node @param {bigint} sequence */
+    const shardText = (node, sequence) => JSON.stringify({ node, headId: WRITER + ":" + String(sequence), headHash: SHA });
+    const RANGE = "!journal!" + journalStore.rangeStubKey(WRITER, BigInt(1), BigInt(3));
+
+    test("a copied shard whose head the active replica holds only as a header stub brings it, with its range", async () => {
+        const db = await makeDatabase();
+        try {
+            await db._rawPut("!x!" + RANGE, RANGE_TEXT);
+            await db._rawPut("!x!" + headInner(BigInt(2)), HEADER_TEXT);
+            await db._rawPut("!x!" + shardInner("node-a"), shardText("node-a", BigInt(2)));
+            // A shard whose head is a full row needs nothing more.
+            await db._rawPut("!x!" + headInner(BigInt(5)), "{\"record\":5}");
+            await db._rawPut("!x!" + shardInner("node-b"), shardText("node-b", BigInt(5)));
+            const keys = [shardInner("node-a"), shardInner("node-b")];
+            const withHeads = await withCopiedHeadHeaders(db, "x", "y", keys);
+            expect([...withHeads].sort()).toEqual([...keys, headInner(BigInt(2))].sort());
+            const out = await withCoveringRangeStubs(db, "x", "y", withHeads);
+            expect(out === undefined ? undefined : [...out].sort()).toEqual([...keys, headInner(BigInt(2)), RANGE].sort());
+            await db.copyReplicaKeys("x", "y", out ?? []);
+            expect(await db._rawTextInSublevel("y", headInner(BigInt(2)))).toBe(HEADER_TEXT);
+            expect(await db._rawTextInSublevel("y", RANGE)).toBe(RANGE_TEXT);
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("nothing is added where the inactive replica holds the head already", async () => {
+        const db = await makeDatabase();
+        try {
+            await db._rawPut("!x!" + RANGE, RANGE_TEXT);
+            await db._rawPut("!x!" + headInner(BigInt(2)), HEADER_TEXT);
+            await db._rawPut("!x!" + shardInner("node-a"), shardText("node-a", BigInt(2)));
+            await db._rawPut("!y!" + headInner(BigInt(2)), "{\"record\":2}");
+            const keys = [shardInner("node-a"), "!global!version"];
+            expect(await withCopiedHeadHeaders(db, "x", "y", keys)).toEqual(new Set(keys));
         } finally {
             await db.close();
         }

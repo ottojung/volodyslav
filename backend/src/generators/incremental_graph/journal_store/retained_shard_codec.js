@@ -8,9 +8,11 @@
 
 const { createHash } = require("node:crypto");
 const {
+    isJournalRecordId,
     journalAuthorToString,
     journalRecordIdToString,
     journalSequenceToString,
+    parseJournalRecordId,
 } = require("../journal");
 const {
     RETAINED_STATE_FORMAT,
@@ -120,7 +122,24 @@ function emptyStateFromMetadata(metadata) {
     };
 }
 
+/**
+ * The record a stored node shard names as its head, read from the shard's text alone;
+ * `undefined` for a shard with no head or one that does not parse.
+ * @param {string} text
+ * @returns {{ author: string, sequence: bigint } | undefined}
+ */
+function shardHeadOfText(text) {
+    /** @type {unknown} */
+    let parsed;
+    try { parsed = JSON.parse(text); } catch { return undefined; }
+    const headId = parsed !== null && typeof parsed === "object" ? Reflect.get(parsed, "headId") : undefined;
+    if (typeof headId !== "string") return undefined;
+    const id = parseJournalRecordId(headId);
+    if (!isJournalRecordId(id)) return undefined;
+    return { author: journalAuthorToString(id.author), sequence: BigInt(journalSequenceToString(id.sequence)) };
+}
+
 module.exports = {
     NODE_PREFIX, encodeNodeShard, encodeShardMetadata,
-    emptyStateFromMetadata, nodeNamesOf, shardKeyText,
+    emptyStateFromMetadata, nodeNamesOf, shardHeadOfText, shardKeyText,
 };

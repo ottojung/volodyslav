@@ -383,7 +383,18 @@ A header stub whose hash disagrees with the head refuses the batch. The x/y catc
 copies keys raw and writes no shards of its own; it can only give the inactive
 replica heads the active replica holds, and a drop writes header stubs for the
 heads of either replica in every replica it drops from, so the rule holds
-there too. A test drops every range, then runs each of these
+there too. That argument also needs a head never to become a record that was
+dropped before it was a head, and in a catch-up none can: a head is a running
+maximum (`admitRetainedHead` in `journal_retained/retained.js`), so a new head
+is always a record between the two replicas' frontiers, whose key the catch-up
+copies; a step that rebuilds the heads (a migration, a version change) makes
+the catch-up copy the whole replica instead. The catch-up
+doesn't rest on it alone (review of Dec 27): for every node shard it copies,
+when the active replica holds that shard's head only as a header stub and the
+inactive replica has nothing at its key, it copies the header stub too, with
+its range stub (`withCopiedHeadHeaders` in `journal_publish/catch_up_stubs.js`;
+one read of the shard and one of the head's row per copied shard). A test
+builds that state by hand. A test drops every range, then runs each of these
 steps so that it picks an old head, and checks the invariant in both replicas.
 
 **And a fallback.** If `readHeadHeader` still finds no row and no header
