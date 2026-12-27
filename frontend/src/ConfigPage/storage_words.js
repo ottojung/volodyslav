@@ -88,6 +88,9 @@ const OVER_REASONS = {
     "cache-refused": "vau.place no longer lets this browser use its space there, so nothing more can be moved to it. " +
         "An owner device can check this browser on the Devices page.",
     "nothing-left": "Everything that can be moved to vau.place has been moved. What is left was used recently or must stay on this device.",
+    "again-soon": "More is stored than Volodyslav counted on when it made room, so it makes room again within a minute.",
+    "recently-opened": "Data opened in the last day stays on this device for a while, and it does not fit under the limit now. " +
+        "It can be moved to vau.place again a day after it was opened.",
     "unsent": "Some data is not on vau.place yet. It stays on this device until a sync sends it.",
     "pending": "Volodyslav moves older data to vau.place within a few minutes.",
 };

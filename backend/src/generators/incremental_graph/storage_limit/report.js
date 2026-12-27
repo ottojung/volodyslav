@@ -54,8 +54,11 @@ const MEGABYTE = 1000 * 1000;
  * - each reason a drop pass stopped for (`StopReason`), from the last pass;
  * - `unsent`: data that is not on vau.place yet is past the limit;
  * - `floor`: what stays on this device whatever the limit is past it;
+ * - `recently-opened`: the last pass left out items fetched back in the last day
+ *   (`protectedBytes`), and without them the total would be at or under the limit: an
+ *   item that must stay for now is larger than the room left;
  * - `pending`: none of these; the next drop pass makes room.
- * @typedef {import('./drop_pass').StopReason | 'unsent' | 'floor' | 'pending'} OverReason
+ * @typedef {import('./drop_pass').StopReason | 'unsent' | 'floor' | 'recently-opened' | 'pending'} OverReason
  */
 
 /**
@@ -184,6 +187,7 @@ function overReasons(limitBytes, counts, last, offline) {
     if (last?.stopped !== undefined && last.stopped !== 'nothing-left' && !reasons.includes(last.stopped)) reasons.push(last.stopped);
     if (counts.floorBytes > TARGET_SHARE * limitBytes) reasons.push('floor');
     if (counts.unsentBytes > 0 && counts.floorBytes + counts.unsentBytes > TARGET_SHARE * limitBytes) reasons.push('unsent');
+    if (last !== undefined && last.protectedBytes > 0 && counts.storedBytes - last.protectedBytes <= limitBytes) reasons.push('recently-opened');
     if (reasons.length === 0) reasons.push(last?.stopped === 'nothing-left' ? 'nothing-left' : 'pending');
     return reasons;
 }
@@ -211,5 +215,6 @@ async function storageReport(capabilities, keptLocal, limitBytes, lastPass) {
 module.exports = {
     FLOOR_MARGIN_BYTES,
     minimumLimitFor,
+    overReasons,
     storageReport,
 };

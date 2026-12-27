@@ -188,6 +188,17 @@ describe("the storage report", () => {
         }
     });
 
+    test("names data opened recently only when the total would fit without it", () => {
+        const counts = { storedBytes: 1000, databaseBytes: 1000, fileBytes: 0, droppableBytes: 0, unsentBytes: 0, unsentKnown: true, floorBytes: 100 };
+        const last = {
+            limitBytes: 800, before: 1000, after: 1000, refused: 0, protectedBytes: 300, stopped: "nothing-left",
+            dropped: { value: { count: 0, bytes: 0 }, journal: { count: 0, bytes: 0 }, media: { count: 0, bytes: 0 } },
+        };
+        expect(storageLimit.overReasons(800, counts, last, false)).toEqual(["recently-opened"]);
+        expect(storageLimit.overReasons(600, counts, last, false)).toEqual(["nothing-left"]);
+        expect(storageLimit.overReasons(1000, counts, last, false)).toEqual([]);
+    });
+
     test("counts the items lost from the cache folder", async () => {
         const { a, schedule } = await syncedEngine();
         const { store } = await skryniaSync.openJoinedTransport(a.capabilities);

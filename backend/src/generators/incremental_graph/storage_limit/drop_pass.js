@@ -11,9 +11,14 @@
  * under the exclusive lock (`valueCache.dropMediaContents`). A step that refuses its
  * item leaves it local, and the pass goes on with the next.
  *
- * Before it counts, the pass deletes the blobs no value names any more (a value's
- * earlier versions), which is local, so it never drops data to make room that garbage
- * takes.
+ * Before it counts, and again before it measures the total it reports, the pass deletes
+ * the blobs no value names any more (the write hook deletes them with their last name,
+ * so this is the safety net), which is local, so it never drops data to make room that
+ * garbage takes and never reports garbage as stored. It stops once its estimate reaches
+ * 90% of the limit; when the total it then measures is still over the limit (saves
+ * wrote meanwhile, or a drop freed less than counted), it says `again-soon` and the
+ * schedule runs the next pass soon, and only a pass that tried every candidate says
+ * `nothing-left`.
  *
  * Nothing is dropped offline, with no cache folder, or when the cache folder cannot be
  * reached: the total stays over the limit, and the result says why. When the cache
@@ -58,8 +63,11 @@ const QUEUE_KEY = makeUniqueFunctor('storage-limit-queue').instantiate([]);
  * - `cache-full`: the cache folder stayed full after its cleanup;
  * - `cache-refused`: vau.place refused this browser's cache token (revoked or expired);
  * - `nothing-left`: every candidate was tried, and the total is still over the limit
- *   (what is left is not synced, in use, just fetched, or the floor).
- * @typedef {'offline' | 'not-joined' | 'no-cache-folder' | 'cache-unreachable' | 'cache-full' | 'cache-refused' | 'nothing-left'} StopReason
+ *   (what is left is not synced, in use, just fetched, or the floor);
+ * - `again-soon`: the pass dropped what its estimate said was enough, but the total
+ *   measured after it is still over the limit (values written meanwhile, or a drop that
+ *   freed less than counted), so the next pass runs soon (`AGAIN_SOON_MILLIS`).
+ * @typedef {'offline' | 'not-joined' | 'no-cache-folder' | 'cache-unreachable' | 'cache-full' | 'cache-refused' | 'nothing-left' | 'again-soon'} StopReason
  */
 
 /**
@@ -219,8 +227,12 @@ async function dropUnderLimit(capabilities, { limitBytes, keptLocal, access }, s
     const target = Math.floor(limitBytes * TARGET_SHARE);
     let estimate = before;
     let cleaned = false;
+    let triedEvery = true;
     for (const candidate of ordered.order) {
-        if (estimate <= target) break;
+        if (estimate <= target) {
+            triedEvery = false;
+            break;
+        }
         let outcome = await attempt(capabilities, candidate, keptLocal, access, shared);
         if (outcome === 'cache-full' && !cleaned) {
             // Objects no stub names any more make room; the same item is tried once more.
@@ -228,7 +240,7 @@ async function dropUnderLimit(capabilities, { limitBytes, keptLocal, access }, s
             await cleanUpCacheFolder(capabilities, access, shared.transport);
             outcome = await attempt(capabilities, candidate, keptLocal, access, shared);
         }
-        if (typeof outcome === 'string') return await finish(capabilities, access, { ...result, stopped: outcome });
+        if (typeof outcome === 'string') return await finish(capabilities, access, { ...result, stopped: outcome }, false);
         if (outcome === undefined) {
             result.refused += 1;
             continue;
@@ -237,7 +249,7 @@ async function dropUnderLimit(capabilities, { limitBytes, keptLocal, access }, s
         result.dropped[candidate.kind].bytes += outcome;
         estimate -= outcome;
     }
-    return await finish(capabilities, access, result);
+    return await finish(capabilities, access, result, triedEvery);
 }
 
 /**
@@ -263,16 +275,19 @@ async function recordTimes(access, gathered, firstSeen, times, nowMillis) {
 }
 
 /**
- * Measure the total after the pass, and say why it is still over the limit.
+ * Measure the total after the pass, garbage collected first as before the pass, and say
+ * why it is still over the limit: `nothing-left` only when every candidate was tried.
  * @param {StorageLimitCapabilities} capabilities
  * @param {ExclusiveDatabase} access
  * @param {DropPassResult} result
+ * @param {boolean} triedEvery - Whether every candidate was tried.
  * @returns {Promise<DropPassResult>}
  */
-async function finish(capabilities, access, result) {
+async function finish(capabilities, access, result, triedEvery) {
+    await tidyBeforeCounting(capabilities, access, result.limitBytes, { thresholds: [result.limitBytes], floorShown: false });
     const after = (await storedBytesUsage(capabilities, access))?.storedBytes ?? result.before;
-    const stopped = result.stopped ?? (after > result.limitBytes ? 'nothing-left' : undefined);
-    return { ...result, after, stopped };
+    const over = after > result.limitBytes ? (triedEvery ? 'nothing-left' : 'again-soon') : undefined;
+    return { ...result, after, stopped: result.stopped ?? over };
 }
 
 /**

@@ -13,10 +13,10 @@
  *   (`database/stub_index.js`). The full scan for blobs no value names, the safety net,
  *   runs on the tick and after a synchronization at most once an hour, when this
  *   process wrote since the last time; before every pass, whenever the total is over
- *   the limit; and before every report (`tidyIfWritten`, `tidyBeforeCounting`). It
- *   reads every `values` row, so it is not done on every tick after a save. A tick that
- *   finds nothing written since opens no database: it reads the count kept from the
- *   last time (`knownStoredBytesUsage`).
+ *   the limit; at a pass's end; and before every report (`tidyIfWritten`,
+ *   `tidyBeforeCounting`). It reads every `values` row, so it is not done on every
+ *   tick after a save. A tick that finds nothing written since opens no database: it
+ *   reads the count kept from the last time (`knownStoredBytesUsage`).
  * - Access times not yet written out are written after five idle minutes, and when the
  *   page goes away (`writeOutAccessTimes`), as a best effort.
  */
@@ -39,6 +39,11 @@ const { MINIMUM_MEMORY_CAP_BYTES, memoryCaps } = require('../memory_caps');
 
 /** The shortest time between two drop passes. */
 const DROP_PASS_INTERVAL_MILLIS = 5 * 60 * 1000;
+/**
+ * How soon a pass runs again after one that stopped at its estimate with the total
+ * measured still over the limit (`again-soon`).
+ */
+const AGAIN_SOON_MILLIS = 30 * 1000;
 /** How long access times wait in memory, with no write that carries them, before they are written out. */
 const IDLE_WRITE_OUT_MILLIS = 5 * 60 * 1000;
 /** The shortest time between two cache cleanups after synchronizations. */
@@ -114,6 +119,9 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
             if (usage === undefined || usage.storedBytes <= limitBytes) return undefined;
             lastPassAt = started;
             const result = await runDropPass(capabilities, { limitBytes, keptLocal, access: pass.access });
+            // A pass whose estimate was met but whose measured total is still over the
+            // limit leaves the rest to a pass soon, not in five minutes.
+            if (result?.stopped === 'again-soon') lastPassAt = started - DROP_PASS_INTERVAL_MILLIS + AGAIN_SOON_MILLIS;
             // A pass that found the total under the limit did nothing worth showing.
             if (result !== undefined && result.before > limitBytes) {
                 lastPass = { atMillis: started, result };
@@ -211,6 +219,7 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
 /** @typedef {ReturnType<typeof makeStorageLimitSchedule>} StorageLimitSchedule */
 
 module.exports = {
+    AGAIN_SOON_MILLIS,
     DROP_PASS_INTERVAL_MILLIS,
     GARBAGE_INTERVAL_MILLIS,
     IDLE_WRITE_OUT_MILLIS,

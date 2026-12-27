@@ -9,8 +9,8 @@ const { FETCH_PROTECTION_MILLIS, orderCandidates } = require('./order');
 const {
     DEFAULT_LIMIT_BYTES, isInvalidStorageLimitError, isStorageLimitBelowFloorError, readStorageLimit, writeStorageLimit,
 } = require('./limit_setting');
-const { FLOOR_MARGIN_BYTES, minimumLimitFor, storageReport } = require('./report');
-const { DROP_PASS_INTERVAL_MILLIS, IDLE_WRITE_OUT_MILLIS, makeStorageLimitSchedule } = require('./schedule');
+const { FLOOR_MARGIN_BYTES, minimumLimitFor, overReasons, storageReport } = require('./report');
+const { AGAIN_SOON_MILLIS, DROP_PASS_INTERVAL_MILLIS, IDLE_WRITE_OUT_MILLIS, makeStorageLimitSchedule } = require('./schedule');
 const { isInvalidMemoryCapError, readMemoryCap, writeMemoryCap } = require('./memory_setting');
 
 /** @typedef {import('./drop_pass').DropPassResult} DropPassResult */
@@ -21,6 +21,7 @@ const { isInvalidMemoryCapError, readMemoryCap, writeMemoryCap } = require('./me
 /** @typedef {import('./report').OverReason} OverReason */
 
 module.exports = {
+    AGAIN_SOON_MILLIS,
     DEFAULT_LIMIT_BYTES,
     DROP_PASS_INTERVAL_MILLIS,
     FETCH_PROTECTION_MILLIS,
@@ -32,6 +33,7 @@ module.exports = {
     isStorageLimitBelowFloorError,
     makeStorageLimitSchedule,
     minimumLimitFor,
+    overReasons,
     orderCandidates,
     readMemoryCap,
     readStorageLimit,

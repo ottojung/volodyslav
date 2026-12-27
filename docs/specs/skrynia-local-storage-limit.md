@@ -793,8 +793,14 @@ when:
 
 - the browser is offline, so nothing can be uploaded (Lemko's answer);
 - the data past the limit is not synced yet;
-- one item that must stay (just fetched, or in use) is larger than the room
-  left;
+- data that must stay for now, because it was fetched back in the last day,
+  is larger than the room left: the last pass left it out and without it the
+  total would fit (`recently-opened`, `overReasons` in `report.js`; an item in
+  use is refused by its drop step and counted in `refused`, and is shown as
+  `nothing-left`);
+- a pass reached its estimate but the total it measured afterwards is still
+  over the limit, because saves wrote meanwhile or a drop freed less than
+  counted (`again-soon`): the next pass runs 30 seconds later;
 - the cache folder is full (below);
 - this browser has no cache folder yet (spec 03, "Browsers that joined
   before the cache folder");
@@ -830,7 +836,8 @@ when:
   batch. The pass counts the bytes each drop freed off its estimate (for a
   Journal run both replicas hold, only the copies the drop replaced, since
   a replica that changed meanwhile keeps its rows) and stops at 90% of the
-  limit; it measures the total again at the end. A
+  limit; at the end it deletes the blobs no value names (the safety net of
+  "Cleaning up") and measures the total again (`finish`). A
   refused candidate is counted and skipped; an upload the cache folder can't
   settle under its name (`CacheUploadError`) is logged and skipped.
 - **When the cache folder fails.** An upload with no answer, or one
@@ -862,7 +869,10 @@ when:
 - **The result:** `{ limitBytes, before, after, dropped: { value, journal,
   media } (count and bytes each), refused, protectedBytes, stopped }`, where
   `stopped` is `nothing-left` when every candidate was tried and the total is
-  still over the limit.
+  still over the limit, and `again-soon` when the pass stopped at its
+  estimate and the total measured after it is still over the limit (before
+  the test round of Dec 27 both said `nothing-left`, which Settings shows as
+  "everything that can be moved has been moved").
 - **Reaching the database.** A pass opens the live database once, at its
   first step, and keeps it open for every step (`passDatabaseAccess` in
   `browser_storage.js`); a step that finds the stored replica pointer or the
@@ -882,7 +892,8 @@ when:
 
 **Scheduling** (`schedule.js`, wired in `frontend/src/engine/worker.js`): a
 pass runs after every synchronization and on a tick every minute, only when
-the total is over the limit, and at most once every five minutes. A pass asked
+the total is over the limit, and at most once every five minutes, or 30
+seconds after a pass that stopped with `again-soon` (`AGAIN_SOON_MILLIS`). A pass asked
 for while one runs is that pass, and its caller gets its result (built after
 the drive of Dec 26): before, the
 tick and a synchronization's end could both start one, and the second, finding
@@ -1532,7 +1543,8 @@ holds the exclusive lock, and it scans only when some `values` row or a
 replica's `global` row was written since it last ran
 (`collectUnusedBlobsIfWritten`, the write hook's value-index count), so a
 quiet engine scans nothing. The scan reads every `values` row, which is why
-it does not run on every tick after a save.
+it does not run on every tick after a save. A drop pass also runs it when it
+ends, before it measures the total it reports (`finish`, `drop_pass.js`).
 Before Dec 27 each entry save left the entry list it replaced as garbage
 (161 MB in a test drive when nothing collected it, 3.1 GB counted during one
 drop pass in the test round of Dec 27), because the hook could not see which
