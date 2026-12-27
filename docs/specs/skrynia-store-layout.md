@@ -43,8 +43,20 @@ R/a/<YYYY-MM>/<DD>/<eventId>/<name>/m     media manifest
 R/a/<YYYY-MM>/<DD>/<eventId>/<name>/c<i>  media chunk i
 R/jobs/<job>                         job lease (CAS), spec 06
 R/admin/<device>                     issuer tokens for that device's grants, spec 03
+R/c/<device>/<64 hex>                a browser's cache object, up to 4 MiB, spec 12
+R/c/<device>/<64 hex>.<i>            chunk i of a larger cache object
 ```
 
+- `R/c/<device>/` is a browser's cache folder (spec 12, "The cache folder"):
+  values and Journal ranges it dropped locally, each named by the SHA-256 of
+  its bytes. Only that browser's `G_cache` grant writes there (spec 03,
+  "Limits"); an owner device empties it with the owner token when the
+  device is removed or restored. Like everything under `R`, an object there
+  can be read by anyone who knows its key, and every device's read grant
+  lists `R/*`, so any device of the installation can list every browser's
+  cache folder and so learn the hashes and the number of the items each
+  browser dropped. The objects are copies of what the Journal already holds,
+  so this tells a device nothing it could not read anyway.
 - `<device>`: 16 lowercase letters, random, chosen when the device joins.
   It is a transport name only. It is kept in the installation's transport
   settings, never in the database, so intent `$id-4373538486707762`

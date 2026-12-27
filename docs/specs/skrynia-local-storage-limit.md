@@ -254,7 +254,17 @@ R/c/<dev>/<sha256>.<i>      chunk i (0, 1, 2, ...) of a dropped item over 4 MiB
   a device can write there, and `G_cache` can write nowhere else.
 - **Who reads it:** anyone who knows a key, like every object under `R`.
   In practice only the browser that wrote it, because nothing else names
-  its keys.
+  its keys; but every device's read grant lists `R/*`, so any device of the
+  installation can list the folder and learn the hashes and number of the
+  items that browser dropped (spec 02, "Tree"). The objects are copies of
+  what the published Journal holds, so they tell a device nothing new.
+  vau.place itself sees every read: fetching an item back asks for its key
+  (a value or a Journal range from the cache folder, a photo or recording
+  whose contents were dropped from its media path, which names its day and
+  entry), so vau.place can tell which old items this browser opens and
+  when, not only that it holds them (`value_cache/drop_fetch.js`,
+  `skrynia_sync/cache_items.js`, `routes/assets.js`). Without a limit those
+  items stay local and are never asked for again.
 - **What an object holds:** the exact bytes of one dropped item: a value
   row's stored text, a Journal row's text, or a packed range of Journal
   rows (below). `<sha256>` is the SHA-256 of those bytes. An object is
