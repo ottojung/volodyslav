@@ -6,7 +6,6 @@
  */
 
 const crypto = require("crypto");
-const { ClassicLevel } = require("classic-level");
 const { getRootDatabase } = require("../src/generators/incremental_graph/database");
 const { measureStoredBytes } = require("../src/generators/incremental_graph/database/stored_bytes_recount");
 const { getMockedRootCapabilities } = require("./spies");
@@ -113,8 +112,9 @@ describe("the stub index of a browser database", () => {
         expect(marker).toBe(String(first.getVersion()));
         await first.close();
         // An older build knows no index: it writes the stub row as it is, and leaves the
-        // marker this version wrote.
-        const older = new ClassicLevel(location);
+        // marker this version wrote. The Level capability opens the store with no hook.
+        const older = capabilities.levelDatabase.initialize(location);
+        await older.open();
         await older.put("!y!!values!" + ID, stub, { keyEncoding: "utf8", valueEncoding: "utf8" });
         await older.close();
         const db = await getRootDatabase(capabilities);
