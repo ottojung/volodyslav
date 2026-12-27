@@ -156,7 +156,16 @@ function lazyCacheItemFetcher(capabilities) {
  */
 async function withMaintenanceFetching(capabilities, procedure) {
     if (capabilities.levelDatabase.databaseKind !== 'browser') return await procedure();
-    return await withJournalItemFetcher(needingVauPlace(capabilities, lazyCacheItemFetcher(capabilities)), procedure);
+    return await withJournalItemFetcher(needingVauPlace(capabilities, lazyCacheItemFetcher(capabilities)), procedure, bugReport(capabilities));
+}
+
+/**
+ * Where a reader inside a maintenance pass logs a bug it met: as an error.
+ * @param {CacheItemCapabilities} capabilities
+ * @returns {import('../journal_store').JournalBugReport}
+ */
+function bugReport(capabilities) {
+    return (message, details) => { capabilities.logger.logError(details, message); };
 }
 
 /**
@@ -172,7 +181,7 @@ async function withMaintenanceFetching(capabilities, procedure) {
 async function withCacheFetching(capabilities, transport, procedure) {
     if (capabilities.levelDatabase.databaseKind !== 'browser') return await procedure();
     const fetcher = makeCacheItemFetcher(capabilities, transport.client, transport.settings, heldStore(transport.store));
-    return await withJournalItemFetcher(fetcher, procedure);
+    return await withJournalItemFetcher(fetcher, procedure, bugReport(capabilities));
 }
 
 module.exports = {

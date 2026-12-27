@@ -374,6 +374,10 @@ describe("Journal rows dropped to the cache folder", () => {
         await withDb(host, async (db) => { await db._rawDel("!" + db.currentReplicaName() + "!!journal!" + stubs[0]); });
         expect(isMissingDataError(await coldRead(host).catch((e) => e))).toBe(true);
         await skryniaSync.withMaintenanceFetching(host.capabilities, async () => { await coldRead(host); });
+        // The fallback logs the head as a bug and writes its header stub back, so the next cold read fetches nothing.
+        expect(host.capabilities.logger.logError).toHaveBeenCalledWith(
+            expect.objectContaining({ head: expect.any(String) }), expect.stringContaining("neither its row nor a header stub"));
+        expect(Object.keys(await coldRead(host)).length).toBeGreaterThan(0);
     });
 
     test("a commit that names a head inside a dropped range writes its header stub in the same batch", async () => {

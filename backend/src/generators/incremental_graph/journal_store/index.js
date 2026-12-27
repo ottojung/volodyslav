@@ -72,11 +72,12 @@ const {
     coveringRange, fetchRangeRows, isDroppedRangeError, overlapsDroppedRange, rangesOfJournal, recordKeyText, recordRowAt,
     resolvedRecordRows, resolvedRecordText, rowsOfPacked, sequenceOfRecordKey, storedRanges,
 } = require("./dropped_rows");
-const { currentJournalItemFetcher, withJournalItemFetcher } = require("./journal_item_fetcher");
+const { currentJournalBugReport, currentJournalItemFetcher, withJournalItemFetcher } = require("./journal_item_fetcher");
 const { reconcileCommittedFrontier, reconcileRetainedWriterHead } = require("./writer_head");
 
 
 /** @typedef {import('./journal_item_fetcher').JournalItemFetcher} JournalItemFetcher */
+/** @typedef {import('./journal_item_fetcher').JournalBugReport} JournalBugReport */
 /** @typedef {import('./journal_item_fetcher').JournalItemRange} JournalItemRange */
 /** @typedef {import('./journal_stub').RangeStub} RangeStub */
 /** @typedef {import('./journal_stub').HeaderStub} HeaderStub */
@@ -86,6 +87,7 @@ const { reconcileCommittedFrontier, reconcileRetainedWriterHead } = require("./w
 module.exports = {
     RANGE_STUB_KEY_PREFIX,
     coveringRange,
+    currentJournalBugReport,
     currentJournalItemFetcher,
     fetchRangeRows,
     headerStubOf,

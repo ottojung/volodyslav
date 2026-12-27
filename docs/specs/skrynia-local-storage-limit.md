@@ -418,15 +418,21 @@ steps so that it picks an old head, and checks the invariant in both replicas.
 **And a fallback.** If `readHeadHeader` still finds no row and no header
 stub at a head's key, it looks for a range stub covering the coordinate,
 fetches that range from the cache folder, takes the record from it, and
-checks the hash. (As built in stage 3b it does not write the header stub back
-and does not log: the next full write of the retained state writes it.) So a cold start needs a
-connection only in that case, which the rule above should make never happen;
-the fallback logs it as a bug. It runs only where fetching is allowed: at the
-engine's start and in maintenance passes, which hold the exclusive lock. A
-commit never fetches ("Head records by reference"), so a commit whose cold
-read meets this fails with an error naming the head, and the engine runs the
-same repair under the exclusive lock before the next commit (offline, the
-next commit waits for a connection; the rule makes this a bug, not a path).
+checks the hash. Then it logs the head as a bug, as an error naming the head
+and its node, and writes the head's header stub back at its key, so the next
+cold read needs no fetch (`mendHeadHeader` in
+`journal_store/retained_shard_reader.js`, built after the test round of
+Dec 27; before, it neither logged nor wrote, and only the next full write of
+the retained state wrote the stub). So a cold start needs a connection only
+in that case, which the rule above should make never happen. It runs only
+where fetching is allowed: at the engine's start and in maintenance passes,
+which hold the exclusive lock, so the write races with nothing. A commit
+never fetches ("Head records by reference"), so a commit whose cold read
+meets this fails with `MissingDataError` naming the head's range; the repair
+runs at the next cold read inside a maintenance pass, the next
+synchronization or the engine's next start (offline, it waits for a
+connection; the rule makes this a bug, not a path). Test:
+`skrynia_journal_cache.test.js`, "a dropped head keeps a header stub".
 
 **A Journal row is never confused with a stub.** A record always has `id`
 and `kind` at its top level; a stub has neither. But both are strings to

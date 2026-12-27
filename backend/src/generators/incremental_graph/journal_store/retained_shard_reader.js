@@ -13,13 +13,14 @@ const {
     nodeKeyToCanonicalString, parseJournalRecordId, tryDecodeJournalRecord,
 } = require("../journal");
 const {
-    journalKeyToString, journalTextToString, stringToJournalKey,
+    journalKeyToString, journalTextToString, stringToJournalKey, stringToJournalText,
 } = require("../database");
 const {
-    decodeHeadHeader, deserializeRetainedReplayState, headHeaderWithHash, makeRetainedHead,
+    decodeHeadHeader, deserializeRetainedReplayState, encodeHeadHeader, headHeaderWithHash, makeRetainedHead,
 } = require("../journal_retained");
-const { fetchRangeRows, rangesOfJournal, recordRowAt } = require("./dropped_rows");
-const { currentJournalItemFetcher } = require("./journal_item_fetcher");
+const { fetchRangeRows, rangesOfJournal, recordKeyText, recordRowAt } = require("./dropped_rows");
+const { currentJournalBugReport, currentJournalItemFetcher } = require("./journal_item_fetcher");
+const { headerStubOf, journalStubText } = require("./journal_stub");
 const {
     NODE_PREFIX, emptyStateFromMetadata, shardKeyText,
 } = require("./retained_shard_codec");
@@ -40,7 +41,10 @@ const { ZERO_DIGEST, memberDigest, xorDigest } = require("./retained_shard_integ
  * checked against the shard's and whose header is taken as it is, with no fetch. A
  * head with neither its row nor a header stub, inside a dropped range, breaks the rule
  * every step that admits a head keeps (`retained_shard_writer.js`); it is read from its
- * range when a maintenance pass is running, and is `MissingDataError` otherwise.
+ * range when a maintenance pass is running, and is `MissingDataError` otherwise. Read so,
+ * it is logged as a bug and its header stub is written back at its key: a maintenance
+ * pass holds the exclusive lock, so the write races with no other, and the next cold
+ * start reads the header with no fetch (`mendHeadHeader`).
  *
  * @param {JournalDatabase} journalDatabase
  * @param {string} recordIdText
@@ -82,7 +86,28 @@ async function readHeadHeader(journalDatabase, recordIdText, node, expectedHash)
         journalRecordIdToString(record.id) !== recordIdText) {
         return makeJournalSourceReadError("a retained head shard disagrees with its Journal record");
     }
-    return headHeaderWithHash(record, expectedHash);
+    const header = headHeaderWithHash(record, expectedHash);
+    if (row.status !== 'record') await mendHeadHeader(journalDatabase, header, recordIdText, node);
+    return header;
+}
+
+/**
+ * Log a head that had neither its row nor a header stub, which the rule that every
+ * head has one says never happens, and write its header stub back at its key. Only a
+ * maintenance pass reaches this (only it has a fetcher), and it holds the exclusive lock.
+ * @param {JournalDatabase} journalDatabase
+ * @param {HeadHeader} header
+ * @param {string} recordIdText
+ * @param {string} node
+ * @returns {Promise<void>}
+ */
+async function mendHeadHeader(journalDatabase, header, recordIdText, node) {
+    currentJournalBugReport()?.(
+        "A head had neither its row nor a header stub; it was read from its dropped range and its header stub written back",
+        { head: recordIdText, node });
+    const key = recordKeyText(journalAuthorToString(header.id.author), BigInt(journalSequenceToString(header.id.sequence)));
+    const stub = headerStubOf(header.recordHash, encodeHeadHeader(header).record);
+    await journalDatabase.put(stringToJournalKey(key), stringToJournalText(journalStubText(stub)));
 }
 
 /**
