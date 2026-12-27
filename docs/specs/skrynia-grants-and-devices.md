@@ -166,6 +166,15 @@ once in the cap), which errs toward refusing; a precise count would need a
 until it is emptied ("Removing a device"). Two owner devices acting at the
 same moment could still overcommit; the Devices page runs the same sum each
 time it opens and warns when it doesn't fit, naming which caps to lower.
+As built: on an owner device the listing runs the sum for the caps as they
+are (`cacheRoomShortfall`, `skrynia/cache_grant.js`, called from
+`ownerViewOfCaches` in `skrynia_sync/device_admin.js`) and answers
+`cacheRoom` with the numbers and the browsers that have a cache folder,
+largest cap first; the page and `volodyslav devices` say in plain words
+that the cache folders no longer fit at once and name those browsers to
+remove. The sum lists every device folder (the margin above), a few
+requests per device, which only an opening of the page pays. When it
+can't be run, the listing carries no warning and logs why.
 
 **`G_app`'s own limits are fixed.** They are set once by `skrynia-setup`
 (`setupInstallation`, `skrynia/devices.js:231`), and a grant's limits can't

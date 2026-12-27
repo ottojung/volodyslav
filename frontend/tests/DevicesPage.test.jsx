@@ -84,6 +84,16 @@ describe("the Devices page", () => {
         }));
     });
 
+    it("warns when the cache folders no longer fit on vau.place at once", async () => {
+        fetchDevices.mockResolvedValue({
+            ...LISTING,
+            cacheRoom: { neededBytes: 3 * 1024 * 1024 * 1024, limitBytes: 2 * 1024 * 1024 * 1024, neededObjects: 10, limitObjects: 100, browsers: ["phone", "old laptop"] },
+        });
+        renderPage();
+        expect(await screen.findByText(/no longer fit at once: they could need 3072 MB and 10 objects, and this folder holds at most 2048 MB and 100 objects/)).toBeInTheDocument();
+        expect(screen.getByText(/Remove a browser you no longer use \(phone, old laptop\)/)).toBeInTheDocument();
+    });
+
     it("says when a new browser joins without a cache folder", async () => {
         addDevice.mockResolvedValue({ link: "https://x/#k=1", device: "d", expires: "2999-01-01T00:00:00Z", cacheRefused: "no room" });
         renderPage();

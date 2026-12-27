@@ -88,6 +88,25 @@ describe("the cache folder grant", () => {
         expect(pending.grants.size).toBe(0);
     });
 
+    test("the room check of the caps as they are finds caps that no longer fit, naming the browsers", async () => {
+        const world = await makeSkryniaWorld();
+        const browser = await world.invite("laptop", { browser: true });
+        await world.invite("server", { browser: false });
+        expect(await skrynia.cacheRoomShortfall(world.client, ownerAccess(world))).toBeUndefined();
+        // As if two owner devices had each given a cap at the same moment: G_app holds less than every cap needs.
+        const client = {
+            ...world.client,
+            operation: async (/** @type {string} */ op, /** @type {Record<string, unknown>} */ fields) => {
+                const result = await world.client.operation(op, fields);
+                return op === "inspect" ? { ...Object(result), maxBytes: 1024 * 1024 * 1024 } : result;
+            },
+        };
+        const shortfall = await skrynia.cacheRoomShortfall(client, ownerAccess(world));
+        expect(shortfall).toMatchObject({ limit: { bytes: 1024 * 1024 * 1024 } });
+        expect(shortfall?.cached).toContain(browser.device.name);
+        expect(shortfall?.needed.bytes).toBeGreaterThan(1024 * 1024 * 1024);
+    });
+
     test("a room check that cannot reach vau.place makes no grant at all", async () => {
         const world = await makeSkryniaWorld();
         const before = world.store.snapshot().grants.size;

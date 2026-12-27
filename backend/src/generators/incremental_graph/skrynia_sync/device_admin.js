@@ -144,12 +144,21 @@ function continuedBy(registrations, old) {
 }
 
 /**
+ * When the cache caps no longer fit in `G_app` at once (two owner devices gave caps at
+ * the same moment): what they need and what it holds, and the browsers with a cache
+ * folder, largest cap first, by label (`docs/specs/skrynia-grants-and-devices.md`,
+ * "Limits").
+ * @typedef {{ neededBytes: number, limitBytes: number, neededObjects: number, limitObjects: number, browsers: Array<string> }} CacheRoomWarning
+ */
+
+/**
  * @param {DeviceAdminCapabilities} capabilities
- * @returns {Promise<{ owner: boolean, devices: Array<DeviceListing> }>}
+ * @returns {Promise<{ owner: boolean, devices: Array<DeviceListing>, cacheRoom: CacheRoomWarning | null }>}
  */
 async function listDevices(capabilities) {
     return await withTransport(capabilities, async ({ client, settings }) => {
-        const admins = await ownerViewOfCaches(capabilities, client, settings);
+        const view = await ownerViewOfCaches(capabilities, client, settings);
+        const admins = view?.admins;
         /** @type {Array<DeviceListing>} */
         const devices = [];
         const registrations = await readRegistrations(client, settings);
@@ -158,27 +167,44 @@ async function listDevices(capabilities) {
             const cache = await cacheStatusOf(capabilities, client, admins, device, continued);
             devices.push({ device, label, self: device === settings.device.name, cache });
         }
-        return { owner: settings.inviteToken !== undefined, devices };
+        const shortfall = view?.shortfall;
+        const labelOf = (/** @type {string} */ name) => registrations.find((r) => r.device === name)?.label || name;
+        const cacheRoom = shortfall === undefined ? null : {
+            neededBytes: shortfall.needed.bytes, limitBytes: shortfall.limit.bytes,
+            neededObjects: shortfall.needed.objects, limitObjects: shortfall.limit.objects,
+            browsers: shortfall.cached.map(labelOf),
+        };
+        return { owner: settings.inviteToken !== undefined, devices, cacheRoom };
     });
 }
 
 /**
  * On an owner device: finish removals left unfinished, then read every admin object, so
- * the listing can say which devices have a cache folder. Elsewhere `undefined`.
+ * the listing can say which devices have a cache folder, and run the room check of the
+ * caps as they are (`cacheRoomShortfall`). Elsewhere `undefined`. The room check lists
+ * every device folder, a few requests per device, which the page pays only when it opens.
  * @param {DeviceAdminCapabilities} capabilities
  * @param {skrynia.GrantClient} client
  * @param {skrynia.TransportSettings} settings
- * @returns {Promise<Map<string, skrynia.DeviceAdmin> | undefined>}
+ * @returns {Promise<{ admins: Map<string, skrynia.DeviceAdmin>, shortfall: Awaited<ReturnType<typeof skrynia.cacheRoomShortfall>> } | undefined>}
  */
 async function ownerViewOfCaches(capabilities, client, settings) {
     if (settings.ownerToken === undefined || settings.ownerGrantId === undefined) return undefined;
     const owner = { ownerToken: settings.ownerToken, ownerGrantId: settings.ownerGrantId, root: settings.root };
+    /** @type {Map<string, skrynia.DeviceAdmin>} */
+    let admins;
     try {
         await skrynia.finishRemovedDevices(client, owner);
-        return await skrynia.readAllDeviceAdmins(client, owner);
+        admins = await skrynia.readAllDeviceAdmins(client, owner);
     } catch (error) {
         capabilities.logger.logWarning({ error }, 'Could not read or finish device removals; trying again next time');
         return undefined;
+    }
+    try {
+        return { admins, shortfall: await skrynia.cacheRoomShortfall(client, owner) };
+    } catch (error) {
+        capabilities.logger.logWarning({ error }, 'Could not check that every cache folder fits on vau.place; trying again next time');
+        return { admins, shortfall: undefined };
     }
 }
 

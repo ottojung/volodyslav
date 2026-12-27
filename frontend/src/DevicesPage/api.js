@@ -5,7 +5,16 @@ import { API_BASE_URL } from "../api_base_url.js";
  * other devices.
  * @typedef {'none' | 'active' | 'removed' | 'removed, cache not yet emptied' | 'removed, grants revoked' | 'unknown'} CacheStatus
  * @typedef {{ device: string, label: string, self: boolean, cache: CacheStatus }} DeviceListing
- * @typedef {{ owner: boolean, devices: DeviceListing[] }} DevicesResponse
+ */
+
+/**
+ * On an owner device, when the browsers' cache caps no longer fit on vau.place at once:
+ * what they could need and what the folder holds, and the browsers with a cache folder.
+ * @typedef {{ neededBytes: number, limitBytes: number, neededObjects: number, limitObjects: number, browsers: string[] }} CacheRoomWarning
+ */
+
+/**
+ * @typedef {{ owner: boolean, devices: DeviceListing[], cacheRoom?: CacheRoomWarning | null }} DevicesResponse
  * @typedef {{ link: string, device: string, expires: string, cacheRefused: string | null }} AddedDevice
  */
 

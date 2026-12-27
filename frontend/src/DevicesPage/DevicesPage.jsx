@@ -29,6 +29,21 @@ function cacheWords(cache, owner) {
 }
 
 /**
+ * The warning for cache caps that no longer fit on vau.place at once, which the room
+ * check of an owner device finds when the page opens
+ * (`docs/specs/skrynia-grants-and-devices.md`, "Limits").
+ * @param {import('./api.js').CacheRoomWarning} room
+ * @returns {string}
+ */
+function cacheRoomWords(room) {
+    const mb = (/** @type {number} */ bytes) => Math.ceil(bytes / (1024 * 1024));
+    return `The cache folders on vau.place no longer fit at once: they could need ${mb(room.neededBytes)} MB ` +
+        `and ${room.neededObjects} objects, and this folder holds at most ${mb(room.limitBytes)} MB and ` +
+        `${room.limitObjects} objects. When they fill up, saving to vau.place can fail. ` +
+        `Remove a browser you no longer use (${room.browsers.join(", ")}).`;
+}
+
+/**
  * The devices of this folder on vau.place. An owner device can add, restore and remove
  * them, and give a browser that joined without one its cache folder.
  * @returns {React.JSX.Element}
@@ -80,6 +95,9 @@ export default function DevicesPage() {
                 {error !== "" && <Text color="red.500">{error}</Text>}
                 {notice !== "" && <Text fontSize="sm">{notice}</Text>}
                 {listing === null && error === "" && <Spinner />}
+                {listing !== null && listing.cacheRoom !== undefined && listing.cacheRoom !== null && (
+                    <Text color="orange.600" fontSize="sm">{cacheRoomWords(listing.cacheRoom)}</Text>
+                )}
                 {listing !== null && (
                     <Card.Root shadow="md" borderRadius="xl">
                         <Card.Body>

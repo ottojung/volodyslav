@@ -127,6 +127,8 @@ describe("routes through the browser bridge", () => {
         const listed = await owner.app.handle({ method: "GET", url: "/api/devices", headers: {} });
         expect(listed.status).toBe(200);
         expect(jsonOf(listed).owner).toBe(true);
+        // The page's room check runs, and every cache cap fits.
+        expect(jsonOf(listed).cacheRoom).toBeNull();
         const added = await add(owner.app);
         expect(added.status).toBe(201);
         expect(jsonOf(added).link).toMatch(/^https:\/\/vau\.place\/a\/volodyslav\/#k=/);

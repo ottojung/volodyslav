@@ -140,14 +140,59 @@ async function readAllDeviceAdmins(client, owner) {
 }
 
 /**
- * The room check: whether `G_app` holds room for every live cache cap at once, with
- * `cap` given to `device` in place of the cap it has now. The new cache grant costs
- * `G_app` the grant itself, and `alsoDelegated` grants made with it (a new device's
- * five) cost as much each.
+ * The room check's sum: what `G_app` needs for every live cache cap at once, and what
+ * it holds. With `change`, `change.cap` is given to `change.device` in place of the cap
+ * it has now, and the new cache grant costs `G_app` the grant itself, and
+ * `change.alsoDelegated` grants made with it (a new device's five) cost as much each.
+ * `cached` names the other devices with a live cache folder, largest cap first.
  *
  * It counts what is already in live cache folders twice (in `G_app`'s use and in their
  * caps), and an admin object it cannot read as one more browser with the default cap,
  * which errs toward refusing.
+ * @param {GrantClient} client
+ * @param {OwnerAccess} owner
+ * @param {{ device: DeviceName, cap: CacheCap, alsoDelegated: number } | undefined} change
+ * @returns {Promise<{ needed: { bytes: number, objects: number }, limit: { bytes: number, objects: number }, cached: Array<string> }>}
+ */
+async function cacheRoomSum(client, owner, change) {
+    const view = await client.operation("inspect", { token: owner.ownerToken, id: owner.ownerGrantId });
+    const usage = field(view, "usage");
+    const limit = { bytes: numberOf(view, "maxBytes"), objects: numberOf(view, "maxObjects") };
+    const needed = { bytes: numberOf(usage, "bytes"), objects: numberOf(usage, "objects") };
+    const { admins, unreadable } = await readDeviceAdmins(client, owner);
+    /** @type {Array<{ name: string, bytes: number }>} */
+    const caps = [];
+    for (const [name, admin] of admins) {
+        if (name === change?.device.name || admin.removed || admin.cache === undefined) continue;
+        needed.bytes += admin.cache.maxBytes;
+        needed.objects += admin.cache.maxObjects;
+        caps.push({ name, bytes: admin.cache.maxBytes });
+    }
+    needed.bytes += unreadable * DEFAULT_CACHE_CAP.maxBytes;
+    needed.objects += unreadable * DEFAULT_CACHE_CAP.maxObjects;
+    if (change !== undefined) {
+        needed.bytes += GRANT_BYTES * (1 + change.alsoDelegated) + change.cap.maxBytes;
+        needed.objects += change.cap.maxObjects;
+    }
+    const margin = await largestDeviceFolder(client, owner.ownerToken, owner.root);
+    needed.bytes += margin.bytes;
+    needed.objects += margin.objects;
+    const cached = caps.sort((a, b) => b.bytes - a.bytes || (a.name < b.name ? -1 : 1)).map((c) => c.name);
+    return { needed, limit, cached };
+}
+
+/**
+ * @param {{ bytes: number, objects: number }} needed
+ * @param {{ bytes: number, objects: number }} limit
+ * @returns {boolean}
+ */
+function fits(needed, limit) {
+    return needed.bytes <= limit.bytes && needed.objects <= limit.objects;
+}
+
+/**
+ * The room check: whether `G_app` holds room for every live cache cap at once, with
+ * `cap` given to `device` in place of the cap it has now (`cacheRoomSum`).
  * @param {GrantClient} client
  * @param {OwnerAccess} owner
  * @param {DeviceName} device
@@ -156,27 +201,21 @@ async function readAllDeviceAdmins(client, owner) {
  * @returns {Promise<CacheRoomError | undefined>}
  */
 async function checkCacheRoom(client, owner, device, cap, alsoDelegated = 0) {
-    const view = await client.operation("inspect", { token: owner.ownerToken, id: owner.ownerGrantId });
-    const usage = field(view, "usage");
-    const limit = { bytes: numberOf(view, "maxBytes"), objects: numberOf(view, "maxObjects") };
-    const needed = { bytes: numberOf(usage, "bytes") + GRANT_BYTES * (1 + alsoDelegated), objects: numberOf(usage, "objects") };
-    const { admins, unreadable } = await readDeviceAdmins(client, owner);
-    for (const [name, admin] of admins) {
-        if (name === device.name || admin.removed || admin.cache === undefined) continue;
-        needed.bytes += admin.cache.maxBytes;
-        needed.objects += admin.cache.maxObjects;
-    }
-    needed.bytes += unreadable * DEFAULT_CACHE_CAP.maxBytes;
-    needed.objects += unreadable * DEFAULT_CACHE_CAP.maxObjects;
-    needed.bytes += cap.maxBytes;
-    needed.objects += cap.maxObjects;
-    const margin = await largestDeviceFolder(client, owner.ownerToken, owner.root);
-    needed.bytes += margin.bytes;
-    needed.objects += margin.objects;
-    if (needed.bytes > limit.bytes || needed.objects > limit.objects) {
-        return new CacheRoomError(needed, limit);
-    }
-    return undefined;
+    const { needed, limit } = await cacheRoomSum(client, owner, { device, cap, alsoDelegated });
+    return fits(needed, limit) ? undefined : new CacheRoomError(needed, limit);
+}
+
+/**
+ * The room check of the caps as they are, which the Devices page runs each time it
+ * opens: two owner devices acting at the same moment could still overcommit `G_app`.
+ * `undefined` when every cap fits; else the sum, with the devices whose caps to lower.
+ * @param {GrantClient} client
+ * @param {OwnerAccess} owner
+ * @returns {Promise<{ needed: { bytes: number, objects: number }, limit: { bytes: number, objects: number }, cached: Array<string> } | undefined>}
+ */
+async function cacheRoomShortfall(client, owner) {
+    const sum = await cacheRoomSum(client, owner, undefined);
+    return fits(sum.needed, sum.limit) ? undefined : sum;
 }
 
 /**
@@ -216,6 +255,7 @@ async function revokeGrantOnce(client, grant) {
 module.exports = {
     CacheRoomError,
     DEFAULT_CACHE_CAP,
+    cacheRoomShortfall,
     checkCacheRoom,
     delegateCacheGrant,
     isCacheRoomError,

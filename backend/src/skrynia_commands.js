@@ -88,6 +88,22 @@ async function devices(capabilities) {
     for (const { device, label, self } of listing.devices) {
         capabilities.logger.printf(`${device}  ${label}${self ? " (this device)" : ""}`);
     }
+    if (listing.cacheRoom !== null) {
+        capabilities.logger.printf(cacheRoomWarningText(listing.cacheRoom));
+    }
+}
+
+/**
+ * The plain words for cache caps that no longer fit on vau.place at once.
+ * @param {{ neededBytes: number, limitBytes: number, neededObjects: number, limitObjects: number, browsers: Array<string> }} room
+ * @returns {string}
+ */
+function cacheRoomWarningText(room) {
+    const mb = (/** @type {number} */ bytes) => Math.ceil(bytes / (1024 * 1024));
+    return `The cache folders on vau.place no longer fit at once: they could need ${mb(room.neededBytes)} MB ` +
+        `and ${room.neededObjects} objects, and this folder holds at most ${mb(room.limitBytes)} MB and ` +
+        `${room.limitObjects} objects. When they fill up, publishing can fail. ` +
+        `Remove a browser you no longer use (${room.browsers.join(", ")}).`;
 }
 
 /**
