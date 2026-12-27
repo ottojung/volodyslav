@@ -379,6 +379,11 @@ On an owner device:
    (`emptyCacheFolder`, `skrynia/cache_folder_admin.js`).
 4. Mark it `emptied` (`modify` with `ifSha256`) once nothing is left.
 
+Before step 1 the Devices page asks in plain words, for a removal (what the
+device sent to vau.place stays) and for a restore link alike: entries saved
+on that device but not sent yet will never reach vau.place, and its cache
+folder, if it has one, is emptied.
+
 If this stops after step 1 (closed tab, offline), any owner device's Devices
 page sees the `removed` mark without `emptied`, shows the device as
 "removed, cache not yet emptied", and finishes steps 2 to 4 the next time it

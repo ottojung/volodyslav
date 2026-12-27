@@ -30,7 +30,9 @@ export function AddDeviceCard({ devices, onAdded, onError }) {
 
     const handleAdd = () => {
         if (restoring && !globalThis.confirm(`Make a restore link for ${restoreFrom}? ` +
-            "That device stops writing now, and the device that opens the link continues it.")) return;
+            "That device stops writing now, and the device that opens the link continues it. " +
+            `Entries saved on ${restoreFrom} but not sent yet will never reach vau.place, ` +
+            "and its cache folder on vau.place, if it has one, is emptied.")) return;
         setBusy(true);
         onError("");
         const request = { label, owner, browser, ...(restoring ? { restoreFrom } : {}) };

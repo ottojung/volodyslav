@@ -84,6 +84,22 @@ describe("the Devices page", () => {
         }));
     });
 
+    it("warns, before removing a device or making a restore link, that its unsent entries are lost", async () => {
+        removeDevice.mockResolvedValue(undefined);
+        addDevice.mockResolvedValue({ link: "https://x/#k=1", device: "d", expires: "2999-01-01T00:00:00Z", cacheRefused: null });
+        renderPage();
+        fireEvent.click((await screen.findAllByRole("button", { name: "Remove" }))[0]);
+        await waitFor(() => expect(removeDevice).toHaveBeenCalledWith("oldlaptopoldlapt"));
+        expect(globalThis.confirm).toHaveBeenLastCalledWith(expect.stringContaining(
+            "Entries saved on it but not sent yet will never reach vau.place, and its cache folder on vau.place, if it has one, is emptied."));
+        fireEvent.change(screen.getByLabelText("Name"), { target: { value: "laptop again" } });
+        fireEvent.change(screen.getByLabelText("Continues"), { target: { value: "oldlaptopoldlapt" } });
+        fireEvent.click(screen.getByRole("button", { name: "Make restore link" }));
+        await waitFor(() => expect(addDevice).toHaveBeenCalled());
+        expect(globalThis.confirm).toHaveBeenLastCalledWith(expect.stringContaining(
+            "Entries saved on oldlaptopoldlapt but not sent yet will never reach vau.place"));
+    });
+
     it("warns when the cache folders no longer fit on vau.place at once", async () => {
         fetchDevices.mockResolvedValue({
             ...LISTING,
