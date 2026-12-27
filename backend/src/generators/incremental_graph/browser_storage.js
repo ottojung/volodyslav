@@ -221,6 +221,12 @@ async function tidyBeforeCounting(capabilities, access, limitBytes, purpose) {
         const storage = db.browserStorage();
         if (storage === undefined) return undefined;
         const collected = await storage.collectUnusedBlobsIfWritten();
+        if (collected.damagedRows.length > 0) {
+            capabilities.logger.logError(
+                { rows: collected.damagedRows },
+                'Values rows look like stubs but are none; no blob is deleted until they are mended (a bug)'
+            );
+        }
         if (collected.removedBlobs > 0 || collected.indexChanged > 0) {
             // The write hook deletes a blob with its last name; what is left here was missed
             // by it (or left by a version without the index).

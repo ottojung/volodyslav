@@ -137,6 +137,8 @@ function takeBackStubs(state, priorStubs) {
 function unnamedStoredBlobKeys(state, released) {
     /** @type {Array<string>} */
     const keys = [];
+    // A damaged stub row may name any blob, so none is deleted while one is known.
+    if (state.damagedStubs.size > 0) return keys;
     for (const sha256 of released) {
         const key = BLOBS_PREFIX + sha256;
         if (!state.blobRefs.has(sha256) && state.sizes.has(key)) keys.push(key);
@@ -187,16 +189,26 @@ function isIndexedKey(state, rawKey) {
  * differ from them and, when it holds another version, the marker, and replace the
  * index in memory. The caller holds the database so that nothing writes a `values` row
  * meanwhile (it is opening, or the caller holds the exclusive lock).
+ *
+ * A row that looks like a stub and does not parse as one (`stubRows`) may still name a
+ * blob, and nothing tells which: its key is kept in `state.damagedStubs`, and while any
+ * is kept no blob is deleted by its name (`unnamedStoredBlobKeys`, `collectUnusedBlobs`).
+ * The next scan that finds none lifts that.
  * @param {RootLevelType} db
  * @param {RawBatch} rawBatch
  * @param {StoredBytesState} state
  * @param {string} version - The running app version, for the marker.
- * @returns {Promise<{ changed: number }>}
+ * @returns {Promise<{ changed: number, damaged: Array<string> }>}
  */
 async function rebuildStubIndex(db, rawBatch, state, version) {
     /** @type {Map<string, string>} */
     const found = new Map();
-    for await (const row of stubRows(db)) found.set(valuesRowKey(row.namespace, row.identifier), row.stub.sha256);
+    /** @type {Array<string>} */
+    const damaged = [];
+    for await (const row of stubRows(db, (rawKey) => { damaged.push(rawKey); })) {
+        found.set(valuesRowKey(row.namespace, row.identifier), row.stub.sha256);
+    }
+    state.damagedStubs = new Set(damaged);
     /** @type {Array<Record<string, unknown>>} */
     const operations = [];
     /** @type {Set<string>} */
@@ -224,7 +236,7 @@ async function rebuildStubIndex(db, rawBatch, state, version) {
     state.stubs.clear();
     state.blobRefs.clear();
     for (const [rawKey, sha256] of found) setInMemory(state, rawKey, sha256);
-    return { changed: operations.length };
+    return { changed: operations.length, damaged };
 }
 
 module.exports = {

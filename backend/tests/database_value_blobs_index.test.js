@@ -127,6 +127,36 @@ describe("the stub index of a browser database", () => {
         }
     });
 
+    test("deletes no blob while a row looks like a stub and is none, and logs it as a bug", async () => {
+        const { capabilities, db: first } = await openBrowserDatabase();
+        const value = bigValue("d");
+        await first.db.batch([first.getSchemaStorage().values.putOp(ID, value)]);
+        await first.copyReplicaKeys("x", "y", ["!values!" + ID]);
+        const location = first.db.location;
+        const stub = String((await rawRows(first)).get("!x!!values!" + ID));
+        await first.close();
+        // The row of `x` loses its end, so it names no blob as far as a parser can tell.
+        const raw = capabilities.levelDatabase.initialize(location);
+        await raw.open();
+        await raw.put("!x!!values!" + ID, stub.slice(0, 40), { keyEncoding: "utf8", valueEncoding: "utf8" });
+        await raw.close();
+        const db = await getRootDatabase(capabilities);
+        try {
+            expect(capabilities.logger.logError).toHaveBeenCalledWith(
+                { rows: ["!x!!values!" + ID] }, expect.stringContaining("(a bug)"));
+            // Overwriting the last row that parses would delete the blob with its last name.
+            await db.db.batch([db.schemaStorageForReplica("y").values.putOp(ID, bigValue("e"))]);
+            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0, damagedRows: ["!x!!values!" + ID] });
+            expect(blobKeys(await rawRows(db))).toEqual([blobKeyOf(value), blobKeyOf(bigValue("e"))].sort());
+            // Once the row is written again, the blob nothing names goes.
+            await db.db.batch([db.getSchemaStorage().values.putOp(ID, bigValue("e"))]);
+            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 1, indexChanged: 0, damagedRows: [] });
+            expect(blobKeys(await rawRows(db))).toEqual([blobKeyOf(bigValue("e"))]);
+        } finally {
+            await db.close();
+        }
+    });
+
     test("loses no stale row to a crash between a range clear and the batch after it", async () => {
         const { capabilities, db: first } = await openBrowserDatabase();
         const value = bigValue("s");

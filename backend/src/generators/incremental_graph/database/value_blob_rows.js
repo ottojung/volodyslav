@@ -63,20 +63,34 @@ function valuesRowKey(namespace, identifier) {
 }
 
 /**
- * Every stub row of both replicas and the staging namespace.
+ * The key every stub's stored text holds. No computed value has a key of that name, and
+ * inside a JSON string its quotes would be escaped, so a row under the blob threshold
+ * that holds it and does not parse as a stub is taken for a damaged stub.
+ */
+const STUB_KEY_TEXT = '"stub":';
+
+/**
+ * Every stub row of both replicas and the staging namespace. A row that looks like a
+ * stub but does not parse as one is damaged: it is not yielded, and `onDamaged`, when
+ * given, is told its raw key.
  * @param {RootLevelType} db
+ * @param {(rawKey: string) => void} [onDamaged]
  * @returns {AsyncIterable<BlobNamingRow>}
  */
-async function* stubRows(db) {
+async function* stubRows(db, onDamaged) {
     for (let index = 0; index < VALUES_ROW_PREFIXES.length; index += 1) {
         const prefix = VALUES_ROW_PREFIXES[index];
         const namespace = NAMESPACES[index];
         if (prefix === undefined || namespace === undefined) continue;
         const upper = prefix.slice(0, -1) + '"';
         for await (const [key, value] of rawRows(db, { gte: prefix, lt: upper })) {
-            const stub = value.byteLength < VALUE_BLOB_THRESHOLD_BYTES ? valueStubOfText(storedText(value)) : undefined;
+            if (value.byteLength >= VALUE_BLOB_THRESHOLD_BYTES) continue;
+            const text = storedText(value);
+            const stub = valueStubOfText(text);
             if (stub !== undefined) {
                 yield { namespace, identifier: key.slice(prefix.length), stub };
+            } else if (onDamaged !== undefined && text.includes(STUB_KEY_TEXT)) {
+                onDamaged(key);
             }
         }
     }

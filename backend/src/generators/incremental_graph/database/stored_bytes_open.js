@@ -117,13 +117,19 @@ class BrowserStorageClass {
      * (`stub_index.js`), so this is the safety net: it scans every stub row, mends the
      * index from the scan (logged by the caller through `indexChanged`) and deletes what
      * the index missed. The caller holds the exclusive ("holiday") lock, so no write can
-     * name a blob between the scan and the delete.
-     * @returns {Promise<{ removedBlobs: number, indexChanged: number }>}
+     * name a blob between the scan and the delete. When the scan finds a row that looks
+     * like a stub and does not parse as one, it deletes nothing, because that row may
+     * name any blob, and answers the rows in `damagedRows` for the caller to log as a bug.
+     * @returns {Promise<{ removedBlobs: number, indexChanged: number, damagedRows: Array<string> }>}
      */
     async collectUnusedBlobs() {
         const writes = valueIndexWriteCount();
         const state = requireState(this.counting);
-        const { changed } = await rebuildStubIndex(this.db, this.counting.rawBatch, state, this.counting.version);
+        const { changed, damaged } = await rebuildStubIndex(this.db, this.counting.rawBatch, state, this.counting.version);
+        if (damaged.length > 0) {
+            state.blobsCleanAtWrites = writes;
+            return { removedBlobs: 0, indexChanged: changed, damagedRows: damaged };
+        }
         const blobsPrefix = '!' + BLOBS_SUBLEVEL_NAME + '!';
         /** @type {string[]} */
         const unused = [];
@@ -140,7 +146,7 @@ class BrowserStorageClass {
         if (driftCallsForRecount(state)) {
             await recountStoredBytes(this.db, this.counting.rawBatch, state);
         }
-        return { removedBlobs: unused.length, indexChanged: changed };
+        return { removedBlobs: unused.length, indexChanged: changed, damagedRows: [] };
     }
 
     /**
@@ -149,11 +155,22 @@ class BrowserStorageClass {
      * have become garbage since. A drop pass, the storage report and the engine's tick
      * run it, so the counted total never holds garbage for long and the totals Settings
      * shows hold none. The caller holds the exclusive ("holiday") lock.
-     * @returns {Promise<{ removedBlobs: number, indexChanged: number }>}
+     * @returns {Promise<{ removedBlobs: number, indexChanged: number, damagedRows: Array<string> }>}
      */
     async collectUnusedBlobsIfWritten() {
-        if (requireState(this.counting).blobsCleanAtWrites === valueIndexWriteCount()) return { removedBlobs: 0, indexChanged: 0 };
+        if (requireState(this.counting).blobsCleanAtWrites === valueIndexWriteCount()) {
+            return { removedBlobs: 0, indexChanged: 0, damagedRows: [] };
+        }
         return await this.collectUnusedBlobs();
+    }
+
+    /**
+     * The `values` rows that the last scan found looking like a stub without parsing as
+     * one (`stub_index.js`): while any is known, no blob is deleted by its name.
+     * @returns {Array<string>}
+     */
+    damagedStubRows() {
+        return [...requireState(this.counting).damagedStubs];
     }
 
     /**

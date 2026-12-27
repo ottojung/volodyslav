@@ -162,6 +162,13 @@ class StoredBytesStateClass {
      */
     blobRefs = new Map();
     /**
+     * The raw keys of `values` rows that look like a stub but do not parse as one, found
+     * by the last scan of the rows (`stub_index.js`). Such a row may still name a blob,
+     * and no one can tell which, so while any is known no blob is deleted by its name.
+     * @type {Set<string>}
+     */
+    damagedStubs = new Set();
+    /**
      * The count of writes to value-index rows (`valueIndexWriteCount`) when the blobs no
      * stub names were last deleted, or `undefined` before that: held in memory only.
      * @type {number | undefined}
