@@ -494,11 +494,11 @@ come from the cache folder:
 | x/y catch-up, which compares the text at the inactive replica's frontier | `keysChangedSince`, `journal_publish/journal_suffix_keys.js:190` | compares the stub rows; copies a stub row as a row, with the range stub covering it (`catch_up_stubs.js`); falls back to a whole-replica copy only for a range it cannot carry, which no drop makes (below) |
 | `holdsSameRecords` | `journal_publish/incorporated_source.js:239` | compares hashes where either side holds a stub |
 | a cold start's head reads | `readHeadHeader`, `retained_shard_reader.js:55-91` | reads the header from a head stub, with no fetch; falls back to fetching the covering range when a head has no row and no header stub (above) |
-| the publish's record reader, one author's records in order | `skrynia_sync/local_cut.js:117-131` (`localRecordTexts`) | checks that each row's key is the coordinate it expects (today it only counts); refuses a row stub, a header stub and a hole with `MissingDataError`, never yields a stub's text as a record; it never fetches, because no publish reads a dropped row (the re-encoding below keeps the segments over them; review of Dec 27) |
+| the publish's record reader, one author's records in order | `skrynia_sync/local_cut.js:117-131` (`localRecordTexts`) | checks that each row's key is the coordinate it expects (today it only counts); refuses a row stub, a header stub and a hole with `MissingDataError`, never yields a stub's text as a record; it never fetches, because no publish reads a dropped row (the re-encoding below keeps the segments over them; review of Dec 27), except the re-encoding's fallback below, which reads through the pass's fetcher (`fetchedRecordTexts`, review of Dec 28) |
 | the publish's single-record reader | `local_cut.js:141-162` (`localRecordText`) | refuses a stub with `MissingDataError` instead of returning its text; never answers `undefined` for a dropped row, because `undefined` means "rolled back" to its callers (`publish.js:160`, `:220`); a text that starts as a stub and is none (damaged) throws `LocalCutError` (review of Dec 26), as does a header stub no range covers, which `resolvedRecordRows` refuses too (`DroppedRangeError`) instead of yielding its text |
 | the rollback check at each author's last published end | `skrynia_sync/publish.js:160` | the row at a published end is never dropped (section "What may be dropped"), so it reads a full row |
 | the tail merge, at 32 tail segments or 1 MiB | `skrynia/plan.js:152-157` | reads only rows in tail segments, which are never dropped |
-| the re-encoding after a migration | `reencodeLayout` in `plan.js`, called from `planPublish` in `publish.js` | keeps every published segment that covers a dropped row as it is, with no read (`unchangedDroppedRun`), and encodes the others again from full rows; a kept segment beside one whose bytes changed is refused; an object the confirmed state already names is not uploaded again (section "Migrations, rebuild and reset") |
+| the re-encoding after a migration | `reencodeLayout` in `plan.js`, called from `planPublish` in `publish.js` | keeps every published segment that covers a dropped row as it is, with no read (`unchangedDroppedRun`), and encodes the others again from full rows; a kept segment beside one whose bytes changed makes it encode every segment again, the kept ones too, reading their dropped rows with the pass's fetcher (`fetchedRecordTexts`; review of Dec 28, before it was refused); an object the confirmed state already names is not uploaded again, nor is a big record's manifest or chunk inside a segment it names or of a record it covers (`isPublishedObject`; section "Migrations, rebuild and reset") |
 
 All of these that read a run of rows go through `resolvedRecordRows`
 (`journal_store/dropped_rows.js`). It reads from coordinate 1 even when asked
@@ -620,14 +620,31 @@ of Dec 27 lost a value that way, on test data, after an index row went
 missing and after a stub row was written without one, as an older version
 would (a rollback, or the older version's migration); a crash between a range clear and the batch after it
 leaves rows in the index that no row backs, which kept their blobs as
-garbage. A damaged row that holds a stub's `"stub":` key but no longer
-parses as a stub names no blob a parser can tell, so the scan would drop it
-from the index and a later delete could take a blob it still names, even an
-unsynced value's: while a scan knows of such a row, no blob is deleted by
-its name, neither by the write hook nor by `collectUnusedBlobs`, and the open
-and the cleanup log the rows as an error, a bug (`damagedStubs` in
-`stored_bytes.js`, `stubRows` in `value_blob_rows.js`; review of Dec 27). The
-next scan that finds none lifts it. The scan costs about 20 ms for 6,000 `values` rows and 140 ms for
+garbage. A damaged row that starts with the exact text every stub row is
+written with (`{"stub":1,"sha256":"`, `STUB_TEXT_PREFIX` in
+`value_blob_rows.js`) but no longer parses as a stub names no blob a parser
+can tell, so the scan would drop it from the index and a later delete could
+take a blob it still names, even an unsynced value's: while a scan knows of
+such a row, no value's bytes are deleted anywhere. Neither the write hook nor
+`collectUnusedBlobs` deletes a blob by its name; the drop step refuses every
+value (`deleteLocalBlob` deletes nothing and answers so, `dropBlob` refuses
+before it uploads, and the drop pass offers no value candidate); and the cache
+cleanup, which scans the stub rows itself, deletes no cache object while one
+of them, or a Journal range stub, does not parse. The open, the pass, the drop
+step and the cleanup log the rows as an error, a bug (`damagedStubs` in
+`stored_bytes.js`, `stubRows` in `value_blob_rows.js`; review of Dec 27,
+extended to the drop step and the cache cleanup in the review of Dec 28,
+whose test round lost a value's bytes both locally and from the cache folder
+that way, on test data). The next scan that finds none lifts it. Nothing else
+about a row counts: a value that holds a key named `stub` anywhere is an
+ordinary value, since the storage layer knows nothing of value shapes (until
+Dec 28 any small row holding the text `"stub":` counted, so such a value
+would have stopped every delete for good). The value itself is not lost: its
+current record holds it, locally, in a dropped range in the cache folder, or
+in this device's published segments, and `volodyslav rebuild-database` writes
+its row again from that record
+(`skrynia_value_cache_damaged.test.js` does so with the value's row damaged,
+its blob dropped, its record's range dropped and every cache object gone). The scan costs about 20 ms for 6,000 `values` rows and 140 ms for
 60,000 on Node's Level, on top of reading the index and size rows; an open
 of a database another holder in the process keeps open reads nothing. A
 check before each delete instead would need such a scan for every delete:
@@ -808,12 +825,15 @@ only for the short local step at the end.
    under 90% of the limit. Read each picked item's bytes: a `blobs` row, a
    large Journal row, or a range of small rows packed as above. Its hash is
    its name.
-2. **Upload.** For each item, `create R/c/<dev>/<sha256>` (or each chunk)
-   with the `G_cache` token. The client checks the acknowledgement against
-   the bytes sent (fact 7). Then:
+2. **Upload.** For each item, `head R/c/<dev>/<sha256>` (or each chunk)
+   first: the same size and hash means the folder holds it already (the
+   item was dropped before, fetched back or written back by a reset, and is
+   being dropped again), and nothing is sent (review of Dec 28; before, the
+   bytes went out again and the create was refused). Otherwise
+   `create` it with the `G_cache` token. The client checks the
+   acknowledgement against the bytes sent (fact 7). Then:
    - `object_exists`: `head` it. The same size and hash means it is already
-     there (an earlier pass uploaded it, or the item was dropped, fetched
-     back and is being dropped again). A different one means the folder
+     there (another pass uploaded it meanwhile). A different one means the folder
      holds a damaged object under that name: `delete` it with `ifSha256` set
      to the hash `head` reported, and `create` once more; if that fails,
      skip the item and log it.
@@ -1579,13 +1599,27 @@ changes the retained state's format, so it is left to Lemko.
     that keeps every record's text carries a dropped row as a stub; a codec
     that rewrites records writes every dropped row it carries as a full row
     (above), so there the publish finds no stub and encodes everything. A
-    kept segment beside one whose bytes changed is refused as a bug. The
-    pages over kept segments encode to the bytes they had, and an object
-    the confirmed state already names is not uploaded again, so after an
-    identity migration the publish fetches nothing and uploads only what
-    is new. Before, it fetched every dropped range again to produce bytes
-    vau.place already held, a second download of the dropped Journal after
-    the migration's own.
+    kept segment beside one whose bytes changed can only come from a build
+    that encodes segments otherwise (a test pins the encoding,
+    `skrynia_plan.test.js`); the publish then encodes every segment again,
+    the kept ones too, reading their dropped rows with the pass's fetcher
+    from the cache folder or the published Journal (`fetchedRecordTexts`),
+    and with no connection it fails with "This needs vau.place" and runs
+    again at the next synchronization. Until the review of Dec 28 it was
+    refused, and every later synchronization of that browser would have
+    failed the same way. The pages over kept segments encode to the bytes
+    they had, and an object the confirmed state already names is not
+    uploaded again. Neither is a big record's manifest or chunk (a record
+    over 4 MiB) when the segment holding it is one the state names, or,
+    outside the re-encoding, when the state covers its record
+    (`isPublishedObject` in `plan.js`): before Dec 28 every device, Node
+    included, uploaded every big record again after every update, because
+    those objects are not in the layout's names. So after an identity
+    migration the publish fetches nothing and uploads only what is new.
+    The published state and objects are the same bytes either way. Before
+    the review of Dec 27, it fetched every dropped range again to produce
+    bytes vau.place already held, a second download of the dropped Journal
+    after the migration's own.
   - **Its whole-history scans fetch.** The carry fetches nothing, but a
     migration then reads the target's whole Journal several times: the
     allocator witness scan and the merge folds (`migration_journal.js`,
@@ -1662,8 +1696,24 @@ changes the retained state's format, so it is left to Lemko.
   12 dropped ranges keeps 0.70 MB and its 12 ranges, and fetches 7 cache
   items; before the review of Dec 27 the same reset wrote 1.35 MB of full
   rows back, as with no limit, and fetched all 12 ranges. The values it
-  writes are the projection's, so a dropped value it lowers is written back,
-  as before.
+  writes are the projection's, so a dropped value it lowers is written back
+  whole. Since the review of Dec 28 (whose test round saw a browser's stored
+  total go from 8.0 to 42.3 MB in one reset, and the next drop passes send
+  about 26.6 MB of bytes the cache folder held already) the reset notes,
+  before it writes, which node had which value dropped, and after its last
+  publish it drops again every value it wrote back whose rows all belong to
+  nodes that had those very bytes dropped (`skrynia_sync/reset_drops.js`):
+  such a node was droppable then and is synced again now. The cache folder
+  is asked for the bytes first (a `head`, or an upload if it lost them) and
+  only then the local row is deleted, under the lock the reset holds; a
+  value whose upload fails stays local for the next drop pass. In the test
+  above the browser stores 1.40 MB before the reset and 1.46 MB after it
+  (2.74 MB before this change, 4.03 MB with no limit). A drop pass
+  sends no bytes the cache folder holds already (section "Dropping"). A
+  dropped range the reset reads and cannot fetch for want of a connection
+  fails it with "This needs vau.place ..." (`withResetCacheFetching` in
+  `skrynia_sync/cache_items.js`), as in every other maintenance pass; until
+  Dec 28 it failed with the transport's own words.
 - **Restore** from an old device folder reads that folder's records from
   vau.place, as today; the restored browser starts with an empty cache
   folder of its own.
@@ -1744,7 +1794,11 @@ once a day, and when the cache folder is full:
 
 A cleanup that stops halfway leaves garbage for the next one, never a
 missing object, because it deletes only names outside the set. Header stubs
-of small heads name no object of their own and add nothing to the set.
+of small heads name no object of their own and add nothing to the set. When
+step 1 meets a value row that starts like a stub and does not parse, or a
+range stub that does not parse, it deletes nothing and logs the rows as a bug:
+such a row may name any object, and that object may be the last copy of its
+bytes (review of Dec 28).
 
 ## When things go wrong
 
