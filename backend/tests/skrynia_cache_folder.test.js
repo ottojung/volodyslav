@@ -63,15 +63,18 @@ describe("the cache folder client", () => {
         expect(listed.map((entry) => entry.sha256)).toEqual([put.sha256, put.sha256, put.sha256]);
     });
 
-    test("an existing object with the same bytes is reused", async () => {
-        const { world, folder } = await browserFolder();
-        const item = bytesOf(5000, 3);
+    test("an existing object with the same bytes is reused, and its bytes are not sent again", async () => {
+        const { world, folder, setFaults } = await browserFolder();
+        const item = bytesOf(9 * 1024 * 1024, 3);
         await folder.put(item);
+        let creates = 0;
+        setFaults(({ op }) => { if (op === "create") creates += 1; return undefined; });
         const before = world.store.requestCount();
         await folder.put(item);
-        // One refused create and one head, and no second object.
-        expect(world.store.requestCount() - before).toBe(2);
-        expect((await folder.list()).length).toBe(1);
+        // One head for each of its three chunks, no create, and no second object.
+        expect(world.store.requestCount() - before).toBe(3);
+        expect(creates).toBe(0);
+        expect((await folder.list()).length).toBe(3);
     });
 
     test("an unknown create outcome is settled by head, whether the create committed or not", async () => {

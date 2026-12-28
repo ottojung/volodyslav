@@ -162,14 +162,33 @@ function makeCacheFolder(client, folder) {
     }
 
     /**
-     * Create one object, or confirm the folder already holds exactly these bytes. A
-     * damaged object under the name is deleted with the hash `head` reports and created
-     * once more.
+     * Whether the folder holds exactly these bytes under `key` already, as `head` says.
+     * No object, or no answer, is `false`: the create that follows settles it.
+     * @param {string} key
+     * @param {Uint8Array} piece
+     * @returns {Promise<boolean>}
+     */
+    async function holdsAlready(key, piece) {
+        try {
+            const meta = await client.head(key);
+            return meta.bytes === piece.length && meta.sha256 === sha256Hex(piece);
+        } catch (error) {
+            if (isRefusal(error, "object_not_found") || isGrantUnknownOutcomeError(error)) return false;
+            throw error;
+        }
+    }
+
+    /**
+     * Create one object, or confirm the folder already holds exactly these bytes. The
+     * folder is asked first, so an object it holds already (a value dropped again after
+     * a fetch or a reset, a Journal range dropped again) is not sent again. A damaged
+     * object under the name is deleted with the hash `head` reports and created once more.
      * @param {string} key
      * @param {Uint8Array} piece
      * @returns {Promise<void>}
      */
     async function putPiece(key, piece) {
+        if (await holdsAlready(key, piece)) return;
         for (let attempt = 0; ; attempt += 1) {
             try {
                 await client.create(folder.token, key, piece);
