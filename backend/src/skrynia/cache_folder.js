@@ -163,7 +163,10 @@ function makeCacheFolder(client, folder) {
 
     /**
      * Whether the folder holds exactly these bytes under `key` already, as `head` says.
-     * No object, or no answer, is `false`: the create that follows settles it.
+     * No object is `false`: the create that follows settles it. No answer is
+     * `CacheUnreachableError`, before any byte of the body is sent: a create would get
+     * no answer either, so a folder that cannot be reached is never sent an item (the
+     * test round of Dec 28 saw each drop pass send one, 45 to 79 KB, while it was down).
      * @param {string} key
      * @param {Uint8Array} piece
      * @returns {Promise<boolean>}
@@ -173,7 +176,8 @@ function makeCacheFolder(client, folder) {
             const meta = await client.head(key);
             return meta.bytes === piece.length && meta.sha256 === sha256Hex(piece);
         } catch (error) {
-            if (isRefusal(error, "object_not_found") || isGrantUnknownOutcomeError(error)) return false;
+            if (isRefusal(error, "object_not_found")) return false;
+            if (isGrantUnknownOutcomeError(error)) throw new CacheUnreachableError(key, error);
             throw error;
         }
     }

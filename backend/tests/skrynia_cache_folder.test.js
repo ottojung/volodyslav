@@ -103,6 +103,25 @@ describe("the cache folder client", () => {
         expect(skrynia.isCacheUnreachableError(thrown)).toBe(true);
     });
 
+    test("a folder that does not answer is sent no bytes: the head before the create stops the upload", async () => {
+        const { folder, setFaults } = await browserFolder();
+        const item = bytesOf(60000, 9);
+        await folder.put(item);
+        let creates = 0;
+        setFaults(({ op, key }) => {
+            if (op === "create") creates += 1;
+            return key !== undefined && key.includes("/c/") ? "lose-reply-before-commit" : undefined;
+        });
+        let thrown;
+        try {
+            await folder.put(item);
+        } catch (error) {
+            thrown = error;
+        }
+        expect(skrynia.isCacheUnreachableError(thrown)).toBe(true);
+        expect(creates).toBe(0);
+    });
+
     test("a damaged object is reported on read and replaced by the next upload", async () => {
         const { world, device, folder } = await browserFolder();
         const item = bytesOf(5000, 7);

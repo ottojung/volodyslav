@@ -210,11 +210,14 @@ describe("the cache folder of a browser", () => {
 
     test("an upload whose outcome cannot be settled drops nothing; the next pass reuses what arrived", async () => {
         let fault = false;
+        let heads = 0;
         const { world, host, sha } = await syncedBrowser({
             faults: ({ op, key }) => {
                 if (!fault || key === undefined || !key.includes("/c/")) return undefined;
                 if (op === "create") return "lose-reply-after-commit";
-                if (op === "head") return "lose-reply-before-commit";
+                // The head before the create answers (a head with no answer sends no
+                // body); the one that would settle the create does not.
+                if (op === "head") return heads++ === 0 ? undefined : "lose-reply-before-commit";
                 return undefined;
             },
         });
