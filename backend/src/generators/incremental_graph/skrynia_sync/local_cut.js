@@ -23,9 +23,12 @@ const {
     rangesOfJournal,
     readCommittedWriterState,
     recordRowAt,
+    currentJournalItemFetcher,
     resolvedRecordRows,
     sequenceOfRecordKey,
 } = require('../journal_store');
+const { makeNeedsVauPlaceError } = require('../../../missing_data');
+const { isUnreachableError } = require('./cache_items');
 const {
     isJournalError,
     journalAuthorToString,
@@ -108,16 +111,18 @@ async function readCommittedCut(rootDatabase) {
  * Each row's key is checked against the coordinate it should hold, and a stub's text
  * is never yielded as a record (`docs/specs/skrynia-local-storage-limit.md`, "Readers
  * of local Journal rows"). A dropped row is never fetched: it is `MissingDataError`,
- * because the publish reads no dropped row (`unchangedDroppedRun`).
+ * because the publish reads no dropped row (`unchangedDroppedRun`), unless `fetcher`
+ * is given (`fetchedRecordTexts`).
  * @param {RootDatabase} rootDatabase
  * @param {string} author
+ * @param {import('../journal_store').JournalItemFetcher} [fetcher]
  * @returns {import('../../../skrynia').RecordTexts}
  */
-function localRecordTexts(rootDatabase, author) {
+function localRecordTexts(rootDatabase, author, fetcher = undefined) {
     const journal = rootDatabase.replicaJournalSublevel(rootDatabase.currentReplicaName());
     return async function* texts(start, end) {
         let expected = start;
-        for await (const [key, text] of resolvedRecordRows(journal, author, start, end, undefined)) {
+        for await (const [key, text] of resolvedRecordRows(journal, author, start, end, fetcher)) {
             if (sequenceOfRecordKey(journalKeyToString(key)) !== expected || looksLikeStub(text)) {
                 throw new LocalCutError('local record ' + author + ':' + expected.toString() + ' is not held as a record');
             }
@@ -125,6 +130,30 @@ function localRecordTexts(rootDatabase, author) {
             expected += BigInt(1);
         }
     };
+}
+
+/**
+ * `localRecordTexts` that reads a dropped row with the pass's fetcher, from the cache
+ * folder or the published Journal: for the first publish after a migration when a
+ * segment kept as published lies beside one whose bytes changed, so every segment is
+ * encoded again (`reencodeLayout`). A row it cannot fetch for want of a connection
+ * fails the publish with `NeedsVauPlaceError`, which says that it needs vau.place.
+ * @param {RootDatabase} rootDatabase
+ * @param {string} author
+ * @returns {import('../../../skrynia').RecordTexts}
+ */
+function fetchedRecordTexts(rootDatabase, author) {
+    const fetcher = currentJournalItemFetcher();
+    if (fetcher === undefined) return localRecordTexts(rootDatabase, author);
+    return localRecordTexts(rootDatabase, author, async (sha256, bytes, range) => {
+        try {
+            return await fetcher(sha256, bytes, range);
+        } catch (error) {
+            if (!isUnreachableError(error)) throw error;
+            const key = `dropped|${range.author}|${String(range.from)}|${String(range.to)}`;
+            throw makeNeedsVauPlaceError(makeMissingDataError(key, sha256, 'journal'), error);
+        }
+    });
 }
 
 /**
@@ -162,10 +191,10 @@ async function localRecordText(rootDatabase, author, sequence) {
  * version before this publish, so a dropped row in the migrated replica was carried by
  * a migration whose codec keeps every record's text, which carries a stub only for
  * that reason (`migration_journal.js`); a codec that rewrites records writes every
- * dropped row it carries as a full row. `reencodeLayout` refuses a kept segment beside
- * one whose bytes changed. So an identity migration after drops fetches nothing here
- * and uploads nothing again (`docs/specs/skrynia-local-storage-limit.md`, "Migrations,
- * rebuild and reset").
+ * dropped row it carries as a full row. `reencodeLayout` meets a kept segment beside
+ * one whose bytes changed by encoding every segment again (`fetchedRecordTexts`). So an
+ * identity migration after drops fetches nothing here and uploads nothing again
+ * (`docs/specs/skrynia-local-storage-limit.md`, "Migrations, rebuild and reset").
  * @param {RootDatabase} rootDatabase
  * @param {string} author
  * @returns {import('../../../skrynia').UnchangedRun}
@@ -177,6 +206,7 @@ function unchangedDroppedRun(rootDatabase, author) {
 }
 
 module.exports = {
+    fetchedRecordTexts,
     isLocalCutError,
     localRecordText,
     localRecordTexts,

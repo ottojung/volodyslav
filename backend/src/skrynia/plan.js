@@ -39,7 +39,12 @@ const {
  * @property {Array<SegmentRef>} tail
  */
 
-/** @typedef {{ sha: string, bytes: Uint8Array }} PlannedObject */
+/**
+ * An object to upload. A big record's manifest and chunks also name the segment that
+ * holds the record and the record's coordinate: they are on vau.place already when that
+ * segment is, or when a confirmed state covers the record (`isPublishedObject`).
+ * @typedef {{ sha: string, bytes: Uint8Array, segment?: string, sequence?: bigint }} PlannedObject
+ */
 
 /**
  * Record texts of one author, in order, from `start` to `end` inclusive.
@@ -62,6 +67,8 @@ async function cutSegments(author, start, end, texts, objects, boundaries) {
     const out = [];
     /** @type {Array<SegmentLine>} */
     let lines = [];
+    /** @type {Array<PlannedObject>} - The big records' objects of `lines`. */
+    let bigObjects = [];
     let size = 0;
     let first = start;
     let sequence = start;
@@ -72,6 +79,8 @@ async function cutSegments(author, start, end, texts, objects, boundaries) {
         const last = first + BigInt(lines.length) - BigInt(1);
         const bytes = encodeSegment(author, first.toString(), last.toString(), lines);
         const sha = sha256Hex(bytes);
+        for (const big of bigObjects) objects.push({ ...big, segment: sha });
+        bigObjects = [];
         objects.push({ sha, bytes });
         out.push({ ref: { sha, start: first.toString(), end: last.toString(), bytes: bytes.length }, full });
         first = last + BigInt(1);
@@ -81,16 +90,19 @@ async function cutSegments(author, start, end, texts, objects, boundaries) {
     for await (const text of texts(start, end)) {
         /** @type {SegmentLine} */
         let line = { text };
+        /** @type {Array<PlannedObject>} */
+        const own = [];
         if (utf8(text).length > BIG_RECORD_BYTES) {
             const big = encodeBigRecord(text);
             const manifestSha = sha256Hex(big.manifest);
-            for (const chunk of big.chunks) objects.push({ sha: sha256Hex(chunk), bytes: chunk });
-            objects.push({ sha: manifestSha, bytes: big.manifest });
+            for (const chunk of big.chunks) own.push({ sha: sha256Hex(chunk), bytes: chunk, sequence });
+            own.push({ sha: manifestSha, bytes: big.manifest, sequence });
             line = { bigRecord: manifestSha };
         }
         const lineBytes = utf8("text" in line ? line.text : JSON.stringify(line)).length + 1;
         if (boundaries === undefined && lines.length > 0 && size + lineBytes > SEGMENT_BYTES) flush(true);
         lines.push(line);
+        bigObjects.push(...own);
         size += lineBytes;
         const boundary = boundaries === undefined ? undefined : boundaries[boundaryIndex];
         if (boundary !== undefined && boundary.end === sequence) {
@@ -170,16 +182,38 @@ async function extendLayout(author, previous, previousEnd, end, texts) {
  * Re-encode every segment and page of `layout` from local records along the same
  * boundaries, for a database version whose records may have other bytes. A segment
  * whose records `unchanged` vouches for keeps its reference and is not read: the
- * publisher's local records there may not be held locally at all. Re-encoded and kept
- * segments never mix with changed ones, because a run is vouched for only when the
- * records kept their bytes, and then every segment encodes to the bytes it had.
+ * publisher's local records there may not be held locally at all. A run is vouched for
+ * only when its records kept their bytes, and then every segment encodes to the bytes
+ * it had, so kept segments do not lie beside changed ones while the segment encoding
+ * stays as it is (a test pins it). Should they (a build that encodes segments otherwise),
+ * every segment is encoded again, the kept ones too, from `fetchingTexts`, which reads
+ * a dropped record from vau.place inside the pass: a publish with no connection then
+ * fails, saying that it needs vau.place, and is done again later.
  * @param {string} author
  * @param {AuthorLayout} layout
  * @param {RecordTexts} texts
  * @param {UnchangedRun} [unchanged]
+ * @param {RecordTexts} [fetchingTexts] - The same records, a dropped one fetched.
  * @returns {Promise<{ layout: AuthorLayout, objects: Array<PlannedObject> }>}
  */
-async function reencodeLayout(author, layout, texts, unchanged = async () => false) {
+async function reencodeLayout(author, layout, texts, unchanged = async () => false, fetchingTexts = texts) {
+    const vouched = await reencodeLayoutWith(author, layout, texts, unchanged);
+    if (vouched !== undefined) return vouched;
+    const every = await reencodeLayoutWith(author, layout, fetchingTexts, async () => false);
+    if (every === undefined) throw new Error(`planning ${author}: a segment was kept with nothing vouching for it`);
+    return every;
+}
+
+/**
+ * `reencodeLayout`, or `undefined` when a kept segment lies beside one whose bytes
+ * changed.
+ * @param {string} author
+ * @param {AuthorLayout} layout
+ * @param {RecordTexts} texts
+ * @param {UnchangedRun} unchanged
+ * @returns {Promise<{ layout: AuthorLayout, objects: Array<PlannedObject> } | undefined>}
+ */
+async function reencodeLayoutWith(author, layout, texts, unchanged) {
     /** @type {Array<PlannedObject>} */
     const objects = [];
     let kept = false;
@@ -216,9 +250,6 @@ async function reencodeLayout(author, layout, texts, unchanged = async () => fal
             }
         }
         out.push(...await cutAgain(run));
-        if (kept && changed) {
-            throw new Error(`planning ${author}: a segment kept as published lies beside records whose bytes changed`);
-        }
         return out;
     };
     /** @type {AuthorLayout} */
@@ -230,7 +261,7 @@ async function reencodeLayout(author, layout, texts, unchanged = async () => fal
         objects.push({ sha, bytes });
         out.pages.push({ sha, start: page.start, end: page.end, segments });
     }
-    return { layout: out, objects };
+    return kept && changed ? undefined : { layout: out, objects };
 }
 
 /**
@@ -251,6 +282,25 @@ function coverageOf(layout, end, endSha) {
 }
 
 /**
+ * Whether a planned object is on vau.place already, by what the confirmed state names:
+ * it is one of those objects (`before`, its `namesOf`), or a big record's manifest or
+ * chunk whose segment is one of them, or of a record that state covers (at or before
+ * `coveredEnd`). Every object a state names, and every big record's objects inside its
+ * segments, is uploaded before that state is swapped in (`finishOutbox`). A record the
+ * state covers whose bytes a migration changed is in a segment encoded again, with
+ * objects named by their new hash, which the planner adds when it encodes it.
+ * @param {PlannedObject} object
+ * @param {ReadonlySet<string>} before
+ * @param {bigint} coveredEnd - The last record of the author the confirmed state covers; 0 for none.
+ * @returns {boolean}
+ */
+function isPublishedObject(object, before, coveredEnd) {
+    if (before.has(object.sha)) return true;
+    if (object.segment !== undefined && before.has(object.segment)) return true;
+    return object.sequence !== undefined && object.sequence <= coveredEnd;
+}
+
+/**
  * Every object name a layout references, for garbage collection.
  * @param {AuthorLayout} layout
  * @returns {Array<string>}
@@ -266,6 +316,7 @@ function namesOf(layout) {
 module.exports = {
     coverageOf,
     extendLayout,
+    isPublishedObject,
     namesOf,
     reencodeLayout,
 };

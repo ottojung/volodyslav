@@ -10,7 +10,7 @@
  */
 
 const skrynia = require('../../../skrynia');
-const { readCommittedCut, localRecordText, localRecordTexts, unchangedDroppedRun } = require('./local_cut');
+const { fetchedRecordTexts, readCommittedCut, localRecordText, localRecordTexts, unchangedDroppedRun } = require('./local_cut');
 const {
     FolderTakenError, LocalRollbackError, PublishRegressError, StoreRegressError, WriterMismatchError,
 } = require('./errors');
@@ -203,21 +203,26 @@ async function planPublish(rootDatabase, context) {
     /** @type {Map<string, Uint8Array>} */
     const objects = new Map();
     const migrated = previous !== undefined && previous.databaseVersion !== cut.databaseVersion;
-    // An object the confirmed state already names is on vau.place: it is not uploaded again.
+    // An object the confirmed state already names is on vau.place: it is not uploaded
+    // again, and neither is a big record's manifest or chunk inside one of its segments
+    // or of a record it covers (`isPublishedObject`).
     const before = new Set(Object.values(published?.layouts ?? {}).flatMap((l) => skrynia.namesOf(l)));
     for (const [author, end] of [...cut.frontier].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
         const texts = localRecordTexts(rootDatabase, author);
         let layout = published?.layouts[author];
+        const previousEnd = BigInt(previous?.authors[author]?.end ?? '0');
         if (layout !== undefined && migrated) {
             // After a migration every segment is encoded again, except one covering a
-            // dropped row, which is kept as it was published (`unchangedDroppedRun`).
-            const again = await skrynia.reencodeLayout(author, layout, texts, unchangedDroppedRun(rootDatabase, author));
-            for (const o of again.objects) if (!before.has(o.sha)) objects.set(o.sha, o.bytes);
+            // dropped row, which is kept as it was published (`unchangedDroppedRun`). A
+            // record there may have new bytes, so only a segment the state names vouches
+            // for its big records' objects.
+            const again = await skrynia.reencodeLayout(author, layout, texts, unchangedDroppedRun(rootDatabase, author),
+                fetchedRecordTexts(rootDatabase, author));
+            for (const o of again.objects) if (!skrynia.isPublishedObject(o, before, BigInt(0))) objects.set(o.sha, o.bytes);
             layout = again.layout;
         }
-        const previousEnd = BigInt(previous?.authors[author]?.end ?? '0');
         const extended = await skrynia.extendLayout(author, layout, previousEnd, end, texts);
-        for (const o of extended.objects) if (!before.has(o.sha)) objects.set(o.sha, o.bytes);
+        for (const o of extended.objects) if (!skrynia.isPublishedObject(o, before, previousEnd)) objects.set(o.sha, o.bytes);
         layouts[author] = extended.layout;
         const endText = await localRecordText(rootDatabase, author, end);
         if (endText === undefined) throw new LocalRollbackError(author, end.toString());
