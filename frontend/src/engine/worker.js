@@ -144,6 +144,11 @@ async function onMessage(event) {
             self.postMessage({ id, ok: true, storage: await storageReport(schedule) });
             return;
         }
+        if (type === "storage-mend") {
+            // Writes the damaged values rows Settings shows again from their records.
+            self.postMessage({ id, ok: true, mended: await schedule.mendDamagedRows() });
+            return;
+        }
         if (type === "memory") {
             // Sets the memory setting when the message carries one, and answers it.
             if (event.data.capBytes !== undefined) await schedule.setMemoryCap(event.data.capBytes);

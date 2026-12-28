@@ -28,7 +28,7 @@ const { makeRootDatabase, isRootDatabase, isInvalidReplicaPointerError, isSwitch
 const { makeTypedDatabase, isTypedDatabase } = require('./typed_database');
 const { isMissingDataError, isValueStub, makeMissingDataError } = require('./value_blobs');
 const { currentValueItemFetcher, withValueItemFetcher } = require('./value_item_fetcher');
-const { storedValueHash } = require('./value_blob_rows');
+const { storedValueHash, valuesRowOfKey } = require('./value_blob_rows');
 const accessTimes = require('./access_times');
 const { storedWriteCount } = require('./stored_bytes_hook');
 const { isInvalidFingerprintError, isValidFingerprint, requireValidFingerprint } = require('./fingerprint');
@@ -175,6 +175,7 @@ module.exports = {
     currentValueItemFetcher,
     withValueItemFetcher,
     storedValueHash,
+    valuesRowOfKey,
     accessTimes,
     storedWriteCount,
     checkpointDatabase,

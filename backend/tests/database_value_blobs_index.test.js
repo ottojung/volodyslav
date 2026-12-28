@@ -143,15 +143,45 @@ describe("the stub index of a browser database", () => {
         const db = await getRootDatabase(capabilities);
         try {
             expect(capabilities.logger.logError).toHaveBeenCalledWith(
-                { rows: ["!x!!values!" + ID] }, expect.stringContaining("(a bug)"));
+                { rows: ["!x!!values!" + ID], deletesStopped: true }, expect.stringContaining("(a bug)"));
             // Overwriting the last row that parses would delete the blob with its last name.
             await db.db.batch([db.schemaStorageForReplica("y").values.putOp(ID, bigValue("e"))]);
-            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0, damagedRows: ["!x!!values!" + ID] });
+            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0, damagedRows: ["!x!!values!" + ID], deletesStopped: true });
             expect(blobKeys(await rawRows(db))).toEqual([blobKeyOf(value), blobKeyOf(bigValue("e"))].sort());
             // Once the row is written again, the blob nothing names goes.
             await db.db.batch([db.getSchemaStorage().values.putOp(ID, bigValue("e"))]);
-            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 1, indexChanged: 0, damagedRows: [] });
+            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 1, indexChanged: 0, damagedRows: [], deletesStopped: false });
             expect(blobKeys(await rawRows(db))).toEqual([blobKeyOf(bigValue("e"))]);
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("keeps only the blob a damaged row still shows the hash of, and deletes every other with its last name", async () => {
+        const { capabilities, db: first } = await openBrowserDatabase();
+        const value = bigValue("d");
+        await first.db.batch([first.getSchemaStorage().values.putOp(ID, value)]);
+        await first.copyReplicaKeys("x", "y", ["!values!" + ID]);
+        const location = first.db.location;
+        const stub = String((await rawRows(first)).get("!x!!values!" + ID));
+        await first.close();
+        // The row of `x` loses its end, after its hash.
+        const raw = capabilities.levelDatabase.initialize(location);
+        await raw.open();
+        await raw.put("!x!!values!" + ID, stub.slice(0, stub.length - 2), { keyEncoding: "utf8", valueEncoding: "utf8" });
+        await raw.close();
+        const db = await getRootDatabase(capabilities);
+        try {
+            expect(capabilities.logger.logError).toHaveBeenCalledWith(
+                { rows: ["!x!!values!" + ID], deletesStopped: false }, expect.stringContaining("(a bug)"));
+            // The last row that parses goes; the damaged row still names the blob, so it stays.
+            await db.db.batch([db.schemaStorageForReplica("y").values.putOp(ID, bigValue("e"))]);
+            expect(blobKeys(await rawRows(db))).toEqual([blobKeyOf(value), blobKeyOf(bigValue("e"))].sort());
+            // Every other blob goes with its last name, at once and in the cleanup.
+            await db.db.batch([db.schemaStorageForReplica("y").values.putOp(ID, bigValue("f"))]);
+            expect(blobKeys(await rawRows(db))).toEqual([blobKeyOf(value), blobKeyOf(bigValue("f"))].sort());
+            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0, damagedRows: ["!x!!values!" + ID], deletesStopped: false });
+            expect(blobKeys(await rawRows(db))).toEqual([blobKeyOf(value), blobKeyOf(bigValue("f"))].sort());
         } finally {
             await db.close();
         }
@@ -172,7 +202,7 @@ describe("the stub index of a browser database", () => {
             const next = bigValue("l");
             await db.db.batch([db.getSchemaStorage().values.putOp(ID, next)]);
             expect(blobKeys(await rawRows(db))).toEqual([blobKeyOf(next)]);
-            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0, damagedRows: [] });
+            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0, damagedRows: [], deletesStopped: false });
         } finally {
             await db.close();
         }

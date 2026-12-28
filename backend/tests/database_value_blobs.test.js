@@ -161,7 +161,7 @@ describe("value rows of a browser database", () => {
             expect(blobKeys(rows)).toEqual([]);
             expect([...rows.keys()].filter((key) => key.startsWith("!storage!stub|"))).toEqual([]);
             // The full cleanup, the safety net, finds nothing the writes missed.
-            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0, damagedRows: [] });
+            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0, damagedRows: [], deletesStopped: false });
             await expectCountMatches(db);
         } finally {
             await db.close();
@@ -177,7 +177,7 @@ describe("value rows of a browser database", () => {
             await x.batch([x.values.delOp(ID), x.values.putOp(OTHER, value)]);
             expect(blobKeys(await rawRows(db))).toEqual(["!blobs!" + sha256(JSON.stringify(value))]);
             expect(await x.values.get(OTHER)).toEqual(value);
-            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0, damagedRows: [] });
+            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0, damagedRows: [], deletesStopped: false });
         } finally {
             await db.close();
         }
@@ -207,7 +207,7 @@ describe("value rows of a browser database", () => {
             expect(blobKeys(await rawRows(reopened)).sort()).toEqual(
                 ["!blobs!" + sha256(JSON.stringify(kept)), "!blobs!" + sha256(leftover)].sort());
             // The leftover is the full cleanup's to delete.
-            expect(await reopened.collectUnusedBlobs()).toEqual({ removedBlobs: 1, indexChanged: 0, damagedRows: [] });
+            expect(await reopened.collectUnusedBlobs()).toEqual({ removedBlobs: 1, indexChanged: 0, damagedRows: [], deletesStopped: false });
             expect(blobKeys(await rawRows(reopened))).toEqual(["!blobs!" + sha256(JSON.stringify(kept))]);
             await expectCountMatches(reopened);
         } finally {
@@ -461,7 +461,7 @@ describe("a Node database", () => {
                 await x.batch([x.values.putOp(OTHER, { type: "entry_description", description: "small" }), x.freshness.putOp(OTHER, "up-to-date")]);
                 await db.copyReplicaKeys("x", "y", ["!values!" + ID]);
                 await db.copyWholeReplica("x", "y");
-                expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0, damagedRows: [] });
+                expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0, damagedRows: [], deletesStopped: false });
             }
             const nodeRows = await rawRows(node.db);
             expect(nodeRows.get("!x!!values!" + ID)).toBe(JSON.stringify(bigValue(10)));

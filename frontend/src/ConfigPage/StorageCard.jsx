@@ -3,10 +3,11 @@ import { Box, Button, Card, Field, Heading, HStack, Input, Spinner, Text, VStack
 import { DateTime } from "luxon";
 import { useToast } from "../toast.jsx";
 import { isBrowserBuild } from "../engine/device_keys.js";
-import { fetchMemory, fetchStorage, saveMemoryCap, saveStorageLimit } from "./storage_api.js";
+import { fetchMemory, fetchStorage, mendDamagedRows, saveMemoryCap, saveStorageLimit } from "./storage_api.js";
 import {
     ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, UNCOMPRESSED_TEXT, UNSENT_UNKNOWN_TEXT,
-    lastPassText, lostCountText, megabytesOf, overReasonText, parseMegabytes, sizeText, unsentLostText,
+    damagedRowsText, lastPassText, lostCountText, megabytesOf, mendResultText, overReasonText, parseMegabytes,
+    sizeText, unsentLostText,
 } from "./storage_words.js";
 
 /** @typedef {import('./storage_api.js').StorageReport} StorageReport */
@@ -78,6 +79,34 @@ function Counts({ report }) {
                 </Text>
             )}
         </VStack>
+    );
+}
+
+/**
+ * The warning for damaged values rows, with the button that mends them.
+ * @param {{ damaged: StorageReport['damagedRows'], onMended: () => Promise<void> }} props
+ * @returns {React.JSX.Element}
+ */
+function DamagedWarning({ damaged, onMended }) {
+    const toast = useToast();
+    const [busy, setBusy] = useState(false);
+    const mend = async () => {
+        setBusy(true);
+        try {
+            const result = await mendDamagedRows();
+            toast({ title: mendResultText(result), status: result.left === 0 ? "success" : "warning", duration: 5000, isClosable: true });
+            await onMended();
+        } catch (error) {
+            toast({ title: "Could not mend: " + (error instanceof Error ? error.message : String(error)), status: "error", duration: 5000, isClosable: true });
+        } finally {
+            setBusy(false);
+        }
+    };
+    return (
+        <Warning label="Damaged data">
+            <Text fontSize="sm">{damagedRowsText(damaged.count, damaged.deletesStopped)}</Text>
+            <HStack><Button size="sm" onClick={mend} loading={busy}>Mend</Button></HStack>
+        </Warning>
     );
 }
 
@@ -210,6 +239,7 @@ export function StorageCard() {
                                     {report.over.map((reason) => <Text key={reason} fontSize="sm">{overReasonText(reason, report.minimumLimitBytes)}</Text>)}
                                 </Warning>
                             )}
+                            {report.damagedRows.count > 0 && <DamagedWarning damaged={report.damagedRows} onMended={load} />}
                             {report.lostItems > 0 && (
                                 <Warning label="Lost items">
                                     <Text fontWeight="semibold" fontSize="sm">{lostCountText(report.lostItems)}</Text>

@@ -36,7 +36,15 @@ import { engineCall } from "../engine/bridge.js";
  * @property {LastPass | undefined} lastPass
  * @property {Array<string>} over
  * @property {number} lostItems
+ * @property {DamagedRows} damagedRows
  * @property {{ usage: number | undefined, quota: number | undefined } | undefined} browser
+ */
+
+/**
+ * Values rows damaged on this device, and whether one of them stops every delete.
+ * @typedef {object} DamagedRows
+ * @property {number} count
+ * @property {boolean} deletesStopped
  */
 
 /**
@@ -151,8 +159,18 @@ function parseStorageReport(value) {
         lastPass: parseLastPass(value["lastPass"]),
         over,
         lostItems: numberAt(value, "lostItems") ?? 0,
+        damagedRows: parseDamagedRows(value["damagedRows"]),
         browser,
     };
+}
+
+/**
+ * @param {unknown} value
+ * @returns {DamagedRows}
+ */
+function parseDamagedRows(value) {
+    if (!isRecord(value)) return { count: 0, deletesStopped: false };
+    return { count: numberAt(value, "count") ?? 0, deletesStopped: value["deletesStopped"] === true };
 }
 
 /**
@@ -192,6 +210,16 @@ export async function saveStorageLimit(limitBytes) {
     const answer = await ask({ type: "storage-limit", limitBytes });
     if (typeof answer.limitBytes !== "number") throw new StorageAnswerError("limit");
     return answer.limitBytes;
+}
+
+/**
+ * Write the damaged values rows again from their records.
+ * @returns {Promise<{ mended: number, left: number }>}
+ */
+export async function mendDamagedRows() {
+    const answer = (await ask({ type: "storage-mend" })).mended;
+    if (!isRecord(answer)) throw new StorageAnswerError("mend");
+    return { mended: requireNumber(answer, "mended", "mend"), left: requireNumber(answer, "left", "mend") };
 }
 
 /** @returns {Promise<MemorySetting>} */

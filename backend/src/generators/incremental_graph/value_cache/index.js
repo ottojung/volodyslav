@@ -16,6 +16,7 @@ const { isCacheItemPinned, pinCacheItem, pinnedCacheItems } = require('./pins');
 const { LOST_ITEM_MESSAGE, isCacheItemLostError, lostItems } = require('./recovery');
 const { blobDropRefusal, keptLocalOf } = require('./synced');
 const { makeBlobIndex } = require('./blob_index');
+const { mendDamagedRows } = require('./mend');
 
 /** @typedef {import('./drop_fetch').DropOutcome} DropOutcome */
 /** @typedef {import('./drop_fetch').DropShared} DropShared */
@@ -24,6 +25,7 @@ const { makeBlobIndex } = require('./blob_index');
 /** @typedef {import('./drop_fetch').ValueCacheCapabilities} ValueCacheCapabilities */
 /** @typedef {import('./cleanup').CacheCleanup} CacheCleanup */
 /** @typedef {import('./synced').KeptLocal} KeptLocal */
+/** @typedef {import('./mend').MendResult} MendResult */
 
 module.exports = {
     LOST_ITEM_MESSAGE,
@@ -41,6 +43,7 @@ module.exports = {
     makeBlobIndex,
     makeMissingDataSource,
     mediaItemNameOf,
+    mendDamagedRows,
     noteMediaUse,
     pinCacheItem,
     pinnedCacheItems,

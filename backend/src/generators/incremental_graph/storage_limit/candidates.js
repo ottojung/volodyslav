@@ -67,17 +67,19 @@ async function valueCandidates(access, keptLocal, index) {
         const storage = db.browserStorage();
         if (storage === undefined) return undefined;
         const stored = await storage.readAccessTimes();
-        // A row that looks like a stub and is none may name any blob, so while one is
-        // known no value is offered: the pass logs it (`tidyBeforeCounting`), and
-        // `dropBlob` would refuse each one.
-        if (storage.damagedStubRows().length > 0) return { values: [], stored };
+        // A row that looks like a stub, is none and shows no hash may name any blob, so
+        // while one is known no value is offered: the pass logs it
+        // (`tidyBeforeCounting`), Settings shows it, and `dropBlob` would refuse each one.
+        if (storage.deletesStopped()) return { values: [], stored };
         const byBlob = await index.rowsByBlob(storage);
         /** @type {Array<Candidate>} */
         const values = [];
         for (const [sha256, bytes] of storage.storedBlobs()) {
             const rows = byBlob.get(sha256);
-            // A blob no row names is garbage for the local cleanup.
-            if (rows === undefined || await keptOnDevice(db, storage, rows, keptLocal, index)) continue;
+            // A blob no row names is garbage for the local cleanup; one a damaged row
+            // shows by its hash stays until that row is mended.
+            if (rows === undefined || storage.namedByDamagedRow(sha256)) continue;
+            if (await keptOnDevice(db, storage, rows, keptLocal, index)) continue;
             values.push({ kind: 'value', item: accessTimes.valueItemName(sha256), bytes, sha256 });
         }
         return { values, stored };

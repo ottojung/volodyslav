@@ -69,6 +69,14 @@ const MEGABYTE = 1000 * 1000;
  * @property {{ atMillis: number, result: DropPassResult } | undefined} lastPass
  * @property {Array<OverReason>} over - Empty when the total is at or under the limit.
  * @property {number} lostItems - Cache objects that could not come back.
+ * @property {DamagedRows} damagedRows - Values rows damaged on this device, which Settings offers to mend.
+ */
+
+/**
+ * The `values` rows that look like a stub and are none (`database/stub_index.js`), and
+ * whether one of them shows no hash, so that no value's bytes are deleted until they
+ * are mended (`value_cache/mend.js`).
+ * @typedef {{ count: number, deletesStopped: boolean }} DamagedRows
  */
 
 /**
@@ -131,7 +139,7 @@ async function unsentMediaBytes(capabilities, { store, settings }) {
  * @param {StorageLimitCapabilities} capabilities
  * @param {KeptLocal} keptLocal
  * @param {number} limitBytes
- * @returns {Promise<{ counts: StorageCounts, lost: number } | undefined>}
+ * @returns {Promise<{ counts: StorageCounts, lost: number, damaged: DamagedRows } | undefined>}
  */
 async function countStorage(capabilities, keptLocal, limitBytes) {
     const pass = passDatabaseAccess(capabilities);
@@ -141,9 +149,13 @@ async function countStorage(capabilities, keptLocal, limitBytes) {
         await tidyBeforeCounting(capabilities, pass.access, limitBytes, { thresholds: [limitBytes, TARGET_SHARE * limitBytes], floorShown: true });
         const usage = await storedBytesUsage(capabilities, pass.access);
         if (usage === undefined) return undefined;
+        const damaged = await pass.access(async (db) => {
+            const storage = db.browserStorage();
+            return storage === undefined ? undefined : { count: storage.damagedStubRows().length, deletesStopped: storage.deletesStopped() };
+        }) ?? { count: 0, deletesStopped: false };
         const base = { storedBytes: usage.storedBytes, databaseBytes: usage.databaseBytes, fileBytes: usage.fileBytes };
         if (!(await isSkryniaTransportSelected(capabilities))) {
-            return { counts: { ...base, droppableBytes: 0, unsentBytes: 0, unsentKnown: true, floorBytes: usage.storedBytes }, lost: 0 };
+            return { counts: { ...base, droppableBytes: 0, unsentBytes: 0, unsentKnown: true, floorBytes: usage.storedBytes }, lost: 0, damaged };
         }
         const transport = await openJoinedTransport(capabilities);
         try {
@@ -153,7 +165,7 @@ async function countStorage(capabilities, keptLocal, limitBytes) {
             const unsent = (journalUnsent ?? 0) + await unsentMediaBytes(capabilities, transport);
             const floorBytes = Math.max(0, usage.storedBytes - droppable - unsent);
             const counts = { ...base, droppableBytes: droppable, unsentBytes: unsent, unsentKnown: journalUnsent !== undefined, floorBytes };
-            return { counts, lost: (await lostItems(transport.store)).length };
+            return { counts, lost: (await lostItems(transport.store)).length, damaged };
         } finally {
             await transport.store.close();
         }
@@ -209,6 +221,7 @@ async function storageReport(capabilities, keptLocal, limitBytes, lastPass) {
         lastPass,
         over: counted === undefined ? [] : overReasons(limitBytes, counted.counts, lastPass?.result, capabilities.grantTransport.reachable?.() === false),
         lostItems: counted?.lost ?? 0,
+        damagedRows: counted?.damaged ?? { count: 0, deletesStopped: false },
     };
 }
 

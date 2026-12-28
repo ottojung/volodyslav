@@ -45,6 +45,7 @@ function environment() {
  * @property {{ status: number, headers: Record<string, string>, body: Uint8Array }} [response]
  * @property {unknown} [storage]
  * @property {unknown} [memory]
+ * @property {unknown} [mended]
  * @property {number} [limitBytes]
  */
 

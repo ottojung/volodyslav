@@ -1,9 +1,12 @@
 /**
- * A damaged stub row in a browser database stops every delete of a value's bytes, and the
- * value comes back from its Journal record (`docs/specs/skrynia-local-storage-limit.md`,
- * "Where the bytes live locally", "Cleaning up", "When things go wrong"). The cases come
- * from the test round of Dec 28, where a damaged row let the drop step and the cache
- * cleanup delete a value's bytes both locally and from the cache folder.
+ * A damaged stub row in a browser database keeps the value's bytes it may name: one that
+ * still shows its hash keeps that blob only, one that shows none stops every delete and
+ * is shown in Settings until it is mended; the value comes back from its Journal record
+ * (`docs/specs/skrynia-local-storage-limit.md`, "Where the bytes live locally",
+ * "Cleaning up", "When things go wrong"). The cases come from the test rounds of Dec 28,
+ * where a damaged row let the drop step and the cache cleanup delete a value's bytes
+ * both locally and from the cache folder, and then one damaged row stopped every delete
+ * with no word to anyone.
  */
 
 const { getRootDatabase } = require("../src/generators/incremental_graph/database");
@@ -75,8 +78,16 @@ async function blobOf(host, value) {
     });
 }
 
-/** Cut the end off every `values` row naming `sha`, as a damaged disk would. @param {*} host @param {string} sha */
-async function damageRowsNaming(host, sha) {
+/** Cut the end off a stub row: its hash still shows whole. @param {string} text */
+const CUT_END = (text) => text.slice(0, text.length - 2);
+/** Damage a stub row inside its hash: no hash can be read from it. @param {string} text */
+const CUT_HASH = (text) => text.slice(0, "{\"stub\":1,\"sha256\":\"".length + 10);
+
+/**
+ * Damage every `values` row naming `sha`, as a damaged disk would.
+ * @param {*} host @param {string} sha @param {(text: string) => string} [damage]
+ */
+async function damageRowsNaming(host, sha, damage = CUT_END) {
     const location = await withDb(host, async (db) => db.db.location);
     const raw = host.capabilities.levelDatabase.initialize(location);
     await raw.open();
@@ -85,11 +96,16 @@ async function damageRowsNaming(host, sha) {
         for await (const [key, text] of raw.iterator({ keyEncoding: "utf8", valueEncoding: "utf8" })) {
             if (key.includes("!values!") && text.startsWith("{\"stub\":1,") && text.includes(sha)) keys.push([key, text]);
         }
-        for (const [key, text] of keys) await raw.put(key, text.slice(0, text.length - 2), { keyEncoding: "utf8", valueEncoding: "utf8" });
+        for (const [key, text] of keys) await raw.put(key, damage(text), { keyEncoding: "utf8", valueEncoding: "utf8" });
     } finally {
         await raw.close();
     }
     return keys.length;
+}
+
+/** What Settings shows of damaged rows. @param {*} host */
+async function damagedShown(host) {
+    return (await storageLimit.storageReport(host.capabilities, NO_MERGE_RULES, 1000 * 1000 * 1000, undefined)).damagedRows;
 }
 
 /** @param {*} host @param {string} sha */
@@ -125,10 +141,57 @@ async function browserWithDrop(fills = 0) {
 }
 
 describe("a damaged stub row of a browser database", () => {
-    test("stops the drop step, the drop pass and the cache cleanup from deleting any value's bytes", async () => {
+    test("that still shows its hash keeps that value's bytes, and every other delete goes on", async () => {
         const { world, host, shaA, shaB } = await browserWithDrop();
-        // Every row naming the dropped value is damaged, so no row a parser can read names it.
-        expect(await damageRowsNaming(host, shaB)).toBeGreaterThan(0);
+        // Every row naming the dropped value is cut short after its hash.
+        expect(await damageRowsNaming(host, shaB, CUT_END)).toBeGreaterThan(0);
+        expect(await damagedShown(host)).toEqual({ count: expect.any(Number), deletesStopped: false });
+        expect((await damagedShown(host)).count).toBeGreaterThan(0);
+        expect(await valueCache.dropBlob(host.capabilities, shaA, NO_MERGE_RULES)).toEqual({ status: "dropped" });
+        expect(await storedLocally(host, shaA)).toBe(false);
+
+        // The cache cleanup deletes garbage, and keeps the object the damaged rows name.
+        const garbage = cacheKey(host, "0".repeat(64));
+        world.store.poke(garbage, "garbage");
+        expect(await valueCache.cleanUpCacheFolder(host.capabilities)).toEqual({ kept: 2, deleted: 1, changed: 0 });
+        expect(world.store.peek(garbage)).toBeUndefined();
+        expect(world.store.peek(cacheKey(host, shaB))).toBeDefined();
+    });
+
+    test("that still shows its hash keeps that blob from being dropped while it is stored", async () => {
+        const { host, shaA } = await browserWithDrop();
+        expect(await damageRowsNaming(host, shaA, CUT_END)).toBeGreaterThan(0);
+        const refusal = await valueCache.dropBlob(host.capabilities, shaA, NO_MERGE_RULES);
+        expect(refusal).toMatchObject({ status: "refused" });
+        expect(refusal.reason).toContain("damaged values row names it");
+        expect(await storedLocally(host, shaA)).toBe(true);
+    });
+
+    test("that shows no hash is shown in Settings, and the mend writes it again from its record", async () => {
+        const { host, shaA, shaB } = await browserWithDrop();
+        expect(await damageRowsNaming(host, shaB, CUT_HASH)).toBeGreaterThan(0);
+        expect(await damagedShown(host)).toEqual({ count: expect.any(Number), deletesStopped: true });
+        expect(await valueCache.dropBlob(host.capabilities, shaA, NO_MERGE_RULES)).toMatchObject({ status: "refused" });
+
+        const mended = await valueCache.mendDamagedRows(host.capabilities);
+        expect(mended.mended).toBeGreaterThan(0);
+        expect(mended.left).toBe(0);
+        expect(await damagedShown(host)).toEqual({ count: 0, deletesStopped: false });
+        // The value reads again (fetched back from the cache folder), and deletes go on.
+        const values = await skryniaSync.withMaintenanceFetching(host.capabilities, async () => await withDb(host, async (db) =>
+            await valueCache.withMaintenanceValueFetching(host.capabilities, db, async () => {
+                const out = [];
+                for await (const [, value] of db.getSchemaStorage().values.entries()) out.push(value);
+                return out;
+            })));
+        expect(values).toContainEqual(bigValue(10, "b"));
+        expect(await valueCache.dropBlob(host.capabilities, shaA, NO_MERGE_RULES)).toEqual({ status: "dropped" });
+    });
+
+    test("that shows no hash stops the drop step, the drop pass and the cache cleanup from deleting any value's bytes", async () => {
+        const { world, host, shaA, shaB } = await browserWithDrop();
+        // Every row naming the dropped value is damaged inside its hash, so no row a parser can read names it.
+        expect(await damageRowsNaming(host, shaB, CUT_HASH)).toBeGreaterThan(0);
         host.capabilities.logger.logError.mockClear();
         const refusal = await valueCache.dropBlob(host.capabilities, shaA, NO_MERGE_RULES);
         expect(refusal).toMatchObject({ status: "refused" });

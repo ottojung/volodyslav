@@ -31,6 +31,7 @@ const { runCacheCleanup, runDropPass } = require('./drop_pass');
 const { storageReport } = require('./report');
 const { applyStoredMemoryCap, readMemoryCap, writeMemoryCap } = require('./memory_setting');
 const { MINIMUM_MEMORY_CAP_BYTES, memoryCaps } = require('../memory_caps');
+const { mendDamagedRows } = require('../value_cache');
 
 /** @typedef {import('./candidates').StorageLimitCapabilities & import('./limit_setting').LimitSettingCapabilities} ScheduleCapabilities */
 /** @typedef {import('../value_cache').KeptLocal} KeptLocal */
@@ -201,6 +202,12 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
         async report() {
             return await storageReport(capabilities, keptLocal, await readStorageLimit(capabilities), lastPass);
         },
+        /**
+         * Write the damaged values rows the report counts again from their records, as
+         * Settings offers (`value_cache/mend.js`).
+         * @returns {Promise<import('../value_cache').MendResult>}
+         */
+        mendDamagedRows: () => mendDamagedRows(capabilities),
         /**
          * The memory setting, the smallest accepted and what each cache may keep under it.
          * @returns {Promise<{ capBytes: number, minimumBytes: number, caps: import('../memory_caps').MemoryCaps }>}

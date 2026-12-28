@@ -73,10 +73,14 @@ function refused(reason) {
 const DROPPED = Object.freeze({ status: 'dropped' });
 
 /**
- * Why no value is dropped while a `values` row starts like a stub and does not parse as
- * one: that row may name any blob, even this one, so deleting its bytes could lose them.
+ * Why no value is dropped while a `values` row starts like a stub, does not parse as
+ * one and shows no hash: that row may name any blob, even this one, so deleting its
+ * bytes could lose them.
  */
 const DAMAGED_ROWS_REFUSAL = 'a values row looks like a stub and is none, so no value is dropped until it is mended (a bug)';
+
+/** Why a value a damaged stub row still names by its hash is not dropped. */
+const DAMAGED_ROW_NAMES_IT = 'a damaged values row names it, so it stays until that row is mended (a bug)';
 
 /**
  * Run a procedure on a browser database and its storage under the exclusive ("holiday")
@@ -106,7 +110,8 @@ function withStorage(access) {
  * @returns {Promise<{ text: string } | { refusal: string }>}
  */
 async function checkDroppable(db, storage, sha256, published, keptLocal, index) {
-    if (storage.damagedStubRows().length > 0) return { refusal: DAMAGED_ROWS_REFUSAL };
+    if (storage.deletesStopped()) return { refusal: DAMAGED_ROWS_REFUSAL };
+    if (storage.namedByDamagedRow(sha256)) return { refusal: DAMAGED_ROW_NAMES_IT };
     const text = await storage.readLocalBlob(sha256);
     if (text === undefined) return { refusal: 'its bytes are not stored locally' };
     if (skrynia.sha256Hex(skrynia.utf8(text)) !== sha256) return { refusal: 'its stored bytes do not hash to its name' };

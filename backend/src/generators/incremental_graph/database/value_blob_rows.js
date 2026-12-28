@@ -8,7 +8,8 @@
  * Nothing else records the drop: the write path never stores a stub without its blob
  * (`stored_bytes_hook.js`), and the only deletes of a blob a stub still names are
  * `deleteLocalBlob`, called by the drop step after the bytes are confirmed in the cache
- * folder, and never while a damaged stub row is known (`BrowserStorage.deleteLocalBlob`).
+ * folder, and never while a damaged stub row that shows no hash is known, nor of a blob
+ * a damaged stub row shows the hash of (`BrowserStorage.deleteLocalBlob`).
  * A blob row is at least 4 KiB, so the count records its size and deleting it subtracts
  * exactly what it held; putting it back adds it again.
  */
@@ -72,11 +73,46 @@ function valuesRowKey(namespace, identifier) {
 const STUB_TEXT_PREFIX = '{"stub":1,"sha256":"';
 
 /**
+ * The hash a damaged stub row still shows whole right after `STUB_TEXT_PREFIX`, ended
+ * by its closing quote or by the end of the text, or `undefined` when none can be read
+ * there: only then may the row name any blob.
+ * @param {string} text
+ * @returns {string | undefined}
+ */
+function readableStubHash(text) {
+    const match = /^([0-9a-f]{64})(?:"|$)/.exec(text.slice(STUB_TEXT_PREFIX.length));
+    return match === null ? undefined : match[1];
+}
+
+/**
+ * Told the raw key of a damaged stub row (`stubRows`), with the hash it still shows
+ * whole after the stub prefix, or `undefined` when none can be read.
+ * @typedef {(rawKey: string, sha256: string | undefined) => void} OnDamagedRow
+ */
+
+/**
+ * The namespace and node identifier of the `values` row at raw key `rawKey`, or
+ * `undefined` when it is not one.
+ * @param {string} rawKey
+ * @returns {{ namespace: BlobNamespace, identifier: string } | undefined}
+ */
+function valuesRowOfKey(rawKey) {
+    for (let index = 0; index < VALUES_ROW_PREFIXES.length; index += 1) {
+        const prefix = VALUES_ROW_PREFIXES[index];
+        const namespace = NAMESPACES[index];
+        if (prefix !== undefined && namespace !== undefined && rawKey.startsWith(prefix)) {
+            return { namespace, identifier: rawKey.slice(prefix.length) };
+        }
+    }
+    return undefined;
+}
+
+/**
  * Every stub row of both replicas and the staging namespace. A row that starts like a
  * stub (`STUB_TEXT_PREFIX`) but does not parse as one is damaged: it is not yielded,
- * and `onDamaged`, when given, is told its raw key.
+ * and `onDamaged`, when given, is told its raw key and the hash it still shows, if any.
  * @param {RootLevelType} db
- * @param {(rawKey: string) => void} [onDamaged]
+ * @param {OnDamagedRow} [onDamaged]
  * @returns {AsyncIterable<BlobNamingRow>}
  */
 async function* stubRows(db, onDamaged) {
@@ -92,7 +128,7 @@ async function* stubRows(db, onDamaged) {
             if (stub !== undefined) {
                 yield { namespace, identifier: key.slice(prefix.length), stub };
             } else if (onDamaged !== undefined && text.startsWith(STUB_TEXT_PREFIX)) {
-                onDamaged(key);
+                onDamaged(key, readableStubHash(text));
             }
         }
     }
@@ -131,10 +167,10 @@ async function valueRowsByBlob(db) {
 
 /**
  * Every blob some stub names, with the size the stub gives, whether or not its bytes
- * are stored locally. `onDamaged`, when given, is told the raw key of every damaged
- * stub row (`stubRows`).
+ * are stored locally. `onDamaged`, when given, is told of every damaged stub row
+ * (`stubRows`).
  * @param {RootLevelType} db
- * @param {(rawKey: string) => void} [onDamaged]
+ * @param {OnDamagedRow} [onDamaged]
  * @returns {Promise<Map<string, number>>}
  */
 async function namedValueBlobs(db, onDamaged) {
@@ -214,4 +250,5 @@ module.exports = {
     valueRowsByBlob,
     valueRowsNamingBlob,
     valuesRowKey,
+    valuesRowOfKey,
 };

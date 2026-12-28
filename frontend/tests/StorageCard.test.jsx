@@ -10,12 +10,16 @@ jest.mock("../src/ConfigPage/storage_api.js", () => ({
     saveStorageLimit: jest.fn(),
     fetchMemory: jest.fn(),
     saveMemoryCap: jest.fn(),
+    mendDamagedRows: jest.fn(),
 }));
 
 import { StorageCard } from "../src/ConfigPage/StorageCard.jsx";
-import { fetchMemory, fetchStorage, parseMemorySetting, parseStorageReport, saveMemoryCap, saveStorageLimit } from "../src/ConfigPage/storage_api.js";
 import {
-    ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, UNSENT_UNKNOWN_TEXT, overReasonText, unsentLostText,
+    fetchMemory, fetchStorage, mendDamagedRows, parseMemorySetting, parseStorageReport, saveMemoryCap, saveStorageLimit,
+} from "../src/ConfigPage/storage_api.js";
+import {
+    ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, UNSENT_UNKNOWN_TEXT, damagedRowsText, overReasonText,
+    unsentLostText,
 } from "../src/ConfigPage/storage_words.js";
 
 const MB = 1000 * 1000;
@@ -48,7 +52,7 @@ function answer(overrides) {
 describe("Settings' storage section", () => {
     beforeEach(() => {
         globalThis.VOLODYSLAV_BUILD = { browserOnly: true, version: "test" };
-        for (const mock of [fetchStorage, saveStorageLimit, fetchMemory, saveMemoryCap]) mock.mockReset();
+        for (const mock of [fetchStorage, saveStorageLimit, fetchMemory, saveMemoryCap, mendDamagedRows]) mock.mockReset();
     });
     afterEach(() => { delete globalThis.VOLODYSLAV_BUILD; });
 
@@ -142,6 +146,26 @@ describe("Settings' storage section", () => {
         expect(warning).toHaveTextContent(RESET_WARNING);
         expect(warning).toHaveTextContent("another owner device");
         expect(warning).toHaveTextContent("clear this site's data");
+    });
+
+    it("shows damaged data in plain words, and mends it on a press", async () => {
+        answer({ damagedRows: { count: 1, deletesStopped: true } });
+        mendDamagedRows.mockResolvedValue({ mended: 1, left: 0 });
+        renderWithProviders(<StorageCard />);
+        const warning = await screen.findByRole("alert", { name: "Damaged data" });
+        expect(warning).toHaveTextContent(damagedRowsText(1, true));
+        expect(warning).toHaveTextContent("moves nothing to vau.place and deletes nothing it no longer needs");
+        expect(warning).toHaveTextContent("nothing is lost");
+        answer();
+        fireEvent.click(screen.getByText("Mend"));
+        await waitFor(() => expect(mendDamagedRows).toHaveBeenCalledTimes(1));
+        expect(await screen.findByText("Mended 1 item.")).toBeInTheDocument();
+        await waitFor(() => expect(screen.queryByRole("alert", { name: "Damaged data" })).not.toBeInTheDocument());
+    });
+
+    it("says what a damaged row that still names its data holds back, and reads a missing count as none", () => {
+        expect(damagedRowsText(2, false)).toContain("Until they are mended, the data they point to stays on this device.");
+        expect(parseStorageReport(workerReport()).damagedRows).toEqual({ count: 0, deletesStopped: false });
     });
 
     it("says entries are safe on vau.place only when nothing is unsent", async () => {

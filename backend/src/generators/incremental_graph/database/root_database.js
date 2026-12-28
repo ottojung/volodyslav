@@ -1471,12 +1471,12 @@ class RootDatabaseClass {
     /**
      * Delete the blobs no stub names (`stored_bytes_open.js`). A Node database has none.
      * The caller holds the exclusive ("holiday") lock.
-     * @returns {Promise<{ removedBlobs: number, indexChanged: number, damagedRows: Array<string> }>}
+     * @returns {Promise<import('./stored_bytes_open').CollectedBlobs>}
      */
     async collectUnusedBlobs() {
         return this._layout.kind === 'browser'
             ? await this._layout.storage.collectUnusedBlobs()
-            : { removedBlobs: 0, indexChanged: 0, damagedRows: [] };
+            : { removedBlobs: 0, indexChanged: 0, damagedRows: [], deletesStopped: false };
     }
 
     /**
@@ -1698,8 +1698,8 @@ async function makeRootDatabase(capabilities, databasePath, options = {}) {
             const damaged = layout.storage.damagedStubRows();
             if (damaged.length > 0) {
                 capabilities.logger.logError(
-                    { rows: damaged },
-                    'Values rows look like stubs but are none; no blob is deleted until they are mended (a bug)'
+                    { rows: damaged, deletesStopped: layout.storage.deletesStopped() },
+                    'Values rows look like stubs but are none; the blobs they may name are kept until they are mended in Settings (a bug)'
                 );
             }
         }

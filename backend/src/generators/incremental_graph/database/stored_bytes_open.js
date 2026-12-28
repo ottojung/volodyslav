@@ -12,7 +12,7 @@ const { BLOBS_PREFIX } = require('./stored_bytes');
 const { FETCHED_PREFIX, USED_PREFIX, parseAccessRows } = require('./access_times');
 const blobRows = require('./value_blob_rows');
 const journalRows = require('./journal_rows_raw');
-const { rebuildStubIndex } = require('./stub_index');
+const { deletesStopped, namedByDamagedRow, rebuildStubIndex } = require('./stub_index');
 
 /** @typedef {import('./types').RootLevelType} RootLevelType */
 /** @typedef {import('./journal_rows_raw').JournalRowChange} JournalRowChange */
@@ -25,6 +25,13 @@ const { rebuildStubIndex } = require('./stub_index');
 /** @typedef {import('./access_times').StoredAccessTimes} StoredAccessTimes */
 
 const textDecoder = new TextDecoder();
+
+/**
+ * What one collection of unused blobs did: how many it deleted and index rows it
+ * mended, the damaged stub rows its scan found (none when it did not scan), and whether
+ * one of them shows no hash, so nothing is deleted (`deletesStopped`).
+ * @typedef {{ removedBlobs: number, indexChanged: number, damagedRows: Array<string>, deletesStopped: boolean }} CollectedBlobs
+ */
 
 /** How many blob deletes one cleanup batch writes. */
 const CLEANUP_BATCH_SIZE = 4096;
@@ -117,18 +124,19 @@ class BrowserStorageClass {
      * (`stub_index.js`), so this is the safety net: it scans every stub row, mends the
      * index from the scan (logged by the caller through `indexChanged`) and deletes what
      * the index missed. The caller holds the exclusive ("holiday") lock, so no write can
-     * name a blob between the scan and the delete. When the scan finds a row that looks
-     * like a stub and does not parse as one, it deletes nothing, because that row may
-     * name any blob, and answers the rows in `damagedRows` for the caller to log as a bug.
-     * @returns {Promise<{ removedBlobs: number, indexChanged: number, damagedRows: Array<string> }>}
+     * name a blob between the scan and the delete. The rows the scan finds looking like a
+     * stub without parsing as one are answered in `damagedRows`, for the caller to log as
+     * a bug: one that still shows a whole hash names that blob, which is kept; one that
+     * shows none may name any blob, so then nothing is deleted (`deletesStopped`).
+     * @returns {Promise<CollectedBlobs>}
      */
     async collectUnusedBlobs() {
         const writes = valueIndexWriteCount();
         const state = requireState(this.counting);
         const { changed, damaged } = await rebuildStubIndex(this.db, this.counting.rawBatch, state, this.counting.version);
-        if (damaged.length > 0) {
+        if (deletesStopped(state)) {
             state.blobsCleanAtWrites = writes;
-            return { removedBlobs: 0, indexChanged: changed, damagedRows: damaged };
+            return { removedBlobs: 0, indexChanged: changed, damagedRows: damaged, deletesStopped: true };
         }
         const blobsPrefix = '!' + BLOBS_SUBLEVEL_NAME + '!';
         /** @type {string[]} */
@@ -146,7 +154,7 @@ class BrowserStorageClass {
         if (driftCallsForRecount(state)) {
             await recountStoredBytes(this.db, this.counting.rawBatch, state);
         }
-        return { removedBlobs: unused.length, indexChanged: changed, damagedRows: [] };
+        return { removedBlobs: unused.length, indexChanged: changed, damagedRows: damaged, deletesStopped: false };
     }
 
     /**
@@ -155,22 +163,43 @@ class BrowserStorageClass {
      * have become garbage since. A drop pass, the storage report and the engine's tick
      * run it, so the counted total never holds garbage for long and the totals Settings
      * shows hold none. The caller holds the exclusive ("holiday") lock.
-     * @returns {Promise<{ removedBlobs: number, indexChanged: number, damagedRows: Array<string> }>}
+     * @returns {Promise<CollectedBlobs>}
      */
     async collectUnusedBlobsIfWritten() {
-        if (requireState(this.counting).blobsCleanAtWrites === valueIndexWriteCount()) {
-            return { removedBlobs: 0, indexChanged: 0, damagedRows: [] };
+        const state = requireState(this.counting);
+        if (state.blobsCleanAtWrites === valueIndexWriteCount()) {
+            // Nothing was scanned, so nothing new is told: the last scan's rows were.
+            return { removedBlobs: 0, indexChanged: 0, damagedRows: [], deletesStopped: deletesStopped(state) };
         }
         return await this.collectUnusedBlobs();
     }
 
     /**
      * The `values` rows that the last scan found looking like a stub without parsing as
-     * one (`stub_index.js`): while any is known, no blob is deleted by its name.
+     * one (`stub_index.js`).
      * @returns {Array<string>}
      */
     damagedStubRows() {
-        return [...requireState(this.counting).damagedStubs];
+        return [...requireState(this.counting).damagedStubs.keys()];
+    }
+
+    /**
+     * Whether the last scan found a damaged stub row that shows no hash: while one is
+     * known, no blob is deleted by its name, locally or in the cache folder.
+     * @returns {boolean}
+     */
+    deletesStopped() {
+        return deletesStopped(requireState(this.counting));
+    }
+
+    /**
+     * Whether a damaged stub row the last scan found shows the hash `sha256`: that blob
+     * is kept, locally and in the cache folder, until the row is mended.
+     * @param {string} sha256
+     * @returns {boolean}
+     */
+    namedByDamagedRow(sha256) {
+        return namedByDamagedRow(requireState(this.counting), sha256);
     }
 
     /**
@@ -214,9 +243,9 @@ class BrowserStorageClass {
 
     /**
      * Every blob a stub names, with its size, stored locally or dropped. `onDamaged`,
-     * when given, is told the raw key of every row that starts like a stub and does not
-     * parse as one: such a row may name any blob.
-     * @param {(rawKey: string) => void} [onDamaged]
+     * when given, is told of every row that starts like a stub and does not parse as
+     * one, with the hash it still shows: one that shows none may name any blob.
+     * @param {import('./value_blob_rows').OnDamagedRow} [onDamaged]
      * @returns {Promise<Map<string, number>>}
      */
     async namedValueBlobs(onDamaged) {
@@ -235,13 +264,15 @@ class BrowserStorageClass {
     /**
      * Drop a blob locally: delete its row in one batch. The caller holds the exclusive
      * ("holiday") lock and has confirmed its bytes in the cache folder. While the last
-     * scan knows of a damaged stub row (`damagedStubRows`), which may name this very
-     * blob, nothing is deleted and the answer is `false`.
+     * scan knows of a damaged stub row that shows no hash (`deletesStopped`), which may
+     * name this very blob, or of one that shows this blob's hash, nothing is deleted and
+     * the answer is `false`.
      * @param {string} sha256
      * @returns {Promise<boolean>} - Whether the row was deleted.
      */
     async deleteLocalBlob(sha256) {
-        if (requireState(this.counting).damagedStubs.size > 0) return false;
+        const state = requireState(this.counting);
+        if (deletesStopped(state) || namedByDamagedRow(state, sha256)) return false;
         await blobRows.deleteLocalBlob(this.db, sha256);
         return true;
     }

@@ -21,6 +21,37 @@ export const UNCOMPRESSED_TEXT = "The limit counts what Volodyslav stores before
 /** What Settings says of items that could not come back from vau.place. */
 export const LOST_TEXT = "Some older data kept on vau.place for this browser can't be read back.";
 
+/**
+ * What Settings says of damaged values rows (`value_cache/mend.js`): what they hold
+ * back, and that mending them loses nothing.
+ * @param {number} count
+ * @param {boolean} deletesStopped - Whether one of them stops every delete.
+ * @returns {string}
+ */
+export function damagedRowsText(count, deletesStopped) {
+    const one = count === 1;
+    const found = one
+        ? "Volodyslav found 1 damaged item in what this browser stores."
+        : "Volodyslav found " + String(count) + " damaged items in what this browser stores.";
+    const until = one ? "Until it is mended" : "Until they are mended";
+    const cost = deletesStopped
+        ? until + ", Volodyslav moves nothing to vau.place and deletes nothing it no longer needs, so what it stores keeps growing."
+        : until + ", the data " + (one ? "it points" : "they point") + " to stays on this device.";
+    return found + " " + cost + " Mending writes " + (one ? "it" : "them") + " again from your history, so nothing is lost.";
+}
+
+/**
+ * What Settings says after a mend.
+ * @param {{ mended: number, left: number }} result
+ * @returns {string}
+ */
+export function mendResultText(result) {
+    const mended = result.mended === 1 ? "Mended 1 item." : "Mended " + String(result.mended) + " items.";
+    if (result.left === 0) return mended;
+    return mended + " " + String(result.left) + (result.left === 1 ? " item" : " items") +
+        " could not be mended now. Try again when this browser is online.";
+}
+
 /** What is safe, when everything this browser saved is on vau.place. */
 export const ALL_SENT_TEXT = "Everything this browser saved is on vau.place, so your entries are safe there.";
 

@@ -14,7 +14,8 @@
  * A stub row that starts like a stub and does not parse as one, of a value or of a
  * Journal range, may name any object, so while the scan finds one the cleanup deletes
  * nothing and logs the rows as a bug: the object such a row names may be the last copy
- * of its bytes.
+ * of its bytes. A value row that still shows a whole hash after the stub prefix names
+ * that object, which is kept, and every other delete goes on.
  */
 
 const skrynia = require('../../../skrynia');
@@ -52,7 +53,15 @@ async function cleanUpCacheFolder(capabilities, access = liveDatabaseAccess(capa
             if (storage === undefined) return undefined;
             /** @type {Array<string>} */
             const damaged = [];
-            const items = await storage.namedValueBlobs((rawKey) => { damaged.push(rawKey); });
+            /** @type {Array<string>} */
+            const shown = [];
+            // A damaged value row that still shows a whole hash keeps that one object;
+            // one that shows none may name any object, so it stops every delete.
+            const items = await storage.namedValueBlobs((rawKey, sha256) => {
+                if (sha256 === undefined) damaged.push(rawKey);
+                else shown.push(sha256);
+            });
+            for (const sha256 of shown) if (!items.has(sha256)) items.set(sha256, 0);
             for await (const row of storage.rangeStubRows()) {
                 const stub = parseJournalStub(row.text);
                 if (isRangeStub(stub)) items.set(stub.sha256, stub.bytes);

@@ -129,6 +129,29 @@ function takeBackStubs(state, priorStubs) {
 }
 
 /**
+ * Whether the last scan found a damaged stub row that shows no hash: such a row may
+ * name any blob, so no blob is deleted by its name while one is known.
+ * @param {StoredBytesState} state
+ * @returns {boolean}
+ */
+function deletesStopped(state) {
+    for (const sha256 of state.damagedStubs.values()) if (sha256 === undefined) return true;
+    return false;
+}
+
+/**
+ * Whether a damaged stub row the last scan found shows the hash `sha256`: that blob is
+ * kept, locally and in the cache folder, until the row is mended.
+ * @param {StoredBytesState} state
+ * @param {string} sha256
+ * @returns {boolean}
+ */
+function namedByDamagedRow(state, sha256) {
+    for (const shown of state.damagedStubs.values()) if (shown === sha256) return true;
+    return false;
+}
+
+/**
  * The raw keys of the stored blobs among `released` that no row names now.
  * @param {StoredBytesState} state
  * @param {Iterable<string>} released
@@ -137,8 +160,9 @@ function takeBackStubs(state, priorStubs) {
 function unnamedStoredBlobKeys(state, released) {
     /** @type {Array<string>} */
     const keys = [];
-    // A damaged stub row may name any blob, so none is deleted while one is known.
-    if (state.damagedStubs.size > 0) return keys;
+    // A damaged stub row that shows no hash may name any blob, so none is deleted while
+    // one is known. One that shows a hash names that blob in `blobRefs`.
+    if (deletesStopped(state)) return keys;
     for (const sha256 of released) {
         const key = BLOBS_PREFIX + sha256;
         if (!state.blobRefs.has(sha256) && state.sizes.has(key)) keys.push(key);
@@ -190,10 +214,12 @@ function isIndexedKey(state, rawKey) {
  * index in memory. The caller holds the database so that nothing writes a `values` row
  * meanwhile (it is opening, or the caller holds the exclusive lock).
  *
- * A row that looks like a stub and does not parse as one (`stubRows`) may still name a
- * blob, and nothing tells which: its key is kept in `state.damagedStubs`, and while any
- * is kept no blob is deleted by its name (`unnamedStoredBlobKeys`, `collectUnusedBlobs`).
- * The next scan that finds none lifts that.
+ * A row that looks like a stub and does not parse as one (`stubRows`) is kept in
+ * `state.damagedStubs`. When it still shows a whole hash after the stub prefix, it is
+ * indexed as naming that blob, so that blob stays and every other delete goes on. When
+ * it shows none, it may name any blob and nothing tells which, so while one is kept no
+ * blob is deleted by its name (`deletesStopped`). The next scan that finds none lifts
+ * that; mending the row (`value_cache/mend.js`) writes it again from its record.
  * @param {RootLevelType} db
  * @param {RawBatch} rawBatch
  * @param {StoredBytesState} state
@@ -203,12 +229,17 @@ function isIndexedKey(state, rawKey) {
 async function rebuildStubIndex(db, rawBatch, state, version) {
     /** @type {Map<string, string>} */
     const found = new Map();
-    /** @type {Array<string>} */
-    const damaged = [];
-    for await (const row of stubRows(db, (rawKey) => { damaged.push(rawKey); })) {
+    /** @type {Map<string, string | undefined>} */
+    const damaged = new Map();
+    /** @type {import('./value_blob_rows').OnDamagedRow} */
+    const onDamaged = (rawKey, sha256) => {
+        damaged.set(rawKey, sha256);
+        if (sha256 !== undefined) found.set(rawKey, sha256);
+    };
+    for await (const row of stubRows(db, onDamaged)) {
         found.set(valuesRowKey(row.namespace, row.identifier), row.stub.sha256);
     }
-    state.damagedStubs = new Set(damaged);
+    state.damagedStubs = damaged;
     /** @type {Array<Record<string, unknown>>} */
     const operations = [];
     /** @type {Set<string>} */
@@ -236,14 +267,16 @@ async function rebuildStubIndex(db, rawBatch, state, version) {
     state.stubs.clear();
     state.blobRefs.clear();
     for (const [rawKey, sha256] of found) setInMemory(state, rawKey, sha256);
-    return { changed: operations.length, damaged };
+    return { changed: operations.length, damaged: [...damaged.keys()] };
 }
 
 module.exports = {
     STUBS_INDEXED_KEY,
     afterClear,
+    deletesStopped,
     isIndexedKey,
     nameBlob,
+    namedByDamagedRow,
     rebuildStubIndex,
     stubHashOfStored,
     takeBackStubs,

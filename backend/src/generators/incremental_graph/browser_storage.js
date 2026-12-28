@@ -223,8 +223,8 @@ async function tidyBeforeCounting(capabilities, access, limitBytes, purpose) {
         const collected = await storage.collectUnusedBlobsIfWritten();
         if (collected.damagedRows.length > 0) {
             capabilities.logger.logError(
-                { rows: collected.damagedRows },
-                'Values rows look like stubs but are none; no blob is deleted until they are mended (a bug)'
+                { rows: collected.damagedRows, deletesStopped: collected.deletesStopped },
+                'Values rows look like stubs but are none; the blobs they may name are kept until they are mended in Settings (a bug)'
             );
         }
         if (collected.removedBlobs > 0 || collected.indexChanged > 0) {
