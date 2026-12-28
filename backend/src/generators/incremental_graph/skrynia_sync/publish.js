@@ -78,19 +78,26 @@ async function settleSwap(context, outbox, previous) {
 }
 
 /**
- * The network phase: upload what the outbox names, then swap the state.
+ * The network phase: upload what the outbox names, then swap the state. Objects go one
+ * at a time and each is marked uploaded after its create, so of an outbox an
+ * interrupted publish left (`resumed`), only the first object still named can be stored
+ * already: that one is looked up before it is sent (the test round of Dec 28 saw a
+ * retry after a crash send a stored segment again).
  * @param {PublishContext} context
  * @param {OutboxRecord} initial
+ * @param {boolean} [resumed]
  * @returns {Promise<number>} - The confirmed counter.
  */
-async function finishOutbox(context, initial) {
+async function finishOutbox(context, initial, resumed = false) {
     const { client, settings, store } = context;
     await context.mediaReady();
     let outbox = initial;
+    let lookFirst = resumed;
     for (const sha of [...outbox.objects]) {
         const bytes = await store.readOutboxObject(sha);
         if (bytes === undefined) throw new Error('the publish outbox lost object ' + sha);
-        await skrynia.createImmutable(client, settings.tokens.own, skrynia.objectKey(settings.root, settings.device, sha), bytes);
+        await skrynia.createImmutable(client, settings.tokens.own, skrynia.objectKey(settings.root, settings.device, sha), bytes, lookFirst);
+        lookFirst = false;
         outbox = await store.markUploaded(outbox, sha);
     }
     const published = await store.readPublished();
@@ -261,7 +268,7 @@ async function planPublish(rootDatabase, context) {
  */
 async function publishLocalJournal(rootDatabase, context) {
     const pending = await context.store.readOutbox();
-    if (pending !== undefined) await finishOutbox(context, pending);
+    if (pending !== undefined) await finishOutbox(context, pending, true);
     const outbox = await planPublish(rootDatabase, context);
     if (outbox === undefined) {
         const published = await context.store.readPublished();
