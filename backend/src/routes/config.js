@@ -1,6 +1,7 @@
 const express = require("express");
 const { getConfig, setConfig } = require("../config_api");
 const { serialize, tryDeserialize } = require("../config");
+const { answerNeedsVauPlace } = require("./needs_vau_place");
 
 /** @typedef {import('../environment').Environment} Environment */
 /** @typedef {import('../logger').Logger} Logger */
@@ -83,6 +84,9 @@ async function handleConfigGet(_req, res, capabilities) {
             });
         }
     } catch (error) {
+        if (answerNeedsVauPlace(res, error)) {
+            return;
+        }
         const message = error instanceof Error ? error.message : String(error);
 
         capabilities.logger.logError(
@@ -152,6 +156,9 @@ async function handleConfigPut(req, res, capabilities) {
             config: serializedConfig,
         });
     } catch (error) {
+        if (answerNeedsVauPlace(res, error)) {
+            return;
+        }
         const message = error instanceof Error ? error.message : String(error);
 
         capabilities.logger.logError(

@@ -6,6 +6,7 @@ const { processUserInput, isInputParseError } = fromInput;
 const { sanitizeFilename, isFilenameValidationError } = require("../../temporary");
 const { makeFromData } = require("../../filesystem").file_ref;
 const { parseClientTimezone } = require("../../datetime");
+const { answerNeedsVauPlace } = require("../needs_vau_place");
 
 /**
  * @typedef {import('../../environment').Environment} Environment
@@ -300,6 +301,10 @@ async function handleEntryPost(req, res, capabilities, reqId) {
                 "Entry creation failed - validation error",
             );
             return res.status(400).json({ error: error.message });
+        }
+
+        if (answerNeedsVauPlace(res, error)) {
+            return res;
         }
 
         const errorResponse = handleEntryError(error, capabilities, reqId);

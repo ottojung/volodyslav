@@ -77,6 +77,11 @@ async function routeMounts(capabilities) {
  */
 function routeErrorHandler(capabilities) {
     return (err, req, res, _next) => {
+        // A route that lets the error through (the graph inspection routes, an entry
+        // save) may have needed a dropped value while vau.place could not be reached.
+        if (routes.answerNeedsVauPlace(res, err)) {
+            return;
+        }
         capabilities.logger.logError(
             {
                 path: req.path,

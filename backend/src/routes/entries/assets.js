@@ -11,6 +11,7 @@ const { getEntryById } = require("../../entry");
 const { isDirScannerError } = require("../../filesystem").dirscanner;
 const { targetDir } = require("../../event").asset;
 const { skryniaSync } = require("../../generators");
+const { answerNeedsVauPlace } = require("../needs_vau_place");
 
 /** @typedef {import('../../environment').Environment} Environment */
 /** @typedef {import('../../logger').Logger} Logger */
@@ -160,6 +161,10 @@ async function handleEntryAssets(req, res, capabilities, reqId) {
     } catch (error) {
         if (isDirScannerError(error)) {
             res.json({ assets: [] });
+            return;
+        }
+        // The entry itself may be a dropped value, read back from vau.place.
+        if (answerNeedsVauPlace(res, error)) {
             return;
         }
 
