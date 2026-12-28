@@ -184,10 +184,29 @@ async function withCacheFetching(capabilities, transport, procedure) {
     return await withJournalItemFetcher(fetcher, procedure, bugReport(capabilities));
 }
 
+/**
+ * `withCacheFetching` for a reset. A reset cannot finish without a range it reads, so a
+ * range it could not fetch for want of a connection fails it with `NeedsVauPlaceError`,
+ * which says that it waits for vau.place, as in every other maintenance pass
+ * (`withMaintenanceFetching`). A synchronization keeps the plain transport error, which
+ * its own steps tell apart (a publish it leaves to the next synchronization).
+ * @template T
+ * @param {CacheItemCapabilities} capabilities
+ * @param {{ store: LocalStore, client: GrantClient, settings: TransportSettings }} transport
+ * @param {() => Promise<T>} procedure
+ * @returns {Promise<T>}
+ */
+async function withResetCacheFetching(capabilities, transport, procedure) {
+    if (capabilities.levelDatabase.databaseKind !== 'browser') return await procedure();
+    const fetcher = makeCacheItemFetcher(capabilities, transport.client, transport.settings, heldStore(transport.store));
+    return await withJournalItemFetcher(needingVauPlace(capabilities, fetcher), procedure, bugReport(capabilities));
+}
+
 module.exports = {
     heldStore,
     isUnreachableError,
     makeCacheItemFetcher,
     withCacheFetching,
     withMaintenanceFetching,
+    withResetCacheFetching,
 };

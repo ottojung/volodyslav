@@ -7,7 +7,9 @@
  * into the receiver's inactive replica, and the Journal reset then reads it there as its
  * held snapshot, publishes `Jreset + project(Jreset)` into the same replica in one batch
  * and moves the replica pointer. The receiver keeps its own identity throughout and
- * publishes the outcome in its own folder.
+ * publishes the outcome in its own folder. In a browser, the values it had dropped and
+ * the reset wrote back are dropped again once that publish is confirmed
+ * (`reset_drops.js`).
  */
 
 const path = require('path');
@@ -22,8 +24,9 @@ const { snapshotFromHeldRecords } = require('../journal_git_recovery');
 const { listPeers, pinPeer } = require('./peers');
 const { makePeerReader } = require('./peer_reader');
 const { openJoinedTransport } = require('./transport');
-const { withCacheFetching } = require('./cache_items');
+const { withResetCacheFetching } = require('./cache_items');
 const { publishLocalJournal } = require('./publish');
+const { dropAgainAfterReset, droppedValuesOf } = require('./reset_drops');
 const { uploadPendingMedia } = require('./media');
 const { readAllRecords } = require('./records');
 const { JournalRequiredError } = require('./errors');
@@ -88,7 +91,8 @@ async function listResetTargets(capabilities) {
 /**
  * Reset to another device's published state. The caller holds the exclusive lock, so
  * this is a maintenance pass that fetches the dropped Journal ranges it meets
- * (`cache_items.js`).
+ * (`cache_items.js`); one it cannot fetch for want of vau.place fails it with
+ * `NeedsVauPlaceError`.
  * @param {SkryniaCapabilities} capabilities
  * @param {{ target: string, journalReset: ResetReceiverToSnapshot, mergeOf: import('../journal').MergeOf }} options
  * @returns {Promise<void>}
@@ -99,7 +103,7 @@ async function resetSkryniaNoLock(capabilities, options) {
         throw new JournalDatabaseNotStartedError('reset');
     }
     const transport = await openJoinedTransport(capabilities);
-    await withCacheFetching(capabilities, transport, async () => await resetInPass(capabilities, options, transport));
+    await withResetCacheFetching(capabilities, transport, async () => await resetInPass(capabilities, options, transport));
 }
 
 /**
@@ -122,6 +126,7 @@ async function resetInPass(capabilities, options, transport) {
         for await (const key of receiver.journal.keys()) { started = key !== undefined; break; }
         if (!started) throw new JournalRequiredError('a reset needs a started database that holds Journal state');
         await publishLocalJournal(database, context);
+        const dropped = await droppedValuesOf(database);
         const device = await findDevice(client, settings, options.target);
         const pinned = await pinPeer(client, settings, store, device);
         if (pinned === 'absent') throw new ResetTargetNotFoundError(options.target);
@@ -146,6 +151,7 @@ async function resetInPass(capabilities, options, transport) {
             database = await getRootDatabase(capabilities);
         }
         await publishLocalJournal(database, context);
+        await dropAgainAfterReset(capabilities, database, dropped, transport);
     } finally {
         await database.close();
         await store.close();

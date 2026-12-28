@@ -6,8 +6,9 @@
  * one byte, and one more drop pass each, so most of their Journals are in their cache
  * folders. Then one resets to the other. The reset carries the receiver's dropped
  * ranges into the replica it builds as their stubs, so its Journal stays about as small
- * as before, it fetches no dropped range back for that, and the next drop pass uploads
- * nothing again. Every value, record and photo is what the same steps give with no limit.
+ * as before, it fetches no dropped range back for that, the values it had dropped stay
+ * dropped, and the next drop pass sends no bytes the cache folder holds already. Every
+ * value, record and photo is what the same steps give with no limit.
  */
 
 // Node's Level loads before `fs` is replaced, as the browser build loads browser-level.
@@ -101,16 +102,27 @@ describe("a reset of a browser database with most of its Journal dropped", () =>
         }
         // It fetches only what it reads (the heads and values it lowers), fewer items than the ranges.
         expect(dropped.fetched).toBeLessThan(dropped.before.ranges);
-        // A later pass finds the carried ranges already uploaded.
+        // The values it had dropped are not stored again: what it stores stays far below
+        // what the same reset stores with no limit.
+        expect(dropped.after.stored).toBeLessThan(plain.after.stored * 0.6);
+        // A later pass finds the carried ranges already uploaded, and sends the bytes of
+        // no object the cache folder holds already.
         const cacheObjects = () => [...dropped.run.world.store.keys()].filter((key) => key.includes("/c/")).length;
         const objectsBefore = cacheObjects();
+        let bodies = 0;
+        dropped.run.world.store.setFaults(({ op, key }) => {
+            if (op === "create" && key !== undefined && key.includes("/c/")) bodies += 1;
+            return undefined;
+        });
         await dropPass(dropped.run.b, 1);
+        dropped.run.world.store.setFaults(undefined);
         expect(cacheObjects() - objectsBefore).toBeLessThan(dropped.before.ranges);
+        expect(bodies).toBe(cacheObjects() - objectsBefore);
         expect({ a: await lost(dropped.run.a), b: await lost(dropped.run.b) }).toEqual({ a: [], b: [] });
         process.stdout.write(JSON.stringify({
             dropped: { before: dropped.before, after: dropped.after, synced: dropped.synced, fetched: dropped.fetched },
             plain: { before: plain.before, after: plain.after },
-            uploadedAfter: cacheObjects() - objectsBefore,
+            uploadedAfter: cacheObjects() - objectsBefore, bodies,
         }) + "\n");
     });
 });
