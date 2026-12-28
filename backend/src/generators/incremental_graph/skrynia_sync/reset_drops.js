@@ -13,6 +13,12 @@
  * lost them), and only then the local row is deleted, as the drop step deletes it,
  * under the exclusive lock the reset holds. A value whose upload fails stays local, for
  * the next drop pass; nothing else of the reset depends on this.
+ *
+ * A reset that fails before it moves the replica pointer (no connection, a crash of a
+ * write) has written such values back too, into the inactive replica, which leaves the
+ * receiver as it was but for them. Their local rows are deleted again at once, with no
+ * request: that is the state before the attempt, whose cache folder held them as much
+ * as it does now. Otherwise the next attempt would find them stored and keep them.
  */
 
 const skrynia = require('../../../skrynia');
@@ -74,6 +80,36 @@ async function droppedValuesOf(database) {
 }
 
 /**
+ * The values stored now that `before` had dropped for the very nodes that name them
+ * now, each with its stored bytes, checked against its hash.
+ * @param {RootDatabase} database
+ * @param {DroppedValues} before
+ * @returns {Promise<Array<{ sha256: string, bytes: Uint8Array }>>}
+ */
+async function writtenBack(database, before) {
+    const storage = database.browserStorage();
+    if (storage === undefined || before.size === 0) return [];
+    const hashes = new Set([...before].map((entry) => entry.slice(entry.indexOf('\n') + 1)));
+    const stored = storage.storedBlobs();
+    const nodeKeyOf = nodeKeysOf(database);
+    /** @type {Array<{ sha256: string, bytes: Uint8Array }>} */
+    const back = [];
+    for (const [sha256, rows] of await storage.valueRowsByBlob()) {
+        if (!hashes.has(sha256) || !stored.has(sha256)) continue;
+        let same = rows.length > 0;
+        for (const row of rows) {
+            const nodeKey = await nodeKeyOf(row);
+            if (nodeKey === undefined || !before.has(nodeKey + '\n' + sha256)) same = false;
+        }
+        const text = same ? await storage.readLocalBlob(sha256) : undefined;
+        if (text === undefined) continue;
+        const bytes = skrynia.utf8(text);
+        if (skrynia.sha256Hex(bytes) === sha256) back.push({ sha256, bytes });
+    }
+    return back;
+}
+
+/**
  * Drop again the values the reset wrote back that `before` had dropped for the very
  * nodes that name them now (see the header). The caller holds the exclusive lock and
  * has published the reset.
@@ -86,23 +122,10 @@ async function droppedValuesOf(database) {
 async function dropAgainAfterReset(capabilities, database, before, { client, settings }) {
     const storage = database.browserStorage();
     const cache = settings.cache;
-    if (storage === undefined || cache === undefined || before.size === 0) return 0;
-    const hashes = new Set([...before].map((entry) => entry.slice(entry.indexOf('\n') + 1)));
-    const stored = storage.storedBlobs();
-    const nodeKeyOf = nodeKeysOf(database);
+    if (storage === undefined || cache === undefined) return 0;
     const folder = skrynia.makeCacheFolder(client, { root: settings.root, device: settings.device, token: cache.token });
     let dropped = 0;
-    for (const [sha256, rows] of await storage.valueRowsByBlob()) {
-        if (!hashes.has(sha256) || !stored.has(sha256)) continue;
-        let same = rows.length > 0;
-        for (const row of rows) {
-            const nodeKey = await nodeKeyOf(row);
-            if (nodeKey === undefined || !before.has(nodeKey + '\n' + sha256)) same = false;
-        }
-        const text = same ? await storage.readLocalBlob(sha256) : undefined;
-        if (text === undefined) continue;
-        const bytes = skrynia.utf8(text);
-        if (skrynia.sha256Hex(bytes) !== sha256) continue;
+    for (const { sha256, bytes } of await writtenBack(database, before)) {
         try {
             await folder.put(bytes);
         } catch (error) {
@@ -116,7 +139,33 @@ async function dropAgainAfterReset(capabilities, database, before, { client, set
     return dropped;
 }
 
+/**
+ * After a reset that failed before it moved the replica pointer, delete again the
+ * local rows of the values it wrote back that `before` had dropped (see the header),
+ * with no request. It never throws: a failure here is logged, and the reset's own
+ * error is what the caller reports.
+ * @param {{ logger: Logger }} capabilities
+ * @param {RootDatabase} database
+ * @param {DroppedValues} before
+ * @returns {Promise<void>}
+ */
+async function dropAgainAfterFailedReset(capabilities, database, before) {
+    try {
+        const storage = database.browserStorage();
+        if (storage === undefined) return;
+        let dropped = 0;
+        for (const { sha256 } of await writtenBack(database, before)) {
+            if (!await storage.deleteLocalBlob(sha256)) break;
+            dropped += 1;
+        }
+        if (dropped > 0) capabilities.logger.logInfo({ dropped }, 'Dropped again the values a failed reset wrote back');
+    } catch (error) {
+        capabilities.logger.logWarning({ error }, 'Could not drop again the values a failed reset wrote back; the next drop pass does');
+    }
+}
+
 module.exports = {
+    dropAgainAfterFailedReset,
     dropAgainAfterReset,
     droppedValuesOf,
 };

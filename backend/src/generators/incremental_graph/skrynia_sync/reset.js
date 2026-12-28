@@ -8,8 +8,8 @@
  * held snapshot, publishes `Jreset + project(Jreset)` into the same replica in one batch
  * and moves the replica pointer. The receiver keeps its own identity throughout and
  * publishes the outcome in its own folder. In a browser, the values it had dropped and
- * the reset wrote back are dropped again once that publish is confirmed
- * (`reset_drops.js`).
+ * the reset wrote back are dropped again once that publish is confirmed, or at once
+ * when the reset fails before its cutover (`reset_drops.js`).
  */
 
 const path = require('path');
@@ -26,7 +26,7 @@ const { makePeerReader } = require('./peer_reader');
 const { openJoinedTransport } = require('./transport');
 const { withResetCacheFetching } = require('./cache_items');
 const { publishLocalJournal } = require('./publish');
-const { dropAgainAfterReset, droppedValuesOf } = require('./reset_drops');
+const { dropAgainAfterFailedReset, dropAgainAfterReset, droppedValuesOf } = require('./reset_drops');
 const { uploadPendingMedia } = require('./media');
 const { readAllRecords } = require('./records');
 const { JournalRequiredError } = require('./errors');
@@ -120,13 +120,16 @@ async function resetInPass(capabilities, options, transport) {
         nowMillis: () => capabilities.datetime.now().toMillis(),
         mediaReady: async () => { await uploadPendingMedia(capabilities, client, settings, store); },
     };
+    /** @type {import('./reset_drops').DroppedValues} */
+    let dropped = new Set();
+    let cutOver = false;
     try {
         const receiver = database.schemaStorageForReplica(database.currentReplicaName());
         let started = false;
         for await (const key of receiver.journal.keys()) { started = key !== undefined; break; }
         if (!started) throw new JournalRequiredError('a reset needs a started database that holds Journal state');
         await publishLocalJournal(database, context);
-        const dropped = await droppedValuesOf(database);
+        dropped = await droppedValuesOf(database);
         const device = await findDevice(client, settings, options.target);
         const pinned = await pinPeer(client, settings, store, device);
         if (pinned === 'absent') throw new ResetTargetNotFoundError(options.target);
@@ -146,12 +149,17 @@ async function resetInPass(capabilities, options, transport) {
         const changed = await options.journalReset({
             database, capabilities, receiver: database.currentReplicaName(), source: inactive,
         });
+        cutOver = changed;
         if (changed) {
             await database.close();
             database = await getRootDatabase(capabilities);
         }
         await publishLocalJournal(database, context);
         await dropAgainAfterReset(capabilities, database, dropped, transport);
+    } catch (error) {
+        // Before the cutover the receiver is as it was but for the values written back.
+        if (!cutOver) await dropAgainAfterFailedReset(capabilities, database, dropped);
+        throw error;
     } finally {
         await database.close();
         await store.close();

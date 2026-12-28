@@ -37,7 +37,7 @@ async function journalOf(engine) {
             bytes += String(key).length + String(text).length;
             if (String(key).startsWith("dropped|")) ranges += 1;
         }
-        return { bytes, ranges, stored: db.storedBytesUsage().storedBytes };
+        return { bytes, ranges, stored: db.storedBytesUsage().storedBytes, blobs: db.storedBytesUsage().blobBytes };
     });
 }
 
@@ -124,5 +124,33 @@ describe("a reset of a browser database with most of its Journal dropped", () =>
             plain: { before: plain.before, after: plain.after },
             uploadedAfter: cacheObjects() - objectsBefore, bodies,
         }) + "\n");
+    });
+
+    test("that fails before its cutover leaves the values it had dropped dropped, and so does its retry", async () => {
+        const run = await scenario(1);
+        for (const engine of [run.a, run.b]) engine.capabilities.datetime.advanceByDuration(fromDays(2));
+        await dropPass(run.a, 1);
+        await dropPass(run.b, 1);
+        const spy = jest.spyOn(globalThis.crypto, "getRandomValues").mockImplementation(seededRandom(11));
+        try {
+            const before = await journalOf(run.b);
+            switchTo(run.b);
+            // The target's image is written into the inactive replica, values whole, and
+            // then the reset fails, as with no connection or a crash of a write.
+            const failing = skryniaSync.resetSkryniaNoLock(run.b.capabilities, {
+                target: "a", mergeOf: NO_MERGE_RULES,
+                journalReset: async () => { throw new Error("injected reset failure"); },
+            });
+            await expect(failing).rejects.toThrow("injected reset failure");
+            const failed = await journalOf(run.b);
+            await reset(run.b, "a");
+            const after = await journalOf(run.b);
+            process.stdout.write(JSON.stringify({ before, failed, after }) + "\n");
+            expect(failed.blobs).toBeLessThanOrEqual(before.blobs * 1.1);
+            expect(after.blobs).toBeLessThanOrEqual(before.blobs * 1.1);
+            expect({ a: await lost(run.a), b: await lost(run.b) }).toEqual({ a: [], b: [] });
+        } finally {
+            spy.mockRestore();
+        }
     });
 });

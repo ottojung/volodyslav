@@ -1706,7 +1706,12 @@ changes the retained state's format, so it is left to Lemko.
   such a node was droppable then and is synced again now. The cache folder
   is asked for the bytes first (a `head`, or an upload if it lost them) and
   only then the local row is deleted, under the lock the reset holds; a
-  value whose upload fails stays local for the next drop pass. In the test
+  value whose upload fails stays local for the next drop pass. A reset that
+  fails before it moves the replica pointer (no connection, a crash of a
+  write) has written such values into the inactive replica, and their local
+  rows are deleted again at once, with no request: that is the state before
+  the attempt (in the harness of Dec 28 every reset that filled the store
+  back was such a retry). In the test
   above the browser stores 1.40 MB before the reset and 1.46 MB after it
   (2.74 MB before this change, 4.03 MB with no limit). A drop pass
   sends no bytes the cache folder holds already (section "Dropping"). A
