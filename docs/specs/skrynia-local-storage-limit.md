@@ -624,18 +624,35 @@ garbage. A damaged row that starts with the exact text every stub row is
 written with (`{"stub":1,"sha256":"`, `STUB_TEXT_PREFIX` in
 `value_blob_rows.js`) but no longer parses as a stub names no blob a parser
 can tell, so the scan would drop it from the index and a later delete could
-take a blob it still names, even an unsynced value's: while a scan knows of
-such a row, no value's bytes are deleted anywhere. Neither the write hook nor
-`collectUnusedBlobs` deletes a blob by its name; the drop step refuses every
-value (`deleteLocalBlob` deletes nothing and answers so, `dropBlob` refuses
-before it uploads, and the drop pass offers no value candidate); and the cache
-cleanup, which scans the stub rows itself, deletes no cache object while one
-of them, or a Journal range stub, does not parse. The open, the pass, the drop
-step and the cleanup log the rows as an error, a bug (`damagedStubs` in
-`stored_bytes.js`, `stubRows` in `value_blob_rows.js`; review of Dec 27,
-extended to the drop step and the cache cleanup in the review of Dec 28,
-whose test round lost a value's bytes both locally and from the cache folder
-that way, on test data). The next scan that finds none lifts it. Nothing else
+take a blob it still names, even an unsynced value's. When such a row still
+shows a whole hash right after that text (64 hex digits, then its closing
+quote or the end of the row: a row cut short, as a damaged disk leaves it),
+the scan indexes it as naming that blob: that blob is kept locally and in the
+cache folder (the drop step refuses it, the drop pass offers no candidate for
+it, and the cache cleanup keeps its object), and every other delete goes on.
+When it shows none, it may name any blob, so while a scan knows of such a row
+no value's bytes are deleted anywhere (`deletesStopped` in `stub_index.js`).
+Neither the write hook nor `collectUnusedBlobs` deletes a blob by its name;
+the drop step refuses every value (`deleteLocalBlob` deletes nothing and
+answers so, `dropBlob` refuses before it uploads, and the drop pass offers no
+value candidate); and the cache cleanup, which scans the stub rows itself,
+deletes no cache object while one of them, or a Journal range stub, does not
+parse. The open, the pass, the drop step and the cleanup log the rows as an
+error, a bug (`damagedStubs` in `stored_bytes.js`, `stubRows` in
+`value_blob_rows.js`; review of Dec 27, extended to the drop step and the
+cache cleanup in the review of Dec 28, whose test round lost a value's bytes
+both locally and from the cache folder that way, on test data). Settings
+shows the rows as a warning, in plain words, with a Mend button (section
+"Settings"): each entry save keeps the old copy of the entry list while
+deletes are stopped, so storage grows until the browser's quota is full and
+saves fail, and before the review of Dec 28 only a log line said so. The
+mend (`value_cache/mend.js`) writes each damaged row of a replica again from
+its node's current value record, read locally or from its dropped range (the
+cache folder, or this device's published segments), under the exclusive
+lock, after a fresh scan, with nothing new written to a Journal: the row is
+put back to what the Journal already says, as a projection rebuild would. A
+row of the synchronization staging namespace, or of a node with no current
+value, is left and counted. The next scan that finds none lifts it. Nothing else
 about a row counts: a value that holds a key named `stub` anywhere is an
 ordinary value, since the storage layer knows nothing of value shapes (until
 Dec 28 any small row holding the text `"stub":` counted, so such a value
@@ -829,7 +846,10 @@ only for the short local step at the end.
    first: the same size and hash means the folder holds it already (the
    item was dropped before, fetched back or written back by a reset, and is
    being dropped again), and nothing is sent (review of Dec 28; before, the
-   bytes went out again and the create was refused). Otherwise
+   bytes went out again and the create was refused). A `head` that gets no
+   answer stops the pass with `cache-unreachable` before any byte of the
+   body is sent (review of Dec 28: before, a folder that did not answer was
+   sent one item, 45 to 79 KB, at every pass while it was down). Otherwise
    `create` it with the `G_cache` token. The client checks the
    acknowledgement against the bytes sent (fact 7). Then:
    - `object_exists`: `head` it. The same size and hash means it is already
@@ -1353,7 +1373,17 @@ built:
 - **Screens.** `GET /entries` and `GET /entries/:id` answer a
   `NeedsVauPlaceError` with 503 and `needsVauPlace: true`; the entry list and
   the entry page show a short message and ask again when the browser comes
-  back online (`frontend/src/online_retry.js`).
+  back online (`frontend/src/online_retry.js`). Every other route that can
+  read a dropped value answers it the same way, never with 500
+  (`answerNeedsVauPlace` in `routes/needs_vau_place.js`): the entry's assets
+  list, its additional properties (one property that needs vau.place still
+  gives the message under `errors` beside the others, as before; a read before
+  them answers 503), deleting and restoring an entry, saving
+  one, the config and the ontology (read and saved), the diary summary, and,
+  through the error handler every route falls through to
+  (`routeErrorHandler`), the graph inspection routes. The review of Dec 28
+  found `GET /entries/:id/assets` answering 500 "Internal server error"
+  while it needed vau.place (`needs_vau_place_routes_all.test.js`).
 - **A cost.** A node answered from the cache still pulls its inputs first,
   as before, so an up-to-date input whose row is dropped is fetched even when
   only the cache answer is used.
@@ -1972,6 +2002,7 @@ over the limit and warns until a sync confirms the data.
 | a migration carrying or rewriting dropped rows | the migration's own stages (inactive replica, then a pointer switch) | carried stubs keep naming the same objects; with another codec, old cache objects stay named while either replica still has the old stubs, and are garbage after that |
 | a step that admits a head whose row is dropped | the head and its header stub together, or neither | one batch: nothing to repair |
 | a publish | the record is not yet marked as published | it can't be dropped until the next publish confirms it |
+| a publish, after an object is stored and before its outbox marks it | the object on vau.place, still named in the outbox | the resumed publish asks `head` for the first object it still names, the only one that can be stored already, and sends nothing when it is there (`finishOutbox`; review of Dec 28, whose retry after a crash sent a stored segment again) |
 | the first publish after a migration | nothing written yet: it keeps the segments over dropped rows and fetches nothing | the next sync starts the publish again |
 | an owner device emptying a removed device's cache folder | some keys deleted; the device is already marked removed | any owner device finishes it later; until then it only costs quota |
 
@@ -2054,7 +2085,8 @@ cache object is lost.
 
 Settings (the Configuration page, `frontend/src/ConfigPage/StorageCard.jsx`)
 has a section "Storage on this device", in the browser build only. It asks
-the engine worker (`storage`, `storage-limit`, `memory` messages) and shows:
+the engine worker (`storage`, `storage-limit`, `storage-mend`, `memory`
+messages) and shows:
 
 - **The limit**, in whole MB (default 200), with the smallest one accepted
   beside it. A smaller one is refused on the page and again by the worker
@@ -2090,6 +2122,13 @@ the engine worker (`storage`, `storage-limit`, `memory` messages) and shows:
   90% of the limit; with none of these (no pass has run yet), that the next
   pass makes room within a few minutes.
 - **Lost items**: how many, the message above, and how to reset today.
+- **Damaged data** (review of Dec 28): how many `values` rows look like a
+  stub and are none (section "Where the bytes live locally"), what they hold
+  back (with a row that shows no hash: nothing moves to vau.place and nothing
+  no longer needed is deleted, so storage keeps growing; else only the data
+  they point to stays), that mending loses nothing, and a Mend button
+  (`storage-mend` message, `value_cache/mend.js`), which says how many it
+  mended and how many could not be mended now.
 - **The memory setting** (section "Memory").
 
 The report is counted when Settings opens: it reads the value stubs, the
