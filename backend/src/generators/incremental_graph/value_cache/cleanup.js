@@ -10,6 +10,11 @@
  * is deleted with the hash `head` reports, so a damaged object is deleted too. An item
  * pinned while the cleanup runs is kept as well. A cleanup that stops halfway leaves
  * garbage for the next one, never a missing object.
+ *
+ * A stub row that starts like a stub and does not parse as one, of a value or of a
+ * Journal range, may name any object, so while the scan finds one the cleanup deletes
+ * nothing and logs the rows as a bug: the object such a row names may be the last copy
+ * of its bytes.
  */
 
 const skrynia = require('../../../skrynia');
@@ -45,17 +50,27 @@ async function cleanUpCacheFolder(capabilities, access = liveDatabaseAccess(capa
         const named = await access(async (db) => {
             const storage = db.browserStorage();
             if (storage === undefined) return undefined;
-            const items = await storage.namedValueBlobs();
+            /** @type {Array<string>} */
+            const damaged = [];
+            const items = await storage.namedValueBlobs((rawKey) => { damaged.push(rawKey); });
             for await (const row of storage.rangeStubRows()) {
                 const stub = parseJournalStub(row.text);
                 if (isRangeStub(stub)) items.set(stub.sha256, stub.bytes);
+                else damaged.push(row.replica + ' ' + row.key);
             }
-            return items;
+            return { items, damaged };
         });
         // With no database to read the stubs from, which objects are in use is unknown:
         // delete nothing, rather than every object.
         if (named === undefined) return result;
-        const inUse = new Set([...named.keys(), ...pinnedCacheItems()]);
+        if (named.damaged.length > 0) {
+            capabilities.logger.logError(
+                { rows: named.damaged },
+                'Stub rows do not parse; no cache object is deleted until they are mended (a bug)'
+            );
+            return result;
+        }
+        const inUse = new Set([...named.items.keys(), ...pinnedCacheItems()]);
         const folder = skrynia.makeCacheFolder(client, { root: settings.root, device: settings.device, token: settings.cache.token });
         for (const { key, sha256 } of await folder.list()) {
             if (sha256 !== undefined && (inUse.has(sha256) || isCacheItemPinned(sha256))) {

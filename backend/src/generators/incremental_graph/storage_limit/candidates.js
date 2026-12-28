@@ -67,6 +67,10 @@ async function valueCandidates(access, keptLocal, index) {
         const storage = db.browserStorage();
         if (storage === undefined) return undefined;
         const stored = await storage.readAccessTimes();
+        // A row that looks like a stub and is none may name any blob, so while one is
+        // known no value is offered: the pass logs it (`tidyBeforeCounting`), and
+        // `dropBlob` would refuse each one.
+        if (storage.damagedStubRows().length > 0) return { values: [], stored };
         const byBlob = await index.rowsByBlob(storage);
         /** @type {Array<Candidate>} */
         const values = [];

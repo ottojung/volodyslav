@@ -73,6 +73,12 @@ function refused(reason) {
 const DROPPED = Object.freeze({ status: 'dropped' });
 
 /**
+ * Why no value is dropped while a `values` row starts like a stub and does not parse as
+ * one: that row may name any blob, even this one, so deleting its bytes could lose them.
+ */
+const DAMAGED_ROWS_REFUSAL = 'a values row looks like a stub and is none, so no value is dropped until it is mended (a bug)';
+
+/**
  * Run a procedure on a browser database and its storage under the exclusive ("holiday")
  * lock, or answer `undefined` when there is no such database.
  * @typedef {<T>(procedure: (db: RootDatabase, storage: BrowserStorage) => Promise<T>) => Promise<T | undefined>} ExclusiveAccess
@@ -100,6 +106,7 @@ function withStorage(access) {
  * @returns {Promise<{ text: string } | { refusal: string }>}
  */
 async function checkDroppable(db, storage, sha256, published, keptLocal, index) {
+    if (storage.damagedStubRows().length > 0) return { refusal: DAMAGED_ROWS_REFUSAL };
     const text = await storage.readLocalBlob(sha256);
     if (text === undefined) return { refusal: 'its bytes are not stored locally' };
     if (skrynia.sha256Hex(skrynia.utf8(text)) !== sha256) return { refusal: 'its stored bytes do not hash to its name' };
@@ -135,7 +142,13 @@ async function dropBlob(capabilities, sha256, keptLocal, access = liveDatabaseAc
             return record === undefined ? undefined : skrynia.parseDeviceState(skrynia.utf8(record.stateText));
         };
         const published = await publishedNow();
-        const picked = await exclusive((db, storage) => checkDroppable(db, storage, sha256, published, keptLocal, index));
+        const picked = await exclusive(async (db, storage) => {
+            const checked = await checkDroppable(db, storage, sha256, published, keptLocal, index);
+            if ('refusal' in checked && checked.refusal === DAMAGED_ROWS_REFUSAL) {
+                capabilities.logger.logError({ sha256, rows: storage.damagedStubRows() }, 'Values rows look like stubs but are none; no value is dropped until they are mended (a bug)');
+            }
+            return checked;
+        });
         if (picked === undefined) return refused('there is no live browser database');
         if ('refusal' in picked) return refused(picked.refusal);
         const release = pinCacheItem(sha256);
@@ -148,8 +161,7 @@ async function dropBlob(capabilities, sha256, keptLocal, access = liveDatabaseAc
                 const again = await checkDroppable(db, storage, sha256, await publishedNow(), keptLocal, index);
                 if ('refusal' in again) return refused('it changed while it was uploaded: ' + again.refusal);
                 if (again.text !== picked.text) return refused('it changed while it was uploaded');
-                await storage.deleteLocalBlob(sha256);
-                return DROPPED;
+                return await storage.deleteLocalBlob(sha256) ? DROPPED : refused(DAMAGED_ROWS_REFUSAL);
             });
             return outcome ?? refused('there is no live browser database');
         } finally {

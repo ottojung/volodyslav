@@ -157,6 +157,27 @@ describe("the stub index of a browser database", () => {
         }
     });
 
+    test("takes a small value that holds a key named stub for an ordinary value, not a damaged stub", async () => {
+        const { capabilities, db: first } = await openBrowserDatabase();
+        const value = bigValue("k");
+        // A value of any shape may hold a key named `stub`, even one shaped like a stub's.
+        const small = { type: "entry_description", description: "d", details: { stub: 1, sha256: "ab".repeat(32), bytes: 5 } };
+        await first.db.batch([first.getSchemaStorage().values.putOp(ID, value), first.getSchemaStorage().values.putOp("2-bbbbbbbbb", small)]);
+        await first.close();
+        const db = await getRootDatabase(capabilities);
+        try {
+            expect(capabilities.logger.logError).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("(a bug)"));
+            expect(await db.getSchemaStorage().values.get("2-bbbbbbbbb")).toEqual(small);
+            // Blobs are still deleted with their last name, and by the cleanup.
+            const next = bigValue("l");
+            await db.db.batch([db.getSchemaStorage().values.putOp(ID, next)]);
+            expect(blobKeys(await rawRows(db))).toEqual([blobKeyOf(next)]);
+            expect(await db.collectUnusedBlobs()).toEqual({ removedBlobs: 0, indexChanged: 0, damagedRows: [] });
+        } finally {
+            await db.close();
+        }
+    });
+
     test("loses no stale row to a crash between a range clear and the batch after it", async () => {
         const { capabilities, db: first } = await openBrowserDatabase();
         const value = bigValue("s");

@@ -213,11 +213,14 @@ class BrowserStorageClass {
     }
 
     /**
-     * Every blob a stub names, with its size, stored locally or dropped.
+     * Every blob a stub names, with its size, stored locally or dropped. `onDamaged`,
+     * when given, is told the raw key of every row that starts like a stub and does not
+     * parse as one: such a row may name any blob.
+     * @param {(rawKey: string) => void} [onDamaged]
      * @returns {Promise<Map<string, number>>}
      */
-    async namedValueBlobs() {
-        return await blobRows.namedValueBlobs(this.db);
+    async namedValueBlobs(onDamaged) {
+        return await blobRows.namedValueBlobs(this.db, onDamaged);
     }
 
     /**
@@ -231,12 +234,16 @@ class BrowserStorageClass {
 
     /**
      * Drop a blob locally: delete its row in one batch. The caller holds the exclusive
-     * ("holiday") lock and has confirmed its bytes in the cache folder.
+     * ("holiday") lock and has confirmed its bytes in the cache folder. While the last
+     * scan knows of a damaged stub row (`damagedStubRows`), which may name this very
+     * blob, nothing is deleted and the answer is `false`.
      * @param {string} sha256
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>} - Whether the row was deleted.
      */
     async deleteLocalBlob(sha256) {
+        if (requireState(this.counting).damagedStubs.size > 0) return false;
         await blobRows.deleteLocalBlob(this.db, sha256);
+        return true;
     }
 
     /**

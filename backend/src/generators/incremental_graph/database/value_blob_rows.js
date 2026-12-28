@@ -8,8 +8,9 @@
  * Nothing else records the drop: the write path never stores a stub without its blob
  * (`stored_bytes_hook.js`), and the only deletes of a blob a stub still names are
  * `deleteLocalBlob`, called by the drop step after the bytes are confirmed in the cache
- * folder. A blob row is at least 4 KiB, so the count records its size and deleting it
- * subtracts exactly what it held; putting it back adds it again.
+ * folder, and never while a damaged stub row is known (`BrowserStorage.deleteLocalBlob`).
+ * A blob row is at least 4 KiB, so the count records its size and deleting it subtracts
+ * exactly what it held; putting it back adds it again.
  */
 
 const crypto = require('crypto');
@@ -63,16 +64,17 @@ function valuesRowKey(namespace, identifier) {
 }
 
 /**
- * The key every stub's stored text holds. No computed value has a key of that name, and
- * inside a JSON string its quotes would be escaped, so a row under the blob threshold
- * that holds it and does not parse as a stub is taken for a damaged stub.
+ * The text every stub row starts with, exactly as `valueStubText` writes it. A row under
+ * the blob threshold that starts with it and does not parse as a stub is taken for a
+ * damaged stub. Nothing else about a row counts: a value that holds a key named `stub`
+ * anywhere is an ordinary value, since this layer knows nothing of value shapes.
  */
-const STUB_KEY_TEXT = '"stub":';
+const STUB_TEXT_PREFIX = '{"stub":1,"sha256":"';
 
 /**
- * Every stub row of both replicas and the staging namespace. A row that looks like a
- * stub but does not parse as one is damaged: it is not yielded, and `onDamaged`, when
- * given, is told its raw key.
+ * Every stub row of both replicas and the staging namespace. A row that starts like a
+ * stub (`STUB_TEXT_PREFIX`) but does not parse as one is damaged: it is not yielded,
+ * and `onDamaged`, when given, is told its raw key.
  * @param {RootLevelType} db
  * @param {(rawKey: string) => void} [onDamaged]
  * @returns {AsyncIterable<BlobNamingRow>}
@@ -89,7 +91,7 @@ async function* stubRows(db, onDamaged) {
             const stub = valueStubOfText(text);
             if (stub !== undefined) {
                 yield { namespace, identifier: key.slice(prefix.length), stub };
-            } else if (onDamaged !== undefined && text.includes(STUB_KEY_TEXT)) {
+            } else if (onDamaged !== undefined && text.startsWith(STUB_TEXT_PREFIX)) {
                 onDamaged(key);
             }
         }
@@ -129,14 +131,16 @@ async function valueRowsByBlob(db) {
 
 /**
  * Every blob some stub names, with the size the stub gives, whether or not its bytes
- * are stored locally.
+ * are stored locally. `onDamaged`, when given, is told the raw key of every damaged
+ * stub row (`stubRows`).
  * @param {RootLevelType} db
+ * @param {(rawKey: string) => void} [onDamaged]
  * @returns {Promise<Map<string, number>>}
  */
-async function namedValueBlobs(db) {
+async function namedValueBlobs(db, onDamaged) {
     /** @type {Map<string, number>} */
     const named = new Map();
-    for await (const row of stubRows(db)) named.set(row.stub.sha256, row.stub.bytes);
+    for await (const row of stubRows(db, onDamaged)) named.set(row.stub.sha256, row.stub.bytes);
     return named;
 }
 
