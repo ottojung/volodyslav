@@ -1711,7 +1711,14 @@ changes the retained state's format, so it is left to Lemko.
   write) has written such values into the inactive replica, and their local
   rows are deleted again at once, with no request: that is the state before
   the attempt (in the harness of Dec 28 every reset that filled the store
-  back was such a retry). In the test
+  back was a retry after a failed attempt). A reset that fails after its
+  cutover (a crash of its last publish's local write, or of the deletes
+  themselves) leaves them stored: until its last publish is confirmed they
+  may not be dropped, and its retry cannot tell them from values that were
+  never dropped. The next drop pass drops them, sending no
+  bytes the cache folder holds (a throwaway test that crashed a reset at one
+  write and retried it: the two crash points before the cutover left no
+  value stored, the two after it about 1.25 MB). In the test
   above the browser stores 1.40 MB before the reset and 1.46 MB after it
   (2.74 MB before this change, 4.03 MB with no limit). A drop pass
   sends no bytes the cache folder holds already (section "Dropping"). A
