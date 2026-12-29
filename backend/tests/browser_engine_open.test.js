@@ -88,7 +88,7 @@ describe("an engine that may migrate from the stored version", () => {
         let b = await start(world, browser, "v-b");
         goOffline(b);
         const beforeOpen = jest.fn(async () => undefined);
-        expect(await open(b, "v-b", ["v-a"], beforeOpen)).toEqual({ status: "stayed", storedVersion: "v-a", reason: "needs-vau-place", detail: expect.any(String), midway: false });
+        expect(await open(b, "v-b", ["v-a"], beforeOpen)).toEqual({ status: "stayed", storedVersion: "v-a", reason: "needs-vau-place", detail: expect.any(String) });
         expect(beforeOpen).not.toHaveBeenCalled();
         await stop(b);
         expect(await dump(b)).toEqual(rows);
@@ -102,10 +102,10 @@ describe("an engine that may migrate from the stored version", () => {
         expect(await dump(b)).toEqual(rows);
 
         // vau.place answers the check, then stops answering during the migration: the
-        // old replica stays active, and the answer says the try failed midway.
+        // old replica stays active, and the answer says the try needs vau.place.
         b = await start(world, browser, "v-b");
         answerOnce(b);
-        expect(await open(b, "v-b", ["v-a"])).toMatchObject({ status: "stayed", storedVersion: "v-a", reason: "needs-vau-place", midway: true });
+        expect(await open(b, "v-b", ["v-a"])).toMatchObject({ status: "stayed", storedVersion: "v-a", reason: "needs-vau-place" });
         await stop(b);
         expect((await readStoredVersion(b.capabilities)).version).toBe("v-a");
 
@@ -136,7 +136,7 @@ describe("an engine that may migrate from the stored version", () => {
         const migrated = await dump(b);
         a = await start(world, browser, "v-a");
         const staying = jest.fn(async () => undefined);
-        expect(await open(a, "v-a", [], staying)).toEqual({ status: "stayed", storedVersion: "v-b", reason: "other-version", detail: "", midway: false });
+        expect(await open(a, "v-a", [], staying)).toEqual({ status: "stayed", storedVersion: "v-b", reason: "other-version", detail: "" });
         expect(staying).not.toHaveBeenCalled();
         await stop(a);
         expect(await dump(a)).toEqual(migrated);
@@ -162,7 +162,7 @@ describe("an engine that may migrate from the stored version", () => {
             const rows = await dump(a);
             let b = await start(world, browser, "v-b");
             goOffline(b);
-            expect(await open(b, "v-b", ["v-a"])).toEqual({ status: "stayed", storedVersion: "v-a", reason: "needs-vau-place", detail: expect.any(String), midway: false });
+            expect(await open(b, "v-b", ["v-a"])).toEqual({ status: "stayed", storedVersion: "v-a", reason: "needs-vau-place", detail: expect.any(String) });
             await stop(b);
             expect(await dump(b)).toEqual(rows);
             b = await start(world, browser, "v-b");

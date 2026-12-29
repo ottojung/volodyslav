@@ -194,6 +194,35 @@ async function inactiveRows(engine) {
     }
 }
 
+/**
+ * Count the engine's durable writes, note the one that moves the replica pointer and
+ * how many do, and make every write from the `crashAt`th on fail.
+ * @param {*} engine
+ */
+function watchWrites(engine) {
+    const control = { counting: true, count: 0, crashAt: Infinity, pointerAt: 0, pointerWrites: 0 };
+    const initialize = engine.capabilities.levelDatabase.initialize;
+    engine.capabilities.levelDatabase.initialize = (/** @type {string} */ databasePath) => {
+        const level = initialize(databasePath);
+        for (const method of ["batch", "put", "del", "clear"]) {
+            const original = level[method].bind(level);
+            level[method] = (/** @type {Array<*>} */ ...args) => {
+                if (control.counting) {
+                    control.count += 1;
+                    if (method === "batch" && Array.isArray(args[0]) && args[0].some((op) => op.key === "current_replica")) {
+                        control.pointerAt = control.count;
+                        control.pointerWrites += 1;
+                    }
+                    if (control.count >= control.crashAt) return Promise.reject(new Error("injected crash"));
+                }
+                return original(...args);
+            };
+        }
+        return level;
+    };
+    return control;
+}
+
 module.exports = {
     dropAll,
     dump,
@@ -208,4 +237,5 @@ module.exports = {
     stop,
     switchTo,
     sync,
+    watchWrites,
 };

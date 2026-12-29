@@ -30,9 +30,7 @@ const { registrationKey } = require("../skrynia");
  */
 
 /**
- * `midway` is set when the migration needed vau.place after vau.place answered the
- * check before it, so the starter waits a while before it tries again.
- * @typedef {{ status: 'open' } | { status: 'stayed', storedVersion: string | undefined, reason: StayReason, detail: string, midway: boolean }} OpenAnswer
+ * @typedef {{ status: 'open' } | { status: 'stayed', storedVersion: string | undefined, reason: StayReason, detail: string }} OpenAnswer
  */
 
 /** How long the quick look at vau.place before a migration that needs it may take. */
@@ -93,7 +91,7 @@ async function openOrStay(capabilities, options) {
     const stored = await generators.readStoredVersion(capabilities);
     const decision = openDecision(stored.version, options.own, options.migrateFrom);
     if (decision === "stay") {
-        return { status: "stayed", storedVersion: stored.version, reason: "other-version", detail: "", midway: false };
+        return { status: "stayed", storedVersion: stored.version, reason: "other-version", detail: "" };
     }
     if (decision === "open") {
         await options.beforeOpen();
@@ -104,7 +102,7 @@ async function openOrStay(capabilities, options) {
     // would fail there, so it is not started.
     const mayNeedVauPlace = stored.droppedJournal || await generators.holdsDroppedValue(capabilities);
     if (mayNeedVauPlace && !(await vauPlaceAnswers(capabilities, options.wait))) {
-        return { status: "stayed", storedVersion: stored.version, reason: "needs-vau-place", detail: "vau.place cannot be reached", midway: false };
+        return { status: "stayed", storedVersion: stored.version, reason: "needs-vau-place", detail: "vau.place cannot be reached" };
     }
     await options.beforeOpen();
     try {
@@ -117,8 +115,7 @@ async function openOrStay(capabilities, options) {
         if (after.version === options.own) return { status: "open" };
         const detail = error instanceof Error ? error.message : String(error);
         capabilities.logger.logError({ error, stored: after.version, own: options.own }, "The update did not start");
-        const reason = stayReasonOf(error);
-        return { status: "stayed", storedVersion: after.version, reason, detail, midway: reason === "needs-vau-place" };
+        return { status: "stayed", storedVersion: after.version, reason: stayReasonOf(error), detail };
     }
 }
 

@@ -20,37 +20,9 @@ jest.doMock("multer", () => require("../src/browser/shims/multer"));
 const { openOrStay } = require("../src/browser/engine_open");
 const { readStoredVersion } = require("../src/generators");
 const { makeSkryniaWorld } = require("./skrynia_helpers");
-const { entries, makeBrowserStorage, post, realWait, start, stop, switchTo } = require("./browser_update_helpers");
+const { entries, makeBrowserStorage, post, realWait, start, stop, switchTo, watchWrites } = require("./browser_update_helpers");
 
 jest.setTimeout(3600000);
-
-/**
- * Count the engine's durable writes, note the one that moves the replica pointer, and
- * make every write from the `crashAt`th on fail.
- * @param {*} engine
- */
-function watchWrites(engine) {
-    const control = { counting: true, count: 0, crashAt: Infinity, pointerAt: 0 };
-    const initialize = engine.capabilities.levelDatabase.initialize;
-    engine.capabilities.levelDatabase.initialize = (/** @type {string} */ databasePath) => {
-        const level = initialize(databasePath);
-        for (const method of ["batch", "put", "del", "clear"]) {
-            const original = level[method].bind(level);
-            level[method] = (/** @type {Array<*>} */ ...args) => {
-                if (control.counting) {
-                    control.count += 1;
-                    if (method === "batch" && Array.isArray(args[0]) && args[0].some((op) => op.key === "current_replica")) {
-                        control.pointerAt = control.count;
-                    }
-                    if (control.count >= control.crashAt) return Promise.reject(new Error("injected crash"));
-                }
-                return original(...args);
-            };
-        }
-        return level;
-    };
-    return control;
-}
 
 /** @param {*} engine @param {string} own @param {Array<string>} migrateFrom */
 async function open(engine, own, migrateFrom) {
@@ -80,7 +52,7 @@ async function reopen(world, browser) {
     const answer = await open(a, "v-a", []);
     if (answer.status === "open") return a;
     await stop(a);
-    expect(answer).toEqual({ status: "stayed", storedVersion: "v-b", reason: "other-version", detail: "", midway: false });
+    expect(answer).toEqual({ status: "stayed", storedVersion: "v-b", reason: "other-version", detail: "" });
     const b = await start(world, browser, "v-b");
     expect(await open(b, "v-b", [])).toEqual({ status: "open" });
     return b;
@@ -97,6 +69,7 @@ describe("a crash at any write of an update", () => {
         await stop(b);
         const { count: writes, pointerAt } = control;
         expect(pointerAt).toBeGreaterThan(1);
+        expect(control.pointerWrites).toBe(1);
 
         // Every write of the update, from the first to the last.
         const points = Array.from({ length: writes }, (_, index) => index + 1);
