@@ -4,7 +4,8 @@
  * missing, and pruning keeps exactly the builds named.
  */
 
-import { buildCacheName, buildFileUrl, download, isComplete, parseManifest, prune, readRegistry, writeRegistry } from "../src/starter/registry.js";
+import { createHash } from "node:crypto";
+import { buildCacheName, buildFileUrl, download, isComplete, lookForUpdates, parseManifest, prune, readRegistry, registryFromBuilds, writeRegistry } from "../src/starter/registry.js";
 import { emptyRegistry } from "../src/starter/choose.js";
 
 /** A minimal `Response`: jsdom has none. */
@@ -14,8 +15,16 @@ class FakeResponse {
         this.body = body;
         this.status = init.status ?? 200;
         this.ok = this.status >= 200 && this.status < 300;
+        this.headers = init.headers ?? {};
     }
     async json() { return JSON.parse(String(this.body)); }
+    async arrayBuffer() { return new TextEncoder().encode(String(this.body)).buffer; }
+}
+
+
+/** @param {string} text */
+function hashOf(text) {
+    return createHash("sha256").update(text).digest("hex");
 }
 
 /** A Cache Storage over maps of URL to response. */
@@ -40,9 +49,15 @@ function fakeCaches() {
 }
 
 const ROOT = new URL("https://vau.place/a/volodyslav/");
-const MANIFEST = { contract: 1, version: "v2", files: ["boot-1.js", "main-1.js", "engine-worker.js", "assets/x-1.js"], boot: "boot-1.js", main: "main-1.js", css: [] };
+const MANIFEST = { contract: 1, version: "v2", files: ["boot-1.js", "main-1.js", "engine-worker.js", "assets/x-1.js"], hashes: {}, boot: "boot-1.js", main: "main-1.js", css: [] };
 
-beforeAll(() => { globalThis.Response = FakeResponse; });
+/** The platform's SHA-256, which jsdom lacks. */
+const subtle = { digest: async (/** @type {string} */ _name, /** @type {ArrayBuffer} */ bytes) => new Uint8Array(createHash("sha256").update(new Uint8Array(bytes)).digest()).buffer };
+
+beforeAll(() => {
+    globalThis.Response = FakeResponse;
+    Object.defineProperty(globalThis.crypto, "subtle", { value: subtle, configurable: true });
+});
 afterAll(() => { delete globalThis.Response; });
 
 describe("a build's files", () => {
@@ -75,6 +90,25 @@ describe("a build's files", () => {
         expect(await isComplete(caches, ROOT, "v2")).toBe(false);
     });
 
+    test("a file whose bytes do not match its hash is fetched again, and a file that never matches fails the download", async () => {
+        const caches = fakeCaches();
+        const url = buildFileUrl(ROOT, "v2", "boot-1.js");
+        const hashes = Object.fromEntries(MANIFEST.files.map((file) => [file, hashOf("code of " + buildFileUrl(ROOT, "v2", file))]));
+        let wrong = 1;
+        const fetched = [];
+        const fetcher = async (/** @type {string} */ asked) => {
+            fetched.push(asked);
+            if (asked === url && wrong > 0) { wrong -= 1; return new FakeResponse("cut off"); }
+            return new FakeResponse("code of " + asked);
+        };
+        await download(caches, fetcher, ROOT, { ...MANIFEST, hashes });
+        expect(await isComplete(caches, ROOT, "v2")).toBe(true);
+        expect(fetched.filter((asked) => asked === url)).toHaveLength(2);
+        const other = fakeCaches();
+        await expect(download(other, async () => new FakeResponse("always wrong"), ROOT, { ...MANIFEST, hashes })).rejects.toThrow(/does not match/);
+        expect(await isComplete(other, ROOT, "v2")).toBe(false);
+    });
+
     test("pruning keeps the builds named, and every cache that is no build's", async () => {
         const caches = fakeCaches();
         for (const name of ["vy-build-a", "vy-build-b", "vy-build-c", "vy-registry", "vy-starter-1"]) await caches.open(name);
@@ -86,6 +120,9 @@ describe("a build's files", () => {
 describe("a release's build.json", () => {
     test("is read when it is one this starter runs", () => {
         expect(parseManifest(MANIFEST)).toEqual(MANIFEST);
+        const unhashed = Object.fromEntries(Object.entries(MANIFEST).filter(([key]) => key !== "hashes"));
+        expect(parseManifest(unhashed)).toEqual(MANIFEST);
+        expect(parseManifest({ ...MANIFEST, hashes: { "boot-1.js": 5 } })).toBeUndefined();
         expect(parseManifest({ ...MANIFEST, contract: 2 })).toBeUndefined();
         expect(parseManifest({ ...MANIFEST, version: "" })).toBeUndefined();
         expect(parseManifest({ ...MANIFEST, files: [1] })).toBeUndefined();
@@ -97,10 +134,53 @@ describe("the registry", () => {
     test("is empty at first, and keeps what is written", async () => {
         const caches = fakeCaches();
         expect(await readRegistry(caches, ROOT)).toEqual(emptyRegistry());
-        const kept = { live: "a", next: "b", failure: { version: "b", reason: "needs-vau-place", detail: "offline", atMillis: 5 }, retry: true };
+        const kept = { live: "a", next: "b", failure: { version: "b", reason: "needs-vau-place", detail: "offline", atMillis: 5, midway: true, tries: 0 }, retry: true, wasLive: ["z", "a"] };
         await writeRegistry(caches, ROOT, kept);
         expect(await readRegistry(caches, ROOT)).toEqual(kept);
         await writeRegistry(caches, ROOT, { ...kept, next: undefined, failure: undefined, retry: false });
-        expect(await readRegistry(caches, ROOT)).toEqual({ live: "a", next: undefined, failure: undefined, retry: false });
+        expect(await readRegistry(caches, ROOT)).toEqual({ live: "a", next: undefined, failure: undefined, retry: false, wasLive: ["z", "a"] });
+    });
+
+    test("lost, is made again from the whole builds here, the newest of them live", async () => {
+        const caches = fakeCaches();
+        for (const version of ["v0.1.0-5-gaaaaaaaa", "v0.1.0-9-gbbbbbbbb"]) {
+            await download(caches, async () => new FakeResponse("code"), ROOT, { ...MANIFEST, version });
+        }
+        await caches.open(buildCacheName("v0.1.0-12-gcccccccc"));
+        expect(await registryFromBuilds(caches, ROOT)).toEqual({ ...emptyRegistry(), live: "v0.1.0-9-gbbbbbbbb" });
+        expect(await registryFromBuilds(fakeCaches(), ROOT)).toEqual(emptyRegistry());
+    });
+});
+
+describe("a look for updates", () => {
+    /** @param {Record<string, string>} served - Each file's address and its text. */
+    function server(served) {
+        return async (/** @type {string} */ url) => (url in served ? new FakeResponse(served[url]) : new FakeResponse("no", { status: 404 }));
+    }
+
+    test("a live build that cannot be made whole does not hold back a newer release", async () => {
+        const caches = fakeCaches();
+        const live = { ...MANIFEST, version: "v0.1.0-5-gaaaaaaaa", files: ["boot-1.js"], hashes: { "boot-1.js": hashOf("right") } };
+        const newest = { ...MANIFEST, version: "v0.1.0-9-gbbbbbbbb", files: ["boot-1.js"] };
+        const fetcher = server({
+            [buildFileUrl(ROOT, live.version, "build.json")]: JSON.stringify(live),
+            [buildFileUrl(ROOT, live.version, "boot-1.js")]: "wrong",
+            [new URL("build.json", ROOT).href]: JSON.stringify(newest),
+            [buildFileUrl(ROOT, newest.version, "boot-1.js")]: "code",
+        });
+        const state = { registry: { ...emptyRegistry(), live: live.version, wasLive: [live.version] } };
+        await lookForUpdates(caches, fetcher, ROOT, state, { prune: false });
+        expect(state.registry.next).toBe(newest.version);
+        expect(await isComplete(caches, ROOT, newest.version)).toBe(true);
+        expect(await isComplete(caches, ROOT, live.version)).toBe(false);
+    });
+
+    test("a release that goes back is not downloaded", async () => {
+        const caches = fakeCaches();
+        const older = { ...MANIFEST, version: "v0.1.0-5-gaaaaaaaa", files: [] };
+        const state = { registry: { ...emptyRegistry(), live: "v0.1.0-9-gbbbbbbbb", wasLive: ["v0.1.0-9-gbbbbbbbb"] } };
+        await lookForUpdates(caches, server({ [new URL("build.json", ROOT).href]: JSON.stringify(older) }), ROOT, state, { prune: false });
+        expect(state.registry.next).toBeUndefined();
+        expect(await isComplete(caches, ROOT, older.version)).toBe(false);
     });
 });

@@ -5,14 +5,15 @@
  *
  * Each build lives in a cache of its own, `vy-build-<version>`, under `b/<version>/`
  * of the app. A build is complete once its `build.json` is in its cache: that is put
- * last, after every file it lists, so a download cut off halfway is never taken for a
- * whole build, and the next download fills in what is missing. A build's files never
- * change, so nothing already downloaded is fetched again. The registry, one entry of
- * `vy-registry`, names `live` and `next` (`choose.js`). Only the tab that holds
- * the Web Lock writes either, so no two writers race.
+ * last, after every file it lists, each checked against the hash `build.json` gives
+ * it, so a download cut off halfway or fetched wrong is never taken for a whole build,
+ * and the next download fills in what is missing. A build's files never change, so
+ * nothing already downloaded is fetched again. The registry, one entry of
+ * `vy-registry`, names `live` and `next` (`choose.js`). Only the tab that holds the
+ * Web Lock writes either, so no two writers race.
  */
 
-import { emptyRegistry } from "./choose.js";
+import { emptyRegistry, isOlder, mayBeNext } from "./choose.js";
 
 /** The contract a build's entries keep with this starter (`contract.js`). */
 export const CONTRACT = 1;
@@ -20,12 +21,16 @@ export const CONTRACT = 1;
 const REGISTRY_CACHE = "vy-registry";
 const BUILD_CACHE_PREFIX = "vy-build-";
 
+/** How many times a file whose bytes do not match its hash is fetched. */
+const FETCHES_PER_FILE = 2;
+
 /**
  * What a release says of one build (`build.json`).
  * @typedef {object} Manifest
  * @property {number} contract
  * @property {string} version
  * @property {Array<string>} files - Every file of the build, under `b/<version>/`.
+ * @property {Record<string, string>} hashes - The SHA-256 of each file, in hex.
  * @property {string} boot - The entry that starts the engine.
  * @property {string} main - The entry that shows the screens.
  * @property {Array<string>} css - The style sheets the screens need.
@@ -54,6 +59,22 @@ function isStringList(value) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {Record<string, string> | undefined}
+ */
+function parseHashes(value) {
+    if (value === undefined) return {};
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+    /** @type {Record<string, string>} */
+    const hashes = {};
+    for (const [file, hash] of Object.entries(value)) {
+        if (typeof hash !== "string") return undefined;
+        hashes[file] = hash;
+    }
+    return hashes;
+}
+
+/**
  * A release's `build.json`, or `undefined` when it is not one this starter can run.
  * @param {unknown} value
  * @returns {Manifest | undefined}
@@ -63,12 +84,13 @@ export function parseManifest(value) {
     const contract = "contract" in value ? value.contract : undefined;
     const version = "version" in value ? value.version : undefined;
     const files = "files" in value ? value.files : undefined;
+    const hashes = parseHashes("hashes" in value ? value.hashes : undefined);
     const boot = "boot" in value ? value.boot : undefined;
     const main = "main" in value ? value.main : undefined;
     const css = "css" in value ? value.css : undefined;
-    if (contract !== CONTRACT || typeof version !== "string" || version === "" || !isStringList(files)) return undefined;
+    if (contract !== CONTRACT || typeof version !== "string" || version === "" || !isStringList(files) || hashes === undefined) return undefined;
     if (typeof boot !== "string" || typeof main !== "string" || !isStringList(css)) return undefined;
-    return { contract, version, files, boot, main, css };
+    return { contract, version, files, hashes, boot, main, css };
 }
 
 /**
@@ -81,8 +103,9 @@ function parseFailure(value) {
     const reason = "reason" in value ? value.reason : undefined;
     const detail = "detail" in value ? value.detail : undefined;
     const atMillis = "atMillis" in value ? value.atMillis : undefined;
+    const tries = "tries" in value && typeof value.tries === "number" ? value.tries : 0;
     if (typeof version !== "string" || typeof reason !== "string" || typeof detail !== "string" || typeof atMillis !== "number") return undefined;
-    return { version, reason, detail, atMillis };
+    return { version, reason, detail, atMillis, midway: "midway" in value && value.midway === true, tries };
 }
 
 /** @param {unknown} value @returns {string | undefined} */
@@ -106,11 +129,13 @@ export async function readRegistry(caches, root) {
     /** @type {unknown} */
     const value = await stored.json().catch(() => undefined);
     if (value === null || typeof value !== "object") return emptyRegistry();
+    const wasLive = "wasLive" in value && isStringList(value.wasLive) ? value.wasLive : [];
     return {
         live: optionalString("live" in value ? value.live : undefined),
         next: optionalString("next" in value ? value.next : undefined),
         failure: parseFailure("failure" in value ? value.failure : undefined),
         retry: "retry" in value && value.retry === true,
+        wasLive,
     };
 }
 
@@ -135,6 +160,52 @@ export async function isComplete(caches, root, version) {
 }
 
 /**
+ * A registry made again from the builds whose caches are whole, for when the registry
+ * itself is gone: the newest of them as `live`. Its engine opens the data only at its
+ * own version, and otherwise answers the version the data is at, whose build is then
+ * opened (`choose.js`), so the guess opens nothing at another version.
+ * @param {CacheStorage} caches
+ * @param {URL} root
+ * @returns {Promise<Registry>}
+ */
+export async function registryFromBuilds(caches, root) {
+    /** @type {string | undefined} */
+    let newest = undefined;
+    for (const name of await caches.keys()) {
+        if (!name.startsWith(BUILD_CACHE_PREFIX)) continue;
+        const version = name.slice(BUILD_CACHE_PREFIX.length);
+        if (!(await isComplete(caches, root, version))) continue;
+        if (newest === undefined || isOlder(newest, version)) newest = version;
+    }
+    return { ...emptyRegistry(), live: newest };
+}
+
+/** @param {ArrayBuffer} bytes @returns {Promise<string>} */
+async function sha256Hex(bytes) {
+    const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes));
+    return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * The response of `url` as it is to be stored, fetched past the HTTP cache, and fetched
+ * again when its bytes do not match `hash`.
+ * @param {typeof fetch} fetcher
+ * @param {string} url
+ * @param {string | undefined} hash
+ * @returns {Promise<Response>}
+ */
+async function fetchChecked(fetcher, url, hash) {
+    for (let fetches = 0; fetches < FETCHES_PER_FILE; fetches += 1) {
+        const response = await fetcher(url, { cache: "no-store" });
+        if (!response.ok) throw new Error(`Fetching ${url} answered ${String(response.status)}`);
+        if (hash === undefined) return response;
+        const bytes = await response.arrayBuffer();
+        if ((await sha256Hex(bytes)) === hash) return new Response(bytes, { status: response.status, headers: response.headers });
+    }
+    throw new Error(`${url} does not match the hash its build.json gives it`);
+}
+
+/**
  * Download every file of the build that its cache lacks, then its `build.json`.
  * @param {CacheStorage} caches
  * @param {typeof fetch} fetcher
@@ -146,9 +217,7 @@ export async function download(caches, fetcher, root, manifest) {
     for (const file of manifest.files) {
         const url = buildFileUrl(root, manifest.version, file);
         if ((await cache.match(url)) !== undefined) continue;
-        const response = await fetcher(url, { cache: "no-store" });
-        if (!response.ok) throw new Error(`Fetching ${url} answered ${String(response.status)}`);
-        await cache.put(url, response);
+        await cache.put(url, await fetchChecked(fetcher, url, manifest.hashes[file]));
     }
     const body = JSON.stringify(manifest);
     await cache.put(buildFileUrl(root, manifest.version, "build.json"), new Response(body, { headers: { "content-type": "application/json" } }));
@@ -164,4 +233,49 @@ export async function prune(caches, keep) {
     for (const name of await caches.keys()) {
         if (name.startsWith(BUILD_CACHE_PREFIX) && !kept.includes(name)) await caches.delete(name);
     }
+}
+
+/**
+ * A `build.json` from vau.place, past the HTTP cache, or `undefined` when there is
+ * none or it cannot be read.
+ * @param {typeof fetch} fetcher
+ * @param {string} url
+ * @returns {Promise<Manifest | undefined>}
+ */
+export async function fetchManifest(fetcher, url) {
+    try {
+        const response = await fetcher(url, { cache: "no-store" });
+        return response.ok ? parseManifest(await response.json()) : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * Keep the live build whole, and download a new release beside it as `next`, if it may
+ * be one (`mayBeNext`). A live build that cannot be made whole does not hold back a
+ * newer release. With `prune`, once the data's build is live, delete every other
+ * build's cache.
+ * @param {CacheStorage} caches
+ * @param {typeof fetch} fetcher
+ * @param {URL} root
+ * @param {{ registry: Registry }} state
+ * @param {{ prune: boolean }} options
+ */
+export async function lookForUpdates(caches, fetcher, root, state, options) {
+    const { live } = state.registry;
+    if (live !== undefined && !(await isComplete(caches, root, live))) {
+        const own = await fetchManifest(fetcher, buildFileUrl(root, live, "build.json"));
+        if (own !== undefined) await download(caches, fetcher, root, own).catch(() => undefined);
+    }
+    const newest = await fetchManifest(fetcher, new URL("build.json", root).href);
+    if (newest !== undefined && mayBeNext(state.registry, newest.version)) {
+        const waiting = newest.version === state.registry.next && await isComplete(caches, root, newest.version);
+        if (!waiting) {
+            await download(caches, fetcher, root, newest);
+            state.registry = { ...state.registry, next: newest.version };
+            await writeRegistry(caches, root, state.registry);
+        }
+    }
+    if (options.prune) await prune(caches, [state.registry.live, state.registry.next]);
 }

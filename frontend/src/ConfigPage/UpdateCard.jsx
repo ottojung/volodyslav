@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Button, Card, Heading, Text, VStack } from "@chakra-ui/react";
 import { DateTime } from "luxon";
 import { retryUpdate, waitingUpdate } from "../engine/starter_link.js";
+import { MAX_INTERRUPTED } from "../starter/choose.js";
 
 /**
  * What Settings says of an update that waits in the browser build
@@ -15,8 +16,17 @@ export function updateWords(update) {
     const failure = update.failure;
     if (failure === undefined) return [waits, "It starts the next time Volodyslav opens."];
     const when = DateTime.fromMillis(failure.atMillis).toLocaleString(DateTime.DATETIME_MED);
-    if (failure.reason === "needs-vau-place") {
+    if (failure.reason === "needs-vau-place" && !failure.midway) {
         return [waits, `It needs vau.place once, to read back older data this browser keeps there, and vau.place could not be reached when it was last tried (${when}). It is tried again each time Volodyslav opens.`];
+    }
+    if (failure.reason === "needs-vau-place") {
+        return [waits, `It needs vau.place once, to read back older data this browser keeps there, and vau.place stopped answering during its last try (${when}). It is tried again when Volodyslav opens an hour after that, or now with the button.`];
+    }
+    if (failure.reason === "interrupted" && failure.tries < MAX_INTERRUPTED) {
+        return [waits, `Its last try (${when}) stopped before it finished, as the tab closed or the browser stopped. It is tried again the next time Volodyslav opens.`];
+    }
+    if (failure.reason === "interrupted") {
+        return [waits, `Its last ${String(failure.tries)} tries stopped before they finished, the last at ${when}, as the tab closed or the browser stopped. It is tried again once a day, or now with the button.`];
     }
     const why = failure.reason === "incompatible" ? "It could not update this browser's data" : "The update failed";
     const detail = failure.detail === "" ? "" : `: ${failure.detail}`;

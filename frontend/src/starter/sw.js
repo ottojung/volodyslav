@@ -13,7 +13,7 @@
     // The release step puts a hash of the starter's files here, so a new starter is a
     // new service worker.
     const STARTER_CACHE = "vy-starter-" + "__STARTER_HASH__";
-    const STARTER_FILES = ["index.html", "starter.js", "choose.js", "registry.js", "contract.js", "manifest.json", "icon-192.png", "icon-512.png"];
+    const STARTER_FILES = ["index.html", "starter.js", "choose.js", "registry.js", "mount.js", "contract.js", "manifest.json", "icon-192.png", "icon-512.png"];
     const ENGINE_ANSWER_MILLIS = 30000;
 
     /**

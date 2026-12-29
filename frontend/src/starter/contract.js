@@ -5,9 +5,11 @@
  * A build has two entries under its own folder `b/<version>/`: `boot`, which starts its
  * engine, and `main`, which shows its screens. The starter loads one as a module script,
  * and the entry announces what it exports with an event, so the starter needs no import
- * of a build's code. Contract 1 is `boot` with `openEngine(migrateFrom)` and `main`
+ * of a build's code. Contract 1 is `boot` with `openEngine(migrateFrom, signal)`, which
+ * ends its engine's worker when `signal` aborts before the engine answered, and `main`
  * with `mount(root, engine, starter)`; a starter keeps understanding every contract of
- * the builds it may still have to open.
+ * the builds it may still have to open. Each build's `build.json` gives the SHA-256 of
+ * every file it lists, which the starter checks as it downloads them (`registry.js`).
  */
 
 const ANNOUNCED = "volodyslav-build-announced";

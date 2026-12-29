@@ -3,13 +3,18 @@
  * answer leads to, for every way a start can go.
  */
 
-import { RETRY_MILLIS, afterOutcome, beforeAttempt, emptyRegistry, firstAttempt, shouldTryNext, waitingUpdate } from "../src/starter/choose.js";
+import { MAX_INTERRUPTED, MIDWAY_RETRY_MILLIS, RETRY_MILLIS, afterOutcome, beforeAttempt, emptyRegistry, firstAttempt, isOlder, mayBeNext, shouldTryNext, waitingUpdate } from "../src/starter/choose.js";
 
 const NOW = 1_000_000_000;
 
 /** @param {Partial<import('../src/starter/choose.js').Registry>} fields */
 function registry(fields) {
     return { ...emptyRegistry(), ...fields };
+}
+
+/** @param {string} reason @param {Partial<import('../src/starter/choose.js').Failure>} [fields] */
+function failureOf(reason, fields = {}) {
+    return { version: "b", reason, detail: "", atMillis: NOW - 1, midway: false, tries: 0, ...fields };
 }
 
 /**
@@ -43,12 +48,12 @@ function engines(data, how = {}) {
     return (/** @type {import('../src/starter/choose.js').Attempt} */ attempt) => {
         if (how.missing?.includes(attempt.version)) return { kind: "missing", detail: "gone" };
         if (data.stored === undefined || data.stored === attempt.version) return { kind: "open" };
-        if (!attempt.migrateFrom.includes(data.stored)) return { kind: "stayed", storedVersion: data.stored, reason: "other-version", detail: "" };
+        if (!attempt.migrateFrom.includes(data.stored)) return { kind: "stayed", storedVersion: data.stored, reason: "other-version", detail: "", midway: false };
         if (how.crash === "after") { data.stored = attempt.version; return { kind: "crashed", detail: "killed" }; }
         if (how.crash === "before") return { kind: "crashed", detail: "killed" };
-        if (how.failWith !== undefined) return { kind: "stayed", storedVersion: data.stored, reason: how.failWith, detail: "no" };
+        if (how.failWith !== undefined) return { kind: "stayed", storedVersion: data.stored, reason: how.failWith, detail: "no", midway: false };
         if (how.migrates === true) { data.stored = attempt.version; return { kind: "open" }; }
-        return { kind: "stayed", storedVersion: data.stored, reason: "error", detail: "no" };
+        return { kind: "stayed", storedVersion: data.stored, reason: "error", detail: "no", midway: false };
     };
 }
 
@@ -64,20 +69,58 @@ describe("which build a start tries first", () => {
         expect(firstAttempt(registry({ live: "a", next: "b" }), NOW)).toEqual({ version: "b", migrateFrom: ["a"], candidate: true });
     });
     test("after a failure for want of vau.place, at every start", () => {
-        const failure = { version: "b", reason: "needs-vau-place", detail: "", atMillis: NOW - 1 };
+        const failure = failureOf("needs-vau-place");
         expect(shouldTryNext(registry({ live: "a", next: "b", failure }), NOW)).toBe(true);
     });
     test("after another failure, once a day, or when the button was pressed", () => {
         for (const reason of ["error", "incompatible"]) {
-            const failure = { version: "b", reason, detail: "", atMillis: NOW - 1 };
+            const failure = failureOf(reason);
             expect(shouldTryNext(registry({ live: "a", next: "b", failure }), NOW)).toBe(false);
             expect(shouldTryNext(registry({ live: "a", next: "b", failure }), NOW - 1 + RETRY_MILLIS)).toBe(true);
             expect(shouldTryNext(registry({ live: "a", next: "b", failure, retry: true }), NOW)).toBe(true);
         }
     });
     test("a failure of an older download does not hold back a newer one", () => {
-        const failure = { version: "b", reason: "error", detail: "", atMillis: NOW - 1 };
+        const failure = failureOf("error");
         expect(shouldTryNext(registry({ live: "a", next: "c", failure }), NOW)).toBe(true);
+    });
+    test("after vau.place stopped answering during it, an hour later, or when the button was pressed", () => {
+        const failure = failureOf("needs-vau-place", { midway: true });
+        expect(shouldTryNext(registry({ live: "a", next: "b", failure }), NOW)).toBe(false);
+        expect(shouldTryNext(registry({ live: "a", next: "b", failure, retry: true }), NOW)).toBe(true);
+        expect(shouldTryNext(registry({ live: "a", next: "b", failure }), NOW - 1 + MIDWAY_RETRY_MILLIS)).toBe(true);
+    });
+    test("after the tab ended a try, at the next start, and once a day after several in a row", () => {
+        let current = registry({ live: "a", next: "b" });
+        for (let tries = 1; tries <= MAX_INTERRUPTED; tries += 1) {
+            expect(shouldTryNext(current, NOW)).toBe(true);
+            current = beforeAttempt(current, { version: "b", migrateFrom: ["a"], candidate: true }, NOW);
+            expect(current.failure).toMatchObject({ reason: "interrupted", tries });
+        }
+        expect(shouldTryNext(current, NOW + 1)).toBe(false);
+        expect(shouldTryNext(current, NOW + RETRY_MILLIS)).toBe(true);
+        expect(shouldTryNext({ ...current, retry: true }, NOW + 1)).toBe(true);
+    });
+});
+
+describe("the order of releases", () => {
+    test("is the commit count of git describe versions of one tag", () => {
+        expect(isOlder("v0.1.0-7660-g6fd92509", "v0.1.0-7669-gaaaaaaaa")).toBe(true);
+        expect(isOlder("v0.1.0-7669-gaaaaaaaa", "v0.1.0-7660-g6fd92509")).toBe(false);
+        expect(isOlder("v0.1.0-7669-g6fd92509-u1A", "v0.1.0-7669-g6fd92509-u1B")).toBe(false);
+        expect(isOlder("v0.1.0-7660-g6fd92509", "v0.2.0-3-gbbbbbbbb")).toBe(false);
+        expect(isOlder("a", "b")).toBe(false);
+    });
+    test("no version that was live here, and none older than live, is taken as the update", () => {
+        const current = registry({ live: "v0.1.0-20-gbbbbbbbb", wasLive: ["v0.1.0-30-gcccccccc", "v0.1.0-20-gbbbbbbbb"] });
+        expect(mayBeNext(current, "v0.1.0-30-gcccccccc")).toBe(false);
+        expect(mayBeNext(current, "v0.1.0-10-gaaaaaaaa")).toBe(false);
+        expect(mayBeNext(current, "v0.1.0-20-gbbbbbbbb")).toBe(false);
+        expect(mayBeNext(current, "v0.1.0-40-gdddddddd")).toBe(true);
+        const back = { ...current, next: "v0.1.0-10-gaaaaaaaa" };
+        expect(shouldTryNext(back, NOW)).toBe(false);
+        expect(waitingUpdate(back)).toBeUndefined();
+        expect(firstAttempt(back, NOW)).toEqual({ version: "v0.1.0-20-gbbbbbbbb", migrateFrom: [], candidate: false });
     });
 });
 
@@ -87,7 +130,7 @@ describe("a start", () => {
         const run = runStart(registry({ live: "a", next: "b", retry: true }), engines(data, { migrates: true }));
         expect(run.step).toEqual({ kind: "mount" });
         expect(run.attempts.map((a) => a.version)).toEqual(["b"]);
-        expect(run.registry).toEqual(registry({ live: "b" }));
+        expect(run.registry).toEqual(registry({ live: "b", wasLive: ["b"] }));
         expect(waitingUpdate(run.registry)).toBeUndefined();
     });
 
@@ -122,12 +165,25 @@ describe("a start", () => {
         const run = runStart(registry({ live: "a", next: "b" }), engines(data, { crash: "after" }));
         expect(run.step).toEqual({ kind: "mount" });
         expect(run.attempts.map((a) => [a.version, a.migrateFrom])).toEqual([["b", ["a"]], ["a", []], ["b", []]]);
-        expect(run.registry).toEqual(registry({ live: "b" }));
+        expect(run.registry).toEqual(registry({ live: "b", wasLive: ["b"] }));
+    });
+
+    test("the data's own build failing after the switch: its version is live, so the next update migrates from it", () => {
+        const data = { stored: "a" };
+        const run = runStart(registry({ live: "a", next: "b", wasLive: ["a"] }), (attempt) => {
+            if (attempt.version === "b" && attempt.migrateFrom.includes("a")) { data.stored = "b"; return { kind: "crashed", detail: "killed" }; }
+            if (attempt.version === "b") return { kind: "crashed", detail: "b fails on its data" };
+            return engines(data)(attempt);
+        });
+        expect(run.step).toEqual({ kind: "fail", detail: "b fails on its data" });
+        expect(run.registry).toMatchObject({ live: "b", wasLive: ["a", "b"] });
+        // A fixed release c, once downloaded, migrates from b.
+        expect(firstAttempt({ ...run.registry, next: "c" }, NOW)).toEqual({ version: "c", migrateFrom: ["b"], candidate: true });
     });
 
     test("a tab closed during the update: the next start knows it as a failure, and still opens the data's build", () => {
         const during = beforeAttempt(registry({ live: "a", next: "b" }), { version: "b", migrateFrom: ["a"], candidate: true }, NOW);
-        expect(during.failure).toMatchObject({ version: "b", reason: "error" });
+        expect(during.failure).toMatchObject({ version: "b", reason: "interrupted", tries: 1 });
         for (const stored of ["a", "b"]) {
             const run = runStart(during, engines({ stored }));
             expect({ step: run.step, live: run.registry.live }).toEqual({ step: { kind: "mount" }, live: stored });
@@ -137,7 +193,7 @@ describe("a start", () => {
     test("a download whose files are gone is forgotten, and the live build opens", () => {
         const run = runStart(registry({ live: "a", next: "b" }), engines({ stored: "a" }, { missing: ["b"] }));
         expect(run.step).toEqual({ kind: "mount" });
-        expect(run.registry).toEqual(registry({ live: "a" }));
+        expect(run.registry).toEqual(registry({ live: "a", wasLive: ["a"] }));
     });
 
     test("the files of the data's version are gone: it says so and opens nothing", () => {
@@ -153,7 +209,7 @@ describe("a start", () => {
     });
 
     test("a build that stays away from its own version ends the start", () => {
-        const stubborn = () => ({ kind: "stayed", storedVersion: "a", reason: "error", detail: "no" });
+        const stubborn = () => ({ kind: "stayed", storedVersion: "a", reason: "error", detail: "no", midway: false });
         const run = runStart(registry({ live: "a" }), stubborn);
         expect(run.step.kind).toBe("fail");
     });

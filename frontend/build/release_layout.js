@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-const STARTER_MODULES = ["starter.js", "choose.js", "registry.js", "contract.js"];
+const STARTER_MODULES = ["starter.js", "choose.js", "registry.js", "mount.js", "contract.js"];
 
 /**
  * The style sheets an entry needs, its own and those of the chunks it imports.

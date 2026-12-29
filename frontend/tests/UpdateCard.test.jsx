@@ -21,7 +21,7 @@ describe("UpdateCard", () => {
 
     test("says that an update waits for vau.place, and its button tries it again", async () => {
         const retryUpdate = jest.fn(async () => undefined);
-        linkStarter({ update: () => ({ version: "v2", failure: { reason: "needs-vau-place", detail: "offline", atMillis: 0 } }), retryUpdate });
+        linkStarter({ update: () => ({ version: "v2", failure: { reason: "needs-vau-place", detail: "offline", atMillis: 0, midway: false, tries: 0 } }), retryUpdate });
         renderWithProviders(<UpdateCard />);
         expect(screen.getByText(/Volodyslav v2 is downloaded and waits/)).toBeInTheDocument();
         expect(screen.getByText(/needs vau.place once/)).toBeInTheDocument();
@@ -31,9 +31,14 @@ describe("UpdateCard", () => {
 
     test("words for each reason", () => {
         expect(updateWords({ version: "v2", failure: undefined })[1]).toBe("It starts the next time Volodyslav opens.");
-        expect(updateWords({ version: "v2", failure: { reason: "error", detail: "out of memory", atMillis: 0 } })[1])
+        const failure = { detail: "", atMillis: 0, midway: false, tries: 0 };
+        expect(updateWords({ version: "v2", failure: { ...failure, reason: "error", detail: "out of memory" } })[1])
             .toMatch(/The update failed when it was last tried \(.*\): out of memory\. It is tried again once a day, or now with the button\./);
-        expect(updateWords({ version: "v2", failure: { reason: "incompatible", detail: "", atMillis: 0 } })[1])
+        expect(updateWords({ version: "v2", failure: { ...failure, reason: "incompatible" } })[1])
             .toMatch(/It could not update this browser's data when it was last tried/);
+        expect(updateWords({ version: "v2", failure: { ...failure, reason: "needs-vau-place" } })[1]).toMatch(/It is tried again each time Volodyslav opens\./);
+        expect(updateWords({ version: "v2", failure: { ...failure, reason: "needs-vau-place", midway: true } })[1]).toMatch(/stopped answering during its last try .* an hour after that, or now with the button\./);
+        expect(updateWords({ version: "v2", failure: { ...failure, reason: "interrupted", tries: 1 } })[1]).toMatch(/stopped before it finished.* tried again the next time Volodyslav opens\./);
+        expect(updateWords({ version: "v2", failure: { ...failure, reason: "interrupted", tries: 3 } })[1]).toMatch(/Its last 3 tries stopped .* once a day, or now with the button\./);
     });
 });
