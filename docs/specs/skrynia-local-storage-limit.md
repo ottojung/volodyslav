@@ -239,11 +239,13 @@ everything else, not from the synced Journal.
     `internalEnsureInitializedWithMigration`, `interface/lifecycle.js:75`,
     `:206-262`, called
     lazily through `ensureInitialized`); until it finishes, the engine answers
-    no request, and if it fails, the next request tries again. The service
-    worker takes over with a new build as soon as it is downloaded
-    (`frontend/src/sw.js:21-29`), so the first start of a new build can happen
-    offline. Every migration in the release lineage today uses the identity
-    codec (`interface/lifecycle.js:255`).
+    no request, and if it fails, the next request tries again. (Since Dec 29
+    a browser engine runs it only by the starter's explicit decision, before
+    it answers anything, and the old build runs while it fails:
+    [skrynia-browser-runtime.md](skrynia-browser-runtime.md), "An update is
+    one switch". The first try of a new build can still be offline.) Every
+    migration in the release lineage today uses the identity codec
+    (`interface/lifecycle.js:255`).
 
 **Orders of magnitude** for one replica of an upgraded database with a
 history of roughly ten thousand entries:
@@ -1703,27 +1705,25 @@ changes the retained state's format, so it is left to Lemko.
     fetches nothing, so it runs offline exactly as today. A migration that
     does need a fetch and has no connection fails with `NeedsVauPlaceError`
     (built; a `MissingDataError` wrapped in it)
-    before its cutover, so the old replica is untouched. But the engine
-    serves nothing meanwhile: the new build can't open the old version's
-    graph, the migration runs inside the first graph access, and every
-    request retries it (fact 11). So reads and entry saves wait until the
-    browser is online, and the page says the update's words given above
-    ("This update needs vau.place once, which cannot be reached now. It
-    starts again once this browser is online."). As built (review of Dec 27):
-    the `NeedsVauPlaceError` keeps them as its `ownWords`, the routes' 503
-    answer (`answerNeedsVauPlace`, `routes/needs_vau_place.js`) sends them as
-    `error` with `ownWords: true`, and the entry list and the
-    entry page show them in place of their own "needs vau.place" message
-    (`frontend/src/Search/api.js`); a page of its own for an update is not
-    built. Coordinator's pick, marked as such: keeping the old
-    database in use until then would mean holding a downloaded build back
-    from starting, which the service worker doesn't do today
-    (`frontend/src/sw.js:21-29`). It matters for every update of a browser
-    that has dropped Journal ranges, identity codec included, because its
-    whole-history checks fetch them (above): such a browser that takes up a
-    new build offline saves no entry until it is online again. A test runs
-    it (`storage_limit_migration.test.js`, "offline under the identity codec,
-    after Journal drops").
+    before its cutover, so the old replica is untouched. Since Dec 29 the
+    old build keeps running meanwhile (Lemko's rule: an update is one atomic
+    operation, [skrynia-browser-runtime.md](skrynia-browser-runtime.md), "An
+    update is one switch"): the new build is downloaded beside the old one,
+    and at each start the starter first asks the new build's engine to
+    migrate from the old version. With vau.place out of reach it stays away
+    and says why, and the old build opens the data and saves entries as
+    usual; the next start tries again. Before such a migration the engine
+    asks vau.place one small question with a five-second limit when the data
+    holds a dropped Journal range, so an offline start doesn't run most of a
+    migration first. Settings says that an update waits and why it hasn't
+    started. Until Dec 29 the new build replaced the old one at once and
+    served nothing until it could reach vau.place (the coordinator's pick of
+    Dec 26, now gone). The update's own words in the routes' 503 answer
+    (`update_wording.js`, `routes/needs_vau_place.js`) stay, but in the
+    browser no request starts a migration any more. Tests run it
+    (`storage_limit_migration.test.js`,
+    "offline under the identity codec, after Journal drops", and
+    `browser_engine_open.test.js`).
 
   In the simulation (before Dec 26, when every migration rewrote the
   history) a migration fetched about 30 to 70 MB at limits of 200 and

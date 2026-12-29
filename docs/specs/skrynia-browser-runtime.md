@@ -76,7 +76,7 @@ in IndexedDB.
   while the old engine may still be writing.
 - A browser without Web Locks (`navigator.locks`) gets no engine at all:
   the tab says the browser cannot make sure Volodyslav runs in one tab only
-  and names current browsers (`startEngine`, `frontend/src/engine/bridge.js`).
+  and names current browsers (`frontend/src/starter/starter.js`).
   Until the test round of Dec 27 such a browser started an engine in every
   tab, and two engines keep separate counts of which blob each row names
   (`database/stub_index.js`), so one could delete a blob the other had just
@@ -174,15 +174,18 @@ build. The Node server build is unchanged.
   which keep value rows of 4 KiB or more in a shared `blobs` table and
   count their stored bytes; Node's opens `node` databases, which do
   neither.
-- **Page** (`frontend/src/engine/bridge.js`): takes the Web Lock
-  `volodyslav-engine`, starts the worker and wraps `fetch` so calls under
-  `/api/` go to the worker. A second tab is told the engine runs in
-  another tab. `frontend/src/sw.js` answers element requests (photos,
-  recordings) through the same tab.
+- **Page**: the starter (`frontend/src/starter/starter.js`) takes the Web
+  Lock `volodyslav-engine` and picks the build ("Installing and updating the
+  app"); the build's `boot` entry (`frontend/src/engine/boot.js`) starts its
+  worker, and its `main` entry (`frontend/src/browser_main.jsx`) wraps
+  `fetch` so calls under `/api/` go to the worker
+  (`frontend/src/engine/bridge.js`). A second tab is told the engine runs in
+  another tab. The starter's service worker (`frontend/src/starter/sw.js`)
+  answers element requests (photos, recordings) through the same tab.
 - **Joining**: opening an invitation link (`#k=...`) joins this browser,
   and the fragment is removed from the address bar.
 - **Version**: the build writes `VERSION` into the virtual file system from
-  `git describe` at build time.
+  `git describe` at build time, and lives in its own folder `b/<version>/`.
 
 Known gaps on this branch: the AI keys are read from `localStorage`
 (`volodyslav-openai-key`, `volodyslav-gemini-key`) with no settings
@@ -197,8 +200,9 @@ a browser.
   `apps/volodyslav/releases/<id>/`, publishes each file, then switches
   `apps/volodyslav/active.json`. The program ID the app uses for
   `/_skrynia/` comes from the invitation link.
-- The service worker keeps precaching the app shell, so the app opens
-  offline.
+- The starter's service worker keeps the starter's files, and each build
+  keeps its own cache, so the app opens offline ("An update is one switch",
+  below).
 - A new release may carry a Journal migration. The migration runs locally
   on first start of the new version; the device then publishes in the new
   version. Devices on different versions don't sync until both have
@@ -213,9 +217,10 @@ a browser.
   (a browser starts from a join). What keeps a browser's update safe is the
   migration itself: it builds the new version in the inactive replica and
   switches the replica pointer only once that replica is verified, so a
-  failed or interrupted update leaves the old replica in use, and the next
-  start runs it again. After the switch a browser clears the old version's
-  replica (`cutOverMigration`, and at the next start
+  failed or interrupted update leaves the old replica in use, and the old
+  build runs on it ("An update is one switch", below). After the switch a
+  browser clears the old version's replica (`cutOverMigration`, and at the
+  next start
   `clearReplicaLeftByCutOver` when a crash stopped the cut-over before the
   clear, both in `migration_checkpoint.js`): no drop may free its rows, and
   the next staged synchronization would replace it whole anyway. The
@@ -233,8 +238,120 @@ a browser.
   still read dropped Journal ranges from the cache folder. A migration whose
   codec rewrites records also fetches every dropped value and range it
   rewrites. So an update of a browser with dropped Journal rows needs
-  vau.place once: offline, the migration fails before its switch, the app
-  answers "needs vau.place" and the old replica stays in use, and the first
-  request once online runs the update again
+  vau.place once: offline, the new build is tried and stays away, and the
+  old build opens and saves entries as usual; the next start while vau.place
+  answers runs the update
   ([skrynia-local-storage-limit.md](skrynia-local-storage-limit.md),
   "Migrations, rebuild and reset").
+
+### An update is one switch (built, Dec 29)
+
+Lemko's rule (Dec 29): an app update is one atomic operation; no version is
+swapped if the update failed.
+
+- **The switch** is the version stored in the database, and nothing else.
+  A migration builds the new version in the inactive replica and moves the
+  replica pointer in one write (`cutOverMigration` in
+  `migration_checkpoint.js`, the batch that puts `_meta/current_replica` in
+  `root_database.js`). Before that write the data is at the old version,
+  untouched; after it, at the new one. Which build's code runs always
+  follows the stored version.
+- **Builds side by side.** Each browser build lives in a folder of its own,
+  `b/<version>/` (its Vite base, so every chunk and the engine worker load
+  from there), with a `build.json`: contract 1, its version, every file, its
+  two entries `boot` (starts the engine, `frontend/src/engine/boot.js`) and
+  `main` (the screens, `frontend/src/browser_main.jsx`), and its style
+  sheets. In the browser each build has its own cache, `vy-build-<version>`.
+  A new build is downloaded beside the old one; nothing is replaced. The
+  release tree (`frontend/build/release_layout.js`): the starter at the app
+  root, a root `build.json` naming the newest build, and the `b/` folders.
+- **The starter** belongs to no build and never touches the data: the page
+  `index.html` with `starter.js`, `choose.js` (its choices, with no input or
+  output of their own), `registry.js` (Cache Storage) and `contract.js`
+  (how an entry announces itself), and the service worker `sw.js`. It keeps
+  two slots in `vy-registry`: `live`, the build the data was last opened
+  with, and `next`, the newest complete download. A build counts as
+  downloaded once its `build.json` is in its cache, put after every file it
+  lists.
+  1. It takes the Web Lock `volodyslav-engine` before any engine starts and
+     holds it for the life of the tab. Another tab shows "Volodyslav is open
+     in another tab", waits for the lock, and then starts afresh. So no tab
+     runs another build during a cutover.
+  2. If an update waits and is due (retries, below), it loads `next`'s `boot`
+     and asks its engine to open with `migrateFrom: [live]`. The engine reads
+     the stored version (`readStoredVersion`, the root database alone, no
+     graph) and opens at its own version or with no database; migrates from
+     a listed version; and otherwise stays away, writes nothing, and answers
+     the stored version (`backend/src/browser/engine_open.js`). Before it
+     opened, the worker refuses every request, synchronization and timer, so
+     nothing starts a migration by itself (`frontend/src/engine/worker.js`).
+  3. If the engine stays away, its worker dies, or the build's files are
+     missing, the starter ends that worker and opens the build of the stored
+     version, with nothing to migrate from. After a crash at any point the
+     next start does the same, so code and data always match.
+  4. It mounts only the build whose engine opened (`mount` refuses an engine
+     of another build), records it as `live`, and only then deletes the
+     caches of every build but `live` and `next`.
+  5. While the app is open it reads the root `build.json` at the start and
+     hourly, downloads a new build into its own cache, and records it as
+     `next`. A newer download takes the place of an older `next`. So with
+     several releases waiting only the newest is tried, as one migration
+     from `live`.
+  6. A browser with no database yet starts the newest build.
+- **Retries** (Lemko's picks, Dec 29). After a try that failed for want of
+  vau.place, the update is tried at every start. Before such a migration the
+  engine asks vau.place one small question with a five-second limit, when
+  the data holds a dropped Journal range, and none at all when the browser
+  knows it is offline, so an offline start doesn't run most of a migration
+  first. After any other failure (no migration from the stored version, an
+  error, a crash, a tab closed during the try, which is recorded before the
+  try begins) it is tried at most once a day, or at once when "Try the
+  update again" is pressed in Settings. Settings shows plainly that an update
+  waits and why it hasn't started (`frontend/src/ConfigPage/UpdateCard.jsx`).
+- **A lost build** (Lemko's pick, Dec 29). The live build's files stay in
+  their cache until a newer build is live. If the stored version's build is
+  missing here, the starter fetches `b/<version>/` from vau.place; if it
+  can't, it says plainly that the app's files for this data are missing,
+  gives the reset steps (a restore link from another owner device), and
+  opens nothing: it never opens the data with another build.
+- **For the release step**: vau.place must keep every earlier release's
+  `b/<version>/` folder published, and a release never goes back to an
+  older version: the starter takes any build that isn't `live` as newer, so
+  going back would migrate the data to older code. To undo a release, make
+  a new one.
+- **Rules every release keeps**:
+  1. A browser migration cuts over once: one cutover per update, even across
+     a chain of versions. Every chain today is one edge;
+     `migration_runner.js` runs each edge with a cutover of its own, so a
+     chain of two edges failing on the second would leave a middle version
+     that no build opens. A future chain builds every edge in the inactive
+     replica and flips once.
+  2. Shared state outside the replica has no version: the settings files,
+     the transport store, the cache folder, the `blobs` table and its counts,
+     the stored-byte counters, access times and `_meta`. A release keeps
+     reading earlier formats there, and the root database stays openable by
+     earlier builds as far as reading the stored version.
+  3. After the switch there is no local way back: the old replica is cleared.
+     If the new build fails after a verified switch, the data is whole at the
+     new version and a fixed release opens it.
+  4. The starter is the one piece that updates outside this rule (its service
+     worker takes over at once). It is safe because it never touches the
+     data and keeps understanding every contract of the builds still cached.
+- **Assumed**: no browser has the vau.place browser build installed yet (its
+  release waits for Lemko's word), so none runs the earlier, workbox-based
+  service worker, which replaced the build in place.
+- **The Node build is unchanged**: `frontend/src/sw.js` (workbox), the
+  `VitePWA` setup and `registerSW` stay for it, and the engine's
+  `lifecycle.js`, `migration_runner.js` and `migration_checkpoint.js` are
+  untouched, so a Node install migrates at start with its Git checkpoint as
+  before.
+- **Tests**: `browser_engine_open.test.js` (offline, and vau.place not
+  answering: the new build stays and writes nothing, the old one opens and
+  saves entries, also after reopening; online the update keeps every entry;
+  the old build never opens data at the new version),
+  `browser_engine_open_crash.test.js` (a crash at every write of an update:
+  the next start opens the stored version's build, every entry kept, and the
+  update goes through on its next try), and in the frontend
+  `starter_choose`, `starter_registry`, `starter_sw` and `starter_page`.
+  The two-build headless-browser scenarios run outside the repository
+  ([skrynia-testing.md](skrynia-testing.md)).

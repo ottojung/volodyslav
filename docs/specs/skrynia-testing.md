@@ -70,6 +70,20 @@ vau.place.
   after a reload; a photo added in one loads in the other through an
   `<img>` element; a second tab is turned away; reset targets list the
   other device.
+- Updates (Dec 29, [skrynia-browser-runtime.md](skrynia-browser-runtime.md),
+  "An update is one switch"). Jest: `browser_engine_open` and
+  `browser_engine_open_crash` (two releases over one browser's stored
+  state: offline and not-answering tries that write nothing, a crash at
+  every write of an update), and the starter's `starter_choose`,
+  `starter_registry`, `starter_sw` and `starter_page`. Two-build Playwright
+  scenarios, outside the repository like the others: two builds of one
+  checkout served by the local stand-in, which can stop answering or refuse
+  writes; build A joins, saves entries and drops Journal ranges, build B is
+  published; offline and with vau.place not answering B stays and A saves
+  entries, after reopening too; the browser is killed at many moments of
+  B's try, and each reopen runs the data's version with every entry; two
+  tabs during the cutover; a build whose files are gone, here and on the
+  stand-in.
 
 ## What gets deleted
 
