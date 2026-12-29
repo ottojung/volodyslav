@@ -1,0 +1,211 @@
+/**
+ * Browsers that start their engine again as another release, for the update tests
+ * (`docs/specs/skrynia-browser-runtime.md`, "Installing and updating the app").
+ *
+ * A browser's stored state (its virtual file system and its Level databases) outlives
+ * every start of its engine; each start is a worker of one release, with its `VERSION`.
+ * As in `browser_version_change.test.js`, every program call fails as the browser's
+ * `child_process` shim makes it fail. A test file mocks `fs`, `express` and `multer`
+ * with the browser shims before it requires this file.
+ */
+
+const realFs = jest.requireActual("fs");
+const realPath = require("path");
+const os = require("os");
+const express = require("express");
+const { openHost } = require("../src/browser/host");
+const { fs: fsShim, unavailable } = require("../src/browser/shims");
+const { GrantTransportError } = require("../src/skrynia/errors");
+const { getMockedRootCapabilities } = require("./spies");
+const { stubDatetime, stubLogger } = require("./stubs");
+const { routeErrorHandler, routeMounts } = require("../src/server");
+const { accessTimes, getRootDatabase } = require("../src/generators/incremental_graph/database");
+const { storageLimit, valueCache } = require("../src/generators/incremental_graph");
+const { defaultGraphMergeOf } = require("../src/generators/interface");
+const { ENTRY_SAVE_READS } = require("../src/entry");
+const { fromDays, fromMinutes } = require("../src/datetime/duration");
+const { joinHost } = require("./skrynia_helpers");
+
+/** Where the engine reads its release (`version.js`), inside the virtual file system. */
+const VERSION_FILE = realPath.resolve(__dirname, "..", "..", "VERSION");
+
+/** What the browser's `child_process` shim does to every program call. */
+const NO_PROGRAMS = unavailable.execFile;
+
+/** @param {string} label */
+function makeBrowserStorage(label) {
+    return { label, levels: realFs.mkdtempSync(realPath.join(os.tmpdir(), "vy-atomic-")), fsStore: new Map(), now: undefined, joined: false };
+}
+
+/** @param {*} engine */
+function switchTo(engine) {
+    fsShim.holder.current = engine.vfs;
+    return engine;
+}
+
+/**
+ * Start the engine of `browser` on its stored state, as a worker of the release `version`.
+ * It joins `world` at its first start.
+ * @param {*} world
+ * @param {*} browser
+ * @param {string} version
+ */
+async function start(world, browser, version) {
+    const { fsStore, levels } = browser;
+    const { capabilities, vfs } = await openHost({
+        openFsLevel: () => ({
+            open: async () => {},
+            get: async (key) => fsStore.get(key),
+            batch: async (operations) => {
+                for (const op of operations) {
+                    if (op.type === "put") fsStore.set(op.key, op.value);
+                    else fsStore.delete(op.key);
+                }
+            },
+            iterator: async function* iterator({ gte, lt }) {
+                for (const [key, value] of [...fsStore].sort()) if (key >= gte && key < lt) yield [key, value];
+            },
+        }),
+        engineLevelLocation: (name) => realPath.join(levels, name),
+        dropLevel: async (name) => { realFs.rmSync(realPath.join(levels, name), { recursive: true, force: true }); },
+        environment: {},
+        makeRoot: getMockedRootCapabilities,
+        nowMillis: () => 0,
+    });
+    capabilities.environment = {
+        ...capabilities.environment,
+        workingDirectory: () => "/vy/wd",
+        eventLogAssetsDirectory: () => "/vy/assets",
+        hostname: () => browser.label,
+        analyzerHostname: () => browser.label,
+    };
+    capabilities.git = { call: NO_PROGRAMS, callWithInput: NO_PROGRAMS, ensureAvailable: NO_PROGRAMS };
+    stubLogger(capabilities);
+    stubDatetime(capabilities);
+    if (browser.now !== undefined) capabilities.datetime.setDateTime(browser.now);
+    accessTimes.accessTimesOf(capabilities);
+    const engine = { browser, capabilities, vfs, app: express(), version };
+    switchTo(engine);
+    await vfs.promises.mkdir(realPath.dirname(VERSION_FILE), { recursive: true });
+    await vfs.promises.writeFile(VERSION_FILE, version);
+    if (browser.joined) {
+        capabilities.grantTransport = world.store.transport;
+    } else {
+        await joinHost(capabilities, world, browser.label, { keepMediaLibrary: true });
+        browser.joined = true;
+    }
+    engine.app.use(express.json());
+    engine.app.use(express.urlencoded({ extended: true }));
+    for (const { path, router } of await routeMounts(capabilities)) engine.app.use(path, router);
+    engine.app.use(routeErrorHandler(capabilities));
+    return engine;
+}
+
+/** Close the engine's databases, as closing the tab does. @param {*} engine */
+async function stop(engine) {
+    switchTo(engine);
+    engine.browser.now = engine.capabilities.datetime.now();
+    const database = engine.capabilities.interface._database;
+    if (database !== null) await database.close();
+    await engine.capabilities.temporary.close();
+}
+
+/** vau.place out of reach, as the browser knows when it is offline. @param {*} engine */
+function goOffline(engine) {
+    engine.capabilities.grantTransport = {
+        post: () => Promise.reject(new GrantTransportError("offline")), reachable: () => false,
+    };
+}
+
+/** vau.place reachable as far as the browser knows, but never answering. @param {*} engine */
+function hang(engine) {
+    engine.capabilities.grantTransport = { post: () => new Promise(() => {}), reachable: () => true };
+}
+
+/** @param {number} millis */
+function realWait(millis) {
+    return new Promise((resolve) => { setTimeout(resolve, millis); });
+}
+
+/** @param {*} engine @param {string} rawInput */
+async function post(engine, rawInput) {
+    switchTo(engine);
+    engine.capabilities.datetime.advanceByDuration(fromMinutes(1));
+    const answer = await engine.app.handle({
+        method: "POST", url: "/api/entries", headers: { "content-type": "multipart/form-data" },
+        form: [{ name: "rawInput", value: rawInput }, { name: "clientTimezone", value: "UTC" }],
+    });
+    if (answer.status !== 201) throw new Error("saving an entry answered " + String(answer.status) + ": " + new TextDecoder().decode(answer.body));
+}
+
+/** Every entry's text the entry list shows, sorted. @param {*} engine */
+async function entries(engine) {
+    switchTo(engine);
+    const answer = await engine.app.handle({ method: "GET", url: "/api/entries?limit=1000", headers: {} });
+    if (answer.status !== 200) throw new Error("the entry list answered " + String(answer.status) + ": " + new TextDecoder().decode(answer.body));
+    return JSON.parse(new TextDecoder().decode(answer.body)).results.map((/** @type {*} */ entry) => entry.original).sort();
+}
+
+/** @param {*} engine */
+async function sync(engine) {
+    switchTo(engine);
+    engine.capabilities.datetime.advanceByDuration(fromMinutes(1));
+    await engine.capabilities.interface.synchronizeDatabase();
+}
+
+/** Drop everything droppable, with the default graph's kept values. @param {*} engine */
+async function dropAll(engine) {
+    switchTo(engine);
+    engine.capabilities.datetime.advanceByDuration(fromDays(2));
+    const keptLocal = valueCache.keptLocalOf(defaultGraphMergeOf(engine.capabilities), ENTRY_SAVE_READS);
+    return await storageLimit.runDropPass(engine.capabilities, { limitBytes: 1, keptLocal });
+}
+
+/**
+ * Every row of both replicas, the replica pointer and the stored version, for checks
+ * that nothing was written.
+ * @param {*} engine
+ */
+async function dump(engine) {
+    switchTo(engine);
+    const db = await getRootDatabase(engine.capabilities);
+    try {
+        /** @type {Record<string, string>} */
+        const rows = {};
+        for (const name of ["x", "y"]) {
+            for await (const [key, value] of db.replicaNamespaceSublevel(name).iterator()) rows[name + ":" + String(key)] = JSON.stringify(value);
+        }
+        return { active: db.currentReplicaName(), version: await db.getGlobalVersion(), rows };
+    } finally {
+        await db.close();
+    }
+}
+
+/** The rows of the replica the pointer does not name. @param {*} engine */
+async function inactiveRows(engine) {
+    switchTo(engine);
+    const db = await getRootDatabase(engine.capabilities);
+    try {
+        let rows = 0;
+        for await (const key of db.replicaNamespaceSublevel(db.otherReplicaName()).keys()) if (key !== undefined) rows += 1;
+        return rows;
+    } finally {
+        await db.close();
+    }
+}
+
+module.exports = {
+    dropAll,
+    dump,
+    entries,
+    goOffline,
+    hang,
+    inactiveRows,
+    makeBrowserStorage,
+    post,
+    realWait,
+    start,
+    stop,
+    switchTo,
+    sync,
+};

@@ -71,6 +71,7 @@ const { runCanonicalBootstrapGate } = require('./journal_bootstrap_gate');
 const { gitInstallationRecoverySource } = require('./journal_git_recovery');
 const { gitCanonicalBootstrapSource } = require('./journal_git_bootstrap');
 const skryniaSync = require('./skrynia_sync');
+const { readStoredVersion } = require('./stored_version');
 const browserStorage = require('./browser_storage');
 const valueCache = require('./value_cache');
 const storageLimit = require('./storage_limit');
@@ -219,5 +220,6 @@ module.exports = {
     makeContinuationSafeSnapshot,
     makeInstallationRecoverySource,
     queryInstallationRecovery,
+    readStoredVersion,
     restoreAbsentFrom,
 };

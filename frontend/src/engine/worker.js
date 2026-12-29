@@ -20,6 +20,7 @@ import sync from "../../../backend/src/sync/index.js";
 import entry from "../../../backend/src/entry.js";
 // The same module the routes' `express` resolves to in this build.
 import express from "../../../backend/src/browser/shims/express.js";
+import engineOpen from "../../../backend/src/browser/engine_open.js";
 
 /** How often the browser synchronizes while open (decision D8). */
 const SYNC_INTERVAL_MS = 60 * 1000;
@@ -31,8 +32,12 @@ const STORAGE_TICK_MS = 60 * 1000;
 
 /** @typedef {ReturnType<typeof generators.makeDefaultStorageLimitSchedule>} StorageLimitSchedule */
 
-/** @type {Promise<{ app: App, capabilities: Capabilities, schedule: StorageLimitSchedule }> | undefined} */
-let opening;
+/** @typedef {{ app: App, capabilities: Capabilities, schedule: StorageLimitSchedule }} Engine */
+
+/** The host, once opened; the database is not touched by opening it. @type {Promise<Engine> | undefined} */
+let hosting;
+/** The engine, once the open decision opened the database. @type {Engine | undefined} */
+let opened;
 
 /**
  * @param {Record<string, string>} environment
@@ -109,26 +114,50 @@ async function storageReport(schedule) {
 }
 
 /**
+ * Open the host and decide whether this build may open the database: only at its own
+ * version, or by a migration from a version in `migrateFrom`
+ * (`backend/src/browser/engine_open.js`). The timers start only once it opened.
+ * Without `migrateFrom` it migrates from any stored version, as every build before
+ * the starter did.
+ * @param {Record<string, string>} environment
+ * @param {Array<string> | undefined} migrateFrom
+ */
+async function openEngine(environment, migrateFrom) {
+    hosting ??= open(environment);
+    const engine = await hosting;
+    const { capabilities, schedule } = engine;
+    const own = globalThis.VOLODYSLAV_BUILD?.version ?? "";
+    if (opened === undefined) {
+        const stored = (await generators.readStoredVersion(capabilities)).version;
+        const answer = await engineOpen.openOrStay(capabilities, {
+            own,
+            migrateFrom: migrateFrom ?? (stored === undefined ? [] : [stored]),
+            wait: (millis) => new Promise((resolve) => { setTimeout(resolve, millis); }),
+        });
+        if (answer.status === "stayed") return { ...answer, build: own };
+        opened = engine;
+        setInterval(() => { synchronizeQuietly(capabilities, schedule); }, SYNC_INTERVAL_MS);
+        setInterval(() => { storageTick(capabilities, schedule); }, STORAGE_TICK_MS);
+    }
+    const joined = await generators.skryniaSync.isSkryniaTransportSelected(capabilities);
+    if (joined) synchronizeQuietly(capabilities, schedule);
+    return { status: "open", joined, build: own };
+}
+
+/**
  * @param {MessageEvent} event
  */
 async function onMessage(event) {
     const { id, type } = event.data;
     try {
         if (type === "open") {
-            const first = opening === undefined;
-            opening ??= open(event.data.environment);
-            const { capabilities, schedule } = await opening;
-            if (first) {
-                setInterval(() => { synchronizeQuietly(capabilities, schedule); }, SYNC_INTERVAL_MS);
-                setInterval(() => { storageTick(capabilities, schedule); }, STORAGE_TICK_MS);
-            }
-            const joined = await generators.skryniaSync.isSkryniaTransportSelected(capabilities);
-            self.postMessage({ id, ok: true, joined });
-            if (joined) synchronizeQuietly(capabilities, schedule);
+            self.postMessage({ id, ok: true, ...(await openEngine(event.data.environment, event.data.migrateFrom)) });
             return;
         }
-        if (opening === undefined) throw new Error("the engine is not open");
-        const { app, capabilities, schedule } = await opening;
+        // Nothing reaches the database before the open decision opened it, so no
+        // request, synchronization or timer can start a migration by itself.
+        if (opened === undefined) throw new Error("the engine is not open");
+        const { app, capabilities, schedule } = opened;
         if (type === "join") {
             await generators.skryniaSync.joinWithInvitationLink(capabilities, event.data.link);
             self.postMessage({ id, ok: true });

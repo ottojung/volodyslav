@@ -8,6 +8,8 @@ const { event: individualEvent } = require('./individual');
 const {
     isMissingTimestamp,
     isNeedsVauPlaceError,
+    isJournalVersionCompatibilityError,
+    readStoredVersion,
     rebuildProjection: rebuildProjectionWith,
     skryniaSync,
     browserStorage,
@@ -46,6 +48,8 @@ module.exports = {
     isEventNotFoundError: individualEvent.isEventNotFoundError,
     isMissingTimestamp,
     isNeedsVauPlaceError,
+    isJournalVersionCompatibilityError,
+    readStoredVersion,
     rebuildProjection,
     skryniaSync,
     browserStorage,

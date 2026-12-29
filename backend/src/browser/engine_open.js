@@ -1,0 +1,117 @@
+/**
+ * How a browser build's engine opens the database: only by an explicit decision
+ * (`docs/specs/skrynia-browser-runtime.md`, "Installing and updating the app").
+ *
+ * The version stored in the database is the one switch that says which build's code
+ * runs. The starter asks a build's engine to open with the list of versions it may
+ * migrate from. The engine reads the stored version and answers `open` or `stayed`:
+ * - no database yet, or one at its own version: it opens, and migrates nothing;
+ * - a database at a version in the list: it runs the migration, which builds the new
+ *   version in the inactive replica and moves the replica pointer only once that
+ *   replica is verified. If that works, it opens; if not, the old replica is still the
+ *   active one, untouched, and it answers `stayed` with the reason;
+ * - any other version: it answers `stayed` and writes nothing.
+ * After `stayed` the starter starts the build of the stored version instead.
+ */
+
+const generators = require("../generators");
+const { registrationKey } = require("../skrynia");
+
+/** @typedef {import('../capabilities/root').Capabilities} Capabilities */
+
+/**
+ * Why an engine did not open: the database is at a version it may not migrate from,
+ * the migration needs vau.place and cannot reach it, the release has no migration from
+ * the stored version, or the migration failed otherwise.
+ * @typedef {'other-version' | 'needs-vau-place' | 'incompatible' | 'error'} StayReason
+ */
+
+/**
+ * @typedef {{ status: 'open' } | { status: 'stayed', storedVersion: string | undefined, reason: StayReason, detail: string }} OpenAnswer
+ */
+
+/** How long the quick look at vau.place before a migration that needs it may take. */
+const REACHABLE_MILLIS = 5000;
+
+/**
+ * What to do with a database stored at `stored`, for a build at `own` that may migrate
+ * from the versions in `migrateFrom`.
+ * @param {string | undefined} stored
+ * @param {string} own
+ * @param {ReadonlyArray<string>} migrateFrom
+ * @returns {'open' | 'migrate' | 'stay'}
+ */
+function openDecision(stored, own, migrateFrom) {
+    if (stored === undefined || stored === own) return "open";
+    return migrateFrom.includes(stored) ? "migrate" : "stay";
+}
+
+/**
+ * @param {unknown} error
+ * @returns {StayReason}
+ */
+function stayReasonOf(error) {
+    if (generators.isNeedsVauPlaceError(error) || generators.skryniaSync.isUnreachableError(error)) return "needs-vau-place";
+    if (generators.isJournalVersionCompatibilityError(error)) return "incompatible";
+    return "error";
+}
+
+/**
+ * Whether vau.place answers a small request within `REACHABLE_MILLIS`: any answer counts,
+ * a refusal too. A browser that has not joined has nothing to fetch, and counts as
+ * reachable.
+ * @param {Capabilities} capabilities
+ * @param {(millis: number) => Promise<void>} wait
+ * @returns {Promise<boolean>}
+ */
+async function vauPlaceAnswers(capabilities, wait) {
+    if (capabilities.grantTransport.reachable?.() === false) return false;
+    if (!(await generators.skryniaSync.isSkryniaTransportSelected(capabilities))) return true;
+    const { store, settings, client } = await generators.skryniaSync.openJoinedTransport(capabilities);
+    try {
+        const answered = client.head(registrationKey(settings.root, settings.device))
+            .then(() => true, (error) => !generators.skryniaSync.isUnreachableError(error));
+        return await Promise.race([answered, wait(REACHABLE_MILLIS).then(() => false)]);
+    } finally {
+        await store.close();
+    }
+}
+
+/**
+ * Open the database for the build at `own`, migrating it only from a version in
+ * `migrateFrom`, or stay away from it.
+ * @param {Capabilities} capabilities
+ * @param {{ own: string, migrateFrom: ReadonlyArray<string>, wait: (millis: number) => Promise<void> }} options
+ * @returns {Promise<OpenAnswer>}
+ */
+async function openOrStay(capabilities, options) {
+    const stored = await generators.readStoredVersion(capabilities);
+    const decision = openDecision(stored.version, options.own, options.migrateFrom);
+    if (decision === "open") return { status: "open" };
+    if (decision === "stay") {
+        return { status: "stayed", storedVersion: stored.version, reason: "other-version", detail: "" };
+    }
+    // A migration of a database with dropped Journal ranges reads them back from
+    // vau.place in its whole-history checks, after most of its work; with vau.place out
+    // of reach it would fail there, so it is not started.
+    if (stored.droppedJournal && !(await vauPlaceAnswers(capabilities, options.wait))) {
+        return { status: "stayed", storedVersion: stored.version, reason: "needs-vau-place", detail: "vau.place cannot be reached" };
+    }
+    try {
+        await capabilities.interface.ensureInitialized();
+        return { status: "open" };
+    } catch (error) {
+        // A failed start closes the database (`lifecycle.js`). What it is stored at now
+        // says whether the switch was made before the failure.
+        const after = await generators.readStoredVersion(capabilities);
+        if (after.version === options.own) return { status: "open" };
+        const detail = error instanceof Error ? error.message : String(error);
+        capabilities.logger.logError({ error, stored: after.version, own: options.own }, "The update did not start");
+        return { status: "stayed", storedVersion: after.version, reason: stayReasonOf(error), detail };
+    }
+}
+
+module.exports = {
+    openDecision,
+    openOrStay,
+};
