@@ -16,12 +16,13 @@ export const RETRY_MILLIS = 24 * 60 * 60 * 1000;
 
 /**
  * Why the last try of an update did not open it (`backend/src/browser/engine_open.js`):
- * `needs-vau-place`, `incompatible` or `error` as the engine or the starter answered,
+ * `needs-vau-place`, `incompatible`, `storage-full` or `error` as the engine or the
+ * starter answered,
  * `skipped` when "Skip for now" ended it, or `interrupted` while it ran, as the tab may
  * close before any answer.
  * @typedef {object} Failure
  * @property {string} version - The build that was tried.
- * @property {string} reason - `needs-vau-place`, `incompatible`, `error`, `skipped` or `interrupted`.
+ * @property {string} reason - `needs-vau-place`, `incompatible`, `storage-full`, `error`, `skipped` or `interrupted`.
  * @property {string} detail
  * @property {number} atMillis
  */
@@ -45,9 +46,10 @@ export const RETRY_MILLIS = 24 * 60 * 60 * 1000;
 /**
  * What came of an attempt: the engine opened; it stayed away, with the version the
  * data is stored at; its worker died or gave no answer, or the build's entry did not
- * load although its files are here; "Skip for now" ended it; or the build's files are
- * neither here nor on vau.place.
- * @typedef {{ kind: 'open' } | { kind: 'stayed', storedVersion: string | undefined, reason: string, detail: string } | { kind: 'crashed', detail: string } | { kind: 'skipped' } | { kind: 'missing', detail: string }} Outcome
+ * load although its files are here (`storageFull` when it could not open for a full
+ * storage); "Skip for now" ended it; or the build's files are neither here nor on
+ * vau.place.
+ * @typedef {{ kind: 'open' } | { kind: 'stayed', storedVersion: string | undefined, reason: string, detail: string } | { kind: 'crashed', detail: string, storageFull?: boolean } | { kind: 'skipped' } | { kind: 'missing', detail: string }} Outcome
  */
 
 /**
@@ -214,7 +216,8 @@ export function afterOutcome(registry, attempts, outcome, nowMillis) {
         // Whether the switch was made before the crash or the skip is read by a build
         // that opens only its own version: it opens, or answers the version the data is
         // at.
-        const failure = { version, reason: outcome.kind === "skipped" ? "skipped" : "error", detail, atMillis: nowMillis };
+        const full = outcome.kind === "crashed" && outcome.storageFull === true;
+        const failure = { version, reason: outcome.kind === "skipped" ? "skipped" : full ? "storage-full" : "error", detail, atMillis: nowMillis };
         return { registry: { ...registry, failure }, step: tryOpening(attempts, { version: registry.live ?? version, migrateFrom: [], candidate: false }) };
     }
     if (!candidate) return { registry, step: { kind: "missing", version } };

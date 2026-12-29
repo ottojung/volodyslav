@@ -21,6 +21,7 @@ const { getVersion } = require("./version");
 const { scheduleAll, ensureDailyTasksAvailable } = require("./jobs");
 const { getBasePath } = require("./base_path");
 const { deleteUnfinishedAssets } = require("./event_log_storage");
+const { answerStorageFull } = require("./storage_full");
 
 /** @typedef {import('./filesystem/deleter').FileDeleter} FileDeleter */
 /** @typedef {import('./random/seed').NonDeterministicSeed} NonDeterministicSeed */
@@ -80,6 +81,11 @@ function routeErrorHandler(capabilities) {
         // A route that lets the error through (the graph inspection routes, an entry
         // save) may have needed a dropped value while vau.place could not be reached.
         if (routes.answerNeedsVauPlace(res, err)) {
+            return;
+        }
+        // A browser whose storage is full refused a write; a Node server never meets one.
+        if (answerStorageFull(res, err)) {
+            capabilities.logger.logError({ path: req.path, method: req.method }, "A route's write was refused: this browser's storage is full");
             return;
         }
         capabilities.logger.logError(

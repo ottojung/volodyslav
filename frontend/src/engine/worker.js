@@ -21,6 +21,7 @@ import entry from "../../../backend/src/entry.js";
 // The same module the routes' `express` resolves to in this build.
 import express from "../../../backend/src/browser/shims/express.js";
 import engineOpen from "../../../backend/src/browser/engine_open.js";
+import storageFull from "../../../backend/src/storage_full.js";
 
 /** How often the browser synchronizes while open (decision D8). */
 const SYNC_INTERVAL_MS = 60 * 1000;
@@ -58,7 +59,8 @@ async function open(environment) {
     });
     const prepare = async () => {
         // The engine reads its release from a VERSION file next to its sources.
-        await vfs.promises.writeFile("/VERSION", globalThis.VOLODYSLAV_BUILD?.version ?? "");
+        await host.writeRelease(vfs, "/VERSION", globalThis.VOLODYSLAV_BUILD?.version ?? "");
+        // The log is best-effort: a log that cannot be set up opens nothing less.
         await capabilities.logger.setup().catch(() => undefined);
     };
     const app = express();
@@ -210,7 +212,12 @@ async function onMessage(event) {
         }
         throw new Error("unknown message " + String(type));
     } catch (error) {
-        self.postMessage({ id, ok: false, error: error instanceof Error ? error.message : String(error) });
+        // A browser's own errors, such as a full storage's `QuotaExceededError`, may
+        // carry no message: the page is told their name too, and a full storage also
+        // when it is only the cause of the error (`storage_full.js`).
+        const name = storageFull.isStorageFullError(error) ? "QuotaExceededError" : error instanceof Error ? error.name : "";
+        const message = error instanceof Error ? error.message : String(error);
+        self.postMessage({ id, ok: false, error: message === "" ? name : message, errorName: name });
     }
 }
 

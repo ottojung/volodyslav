@@ -71,6 +71,12 @@ describe('Error Handling System', () => {
             expect(message).toContain('Invalid data');
         });
 
+        it('shows the engine\'s own words when a browser\'s full storage refused the entry', () => {
+            const words = "This browser's storage is full, so this could not be saved.";
+            const error = makeEntrySubmissionError(words, 507);
+            expect(getUserFriendlyErrorMessage(error)).toBe(words);
+        });
+
         it('handles unknown errors gracefully', () => {
             const error = new Error('Unknown error');
             const message = getUserFriendlyErrorMessage(error);

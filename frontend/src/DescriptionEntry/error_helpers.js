@@ -144,6 +144,10 @@ export function getUserFriendlyErrorMessage(error) {
         if (error.statusCode && error.statusCode >= 400 && error.statusCode < 500) {
             return ErrorMessages.submission.validationError(error.message);
         }
+        // A browser whose storage is full: the engine's own plain words say what to do.
+        if (error.statusCode === 507) {
+            return error.message;
+        }
         if (error.statusCode && error.statusCode >= 500) {
             return ErrorMessages.submission.serverError;
         }

@@ -86,6 +86,21 @@ async function openHost(options) {
     return { capabilities, vfs };
 }
 
+/**
+ * Write the release the engine reads (`version.js`) into its `VERSION` file, only when
+ * the file names another one, so opening the data's own build again writes nothing,
+ * also when the browser's storage is full.
+ * @param {import('./virtual_fs').VirtualFs} vfs
+ * @param {string} file
+ * @param {string} version
+ */
+async function writeRelease(vfs, file, version) {
+    const written = await vfs.promises.readFile(file, "utf8").catch(() => undefined);
+    if (written === version) return;
+    await vfs.promises.writeFile(file, version);
+}
+
 module.exports = {
     openHost,
+    writeRelease,
 };

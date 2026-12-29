@@ -13,7 +13,7 @@ const realFs = jest.requireActual("fs");
 const realPath = require("path");
 const os = require("os");
 const express = require("express");
-const { openHost } = require("../src/browser/host");
+const { openHost, writeRelease } = require("../src/browser/host");
 const { fs: fsShim, unavailable } = require("../src/browser/shims");
 const { GrantTransportError } = require("../src/skrynia/errors");
 const { getMockedRootCapabilities } = require("./spies");
@@ -32,15 +32,47 @@ const VERSION_FILE = realPath.resolve(__dirname, "..", "..", "VERSION");
 /** What the browser's `child_process` shim does to every program call. */
 const NO_PROGRAMS = unavailable.execFile;
 
-/** @param {string} label */
+/**
+ * The error IndexedDB fails a write with when the browser's storage is full: a
+ * `DOMException` with no message, which in a browser is an `Error`. Node's
+ * `DOMException` is no `Error` of a test's realm, so an `Error` of that name stands in.
+ */
+function quotaExceeded() {
+    const error = new Error("");
+    error.name = "QuotaExceededError";
+    return error;
+}
+
+/**
+ * A browser's stored state; with `full` set, its storage refuses every write, as a
+ * browser's whose quota is used up does.
+ * @param {string} label
+ */
 function makeBrowserStorage(label) {
-    return { label, levels: realFs.mkdtempSync(realPath.join(os.tmpdir(), "vy-atomic-")), fsStore: new Map(), now: undefined, joined: false };
+    return { label, levels: realFs.mkdtempSync(realPath.join(os.tmpdir(), "vy-atomic-")), fsStore: new Map(), now: undefined, joined: false, full: false };
 }
 
 /** @param {*} engine */
 function switchTo(engine) {
     fsShim.holder.current = engine.vfs;
     return engine;
+}
+
+/**
+ * Make every write of the engine's Level databases fail while `browser.full` is set.
+ * @param {*} capabilities
+ * @param {*} browser
+ */
+function refuseWritesWhenFull(capabilities, browser) {
+    const initialize = capabilities.levelDatabase.initialize;
+    capabilities.levelDatabase.initialize = (/** @type {string} */ databasePath) => {
+        const level = initialize(databasePath);
+        for (const method of ["batch", "put", "del", "clear"]) {
+            const original = level[method].bind(level);
+            level[method] = (/** @type {Array<*>} */ ...args) => (browser.full ? Promise.reject(quotaExceeded()) : original(...args));
+        }
+        return level;
+    };
 }
 
 /**
@@ -58,6 +90,7 @@ async function start(world, browser, version) {
             open: async () => {},
             get: async (key) => fsStore.get(key),
             batch: async (operations) => {
+                if (browser.full) throw quotaExceeded();
                 for (const op of operations) {
                     if (op.type === "put") fsStore.set(op.key, op.value);
                     else fsStore.delete(op.key);
@@ -81,17 +114,20 @@ async function start(world, browser, version) {
         analyzerHostname: () => browser.label,
     };
     capabilities.git = { call: NO_PROGRAMS, callWithInput: NO_PROGRAMS, ensureAvailable: NO_PROGRAMS };
+    refuseWritesWhenFull(capabilities, browser);
     stubLogger(capabilities);
     stubDatetime(capabilities);
     if (browser.now !== undefined) capabilities.datetime.setDateTime(browser.now);
     accessTimes.accessTimesOf(capabilities);
     // As the worker does (`frontend/src/engine/worker.js`), the release is written only
-    // once the open decision is to open or migrate: pass `engine.prepare` as
-    // `beforeOpen`.
+    // once the open decision is to open or migrate, and only when it names another one:
+    // pass `engine.prepare` as `beforeOpen`.
     const prepare = async () => {
         switchTo(engine);
-        await vfs.promises.mkdir(realPath.dirname(VERSION_FILE), { recursive: true });
-        await vfs.promises.writeFile(VERSION_FILE, version);
+        if (!(await vfs.promises.stat(realPath.dirname(VERSION_FILE)).then(() => true, () => false))) {
+            await vfs.promises.mkdir(realPath.dirname(VERSION_FILE), { recursive: true });
+        }
+        await writeRelease(vfs, VERSION_FILE, version);
     };
     const engine = { browser, capabilities, vfs, app: express(), version, prepare };
     switchTo(engine);
@@ -136,14 +172,19 @@ function realWait(millis) {
     return new Promise((resolve) => { setTimeout(resolve, millis); });
 }
 
-/** @param {*} engine @param {string} rawInput */
-async function post(engine, rawInput) {
+/** What saving an entry answers. @param {*} engine @param {string} rawInput */
+async function save(engine, rawInput) {
     switchTo(engine);
     engine.capabilities.datetime.advanceByDuration(fromMinutes(1));
-    const answer = await engine.app.handle({
+    return await engine.app.handle({
         method: "POST", url: "/api/entries", headers: { "content-type": "multipart/form-data" },
         form: [{ name: "rawInput", value: rawInput }, { name: "clientTimezone", value: "UTC" }],
     });
+}
+
+/** @param {*} engine @param {string} rawInput */
+async function post(engine, rawInput) {
+    const answer = await save(engine, rawInput);
     if (answer.status !== 201) throw new Error("saving an entry answered " + String(answer.status) + ": " + new TextDecoder().decode(answer.body));
 }
 
@@ -242,6 +283,7 @@ module.exports = {
     makeBrowserStorage,
     post,
     realWait,
+    save,
     start,
     stop,
     switchTo,

@@ -329,7 +329,10 @@ swapped if the update failed.
      opened, the worker refuses every request, synchronization and timer, so
      nothing starts a migration by itself (`frontend/src/engine/worker.js`),
      and only once it is to open or migrate does it write its `VERSION` file
-     and set up its log in the virtual file system all builds share.
+     and set up its log in the virtual file system all builds share. It
+     writes the `VERSION` file only when it names another release, so
+     opening the data's own build again writes nothing, and a log that can't
+     be set up stops nothing.
   3. If the engine stays away, its worker dies, or the build's files are
      missing, the starter ends that worker and opens the build of the stored
      version, with nothing to migrate from. A build whose `build.json` is
@@ -374,13 +377,27 @@ swapped if the update failed.
   A start tries at most three builds: the update, the build the registry
   names, and the build of the version the data is at; it never opens the
   same build twice with nothing to migrate from.
-- **Storage full.** What the starter keeps in `vy-registry` is a hint, and
-  its writes are best-effort: when one fails (a full quota), the start goes
-  on, the build of the stored version still opens, and a note above the app
-  says plainly that this browser's storage is full and what it means. A
-  look for updates that fails on the quota says the same. An update tried
-  then fails before its switch (the old replica stays active), or goes
-  through; either way the build that opens matches the stored version.
+- **Storage full.** Opening the build of the stored version again needs no
+  write (step 2), so with this browser's storage full the data's build
+  opens and shows every entry. A write the storage refuses fails with a
+  `QuotaExceededError`, often with no message, which the engine knows also
+  as the cause of another error (`backend/src/storage_full.js`).
+  A request that needed such a write, an entry save for one, is answered
+  507 with plain words that the entry form shows: this browser's storage
+  is full, nothing saved before is lost, free some space on this device,
+  and don't clear this site's data to make room, as that deletes every
+  entry not yet on vau.place. An engine that could not open for it answers
+  so (`frontend/src/engine/boot.js`): the page says that this browser's
+  storage is full in place of a bare error. An update tried then fails
+  before its switch (the old replica stays active), or goes through;
+  either way the build that opens matches the stored version. One that
+  failed for the full storage is recorded as `storage-full`, which
+  Settings says plainly, and waits a day like other failures. What the
+  starter keeps in `vy-registry` is a hint, and its writes are
+  best-effort: when one fails (a full quota), the start goes on, the build
+  of the stored version still opens, and a note above the app says plainly
+  that this browser's storage is full and what it means. A look for
+  updates that fails on the quota says the same.
 - **A screen that throws.** The screens of a browser build render inside an
   error boundary (`frontend/src/ScreenGuard.jsx`): a screen that throws as
   it renders shows the error in plain words with "Try again", which starts
@@ -437,6 +454,9 @@ swapped if the update failed.
   saves entries, also after reopening; online the update keeps every entry;
   the old build never opens data at the new version),
   `stored_version_dropped_value.test.js` (which data holds a dropped value),
+  `browser_engine_open_storage_full.test.js` (with the storage full the
+  data's build opens, an entry is refused in plain words, an update stays
+  away and changes nothing, and every entry is there once there is space),
   `browser_engine_open_crash.test.js` (a crash at every write of an update:
   the next start opens the stored version's build, every entry kept, and the
   update goes through on its next try), `browser_update_cuts_over_once.test.js`,

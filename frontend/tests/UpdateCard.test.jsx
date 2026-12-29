@@ -39,5 +39,7 @@ describe("UpdateCard", () => {
         expect(updateWords({ version: "v2", failure: { ...failure, reason: "needs-vau-place" } })[1]).toMatch(/It is tried again each time Volodyslav opens\./);
         expect(updateWords({ version: "v2", failure: { ...failure, reason: "skipped" } })[1]).toMatch(/^It was skipped for now when it was last tried \(.*\)\. It is tried again once a day, or now with the button\.$/);
         expect(updateWords({ version: "v2", failure: { ...failure, reason: "interrupted" } })[1]).toMatch(/stopped before it finished.* once a day, or now with the button\./);
+        expect(updateWords({ version: "v2", failure: { ...failure, reason: "storage-full" } })[1])
+            .toMatch(/^This browser's storage was full during its last try \(.*\), so it could not update this browser's data; nothing was changed\. Free some space on this device\. It is tried again once a day, or now with the button\.$/);
     });
 });

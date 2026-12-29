@@ -19,14 +19,15 @@
 
 const generators = require("../generators");
 const { registrationKey } = require("../skrynia");
+const { isStorageFullError } = require("../storage_full");
 
 /** @typedef {import('../capabilities/root').Capabilities} Capabilities */
 
 /**
  * Why an engine did not open: the database is at a version it may not migrate from,
  * the migration needs vau.place and cannot reach it, the release has no migration from
- * the stored version, or the migration failed otherwise.
- * @typedef {'other-version' | 'needs-vau-place' | 'incompatible' | 'error'} StayReason
+ * the stored version, the browser's storage is full, or the migration failed otherwise.
+ * @typedef {'other-version' | 'needs-vau-place' | 'incompatible' | 'storage-full' | 'error'} StayReason
  */
 
 /**
@@ -56,6 +57,7 @@ function openDecision(stored, own, migrateFrom) {
 function stayReasonOf(error) {
     if (generators.isNeedsVauPlaceError(error) || generators.skryniaSync.isUnreachableError(error)) return "needs-vau-place";
     if (generators.isJournalVersionCompatibilityError(error)) return "incompatible";
+    if (isStorageFullError(error)) return "storage-full";
     return "error";
 }
 
@@ -104,8 +106,10 @@ async function openOrStay(capabilities, options) {
     if (mayNeedVauPlace && !(await vauPlaceAnswers(capabilities, options.wait))) {
         return { status: "stayed", storedVersion: stored.version, reason: "needs-vau-place", detail: "vau.place cannot be reached" };
     }
-    await options.beforeOpen();
     try {
+        // Writing what the engine keeps outside the database may fail too, a full
+        // storage's refusal for one: the database is then untouched.
+        await options.beforeOpen();
         await capabilities.interface.ensureInitialized();
         return { status: "open" };
     } catch (error) {
@@ -113,7 +117,8 @@ async function openOrStay(capabilities, options) {
         // says whether the switch was made before the failure.
         const after = await generators.readStoredVersion(capabilities);
         if (after.version === options.own) return { status: "open" };
-        const detail = error instanceof Error ? error.message : String(error);
+        // A full storage's error often has no message of its own.
+        const detail = isStorageFullError(error) ? "This browser's storage is full." : error instanceof Error ? error.message : String(error);
         capabilities.logger.logError({ error, stored: after.version, own: options.own }, "The update did not start");
         return { status: "stayed", storedVersion: after.version, reason: stayReasonOf(error), detail };
     }

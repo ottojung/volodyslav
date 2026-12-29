@@ -15,7 +15,8 @@ const VERSION = globalThis.VOLODYSLAV_BUILD?.version ?? "";
  * the database, migrating only from a version in `migrateFrom`
  * (`backend/src/browser/engine_open.js`). The answer is `open`, `stayed` with the
  * stored version and why, or `crashed` when the worker stopped first, or was ended
- * because `signal` aborted before it answered.
+ * because `signal` aborted before it answered, with the reason `storage-full` when it
+ * failed on a write this browser's full storage refused.
  * @param {Array<string>} migrateFrom
  * @param {AbortSignal} [signal]
  */
@@ -37,7 +38,9 @@ async function openEngine(migrateFrom, signal) {
     else signal?.addEventListener("abort", stop, { once: true });
     /** @type {Promise<Record<string, unknown>>} */
     const answered = call({ type: "open", environment: environment(), migrateFrom })
-        .then((answer) => ({ ...answer }), (error) => ({ status: "crashed", detail: String(error) }));
+        .then((answer) => ({ ...answer }), (error) => (error instanceof Error && error.name === "QuotaExceededError"
+            ? { status: "crashed", reason: "storage-full", detail: "This browser's storage is full." }
+            : { status: "crashed", detail: String(error) }));
     const answer = await Promise.race([answered, crashed, stopped]);
     // Once answered, the signal no longer ends the worker.
     signal?.removeEventListener("abort", stop);

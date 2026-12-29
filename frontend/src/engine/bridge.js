@@ -65,8 +65,14 @@ function makeCaller(worker) {
         const entry = waiting.get(event.data.id);
         if (entry === undefined) return;
         waiting.delete(event.data.id);
-        if (event.data.ok) entry.resolve(event.data);
-        else entry.reject(new Error(event.data.error));
+        if (event.data.ok) {
+            entry.resolve(event.data);
+            return;
+        }
+        // The worker's error keeps its name, so a full storage is told apart.
+        const error = new Error(event.data.error);
+        if (typeof event.data.errorName === "string" && event.data.errorName !== "") error.name = event.data.errorName;
+        entry.reject(error);
     });
     /**
      * @param {Record<string, unknown>} message

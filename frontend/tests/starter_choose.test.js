@@ -195,6 +195,12 @@ describe("a start", () => {
         expect(firstAttempt(run.registry, NOW + 1)?.candidate).toBe(false);
     });
 
+    test("an update that could not run for a full storage is a failure of that reason, and waits a day", () => {
+        const run = runStart(registry({ live: "a", next: "b" }), (attempt) => (attempt.candidate ? { kind: "crashed", detail: "This browser's storage is full.", storageFull: true } : { kind: "open" }));
+        expect(run.registry).toMatchObject({ live: "a", next: "b", failure: { version: "b", reason: "storage-full" } });
+        expect(firstAttempt(run.registry, NOW + 1)?.candidate).toBe(false);
+    });
+
     test("a download whose files are gone is forgotten, and the live build opens", () => {
         const run = runStart(registry({ live: "a", next: "b" }), engines({ stored: "a" }, { missing: ["b"] }));
         expect(run.step).toEqual({ kind: "mount" });

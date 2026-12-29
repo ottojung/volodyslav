@@ -23,6 +23,9 @@ export function updateWords(update) {
     if (failure.reason === "interrupted") {
         return [waits, `Its last try (${when}) stopped before it finished, as the tab closed or the browser stopped. ${daily}`];
     }
+    if (failure.reason === "storage-full") {
+        return [waits, `This browser's storage was full during its last try (${when}), so it could not update this browser's data; nothing was changed. Free some space on this device. ${daily}`];
+    }
     const why = failure.reason === "incompatible" ? "It could not update this browser's data" : "The update failed";
     const detail = failure.detail === "" ? "" : `: ${failure.detail}`;
     return [waits, `${why} when it was last tried (${when})${detail}. ${daily}`];
