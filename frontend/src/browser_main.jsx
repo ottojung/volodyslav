@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AppRoutes } from './AppRoutes.jsx';
+import { ScreenGuard } from './ScreenGuard.jsx';
 import { announce } from './starter/contract.js';
 import { installEngine } from './engine/bridge.js';
 import { linkStarter } from './engine/starter_link.js';
@@ -48,7 +49,7 @@ async function mount(root, engine, starter) {
         globalThis.history.replaceState(null, '', globalThis.location.pathname + globalThis.location.search);
         message = await call({ type: 'join', link }).then(() => null, (error) => String(error));
     }
-    ReactDOM.createRoot(root).render(message !== null ? <p>{message}</p> : <AppRoutes />);
+    ReactDOM.createRoot(root).render(message !== null ? <p>{message}</p> : <ScreenGuard><AppRoutes /></ScreenGuard>);
 }
 
 announce('main', VERSION, { mount });
