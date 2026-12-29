@@ -6,15 +6,39 @@
  * app opens offline, and serves each build's files from that build's own cache, which
  * the starter page fills (`registry.js`). A new service worker comes with a new
  * starter, takes over at once and deletes only older starters' caches, never a build's.
+ * It installs only once every starter file it fetched matches the hash the release
+ * gave it, so a release published halfway, which serves files of two starters, never
+ * becomes the starter: the install fails, the old service worker keeps serving the old
+ * starter, and the browser tries the new one again at a later start.
  * An element's request under `api/`, such as an `<img>` of a photo, is answered by the
  * tab that runs the engine, as there is no server.
  */
 {
-    // The release step puts a hash of the starter's files here, so a new starter is a
-    // new service worker.
+    // The release step puts each starter file's SHA-256 here, and a hash of them in the
+    // cache name, so a new starter is a new service worker
+    // (`frontend/build/release_layout.js`).
+    /** @type {Record<string, string>} */
+    const STARTER_FILES = { "__STARTER_FILES__": "" };
     const STARTER_CACHE = "vy-starter-" + "__STARTER_HASH__";
-    const STARTER_FILES = ["index.html", "starter.js", "choose.js", "registry.js", "mount.js", "contract.js", "manifest.json", "icon-192.png", "icon-512.png"];
     const ENGINE_ANSWER_MILLIS = 30000;
+
+    /** @param {ArrayBuffer} bytes @returns {Promise<string>} */
+    const sha256Hex = async (bytes) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+
+    /**
+     * Fetch a starter file past the HTTP cache and keep it, or fail when its bytes do
+     * not match the hash the release gave it.
+     * @param {Cache} cache
+     * @param {string} url
+     * @param {string} hash
+     */
+    const keepChecked = async (cache, url, hash) => {
+        const response = await fetch(new Request(url, { cache: "reload" }));
+        if (!response.ok) throw new Error(`Fetching ${url} answered ${String(response.status)}`);
+        const bytes = await response.arrayBuffer();
+        if ((await sha256Hex(bytes)) !== hash) throw new Error(`${url} is not the file this starter was released with`);
+        await cache.put(url, new Response(bytes, { status: response.status, headers: response.headers }));
+    };
 
     /**
      * @param {unknown} scope
@@ -84,8 +108,9 @@
         const scope = () => new URL(worker.registration.scope);
         worker.addEventListener("install", (event) => {
             // Past the HTTP cache, so a new starter never keeps an older copy of a file.
-            const requests = STARTER_FILES.map((file) => new Request(new URL(file, scope()).href, { cache: "reload" }));
-            event.waitUntil(caches.open(STARTER_CACHE).then((cache) => cache.addAll(requests)).then(() => worker.skipWaiting()));
+            event.waitUntil(caches.open(STARTER_CACHE)
+                .then((cache) => Promise.all(Object.entries(STARTER_FILES).map(([file, hash]) => keepChecked(cache, new URL(file, scope()).href, hash))))
+                .then(() => worker.skipWaiting()));
         });
         worker.addEventListener("activate", (event) => {
             event.waitUntil(caches.keys()
@@ -105,7 +130,7 @@
                 event.respondWith(askEngine(worker, request, event.clientId || event.resultingClientId));
             } else if (request.mode === "navigate") {
                 event.respondWith(cachedOrFetched(STARTER_CACHE, new URL("index.html", root).href, request));
-            } else if (STARTER_FILES.includes(rest)) {
+            } else if (Object.prototype.hasOwnProperty.call(STARTER_FILES, rest)) {
                 event.respondWith(cachedOrFetched(STARTER_CACHE, url.origin + url.pathname, request));
             }
         });

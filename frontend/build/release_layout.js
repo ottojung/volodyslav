@@ -7,9 +7,11 @@
  * `build.json` there (contract, version, every file with the SHA-256 of its bytes as
  * written, its two entries and the style
  * sheets the screens need), and writes the starter beside it, at the app's root: the
- * starter page and its modules, its service worker (named by a hash of the starter's
- * files, so a new starter is a new service worker), the app manifest, the icons, and a
- * copy of `build.json`, which names the newest build. Earlier releases' `b/<version>/`
+ * starter page and its modules, its service worker, the app manifest, the icons, and a
+ * copy of `build.json`, which names the newest build. The service worker lists every
+ * other starter file with the SHA-256 of its bytes as written, and checks each as it
+ * installs, so a starter published halfway is never installed; its cache is named by a
+ * hash of that list, so a new starter is a new service worker. Earlier releases' `b/<version>/`
  * folders are not touched: the release step keeps them published.
  */
 
@@ -77,13 +79,17 @@ export function releaseLayout(options) {
                 ["manifest.json", JSON.stringify(options.manifest, null, 2)],
                 ...readdirSync(publicDir).map((name) => [name, readFileSync(path.join(publicDir, name))]),
             ];
-            const hash = createHash("sha256");
+            /** @type {Record<string, string>} */
+            const listed = {};
             for (const [name, content] of files) {
                 writeFileSync(path.join(outRoot, name), content);
-                hash.update(name).update(content);
+                listed[name] = createHash("sha256").update(content).digest("hex");
             }
+            const list = JSON.stringify(listed);
             const worker = readFileSync(path.join(starterDir, "sw.js"), "utf8");
-            writeFileSync(path.join(outRoot, "sw.js"), worker.replace("__STARTER_HASH__", hash.digest("hex").slice(0, 16)));
+            const filled = worker.replace('{ "__STARTER_FILES__": "" }', list).replace("__STARTER_HASH__", createHash("sha256").update(list).digest("hex").slice(0, 16));
+            if (filled.includes("__STARTER_")) this.error("the starter's service worker has no place for its files");
+            writeFileSync(path.join(outRoot, "sw.js"), filled);
             writeFileSync(path.join(outRoot, "build.json"), buildJson);
         },
     };
