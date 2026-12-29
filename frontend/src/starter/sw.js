@@ -83,8 +83,9 @@
     const serve = (worker) => {
         const scope = () => new URL(worker.registration.scope);
         worker.addEventListener("install", (event) => {
-            const urls = STARTER_FILES.map((file) => new URL(file, scope()).href);
-            event.waitUntil(caches.open(STARTER_CACHE).then((cache) => cache.addAll(urls)).then(() => worker.skipWaiting()));
+            // Past the HTTP cache, so a new starter never keeps an older copy of a file.
+            const requests = STARTER_FILES.map((file) => new Request(new URL(file, scope()).href, { cache: "reload" }));
+            event.waitUntil(caches.open(STARTER_CACHE).then((cache) => cache.addAll(requests)).then(() => worker.skipWaiting()));
         });
         worker.addEventListener("activate", (event) => {
             event.waitUntil(caches.keys()

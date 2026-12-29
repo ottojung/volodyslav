@@ -23,6 +23,8 @@ function sandbox() {
     /** @type {Record<string, (event: *) => void>} */
     const handlers = {};
     const fetched = [];
+    /** @type {Array<{ url: string, cache: string | undefined }>} */
+    const installed = [];
     const scope = {
         registration: { scope: SCOPE },
         skipWaiting: jest.fn(async () => undefined),
@@ -32,7 +34,11 @@ function sandbox() {
             open: async (/** @type {string} */ name) => {
                 const store = stores.get(name) ?? new Map();
                 stores.set(name, store);
-                return { addAll: async (/** @type {Array<string>} */ urls) => { for (const url of urls) store.set(url, "starter " + url); } };
+                return {
+                    addAll: async (/** @type {Array<{ url: string, cache: string | undefined }>} */ requests) => {
+                        for (const request of requests) { installed.push(request); store.set(request.url, "starter " + request.url); }
+                    },
+                };
             },
             match: async (/** @type {string} */ url, /** @type {*} */ { cacheName }) => stores.get(cacheName)?.get(url),
             keys: async () => [...stores.keys()],
@@ -40,6 +46,10 @@ function sandbox() {
         },
         fetch: async (/** @type {*} */ request) => { fetched.push(request.url); return "network " + request.url; },
         URL,
+        Request: class FakeRequest {
+            /** @param {string} url @param {{ cache?: string }} [init] */
+            constructor(url, init = {}) { this.url = url; this.cache = init.cache; }
+        },
         Response: FakeResponse,
         // jsdom has none; no test here asks a tab for an answer.
         MessageChannel: class FakeChannel {},
@@ -48,7 +58,7 @@ function sandbox() {
         Uint8Array,
     };
     vm.runInNewContext(SOURCE, scope);
-    return { scope, stores, handlers, fetched };
+    return { scope, stores, handlers, fetched, installed };
 }
 
 /** @param {*} handler @param {{ url: string, mode?: string, method?: string }} request */
@@ -77,6 +87,15 @@ describe("the starter's service worker", () => {
         await installed;
         expect(await fetchEvent(handlers.fetch, { url: SCOPE + "entry/abc", mode: "navigate" })).toBe("starter " + SCOPE + "index.html");
         expect(await fetchEvent(handlers.fetch, { url: SCOPE + "choose.js" })).toBe("starter " + SCOPE + "choose.js");
+    });
+
+    test("stores every starter file fetched past the HTTP cache", async () => {
+        const { handlers, installed } = sandbox();
+        let done;
+        handlers.install({ waitUntil: (/** @type {Promise<void>} */ promise) => { done = promise; } });
+        await done;
+        expect(installed.map((request) => request.url)).toEqual(["index.html", "starter.js", "choose.js", "registry.js", "mount.js", "contract.js", "manifest.json", "icon-192.png", "icon-512.png"].map((file) => SCOPE + file));
+        expect(installed.every((request) => request.cache === "reload")).toBe(true);
     });
 
     test("leaves the newest release's build.json, vau.place and other sites to the network", async () => {
