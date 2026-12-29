@@ -189,6 +189,16 @@ async function sha256Hex(bytes) {
 }
 
 /**
+ * The content type of `response`, the one header a stored copy of its bytes keeps.
+ * @param {Response} response
+ * @returns {Record<string, string>}
+ */
+function contentTypeOf(response) {
+    const type = response.headers.get("content-type");
+    return type === null ? {} : { "content-type": type };
+}
+
+/**
  * The response of `url` as it is to be stored, fetched past the HTTP cache, and fetched
  * again when its bytes do not match `hash`.
  * @param {typeof fetch} fetcher
@@ -202,7 +212,9 @@ async function fetchChecked(fetcher, url, hash) {
         if (!response.ok) throw new Error(`Fetching ${url} answered ${String(response.status)}`);
         if (hash === undefined) return response;
         const bytes = await response.arrayBuffer();
-        if ((await sha256Hex(bytes)) === hash) return new Response(bytes, { status: response.status, headers: response.headers });
+        // Only its type is kept: the body is the decoded bytes, so the server's length
+        // and encoding, of a gzipped answer for one, would not describe it.
+        if ((await sha256Hex(bytes)) === hash) return new Response(bytes, { status: response.status, headers: contentTypeOf(response) });
     }
     throw new Error(`${url} does not match the hash its build.json gives it`);
 }

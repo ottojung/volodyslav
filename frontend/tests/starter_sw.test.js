@@ -24,10 +24,18 @@ function released() {
         .replace("__STARTER_HASH__", "new");
 }
 
+/** Minimal `Headers`: what was given, read by name. */
+class FakeHeaders {
+    /** @param {Record<string, string>} given */
+    constructor(given) { this.all = { ...given }; }
+    /** @param {string} name */
+    get(name) { return this.all[name.toLowerCase()] ?? null; }
+}
+
 /** A minimal `Response`. */
 class FakeResponse {
-    /** @param {unknown} body @param {{ status?: number }} [init] */
-    constructor(body, init = {}) { this.body = body; this.status = init.status ?? 200; this.ok = this.status < 300; this.headers = {}; }
+    /** @param {unknown} body @param {{ status?: number, headers?: Record<string, string> }} [init] */
+    constructor(body, init = {}) { this.body = body; this.status = init.status ?? 200; this.ok = this.status < 300; this.headers = new FakeHeaders(init.headers ?? {}); }
     async arrayBuffer() {
         const bytes = new TextEncoder().encode(String(this.body));
         return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
@@ -40,7 +48,7 @@ function textOf(answer) {
     return typeof body === "string" ? body : Buffer.from(body).toString("utf8");
 }
 
-/** @param {{ serve?: (url: string) => string }} [how] */
+/** @param {{ serve?: (url: string) => string, headers?: Record<string, string> }} [how] */
 function sandbox(how = {}) {
     /** @type {Map<string, Map<string, unknown>>} */
     const stores = new Map();
@@ -68,7 +76,7 @@ function sandbox(how = {}) {
         fetch: async (/** @type {*} */ request) => {
             if (request.cache === "reload") installed.push(request);
             else fetched.push(request.url);
-            return new FakeResponse(serve(request.url));
+            return new FakeResponse(serve(request.url), { headers: how.headers ?? {} });
         },
         crypto: webcrypto,
         TextEncoder,
@@ -124,6 +132,17 @@ describe("the starter's service worker", () => {
         expect(installed.map((request) => request.url).sort()).toEqual(FILES.map((file) => SCOPE + file).sort());
         expect([...stores.get("vy-starter-new")?.keys() ?? []].sort()).toEqual(FILES.map((file) => SCOPE + file).sort());
         expect(scope.skipWaiting).toHaveBeenCalled();
+    });
+
+    test("a starter file kept keeps only its type of the server's headers, as its body is the bytes decoded", async () => {
+        const { handlers, stores } = sandbox({ headers: { "content-type": "text/javascript", "content-encoding": "gzip", "content-length": "17" } });
+        let done;
+        handlers.install({ waitUntil: (/** @type {Promise<void>} */ promise) => { done = promise; } });
+        await done;
+        const kept = stores.get("vy-starter-new")?.get(SCOPE + "starter.js");
+        expect(kept).toMatchObject({ headers: { all: { "content-type": "text/javascript" } } });
+        expect(kept).not.toMatchObject({ headers: { all: { "content-encoding": "gzip" } } });
+        expect(textOf(kept)).toBe("network " + SCOPE + "starter.js");
     });
 
     test("a starter file that does not match its hash fails the install, so the old starter stays", async () => {

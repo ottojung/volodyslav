@@ -8,17 +8,25 @@ import { createHash } from "node:crypto";
 import { CONTRACTS, buildCacheName, buildFileUrl, download, isComplete, lookForUpdates, parseManifest, prune, readRegistry, registryFromBuilds, writeRegistry } from "../src/starter/registry.js";
 import { emptyRegistry } from "../src/starter/choose.js";
 
+/** Minimal `Headers`: what was given, read by name. */
+class FakeHeaders {
+    /** @param {Record<string, string>} given */
+    constructor(given) { this.all = { ...given }; }
+    /** @param {string} name */
+    get(name) { return this.all[name.toLowerCase()] ?? null; }
+}
+
 /** A minimal `Response`: jsdom has none. */
 class FakeResponse {
-    /** @param {string | null} body @param {{ status?: number }} [init] */
+    /** @param {string | null | ArrayBuffer} body @param {{ status?: number, headers?: Record<string, string> }} [init] */
     constructor(body, init = {}) {
         this.body = body;
         this.status = init.status ?? 200;
         this.ok = this.status >= 200 && this.status < 300;
-        this.headers = init.headers ?? {};
+        this.headers = new FakeHeaders(init.headers ?? {});
     }
     async json() { return JSON.parse(String(this.body)); }
-    async arrayBuffer() { return new TextEncoder().encode(String(this.body)).buffer; }
+    async arrayBuffer() { return typeof this.body === "string" || this.body === null ? new TextEncoder().encode(String(this.body)).buffer : this.body; }
 }
 
 
@@ -107,6 +115,16 @@ describe("a build's files", () => {
         const other = fakeCaches();
         await expect(download(other, async () => new FakeResponse("always wrong"), ROOT, { ...MANIFEST, hashes })).rejects.toThrow(/does not match/);
         expect(await isComplete(other, ROOT, "v2")).toBe(false);
+    });
+
+    test("a file kept keeps only its type of the server's headers, as its body is the bytes decoded", async () => {
+        const caches = fakeCaches();
+        const hashes = Object.fromEntries(MANIFEST.files.map((file) => [file, hashOf("code of " + buildFileUrl(ROOT, "v2", file))]));
+        const gzipped = { "content-type": "text/javascript", "content-encoding": "gzip", "content-length": "17", etag: "x" };
+        await download(caches, async (/** @type {string} */ url) => new FakeResponse("code of " + url, { headers: gzipped }), ROOT, { ...MANIFEST, hashes });
+        const kept = caches.stores.get(buildCacheName("v2"))?.get(buildFileUrl(ROOT, "v2", "boot-1.js"));
+        expect(kept?.headers.all).toEqual({ "content-type": "text/javascript" });
+        expect(Buffer.from(await kept?.arrayBuffer()).toString("utf8")).toBe("code of " + buildFileUrl(ROOT, "v2", "boot-1.js"));
     });
 
     test("pruning keeps the builds named, and every cache that is no build's", async () => {

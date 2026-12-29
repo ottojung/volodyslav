@@ -272,7 +272,11 @@ swapped if the update failed.
   build has its own cache, `vy-build-<version>`, filled past the HTTP
   cache; a file whose bytes don't match its hash is fetched once more, and
   if it still doesn't match the download fails, so a build served or
-  fetched wrong is never complete and never tried.
+  fetched wrong is never complete and never tried. A file is kept with its
+  content type alone of the server's headers, as what is kept is the
+  decoded bytes: a gzipped answer's length and encoding would not describe
+  them, and some browsers then serve the file cut short or refuse it. The
+  service worker keeps the starter's files the same way.
   A new build is downloaded beside the old one; nothing is replaced. The
   release tree (`frontend/build/release_layout.js`): the starter at the app
   root, a root `build.json` naming the newest build, and the `b/` folders.

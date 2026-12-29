@@ -37,7 +37,10 @@
         if (!response.ok) throw new Error(`Fetching ${url} answered ${String(response.status)}`);
         const bytes = await response.arrayBuffer();
         if ((await sha256Hex(bytes)) !== hash) throw new Error(`${url} is not the file this starter was released with`);
-        await cache.put(url, new Response(bytes, { status: response.status, headers: response.headers }));
+        // Only its type is kept: the body is the decoded bytes, so the server's length and
+        // encoding, of a gzipped answer for one, would not describe it.
+        const type = response.headers.get("content-type");
+        await cache.put(url, new Response(bytes, { status: response.status, headers: type === null ? {} : { "content-type": type } }));
     };
 
     /**
