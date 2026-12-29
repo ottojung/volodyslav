@@ -216,6 +216,23 @@ describe("the starter page", () => {
         expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: "a", next: "b", failure: { version: "b", reason: "error", detail: "it was skipped for now" } });
     });
 
+    test("an update skipped just as it switched the data: the old build stays away, and the new one opens", async () => {
+        const data = { stored: "a" };
+        const b = (/** @type {Array<string>} */ from, /** @type {AbortSignal} */ signal) => (from.length === 0 ? OPEN() : new Promise((resolve) => {
+            signal.addEventListener("abort", () => { data.stored = "b"; resolve({ status: "crashed", detail: "ended" }); });
+        }));
+        const a = () => (data.stored === "a" ? OPEN() : STAYS_AT(data.stored)());
+        const page = await startPage({
+            registry: { ...emptyRegistry(), live: "a", next: "b", wasLive: ["a"] }, answers: { a, b }, newest: "b", served: ["a", "b"],
+            delays: (ms) => (ms === 20000 ? 1 : ms > 20000 ? 2 ** 31 - 1 : ms),
+        });
+        [...document.querySelectorAll("button")].find((button) => button.textContent === "Skip for now")?.click();
+        await settle();
+        expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([["b", ["a"]], ["a", []], ["b", []]]);
+        expect(page.mounted).toEqual(["b"]);
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: "b", next: undefined });
+    });
+
     test("an update running too long is stopped, and the live build opens", async () => {
         const page = await startPage({
             registry: { ...emptyRegistry(), live: "a", next: "b", wasLive: ["a"] }, answers: { a: OPEN, b: RUNS_LONG }, newest: "b", served: ["a", "b"],
