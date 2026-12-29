@@ -55,8 +55,10 @@ const GARBAGE_INTERVAL_MILLIS = 60 * 60 * 1000;
 /**
  * @param {ScheduleCapabilities} capabilities
  * @param {KeptLocal} keptLocal - Which values stay on this device whatever the limit.
+ * @param {import('../journal').MergeOf} mergeOf - The running release's merge rule per
+ *   node, so that the mend leaves the rows of merge nodes (`value_cache/mend.js`).
  */
-function makeStorageLimitSchedule(capabilities, keptLocal) {
+function makeStorageLimitSchedule(capabilities, keptLocal, mergeOf) {
     const times = accessTimes.accessTimesOf(capabilities);
     /** @type {number | undefined} */
     let lastPassAt = undefined;
@@ -207,7 +209,7 @@ function makeStorageLimitSchedule(capabilities, keptLocal) {
          * Settings offers (`value_cache/mend.js`).
          * @returns {Promise<import('../value_cache').MendResult>}
          */
-        mendDamagedRows: () => mendDamagedRows(capabilities),
+        mendDamagedRows: () => mendDamagedRows(capabilities, mergeOf),
         /**
          * The memory setting, the smallest accepted and what each cache may keep under it.
          * @returns {Promise<{ capBytes: number, minimumBytes: number, caps: import('../memory_caps').MemoryCaps }>}

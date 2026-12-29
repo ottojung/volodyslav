@@ -18,7 +18,7 @@ jest.doMock("multer", () => require("../src/browser/shims/multer"));
 const { skryniaSync, storageLimit } = require("../src/generators/incremental_graph");
 const skrynia = require("../src/skrynia");
 const { fromDays } = require("../src/datetime/duration");
-const { makeSkryniaWorld } = require("./skrynia_helpers");
+const { makeSkryniaWorld, NO_MERGE_RULES } = require("./skrynia_helpers");
 const { KEPT_LOCAL, dropPass, openBrowser, sync, switchTo, withGraph } = require("./storage_limit_helpers");
 
 jest.setTimeout(600000);
@@ -67,7 +67,7 @@ describe("a browser that joined and synced another's history", () => {
         expect(await publishedAuthorCount(b)).toBe(2);
         b.capabilities.datetime.advanceByDuration(fromDays(2));
         switchTo(b);
-        const report = await storageLimit.makeStorageLimitSchedule(b.capabilities, KEPT_LOCAL).report();
+        const report = await storageLimit.makeStorageLimitSchedule(b.capabilities, KEPT_LOCAL, NO_MERGE_RULES).report();
         expect(report.counted.droppableBytes).toBeGreaterThan(8 * 6000);
         const pass = await dropPass(b, 1);
         expect(pass.dropped.value.count).toBeGreaterThanOrEqual(8);

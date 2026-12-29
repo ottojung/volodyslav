@@ -18,8 +18,8 @@ import {
     fetchMemory, fetchStorage, mendDamagedRows, parseMemorySetting, parseStorageReport, saveMemoryCap, saveStorageLimit,
 } from "../src/ConfigPage/storage_api.js";
 import {
-    ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, UNSENT_UNKNOWN_TEXT, damagedRowsText, overReasonText,
-    unsentLostText,
+    ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, UNSENT_UNKNOWN_TEXT, damagedRowsText, mendResultText,
+    needsResetText, overReasonText, unsentLostText,
 } from "../src/ConfigPage/storage_words.js";
 
 const MB = 1000 * 1000;
@@ -150,7 +150,7 @@ describe("Settings' storage section", () => {
 
     it("shows damaged data in plain words, and mends it on a press", async () => {
         answer({ damagedRows: { count: 1, deletesStopped: true } });
-        mendDamagedRows.mockResolvedValue({ mended: 1, left: 0 });
+        mendDamagedRows.mockResolvedValue({ mended: 1, left: 0, needsReset: 0 });
         renderWithProviders(<StorageCard />);
         const warning = await screen.findByRole("alert", { name: "Damaged data" });
         expect(warning).toHaveTextContent(damagedRowsText(1, true));
@@ -161,6 +161,22 @@ describe("Settings' storage section", () => {
         await waitFor(() => expect(mendDamagedRows).toHaveBeenCalledTimes(1));
         expect(await screen.findByText("Mended 1 item.")).toBeInTheDocument();
         await waitFor(() => expect(screen.queryByRole("alert", { name: "Damaged data" })).not.toBeInTheDocument());
+    });
+
+    it("says how to mend damaged data that the Mend button can't write again", async () => {
+        answer({ damagedRows: { count: 2, deletesStopped: true } });
+        mendDamagedRows.mockResolvedValue({ mended: 0, left: 2, needsReset: 1 });
+        renderWithProviders(<StorageCard />);
+        const warning = await screen.findByRole("alert", { name: "Damaged data" });
+        answer({ damagedRows: { count: 2, deletesStopped: true } });
+        fireEvent.click(screen.getByText("Mend"));
+        await waitFor(() => expect(warning).toHaveTextContent(needsResetText(1)));
+        expect(warning).toHaveTextContent("list of entries");
+        for (const step of RESET_STEPS) expect(warning).toHaveTextContent(step);
+        expect(warning).toHaveTextContent(RESET_WARNING);
+        expect(mendResultText({ mended: 0, left: 2, needsReset: 1 })).toBe(
+            "Mended 0 items. 1 item could not be mended now. Try again when this browser is online. " + needsResetText(1)
+        );
     });
 
     it("says what a damaged row that still names its data holds back, and reads a missing count as none", () => {

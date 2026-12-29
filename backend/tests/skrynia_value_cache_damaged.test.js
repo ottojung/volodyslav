@@ -194,9 +194,10 @@ describe("a damaged stub row of a browser database", () => {
         expect(await damagedShown(host)).toEqual({ count: expect.any(Number), deletesStopped: true });
         expect(await valueCache.dropBlob(host.capabilities, shaA, NO_MERGE_RULES)).toMatchObject({ status: "refused" });
 
-        const mended = await valueCache.mendDamagedRows(host.capabilities);
+        const mended = await valueCache.mendDamagedRows(host.capabilities, NO_MERGE_RULES);
         expect(mended.mended).toBeGreaterThan(0);
         expect(mended.left).toBe(0);
+        expect(mended.needsReset).toBe(0);
         expect(await damagedShown(host)).toEqual({ count: 0, deletesStopped: false });
         // The value reads again (fetched back from the cache folder), and deletes go on.
         const values = await skryniaSync.withMaintenanceFetching(host.capabilities, async () => await withDb(host, async (db) =>

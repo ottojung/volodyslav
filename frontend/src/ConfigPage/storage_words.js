@@ -42,14 +42,30 @@ export function damagedRowsText(count, deletesStopped) {
 
 /**
  * What Settings says after a mend.
- * @param {{ mended: number, left: number }} result
+ * @param {{ mended: number, left: number, needsReset: number }} result
  * @returns {string}
  */
 export function mendResultText(result) {
     const mended = result.mended === 1 ? "Mended 1 item." : "Mended " + String(result.mended) + " items.";
-    if (result.left === 0) return mended;
-    return mended + " " + String(result.left) + (result.left === 1 ? " item" : " items") +
+    const later = result.left - result.needsReset;
+    const laterText = later <= 0 ? "" : " " + String(later) + (later === 1 ? " item" : " items") +
         " could not be mended now. Try again when this browser is online.";
+    const resetText = result.needsReset <= 0 ? "" : " " + needsResetText(result.needsReset);
+    return mended + laterText + resetText;
+}
+
+/**
+ * What Settings says of damaged items the Mend button cannot write again: values made of
+ * many changes, such as the entry list, which only the whole history rebuilds.
+ * @param {number} count
+ * @returns {string}
+ */
+export function needsResetText(count) {
+    const one = count === 1;
+    return (one ? "1 item holds" : String(count) + " items hold") +
+        " data made of many changes, such as your list of entries, which mending can't write again from one record. " +
+        "Your entries are not lost: they are in your history. To mend " + (one ? "it" : "them") +
+        ", load everything again into this browser:";
 }
 
 /** What is safe, when everything this browser saved is on vau.place. */

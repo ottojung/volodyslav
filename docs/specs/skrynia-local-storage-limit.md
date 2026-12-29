@@ -659,9 +659,22 @@ mend (`value_cache/mend.js`) writes each damaged row of a replica again from
 its node's current value record, read locally or from its dropped range (the
 cache folder, or this device's published segments), under the exclusive
 lock, after a fresh scan, with nothing new written to a Journal: the row is
-put back to what the Journal already says, as a projection rebuild would. A
-row of the synchronization staging namespace, or of a node with no current
-value, is left and counted. The next scan that finds none lifts it. Nothing else
+put back to what the Journal already says, as a projection rebuild would. The
+lock is let go while dropped ranges are fetched, so the write happens only
+when the row is still damaged and its node's current value record is still the
+one read before (same author and coordinate); otherwise the row is left for
+the next mend (review of Dec 29). A row of the synchronization staging
+namespace, or of a node with no current value, is left and counted. So is a
+row of a node with a merge rule (the entry list `all_events`, the deleted
+entries): its value is what its rule makes of every merge record after its
+selected `ValueEvent`, not that record's payload, so writing the payload would
+put an old value back, the entry list without the entries saved since (review
+of Dec 29). Only a replay of the node's whole history rebuilds it, which no one
+record does and which in a browser is a reset; the mend counts such rows in
+`needsReset`, and Settings says that the entries are in the history and how to
+load everything again into this browser (the reset steps under "Lost items").
+The value itself is not lost there either: its merge records are in the
+Journal, published or about to be. The next scan that finds none lifts it. Nothing else
 about a row counts: a value that holds a key named `stub` anywhere is an
 ordinary value, since the storage layer knows nothing of value shapes (until
 Dec 28 any small row holding the text `"stub":` counted, so such a value
@@ -2137,7 +2150,9 @@ messages) and shows:
   no longer needed is deleted, so storage keeps growing; else only the data
   they point to stays), that mending loses nothing, and a Mend button
   (`storage-mend` message, `value_cache/mend.js`), which says how many it
-  mended and how many could not be mended now.
+  mended, how many could not be mended now, and how many hold data made of
+  many changes (a merge node's value) that only loading everything again
+  mends, with the reset steps for those.
 - **The memory setting** (section "Memory").
 
 The report is counted when Settings opens: it reads the value stubs, the

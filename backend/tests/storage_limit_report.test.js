@@ -18,7 +18,7 @@ const { browserStorage, memoryCaps, skryniaSync, storageLimit } = require("../sr
 const { makeConcreteNodeCache } = require("../src/generators/incremental_graph/lru_cache");
 const registry = require("../src/generators/incremental_graph/journal_store/retained_registry");
 const { fromMinutes } = require("../src/datetime/duration");
-const { makeSkryniaWorld } = require("./skrynia_helpers");
+const { makeSkryniaWorld, NO_MERGE_RULES } = require("./skrynia_helpers");
 const { measureStoredBytes } = require("../src/generators/incremental_graph/database/stored_bytes_recount");
 const { KEPT_LOCAL, bytesOf, capture, openBrowser, sync, switchTo, withDb, withGraph } = require("./storage_limit_helpers");
 
@@ -86,7 +86,7 @@ async function syncedEngine() {
     await capture(a, "2024-01/01/e1/photo.jpg", bytesOf(60000, 1));
     await sync(a);
     switchTo(a);
-    return { world, a, schedule: storageLimit.makeStorageLimitSchedule(a.capabilities, KEPT_LOCAL) };
+    return { world, a, schedule: storageLimit.makeStorageLimitSchedule(a.capabilities, KEPT_LOCAL, NO_MERGE_RULES) };
 }
 
 describe("the storage report", () => {
@@ -130,7 +130,7 @@ describe("the storage report", () => {
         const world = await makeSkryniaWorld();
         const fresh = await openBrowser(world, "fresh", 3000);
         switchTo(fresh);
-        const schedule = storageLimit.makeStorageLimitSchedule(fresh.capabilities, KEPT_LOCAL);
+        const schedule = storageLimit.makeStorageLimitSchedule(fresh.capabilities, KEPT_LOCAL, NO_MERGE_RULES);
         expect((await schedule.report()).counted).toBeUndefined();
         const refused = await schedule.setLimit(1000000).catch((e) => e);
         expect(storageLimit.isStorageLimitUncountedError(refused)).toBe(true);
@@ -358,7 +358,7 @@ describe("the memory setting", () => {
         expect(caps.nodeCacheEntries).toBe(5000);
         expect(memoryCaps.memoryCaps().nodeCacheEntries).toBe(5000);
         memoryCaps.applyMemoryCap(memoryCaps.DEFAULT_MEMORY_CAP_BYTES);
-        const restarted = storageLimit.makeStorageLimitSchedule(a.capabilities, KEPT_LOCAL);
+        const restarted = storageLimit.makeStorageLimitSchedule(a.capabilities, KEPT_LOCAL, NO_MERGE_RULES);
         expect((await restarted.applyMemoryCap()).capBytes).toBe(20000000);
         expect((await restarted.memory()).minimumBytes).toBe(memoryCaps.MINIMUM_MEMORY_CAP_BYTES);
     });

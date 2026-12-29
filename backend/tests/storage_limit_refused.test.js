@@ -12,7 +12,7 @@ jest.doMock("multer", () => require("../src/browser/shims/multer"));
 
 const { skryniaSync, storageLimit } = require("../src/generators/incremental_graph");
 const skrynia = require("../src/skrynia");
-const { makeSkryniaWorld } = require("./skrynia_helpers");
+const { makeSkryniaWorld, NO_MERGE_RULES } = require("./skrynia_helpers");
 const { KEPT_LOCAL, bytesOf, capture, dropPass, openBrowser, sync, switchTo, withGraph } = require("./storage_limit_helpers");
 
 jest.setTimeout(600000);
@@ -41,7 +41,7 @@ describe("a drop pass", () => {
         // Journal ranges and media need no upload to the cache folder; only values wait for the token.
         expect(result.dropped.value.count).toBe(0);
         expect(result.dropped.value.bytes).toBe(0);
-        const schedule = storageLimit.makeStorageLimitSchedule(a.capabilities, KEPT_LOCAL);
+        const schedule = storageLimit.makeStorageLimitSchedule(a.capabilities, KEPT_LOCAL, NO_MERGE_RULES);
         await storageLimit.writeStorageLimit(a.capabilities, 1);
         switchTo(a);
         await schedule.tick();

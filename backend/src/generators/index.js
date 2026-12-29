@@ -35,7 +35,8 @@ function rebuildProjection(capabilities) {
  * @returns {import('./incremental_graph/storage_limit').StorageLimitSchedule}
  */
 function makeDefaultStorageLimitSchedule(capabilities, entrySaveReads) {
-    return storageLimit.makeStorageLimitSchedule(capabilities, valueCache.keptLocalOf(defaultGraphMergeOf(capabilities), entrySaveReads));
+    const mergeOf = defaultGraphMergeOf(capabilities);
+    return storageLimit.makeStorageLimitSchedule(capabilities, valueCache.keptLocalOf(mergeOf, entrySaveReads), mergeOf);
 }
 
 module.exports = {

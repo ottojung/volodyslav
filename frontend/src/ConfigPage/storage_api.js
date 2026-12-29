@@ -41,6 +41,12 @@ import { engineCall } from "../engine/bridge.js";
  */
 
 /**
+ * What a mend did: rows written again, rows still damaged, and how many of those only
+ * loading everything again into this browser mends.
+ * @typedef {{ mended: number, left: number, needsReset: number }} MendResult
+ */
+
+/**
  * Values rows damaged on this device, and whether one of them stops every delete.
  * @typedef {object} DamagedRows
  * @property {number} count
@@ -213,13 +219,18 @@ export async function saveStorageLimit(limitBytes) {
 }
 
 /**
- * Write the damaged values rows again from their records.
- * @returns {Promise<{ mended: number, left: number }>}
+ * Write the damaged values rows again from their records. `needsReset` counts those of
+ * `left` that no one record mends, the rows of values made of many changes.
+ * @returns {Promise<MendResult>}
  */
 export async function mendDamagedRows() {
     const answer = (await ask({ type: "storage-mend" })).mended;
     if (!isRecord(answer)) throw new StorageAnswerError("mend");
-    return { mended: requireNumber(answer, "mended", "mend"), left: requireNumber(answer, "left", "mend") };
+    return {
+        mended: requireNumber(answer, "mended", "mend"),
+        left: requireNumber(answer, "left", "mend"),
+        needsReset: requireNumber(answer, "needsReset", "mend"),
+    };
 }
 
 /** @returns {Promise<MemorySetting>} */
