@@ -4,7 +4,8 @@
  *
  * Vite writes the build itself into `b/<version>/` with that folder as its base, so
  * every file and chunk it loads comes from its own folder. This plugin adds the build's
- * `build.json` there (contract, version, every file, its two entries and the style
+ * `build.json` there (contract, version, every file with the SHA-256 of its bytes as
+ * written, its two entries and the style
  * sheets the screens need), and writes the starter beside it, at the app's root: the
  * starter page and its modules, its service worker (named by a hash of the starter's
  * files, so a new starter is a new service worker), the app manifest, the icons, and a
@@ -38,28 +39,37 @@ function styleSheetsOf(bundle, fileName, seen) {
  * @returns {import('vite').Plugin}
  */
 export function releaseLayout(options) {
-    let buildJson = "";
+    /** @type {{ contract: number, version: string, files: Array<string>, boot: string, main: string, css: Array<string> } | undefined} */
+    let described = undefined;
+    let outDir = "";
     return {
         name: "volodyslav-release-layout",
         apply: "build",
         enforce: "post",
+        configResolved(config) {
+            outDir = path.resolve(config.root, config.build.outDir);
+        },
         generateBundle(_output, bundle) {
             const entry = (name) => Object.values(bundle).find((file) => file.type === "chunk" && file.isEntry && file.name === name);
             const boot = entry("boot");
             const main = entry("main");
             if (boot === undefined || main === undefined) this.error("the browser build needs its boot and main entries");
-            buildJson = JSON.stringify({
+            described = {
                 contract: 1,
                 version: options.version,
                 files: Object.keys(bundle).sort(),
                 boot: boot.fileName,
                 main: main.fileName,
                 css: [...new Set(styleSheetsOf(bundle, main.fileName, new Set()))],
-            });
-            this.emitFile({ type: "asset", fileName: "build.json", source: buildJson });
+            };
         },
         closeBundle() {
             const { appRoot, outRoot, starterDir, publicDir } = options;
+            if (described === undefined) return;
+            // Hashed as written, after every other plugin has had its say on the code.
+            const hashes = Object.fromEntries(described.files.map((file) => [file, createHash("sha256").update(readFileSync(path.join(outDir, file))).digest("hex")]));
+            const buildJson = JSON.stringify({ ...described, hashes });
+            writeFileSync(path.join(outDir, "build.json"), buildJson);
             mkdirSync(outRoot, { recursive: true });
             const files = [
                 ["index.html", readFileSync(path.join(starterDir, "index.html"), "utf8").replaceAll("__APP_ROOT__", appRoot)],
