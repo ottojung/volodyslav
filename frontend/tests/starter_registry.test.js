@@ -5,7 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { buildCacheName, buildFileUrl, download, isComplete, lookForUpdates, parseManifest, prune, readRegistry, registryFromBuilds, writeRegistry } from "../src/starter/registry.js";
+import { CONTRACTS, buildCacheName, buildFileUrl, download, isComplete, lookForUpdates, parseManifest, prune, readRegistry, registryFromBuilds, writeRegistry } from "../src/starter/registry.js";
 import { emptyRegistry } from "../src/starter/choose.js";
 
 /** A minimal `Response`: jsdom has none. */
@@ -124,9 +124,24 @@ describe("a release's build.json", () => {
         expect(parseManifest(unhashed)).toEqual(MANIFEST);
         expect(parseManifest({ ...MANIFEST, hashes: { "boot-1.js": 5 } })).toBeUndefined();
         expect(parseManifest({ ...MANIFEST, contract: 2 })).toBeUndefined();
+        expect(parseManifest({ ...MANIFEST, contract: "1" })).toBeUndefined();
         expect(parseManifest({ ...MANIFEST, version: "" })).toBeUndefined();
         expect(parseManifest({ ...MANIFEST, files: [1] })).toBeUndefined();
         expect(parseManifest("<!DOCTYPE html>")).toBeUndefined();
+    });
+});
+
+describe("the contracts this starter runs", () => {
+    test("are a list, and a build of any contract in it is read", () => {
+        expect(CONTRACTS).toEqual([1]);
+        for (const contract of CONTRACTS) expect(parseManifest({ ...MANIFEST, contract })).toEqual({ ...MANIFEST, contract });
+        CONTRACTS.push(7);
+        try {
+            expect(parseManifest({ ...MANIFEST, contract: 7 })).toEqual({ ...MANIFEST, contract: 7 });
+            expect(parseManifest({ ...MANIFEST, contract: 1 })).toEqual(MANIFEST);
+        } finally {
+            CONTRACTS.pop();
+        }
     });
 });
 
@@ -134,7 +149,7 @@ describe("the registry", () => {
     test("is empty at first, and keeps what is written", async () => {
         const caches = fakeCaches();
         expect(await readRegistry(caches, ROOT)).toEqual(emptyRegistry());
-        const kept = { live: "a", next: "b", failure: { version: "b", reason: "needs-vau-place", detail: "offline", atMillis: 5, midway: true, tries: 0 }, retry: true, wasLive: ["z", "a"] };
+        const kept = { live: "a", next: "b", failure: { version: "b", reason: "needs-vau-place", detail: "offline", atMillis: 5 }, retry: true, wasLive: ["z", "a"] };
         await writeRegistry(caches, ROOT, kept);
         expect(await readRegistry(caches, ROOT)).toEqual(kept);
         await writeRegistry(caches, ROOT, { ...kept, next: undefined, failure: undefined, retry: false });

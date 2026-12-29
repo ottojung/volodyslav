@@ -15,8 +15,11 @@
 
 import { emptyRegistry, isOlder, mayBeNext } from "./choose.js";
 
-/** The contract a build's entries keep with this starter (`contract.js`). */
-export const CONTRACT = 1;
+/**
+ * The contracts this starter runs builds of (`contract.js`): every contract of a build
+ * it may still have to open, so a new starter never drops one.
+ */
+export const CONTRACTS = [1];
 
 const REGISTRY_CACHE = "vy-registry";
 const BUILD_CACHE_PREFIX = "vy-build-";
@@ -88,7 +91,7 @@ export function parseManifest(value) {
     const boot = "boot" in value ? value.boot : undefined;
     const main = "main" in value ? value.main : undefined;
     const css = "css" in value ? value.css : undefined;
-    if (contract !== CONTRACT || typeof version !== "string" || version === "" || !isStringList(files) || hashes === undefined) return undefined;
+    if (typeof contract !== "number" || !CONTRACTS.includes(contract) || typeof version !== "string" || version === "" || !isStringList(files) || hashes === undefined) return undefined;
     if (typeof boot !== "string" || typeof main !== "string" || !isStringList(css)) return undefined;
     return { contract, version, files, hashes, boot, main, css };
 }
@@ -103,9 +106,8 @@ function parseFailure(value) {
     const reason = "reason" in value ? value.reason : undefined;
     const detail = "detail" in value ? value.detail : undefined;
     const atMillis = "atMillis" in value ? value.atMillis : undefined;
-    const tries = "tries" in value && typeof value.tries === "number" ? value.tries : 0;
     if (typeof version !== "string" || typeof reason !== "string" || typeof detail !== "string" || typeof atMillis !== "number") return undefined;
-    return { version, reason, detail, atMillis, midway: "midway" in value && value.midway === true, tries };
+    return { version, reason, detail, atMillis };
 }
 
 /** @param {unknown} value @returns {string | undefined} */

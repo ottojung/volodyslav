@@ -3,7 +3,7 @@
  * answer leads to, for every way a start can go.
  */
 
-import { MAX_INTERRUPTED, MIDWAY_RETRY_MILLIS, RETRY_MILLIS, afterOutcome, beforeAttempt, emptyRegistry, firstAttempt, isOlder, mayBeNext, shouldTryNext, waitingUpdate } from "../src/starter/choose.js";
+import { RETRY_MILLIS, afterOutcome, beforeAttempt, emptyRegistry, firstAttempt, isOlder, mayBeNext, shouldTryNext, waitingUpdate } from "../src/starter/choose.js";
 
 const NOW = 1_000_000_000;
 
@@ -14,7 +14,7 @@ function registry(fields) {
 
 /** @param {string} reason @param {Partial<import('../src/starter/choose.js').Failure>} [fields] */
 function failureOf(reason, fields = {}) {
-    return { version: "b", reason, detail: "", atMillis: NOW - 1, midway: false, tries: 0, ...fields };
+    return { version: "b", reason, detail: "", atMillis: NOW - 1, ...fields };
 }
 
 /**
@@ -48,12 +48,12 @@ function engines(data, how = {}) {
     return (/** @type {import('../src/starter/choose.js').Attempt} */ attempt) => {
         if (how.missing?.includes(attempt.version)) return { kind: "missing", detail: "gone" };
         if (data.stored === undefined || data.stored === attempt.version) return { kind: "open" };
-        if (!attempt.migrateFrom.includes(data.stored)) return { kind: "stayed", storedVersion: data.stored, reason: "other-version", detail: "", midway: false };
+        if (!attempt.migrateFrom.includes(data.stored)) return { kind: "stayed", storedVersion: data.stored, reason: "other-version", detail: "" };
         if (how.crash === "after") { data.stored = attempt.version; return { kind: "crashed", detail: "killed" }; }
         if (how.crash === "before") return { kind: "crashed", detail: "killed" };
-        if (how.failWith !== undefined) return { kind: "stayed", storedVersion: data.stored, reason: how.failWith, detail: "no", midway: false };
+        if (how.failWith !== undefined) return { kind: "stayed", storedVersion: data.stored, reason: how.failWith, detail: "no" };
         if (how.migrates === true) { data.stored = attempt.version; return { kind: "open" }; }
-        return { kind: "stayed", storedVersion: data.stored, reason: "error", detail: "no", midway: false };
+        return { kind: "stayed", storedVersion: data.stored, reason: "error", detail: "no" };
     };
 }
 
@@ -73,7 +73,7 @@ describe("which build a start tries first", () => {
         expect(shouldTryNext(registry({ live: "a", next: "b", failure }), NOW)).toBe(true);
     });
     test("after another failure, once a day, or when the button was pressed", () => {
-        for (const reason of ["error", "incompatible"]) {
+        for (const reason of ["error", "incompatible", "skipped", "interrupted"]) {
             const failure = failureOf(reason);
             expect(shouldTryNext(registry({ live: "a", next: "b", failure }), NOW)).toBe(false);
             expect(shouldTryNext(registry({ live: "a", next: "b", failure }), NOW - 1 + RETRY_MILLIS)).toBe(true);
@@ -84,19 +84,9 @@ describe("which build a start tries first", () => {
         const failure = failureOf("error");
         expect(shouldTryNext(registry({ live: "a", next: "c", failure }), NOW)).toBe(true);
     });
-    test("after vau.place stopped answering during it, an hour later, or when the button was pressed", () => {
-        const failure = failureOf("needs-vau-place", { midway: true });
-        expect(shouldTryNext(registry({ live: "a", next: "b", failure }), NOW)).toBe(false);
-        expect(shouldTryNext(registry({ live: "a", next: "b", failure, retry: true }), NOW)).toBe(true);
-        expect(shouldTryNext(registry({ live: "a", next: "b", failure }), NOW - 1 + MIDWAY_RETRY_MILLIS)).toBe(true);
-    });
-    test("after the tab ended a try, at the next start, and once a day after several in a row", () => {
-        let current = registry({ live: "a", next: "b" });
-        for (let tries = 1; tries <= MAX_INTERRUPTED; tries += 1) {
-            expect(shouldTryNext(current, NOW)).toBe(true);
-            current = beforeAttempt(current, { version: "b", migrateFrom: ["a"], candidate: true }, NOW);
-            expect(current.failure).toMatchObject({ reason: "interrupted", tries });
-        }
+    test("a try the tab ended counts as interrupted from its start, and waits a day", () => {
+        const current = beforeAttempt(registry({ live: "a", next: "b" }), { version: "b", migrateFrom: ["a"], candidate: true }, NOW);
+        expect(current.failure).toEqual({ version: "b", reason: "interrupted", detail: expect.any(String), atMillis: NOW });
         expect(shouldTryNext(current, NOW + 1)).toBe(false);
         expect(shouldTryNext(current, NOW + RETRY_MILLIS)).toBe(true);
         expect(shouldTryNext({ ...current, retry: true }, NOW + 1)).toBe(true);
@@ -183,11 +173,26 @@ describe("a start", () => {
 
     test("a tab closed during the update: the next start knows it as a failure, and still opens the data's build", () => {
         const during = beforeAttempt(registry({ live: "a", next: "b" }), { version: "b", migrateFrom: ["a"], candidate: true }, NOW);
-        expect(during.failure).toMatchObject({ version: "b", reason: "interrupted", tries: 1 });
+        expect(during.failure).toMatchObject({ version: "b", reason: "interrupted" });
         for (const stored of ["a", "b"]) {
             const run = runStart(during, engines({ stored }));
             expect({ step: run.step, live: run.registry.live }).toEqual({ step: { kind: "mount" }, live: stored });
         }
+    });
+
+    test("a skip: the update waits a day, says it was skipped, and the build of the data's version opens", () => {
+        const skipped = (/** @type {string} */ stored) => runStart(registry({ live: "a", next: "b" }), (attempt) => (attempt.candidate ? { kind: "skipped" } : engines({ stored })(attempt)));
+        const before = skipped("a");
+        expect({ step: before.step, live: before.registry.live }).toEqual({ step: { kind: "mount" }, live: "a" });
+        expect(waitingUpdate(before.registry)).toEqual({ version: "b", failure: { version: "b", reason: "skipped", detail: "", atMillis: NOW } });
+        const after = skipped("b");
+        expect({ step: after.step, live: after.registry.live }).toEqual({ step: { kind: "mount" }, live: "b" });
+    });
+
+    test("an update whose files are here but whose entry does not load is a failure of it, and waits a day", () => {
+        const run = runStart(registry({ live: "a", next: "b" }), (attempt) => (attempt.candidate ? { kind: "crashed", detail: "did not load" } : { kind: "open" }));
+        expect(run.registry).toMatchObject({ live: "a", next: "b", failure: { version: "b", reason: "error", detail: "did not load" } });
+        expect(firstAttempt(run.registry, NOW + 1)?.candidate).toBe(false);
     });
 
     test("a download whose files are gone is forgotten, and the live build opens", () => {
@@ -209,8 +214,9 @@ describe("a start", () => {
     });
 
     test("a build that stays away from its own version ends the start", () => {
-        const stubborn = () => ({ kind: "stayed", storedVersion: "a", reason: "error", detail: "no", midway: false });
+        const stubborn = () => ({ kind: "stayed", storedVersion: "a", reason: "error", detail: "no" });
         const run = runStart(registry({ live: "a" }), stubborn);
         expect(run.step.kind).toBe("fail");
+        expect(run.attempts).toHaveLength(1);
     });
 });

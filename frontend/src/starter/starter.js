@@ -6,17 +6,20 @@
  * It takes the Web Lock, so only this tab runs an engine, and holds it for the life of
  * the tab. It tries a waiting update first: the new build's engine migrates from the
  * build the data was last opened with, or stays away and says why; an update that runs
- * long can be skipped, and one that runs too long is stopped. Then it opens the build
- * of the version the data is at, so code and data always match. It mounts that build's
- * screens, records it as `live`, and only then removes builds no longer needed. While
- * the app is open, and also when nothing could start, it downloads a new release beside
- * the running one, which the next start tries (`choose.js`, `registry.js`).
+ * long can be skipped. Then it opens the build of the version the data is at, so code
+ * and data always match. It mounts that build's screens, records it as `live`, and only
+ * then removes builds no longer needed. While the app is open, and also when nothing
+ * could start, it downloads a new release beside the running one, which the next start
+ * tries (`choose.js`, `registry.js`). What it keeps of these is a hint, written as far
+ * as the browser's storage lets it: a start whose writes fail goes on, as the version
+ * stored in the data decides which build opens.
  */
 
 import { afterOutcome, beforeAttempt, firstAttempt } from "./choose.js";
 import { buildFileUrl, fetchManifest, lookForUpdates, readRegistry, registryFromBuilds, writeRegistry } from "./registry.js";
 import { loadEntry } from "./contract.js";
 import { mountBuild, retryUpdate, starterHandle } from "./mount.js";
+import { takeTabLock } from "./lock.js";
 
 /** @typedef {import('./choose.js').Attempt} Attempt */
 /** @typedef {import('./choose.js').Outcome} Outcome */
@@ -24,41 +27,36 @@ import { mountBuild, retryUpdate, starterHandle } from "./mount.js";
 /** @typedef {import('./registry.js').Manifest} Manifest */
 /** @typedef {{ raw: object, terminate: () => void }} Engine */
 
-const LOCK = "volodyslav-engine";
 const CHECK_MILLIS = 60 * 60 * 1000;
-/**
- * The tab that held the lock marks itself in its own `sessionStorage`, so its next page
- * (a reload, the camera and back) waits this long for the lock its last page frees.
- * Any other tab takes the lock only when it is free at once.
- */
-const TAB_MARK = "volodyslav-engine-tab";
-const OWN_TAB_WAIT_MILLIS = 10000;
 /** An update running this long offers "Skip for now". */
 const SKIP_OFFER_MILLIS = 20 * 1000;
-/** An update running this long is stopped, as "Skip for now" stops it. */
-export const UPDATE_LIMIT_MILLIS = 15 * 60 * 1000;
+/** The note that this browser's storage refused a write, shown above the app. */
+const STORAGE_NOTE = "volodyslav-storage-note";
 
 const WORDS = {
     noLocks: "This browser cannot make sure Volodyslav runs in one tab only, so it does not start here. Open it in a current version of Chrome, Firefox or Safari.",
     elsewhere: "Volodyslav is open in another tab. To use it in this tab instead, close the other one, then press the button.",
     useHere: "Use it here",
     noCaches: "This browser cannot keep Volodyslav's files, so it does not start here. Open it in a current version of Chrome, Firefox or Safari.",
-    firstOffline: "Volodyslav could not be fetched from vau.place. Open it once while this browser is online.",
+    firstOffline: "Volodyslav could not be fetched from vau.place. Press Try again once this browser is online.",
     updating: "Updating Volodyslav to a new version…",
     updatingLong: "This is taking a while. You can skip the update for now: this version opens as it is, with every entry, and the update is tried again later.",
     skip: "Skip for now",
-    skipped: "it was skipped for now",
-    stopped: "it ran longer than 15 minutes and was stopped",
+    tryAgain: "Try again",
+    storageFull: "This browser's storage for Volodyslav is full. Volodyslav opens as it is, but it may fail to save new entries, and it cannot download a new version. Free some space on this device, or set a lower storage limit in Settings.",
 };
 
 /** @param {string} version */
 function missingWords(version) {
     return [
-        `This browser's data was last opened by Volodyslav ${version}, and the app's files of that version are not in this browser.`,
-        "Open Volodyslav once while this browser is online, so they are fetched from vau.place. Nothing is opened or changed until then.",
-        "If vau.place does not have them either, the data can be loaded into this browser again: on another owner device, make a restore link that continues this browser; clear this site's data in this browser; open the link here. Anything saved in this browser that never reached vau.place is lost that way.",
+        `This browser's data was last opened by Volodyslav ${version}, and the app's files of that version are neither in this browser nor could be fetched from vau.place.`,
+        "Nothing is opened or changed until they are here. Press Try again once this browser is online, and they are fetched from vau.place.",
+        "Only if vau.place no longer has them: the data can be loaded into this browser again from another owner device, with a restore link, after clearing this site's data here. Clearing this site's data deletes every entry saved in this browser that has not reached vau.place yet, so do it only when the restore link is ready.",
     ];
 }
+
+/** The button that starts the app again in a fresh page. */
+const TRY_AGAIN = { label: WORDS.tryAgain, onClick: () => globalThis.location.reload() };
 
 function nowMillis() {
     return performance.timeOrigin + performance.now();
@@ -68,6 +66,40 @@ function nowMillis() {
 function appRoot() {
     const meta = document.querySelector('meta[name="volodyslav-root"]');
     return new URL(meta?.getAttribute("content") ?? "/", globalThis.location.href);
+}
+
+/** @param {unknown} error */
+function isQuotaError(error) {
+    return error !== null && typeof error === "object" && "name" in error && error.name === "QuotaExceededError";
+}
+
+/**
+ * Say above the app that this browser's storage refused a write, once.
+ * @param {HTMLElement} element
+ * @param {unknown} error
+ */
+function noteStorage(element, error) {
+    if (document.getElementById(STORAGE_NOTE) !== null) return;
+    const note = document.createElement("p");
+    note.id = STORAGE_NOTE;
+    note.setAttribute("role", "status");
+    note.textContent = isQuotaError(error) ? WORDS.storageFull : `Volodyslav could not write to this browser's storage (${String(error)}). It opens as it is, but it may not keep what it learned about updates.`;
+    element.before(note);
+}
+
+/**
+ * Keep the registry as far as the storage lets it, and say so when it does not.
+ * @param {HTMLElement} element
+ * @param {URL} root
+ * @param {Registry} registry
+ */
+async function keepRegistry(element, root, registry) {
+    await writeRegistry(caches, root, registry).catch((error) => noteStorage(element, error));
+}
+
+/** Whether this page is the camera hop's, which a photo in progress loads. */
+function cameraHop() {
+    return new URL(globalThis.location.href).searchParams.has("request_identifier");
 }
 
 /**
@@ -90,46 +122,6 @@ function show(element, paragraphs, button) {
     }
 }
 
-/** Whether this tab's last page held the lock. */
-function heldByThisTab() {
-    try { return globalThis.sessionStorage?.getItem(TAB_MARK) === "1"; } catch { return false; }
-}
-
-/** @param {boolean} held */
-function markTab(held) {
-    try {
-        if (held) globalThis.sessionStorage?.setItem(TAB_MARK, "1");
-        else globalThis.sessionStorage?.removeItem(TAB_MARK);
-    } catch {
-        // A browser that keeps no session storage only waits for no lock.
-    }
-}
-
-/**
- * Take the lock and keep it for as long as this tab lives: at once, or within
- * `waitMillis`; `false` when another tab holds it.
- * @param {LockManager} locks
- * @param {number} waitMillis
- * @returns {Promise<boolean>}
- */
-function takeLock(locks, waitMillis) {
-    return new Promise((resolve) => {
-        /** @param {Lock | null} lock */
-        const hold = (lock) => {
-            if (lock === null) { resolve(false); return undefined; }
-            resolve(true);
-            return new Promise(() => {});
-        };
-        if (waitMillis === 0) {
-            locks.request(LOCK, { ifAvailable: true }, hold).catch(() => resolve(false));
-            return;
-        }
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), waitMillis);
-        locks.request(LOCK, { signal: controller.signal }, (lock) => { clearTimeout(timer); return hold(lock); }).catch(() => resolve(false));
-    });
-}
-
 /**
  * The engine an entry's `openEngine` gave, and what it answered.
  * @param {unknown} engine
@@ -149,8 +141,7 @@ function readEngine(engine) {
     if (answer.status === "open") return { engine: handle, outcome: { kind: "open" } };
     if (answer.status === "stayed") {
         const stored = text("storedVersion");
-        const midway = "midway" in answer && answer.midway === true;
-        return { engine: handle, outcome: { kind: "stayed", storedVersion: stored === "" ? undefined : stored, reason: text("reason"), detail: text("detail"), midway } };
+        return { engine: handle, outcome: { kind: "stayed", storedVersion: stored === "" ? undefined : stored, reason: text("reason"), detail: text("detail") } };
     }
     return { engine: handle, outcome: { kind: "crashed", detail: text("detail") || "The engine stopped." } };
 }
@@ -169,13 +160,15 @@ async function tryBuild(root, attempt, signal) {
     if (manifest === undefined || manifest.version !== version) {
         return { engine: undefined, manifest: undefined, outcome: { kind: "missing", detail: `The files of ${version} are not here.` } };
     }
+    // Its files are here or on vau.place, so an entry that does not load is a fault of
+    // the build, which counts as its failure, not as files missing.
     let openEngine;
     try {
         openEngine = (await loadEntry(document, buildFileUrl(root, version, manifest.boot), "boot", version))["openEngine"];
     } catch (error) {
-        return { engine: undefined, manifest, outcome: { kind: "missing", detail: String(error) } };
+        return { engine: undefined, manifest, outcome: { kind: "crashed", detail: `The app's files of ${version} did not load (${String(error)}).` } };
     }
-    if (typeof openEngine !== "function") return { engine: undefined, manifest, outcome: { kind: "missing", detail: "No engine." } };
+    if (typeof openEngine !== "function") return { engine: undefined, manifest, outcome: { kind: "crashed", detail: `The app's files of ${version} start no engine.` } };
     /** @type {unknown} */
     const engine = await Promise.resolve(openEngine(attempt.migrateFrom, signal)).catch((error) => ({ answer: { status: "crashed", detail: String(error) }, terminate: undefined }));
     return { ...readEngine(engine), manifest };
@@ -183,9 +176,9 @@ async function tryBuild(root, attempt, signal) {
 
 /**
  * Try a build, and an update with a way out: after a while "Skip for now" ends its
- * worker, and after `UPDATE_LIMIT_MILLIS` the starter does. Either is safe: the switch
- * to the new version is one write, made or not, and the next build tried opens the
- * data at whichever version it is.
+ * worker. That is safe whenever it happens: the switch to the new version is one write,
+ * made or not, and the next build tried opens the data at whichever version it is. An
+ * update has no time limit of its own, as a long migration on a slow phone is no fault.
  * @param {HTMLElement} element
  * @param {URL} root
  * @param {Attempt} attempt
@@ -194,21 +187,18 @@ async function tryBuild(root, attempt, signal) {
 async function tryWithWayOut(element, root, attempt) {
     const controller = new AbortController();
     if (!attempt.candidate) return await tryBuild(root, attempt, controller.signal);
-    let why = WORDS.stopped;
     let done = false;
     show(element, [WORDS.updating]);
     const offer = setTimeout(() => {
-        show(element, [WORDS.updating, WORDS.updatingLong], { label: WORDS.skip, onClick: () => { if (!done) { why = WORDS.skipped; controller.abort(); } } });
+        show(element, [WORDS.updating, WORDS.updatingLong], { label: WORDS.skip, onClick: () => { if (!done) controller.abort(); } });
     }, SKIP_OFFER_MILLIS);
-    const limit = setTimeout(() => controller.abort(), UPDATE_LIMIT_MILLIS);
     try {
         const tried = await tryBuild(root, attempt, controller.signal);
-        if (controller.signal.aborted && tried.outcome.kind === "crashed") return { ...tried, outcome: { kind: "crashed", detail: why } };
+        if (controller.signal.aborted && tried.outcome.kind === "crashed") return { ...tried, outcome: { kind: "skipped" } };
         return tried;
     } finally {
         done = true;
         clearTimeout(offer);
-        clearTimeout(limit);
     }
 }
 
@@ -226,10 +216,13 @@ function keepLooking(element, root, state, how) {
         if (failure === undefined) return;
         const update = firstAttempt({ ...state.registry, retry: true }, nowMillis());
         const words = update?.candidate === true ? [failure, `Volodyslav ${update.version} is downloaded, and is tried when you start again.`] : [failure];
-        show(element, words, { label: "Try again", onClick: () => { retryUpdate(state, root).catch(() => globalThis.location.reload()); } });
+        show(element, words, { label: WORDS.tryAgain, onClick: () => { retryUpdate(state, root).catch(() => globalThis.location.reload()); } });
     };
     say();
-    const look = () => { lookForUpdates(caches, fetch, root, state, { prune: how.prune }).then(say, () => undefined); };
+    // Offline a look fails at once; only a full storage is worth a word.
+    const look = () => {
+        lookForUpdates(caches, fetch, root, state, { prune: how.prune }).then(say, (error) => { if (isQuotaError(error)) noteStorage(element, error); });
+    };
     look();
     setInterval(look, CHECK_MILLIS);
 }
@@ -238,12 +231,13 @@ async function start() {
     const element = document.getElementById("root");
     if (element === null) return;
     const root = appRoot();
-    globalThis.navigator.serviceWorker?.register(new URL("sw.js", root).href, { scope: root.pathname, updateViaCache: "none" }).catch(() => undefined);
+    // Every start asks for a new starter, so a fixed one is fetched at once.
+    globalThis.navigator.serviceWorker?.register(new URL("sw.js", root).href, { scope: root.pathname, updateViaCache: "none" })
+        .then((registration) => registration.update()).catch(() => undefined);
     const locks = globalThis.navigator.locks;
     if (locks === undefined || typeof locks.request !== "function") { show(element, [WORDS.noLocks]); return; }
     if (globalThis.caches === undefined) { show(element, [WORDS.noCaches]); return; }
-    const held = await takeLock(locks, heldByThisTab() ? OWN_TAB_WAIT_MILLIS : 0);
-    markTab(held);
+    const held = await takeTabLock(locks);
     if (!held) {
         // This tab waits for no lock, so it never takes the app from a tab in use.
         show(element, [WORDS.elsewhere], { label: WORDS.useHere, onClick: () => globalThis.location.reload() });
@@ -253,9 +247,12 @@ async function start() {
     const stored = await readRegistry(caches, root);
     const state = { registry: stored.live === undefined && stored.next === undefined ? await registryFromBuilds(caches, root) : stored };
     let attempt = firstAttempt(state.registry, nowMillis());
+    // The camera hop loads a page in the middle of a photo, which opens the data's
+    // build as it is; the update waits for a start of its own.
+    if (attempt?.candidate === true && cameraHop()) attempt = { version: state.registry.live ?? attempt.version, migrateFrom: [], candidate: false };
     if (attempt === undefined) {
         const newest = await fetchManifest(fetch, new URL("build.json", root).href);
-        if (newest === undefined) { show(element, [WORDS.firstOffline]); return; }
+        if (newest === undefined) { show(element, [WORDS.firstOffline], TRY_AGAIN); return; }
         attempt = { version: newest.version, migrateFrom: [], candidate: false };
     }
     /** @type {Array<Attempt>} */
@@ -263,11 +260,11 @@ async function start() {
     for (;;) {
         attempts.push(attempt);
         state.registry = beforeAttempt(state.registry, attempt, nowMillis());
-        await writeRegistry(caches, root, state.registry);
+        await keepRegistry(element, root, state.registry);
         const tried = await tryWithWayOut(element, root, attempt);
         const { registry, step } = afterOutcome(state.registry, attempts, tried.outcome, nowMillis());
         state.registry = registry;
-        await writeRegistry(caches, root, state.registry);
+        await keepRegistry(element, root, state.registry);
         if (step.kind === "mount" && tried.manifest !== undefined && tried.engine !== undefined) {
             const failed = await mountBuild(element, root, tried.manifest, tried.engine.raw, starterHandle(state, root)).then(() => undefined, (error) => error);
             // The data's build is live whether or not its screens load, so a fixed
@@ -277,13 +274,15 @@ async function start() {
         }
         tried.engine?.terminate();
         if (step.kind === "try") { attempt = step.attempt; continue; }
-        if (step.kind === "missing") { show(element, missingWords(step.version)); return; }
+        if (step.kind === "missing") { show(element, missingWords(step.version), TRY_AGAIN); return; }
         keepLooking(element, root, state, { failure: "Volodyslav could not start: " + (step.kind === "fail" ? step.detail : "the app's files did not load."), prune: false });
         return;
     }
 }
 
+// The page's own fallback (`index.html`) stands aside once this module runs.
+document.documentElement.dataset["starter"] = "running";
 start().catch((error) => {
     const element = document.getElementById("root");
-    if (element !== null) show(element, ["Volodyslav could not start: " + String(error)], { label: "Try again", onClick: () => globalThis.location.reload() });
+    if (element !== null) show(element, ["Volodyslav could not start: " + String(error)], TRY_AGAIN);
 });

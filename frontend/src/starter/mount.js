@@ -34,13 +34,14 @@ export async function mountBuild(element, root, manifest, engine, starter) {
 }
 
 /**
- * Start the app again, trying the waiting update whatever its last try said.
+ * Start the app again, trying the waiting update whatever its last try said; with the
+ * storage full it starts again all the same.
  * @param {{ registry: Registry }} state
  * @param {URL} root
  */
 export async function retryUpdate(state, root) {
     state.registry = { ...state.registry, retry: true };
-    await writeRegistry(caches, root, state.registry);
+    await writeRegistry(caches, root, state.registry).catch(() => undefined);
     globalThis.location.reload();
 }
 

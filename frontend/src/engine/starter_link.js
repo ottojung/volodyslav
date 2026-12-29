@@ -7,7 +7,7 @@
 /**
  * @typedef {object} WaitingUpdate
  * @property {string} version
- * @property {{ reason: string, detail: string, atMillis: number, midway: boolean, tries: number } | undefined} failure
+ * @property {{ reason: string, detail: string, atMillis: number } | undefined} failure
  */
 
 /** @type {unknown} */
@@ -44,9 +44,7 @@ export function waitingUpdate() {
     const reason = "reason" in failure && typeof failure.reason === "string" ? failure.reason : "error";
     const detail = "detail" in failure && typeof failure.detail === "string" ? failure.detail : "";
     const atMillis = "atMillis" in failure && typeof failure.atMillis === "number" ? failure.atMillis : 0;
-    const midway = "midway" in failure && failure.midway === true;
-    const tries = "tries" in failure && typeof failure.tries === "number" ? failure.tries : 0;
-    return { version: update.version, failure: { reason, detail, atMillis, midway, tries } };
+    return { version: update.version, failure: { reason, detail, atMillis } };
 }
 
 /** Start the app again, trying the waiting update whatever the last try said. */

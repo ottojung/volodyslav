@@ -279,11 +279,26 @@ swapped if the update failed.
 - **The starter** belongs to no build and never touches the data: the page
   `index.html` with `starter.js`, `choose.js` (its choices, with no input or
   output of their own), `registry.js` (Cache Storage), `mount.js` (the
-  screens and what they learn of the starter) and `contract.js` (how an
-  entry announces itself), and the service worker `sw.js`, which stores the
-  starter's files past the HTTP cache (`cache: "reload"`), so a new starter
-  never keeps an older copy of one. It keeps two slots in `vy-registry`:
-  `live`, the build the data was last opened with, and `next`, the newest
+  screens and what they learn of the starter), `contract.js` (how an
+  entry announces itself; an entry loaded once in a page answers what it
+  announced then, as a module runs once per page) and `lock.js` (the Web
+  Lock), and the service worker `sw.js`. The release step lists every other
+  starter file in `sw.js` with the SHA-256 of its bytes as written, and
+  names its cache by a hash of that list; the worker installs only once
+  every file it fetched past the HTTP cache (`cache: "reload"`) matches its
+  hash. So a release published halfway, serving files of two starters, is
+  never installed: the old worker keeps serving the old starter, and the
+  browser tries the new one at a later start. (Chosen over bundling the
+  starter into one file: the list also covers `index.html`, the manifest
+  and the icons, and it replaced the second file list `sw.js` kept.) Every
+  start also asks the browser to look for a new worker. If the starter never
+  runs, because a file of it is broken or missing, `index.html` itself shows
+  after a script error or eight seconds that Volodyslav did not start, with
+  "Try again", asks for a new worker at once, and reloads as soon as one
+  takes over, so a fixed starter is taken in the same visit. Until the
+  starter shows anything the page says "Starting Volodyslav…", also during
+  the lock wait of a reload and in a duplicated tab. It keeps two slots in
+  `vy-registry`: `live`, the build the data was last opened with, and `next`, the newest
   complete download, and the list of every version that was ever live. If
   the registry is gone, it is made again from the complete build caches
   there, the newest as `live`: its engine opens only its own version or
@@ -297,12 +312,16 @@ swapped if the update failed.
   2. If an update waits and is due (retries, below), it loads `next`'s `boot`
      and asks its engine to open with `migrateFrom: [live]`
      (`openEngine(migrateFrom, signal)`). While it runs the page says
-     "Updating Volodyslav…"; after twenty seconds it offers "Skip for now",
-     and after fifteen minutes the starter stops it the same way: the
-     signal ends the update's worker, and the starter opens the build of the
-     version the data is at. That is safe whenever it happens, as the switch
-     is one write, made or not. A stopped update counts as a failure
-     (retries, below). The engine reads
+     "Updating Volodyslav…"; after twenty seconds it offers "Skip for now":
+     the signal ends the update's worker, and the starter opens the build of
+     the version the data is at, in the same page (the update's entry, loaded
+     already, is not loaded again). That is safe whenever it happens, as the
+     switch is one write, made or not. A skipped update counts as a failure
+     (retries, below). The starter sets no time limit of its own, as a long
+     but valid migration on a slow phone is no failure. The page the camera
+     hop loads in the middle of a photo (its address has
+     `request_identifier`) tries no update: it opens the data's build as it
+     is. The engine reads
      the stored version (`readStoredVersion`, the root database alone, no
      graph) and opens at its own version or with no database; migrates from
      a listed version; and otherwise stays away, writes nothing, and answers
@@ -313,7 +332,11 @@ swapped if the update failed.
      and set up its log in the virtual file system all builds share.
   3. If the engine stays away, its worker dies, or the build's files are
      missing, the starter ends that worker and opens the build of the stored
-     version, with nothing to migrate from. That version is recorded as
+     version, with nothing to migrate from. A build whose `build.json` is
+     here or on vau.place but whose entry does not load is a fault of that
+     build: it counts as its failure (an update waits a day; the data's own
+     build says it could not start, with "Try again"), never as files
+     missing. That version is recorded as
      `live` as soon as an engine answers it, whether or not its build then
      opens, so a later update migrates from it. After a crash at any point
      the next start does the same, so code and data always match.
@@ -335,27 +358,43 @@ swapped if the update failed.
      both names have the same tag; other names are not ordered, and only
      the list of versions ever live refuses them.
   6. A browser with no database yet starts the newest build.
-- **Retries** (Lemko's picks, Dec 29). Before a migration that may need
-  vau.place, because the data holds a dropped Journal range or a dropped
-  value, the engine asks vau.place one small question with a five-second
-  limit, and none at all when the browser knows it is offline, so an
-  offline start doesn't run most of a migration first. After that check
-  failed, the update is tried at every start. After vau.place answered the
-  check and then stopped answering during the migration (the answer's
-  `midway`), it waits an hour. A try the tab or browser ended (recorded as
-  `interrupted` before the try begins) is tried again at the next start, up
-  to three in a row. After any other failure (no migration from the stored
-  version, an error, a crash, a skipped or stopped try, three interrupted
-  tries in a row) it is tried at most once a day. "Try the update again" in
-  Settings, or "Try again" on the page that says nothing could start,
-  tries it at once. Settings shows plainly that an update
+- **Retries** (Lemko's picks, Dec 29, simplified after review). Before a
+  migration that may need vau.place, because the data holds a dropped
+  Journal range or a dropped value, the engine asks vau.place one small
+  question with a five-second limit, and none at all when the browser knows
+  it is offline, so an offline start doesn't run most of a migration first.
+  After a try failed for want of vau.place, the check's or during the
+  migration, the update is tried at every start. After any other failure
+  (no migration from the stored version, an error, a crash, an entry that
+  does not load, a skip, a try the tab or browser ended, which is recorded
+  as `interrupted` before the try begins) it is tried once a day. "Try the
+  update again" in Settings, or "Try again" on the page that says nothing
+  could start, tries it at once. Settings shows plainly that an update
   waits and why it hasn't started (`frontend/src/ConfigPage/UpdateCard.jsx`).
+  A start tries at most three builds: the update, the build the registry
+  names, and the build of the version the data is at; it never opens the
+  same build twice with nothing to migrate from.
+- **Storage full.** What the starter keeps in `vy-registry` is a hint, and
+  its writes are best-effort: when one fails (a full quota), the start goes
+  on, the build of the stored version still opens, and a note above the app
+  says plainly that this browser's storage is full and what it means. A
+  look for updates that fails on the quota says the same. An update tried
+  then fails before its switch (the old replica stays active), or goes
+  through; either way the build that opens matches the stored version.
+- **A screen that throws.** The screens of a browser build render inside an
+  error boundary (`frontend/src/ScreenGuard.jsx`): a screen that throws as
+  it renders shows the error in plain words with "Try again", which starts
+  the app again and tries a downloaded update whatever its last try said.
 - **A lost build** (Lemko's pick, Dec 29). The live build's files stay in
   their cache until a newer build is live. If the stored version's build is
   missing here, the starter fetches `b/<version>/` from vau.place; if it
-  can't, it says plainly that the app's files for this data are missing,
-  gives the reset steps (a restore link from another owner device), and
-  opens nothing: it never opens the data with another build.
+  can't (its `build.json` is neither here nor could be fetched), it says so
+  plainly and opens nothing, with "Try again" first; only then the reset
+  steps (a restore link from another owner device), saying plainly that
+  clearing this site's data deletes every entry saved in this browser that
+  has not reached vau.place yet. It never opens the data with another
+  build. The first visit offline and every other page that says nothing
+  could start have "Try again" too.
 - **For the release step**: vau.place must keep every earlier release's
   `b/<version>/` folder published, and a release never goes back to an
   older version. The starter refuses a version that was live here or is
@@ -368,10 +407,13 @@ swapped if the update failed.
      `migration_runner.js` runs each edge with a cutover of its own, so a
      chain of two edges failing on the second would leave a middle version
      that no build opens. A future chain builds every edge in the inactive
-     replica and flips once.
+     replica and flips once. `browser_update_cuts_over_once.test.js` checks
+     that a browser update moves the replica pointer in one write.
   2. Shared state outside the replica has no version: the settings files,
      the transport store, the cache folder, the `blobs` table and its counts,
-     the stored-byte counters, access times and `_meta`. A release keeps
+     the stored-byte counters, access times, `_meta`, and the photo store
+     (the `PhotoStorage` IndexedDB database the camera hop writes and the
+     page it returns to reads, which a later build may read too). A release keeps
      reading earlier formats there, and the root database stays openable by
      earlier builds as far as reading the stored version.
   3. After the switch there is no local way back: the old replica is cleared.
@@ -379,7 +421,9 @@ swapped if the update failed.
      new version and a fixed release opens it.
   4. The starter is the one piece that updates outside this rule (its service
      worker takes over at once). It is safe because it never touches the
-     data and keeps understanding every contract of the builds still cached.
+     data, keeps understanding every contract of the builds still cached
+     (`CONTRACTS` in `registry.js` is a list), and installs only whole, every
+     file matching its hash.
 - **Assumed**: no browser has the vau.place browser build installed yet (its
   release waits for Lemko's word), so none runs the earlier, workbox-based
   service worker, which replaced the build in place.
@@ -395,7 +439,8 @@ swapped if the update failed.
   `stored_version_dropped_value.test.js` (which data holds a dropped value),
   `browser_engine_open_crash.test.js` (a crash at every write of an update:
   the next start opens the stored version's build, every entry kept, and the
-  update goes through on its next try), and in the frontend
-  `starter_choose`, `starter_registry`, `starter_sw` and `starter_page`.
+  update goes through on its next try), `browser_update_cuts_over_once.test.js`,
+  and in the frontend `starter_choose`, `starter_registry`, `starter_sw`,
+  `starter_page`, `UpdateCard` and `ScreenGuard`.
   The two-build headless-browser scenarios run outside the repository
   ([skrynia-testing.md](skrynia-testing.md)).

@@ -15,6 +15,15 @@
 const ANNOUNCED = "volodyslav-build-announced";
 
 /**
+ * What each entry announced, by its address. A module script runs once per document,
+ * so a second script of the same address announces nothing: an entry loaded again in
+ * the same start, as a build tried as an update and then opened as the data's build,
+ * gets what it announced the first time.
+ * @type {Map<string, Promise<Record<string, unknown>>>}
+ */
+const loaded = new Map();
+
+/**
  * Announce an entry of the build at `version`; it runs as the entry module loads.
  * @param {'boot' | 'main'} kind
  * @param {string} version
@@ -26,7 +35,8 @@ export function announce(kind, version, exports) {
 
 /**
  * Load the entry at `url` and answer what it announced, or fail when it cannot be
- * loaded or announces nothing for `kind` and `version`.
+ * loaded or announces nothing for `kind` and `version`. An entry already loaded in this
+ * document answers what it announced then.
  * @param {Document} document
  * @param {string} url
  * @param {'boot' | 'main'} kind
@@ -34,6 +44,21 @@ export function announce(kind, version, exports) {
  * @returns {Promise<Record<string, unknown>>}
  */
 export function loadEntry(document, url, kind, version) {
+    const known = loaded.get(url);
+    if (known !== undefined) return known;
+    const loading = loadOnce(document, url, kind, version);
+    loaded.set(url, loading);
+    return loading;
+}
+
+/**
+ * @param {Document} document
+ * @param {string} url
+ * @param {'boot' | 'main'} kind
+ * @param {string} version
+ * @returns {Promise<Record<string, unknown>>}
+ */
+function loadOnce(document, url, kind, version) {
     return new Promise((resolve, reject) => {
         /** @type {Record<string, unknown> | undefined} */
         let announced = undefined;

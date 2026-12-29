@@ -14,27 +14,16 @@
 /** How long after a failure that is not for want of vau.place an update waits. */
 export const RETRY_MILLIS = 24 * 60 * 60 * 1000;
 
-/** How long an update waits after vau.place stopped answering in the middle of it. */
-export const MIDWAY_RETRY_MILLIS = 60 * 60 * 1000;
-
-/** How many tries of an update in a row may end with the tab before it waits a day. */
-export const MAX_INTERRUPTED = 3;
-
-/** At most this many builds are tried in one start. */
-const MAX_ATTEMPTS = 4;
-
 /**
  * Why the last try of an update did not open it (`backend/src/browser/engine_open.js`):
  * `needs-vau-place`, `incompatible` or `error` as the engine or the starter answered,
- * or `interrupted` while it ran, as the tab may close before any answer.
+ * `skipped` when "Skip for now" ended it, or `interrupted` while it ran, as the tab may
+ * close before any answer.
  * @typedef {object} Failure
  * @property {string} version - The build that was tried.
- * @property {string} reason - `needs-vau-place`, `incompatible`, `error` or `interrupted`.
+ * @property {string} reason - `needs-vau-place`, `incompatible`, `error`, `skipped` or `interrupted`.
  * @property {string} detail
  * @property {number} atMillis
- * @property {boolean} midway - For `needs-vau-place`: vau.place answered the check
- *   before the migration, and stopped answering during it.
- * @property {number} tries - For `interrupted`: how many tries in a row ended so.
  */
 
 /**
@@ -55,9 +44,10 @@ const MAX_ATTEMPTS = 4;
 
 /**
  * What came of an attempt: the engine opened; it stayed away, with the version the
- * data is stored at; its worker died, gave no answer or was stopped; or the build's
- * files could not be loaded.
- * @typedef {{ kind: 'open' } | { kind: 'stayed', storedVersion: string | undefined, reason: string, detail: string, midway: boolean } | { kind: 'crashed', detail: string } | { kind: 'missing', detail: string }} Outcome
+ * data is stored at; its worker died or gave no answer, or the build's entry did not
+ * load although its files are here; "Skip for now" ended it; or the build's files are
+ * neither here nor on vau.place.
+ * @typedef {{ kind: 'open' } | { kind: 'stayed', storedVersion: string | undefined, reason: string, detail: string } | { kind: 'crashed', detail: string } | { kind: 'skipped' } | { kind: 'missing', detail: string }} Outcome
  */
 
 /**
@@ -111,9 +101,8 @@ export function mayBeNext(registry, version) {
 
 /**
  * Whether `next` is to be tried now: when it was not tried, or the button was pressed;
- * at every start after the check for vau.place failed; an hour after vau.place stopped
- * answering during it; at the next start after the tab ended a try, up to
- * `MAX_INTERRUPTED` in a row; and after any other failure, once a day.
+ * at every start after it failed for want of vau.place; and after any other failure
+ * (a skip and a try the tab ended included), once a day.
  * @param {Registry} registry
  * @param {number} nowMillis
  * @returns {boolean}
@@ -122,10 +111,7 @@ export function shouldTryNext(registry, nowMillis) {
     const { next, failure } = registry;
     if (next === undefined || !mayBeNext(registry, next)) return false;
     if (failure === undefined || failure.version !== next || registry.retry) return true;
-    const waited = nowMillis - failure.atMillis;
-    if (failure.reason === "needs-vau-place") return !failure.midway || waited >= MIDWAY_RETRY_MILLIS;
-    if (failure.reason === "interrupted" && failure.tries < MAX_INTERRUPTED) return true;
-    return waited >= RETRY_MILLIS;
+    return failure.reason === "needs-vau-place" || nowMillis - failure.atMillis >= RETRY_MILLIS;
 }
 
 /**
@@ -153,11 +139,8 @@ export function firstAttempt(registry, nowMillis) {
  */
 export function beforeAttempt(registry, attempt, nowMillis) {
     if (!attempt.candidate) return registry;
-    const before = registry.failure;
-    const tries = before !== undefined && before.version === attempt.version && before.reason === "interrupted" ? before.tries + 1 : 1;
     const detail = "The update stopped before it finished: the tab closed or the browser stopped during it.";
-    const failure = { version: attempt.version, reason: "interrupted", detail, atMillis: nowMillis, midway: false, tries };
-    return { ...registry, failure, retry: false };
+    return { ...registry, failure: { version: attempt.version, reason: "interrupted", detail, atMillis: nowMillis }, retry: false };
 }
 
 /**
@@ -172,13 +155,16 @@ function withLive(registry, version) {
 }
 
 /**
+ * Open the build of `attempt`, unless this start already tried it with nothing to
+ * migrate from. An engine opens its own version or answers the one the data is at, so
+ * a start tries at most three builds: the update, the build the registry names, and
+ * the build of the version the data is at.
  * @param {Array<Attempt>} attempts
  * @param {Attempt} attempt
  * @returns {Step}
  */
-function tryUnlessTried(attempts, attempt) {
-    const tried = attempts.some((other) => other.version === attempt.version && other.migrateFrom.length === 0);
-    if (tried || attempts.length >= MAX_ATTEMPTS) {
+function tryOpening(attempts, attempt) {
+    if (attempts.some((other) => other.version === attempt.version && other.migrateFrom.length === 0)) {
         return { kind: "fail", detail: `The app's files of version ${attempt.version} did not open its data.` };
     }
     return { kind: "try", attempt };
@@ -215,25 +201,27 @@ export function afterOutcome(registry, attempts, outcome, nowMillis) {
         // the update: its build opens it, and the update is tried from there next time.
         const failure = !candidate ? registry.failure
             : outcome.reason === "other-version" ? failureBesides(registry, version)
-                : { version, reason: outcome.reason, detail: outcome.detail, atMillis: nowMillis, midway: outcome.midway, tries: 0 };
+                : { version, reason: outcome.reason, detail: outcome.detail, atMillis: nowMillis };
         const after = { ...registry, failure };
         if (outcome.storedVersion === undefined) return { registry: after, step: { kind: "fail", detail: outcome.detail } };
         // The data is at that version: it is live here whether or not its build opens,
         // so a later update migrates from it.
-        return { registry: withLive(after, outcome.storedVersion), step: tryUnlessTried(attempts, { version: outcome.storedVersion, migrateFrom: [], candidate: false }) };
+        return { registry: withLive(after, outcome.storedVersion), step: tryOpening(attempts, { version: outcome.storedVersion, migrateFrom: [], candidate: false }) };
     }
-    if (outcome.kind === "crashed") {
-        if (!candidate) return { registry, step: { kind: "fail", detail: outcome.detail } };
-        // Whether the switch was made before the crash is read by a build that opens
-        // only its own version: it opens, or answers the version the data is at.
-        const failure = { version, reason: "error", detail: outcome.detail, atMillis: nowMillis, midway: false, tries: 0 };
-        return { registry: { ...registry, failure }, step: tryUnlessTried(attempts, { version: registry.live ?? version, migrateFrom: [], candidate: false }) };
+    if (outcome.kind === "crashed" || outcome.kind === "skipped") {
+        const detail = outcome.kind === "crashed" ? outcome.detail : "";
+        if (!candidate) return { registry, step: { kind: "fail", detail } };
+        // Whether the switch was made before the crash or the skip is read by a build
+        // that opens only its own version: it opens, or answers the version the data is
+        // at.
+        const failure = { version, reason: outcome.kind === "skipped" ? "skipped" : "error", detail, atMillis: nowMillis };
+        return { registry: { ...registry, failure }, step: tryOpening(attempts, { version: registry.live ?? version, migrateFrom: [], candidate: false }) };
     }
     if (!candidate) return { registry, step: { kind: "missing", version } };
     // A download whose files are gone is fetched again by the next look for updates.
     const after = { ...registry, next: undefined, failure: failureBesides(registry, version) };
     if (registry.live === undefined) return { registry: after, step: { kind: "fail", detail: outcome.detail } };
-    return { registry: after, step: tryUnlessTried(attempts, { version: registry.live, migrateFrom: [], candidate: false }) };
+    return { registry: after, step: tryOpening(attempts, { version: registry.live, migrateFrom: [], candidate: false }) };
 }
 
 /**
