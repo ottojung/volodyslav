@@ -1,0 +1,39 @@
+import React from "react";
+import { screen, fireEvent, waitFor } from "@testing-library/react";
+import "@testing-library/jest-dom";
+import { renderWithProviders } from "./renderWithProviders.jsx";
+import { UpdateCard, updateWords } from "../src/ConfigPage/UpdateCard.jsx";
+import { linkStarter } from "../src/engine/starter_link.js";
+
+/**
+ * Settings shows plainly that an update waits and why it hasn't started, and its
+ * button tries it again (`docs/specs/skrynia-browser-runtime.md`, "An update is one
+ * switch").
+ */
+describe("UpdateCard", () => {
+    afterEach(() => linkStarter(undefined));
+
+    test("shows nothing while no update waits", () => {
+        linkStarter({ update: () => null, retryUpdate: jest.fn() });
+        renderWithProviders(<UpdateCard />);
+        expect(screen.queryByText("Try the update again")).not.toBeInTheDocument();
+    });
+
+    test("says that an update waits for vau.place, and its button tries it again", async () => {
+        const retryUpdate = jest.fn(async () => undefined);
+        linkStarter({ update: () => ({ version: "v2", failure: { reason: "needs-vau-place", detail: "offline", atMillis: 0 } }), retryUpdate });
+        renderWithProviders(<UpdateCard />);
+        expect(screen.getByText(/Volodyslav v2 is downloaded and waits/)).toBeInTheDocument();
+        expect(screen.getByText(/needs vau.place once/)).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Try the update again" }));
+        await waitFor(() => expect(retryUpdate).toHaveBeenCalled());
+    });
+
+    test("words for each reason", () => {
+        expect(updateWords({ version: "v2", failure: undefined })[1]).toBe("It starts the next time Volodyslav opens.");
+        expect(updateWords({ version: "v2", failure: { reason: "error", detail: "out of memory", atMillis: 0 } })[1])
+            .toMatch(/The update failed when it was last tried \(.*\): out of memory\. It is tried again once a day, or now with the button\./);
+        expect(updateWords({ version: "v2", failure: { reason: "incompatible", detail: "", atMillis: 0 } })[1])
+            .toMatch(/It could not update this browser's data when it was last tried/);
+    });
+});
