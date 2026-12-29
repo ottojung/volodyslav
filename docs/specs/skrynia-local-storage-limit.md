@@ -627,11 +627,20 @@ can tell, so the scan would drop it from the index and a later delete could
 take a blob it still names, even an unsynced value's. When such a row still
 shows a whole hash right after that text (64 hex digits, then its closing
 quote or the end of the row: a row cut short, as a damaged disk leaves it),
-the scan indexes it as naming that blob: that blob is kept locally and in the
-cache folder (the drop step refuses it, the drop pass offers no candidate for
-it, and the cache cleanup keeps its object), and every other delete goes on.
-When it shows none, it may name any blob, so while a scan knows of such a row
-no value's bytes are deleted anywhere (`deletesStopped` in `stub_index.js`).
+and that hash is known to name a blob, the scan counts the row as naming that
+blob: that blob is kept locally and in the cache folder (the drop step refuses
+it, the drop pass offers no candidate for it, and the cache cleanup keeps its
+object), and every other delete goes on. The scan knows a hash names a blob
+when a blob of that hash is stored locally or the row's own index row, written
+with the row, names the same hash (a dropped blob); the cache cleanup, which
+lists the folder, knows it when the blob is stored locally or the folder holds
+its object. A hash that is neither may be the damage itself (64 hex digits
+that are not the original hash), and the blob the row named, which nothing
+else names, would be deleted locally and in the cache folder (review of
+Dec 29), so such a row counts as showing none. The index row of a damaged row
+is neither written nor deleted by the scan, as the one witness of what the row
+named. When it shows none, it may name any blob, so while a scan knows of such
+a row no value's bytes are deleted anywhere (`deletesStopped` in `stub_index.js`).
 Neither the write hook nor `collectUnusedBlobs` deletes a blob by its name;
 the drop step refuses every value (`deleteLocalBlob` deletes nothing and
 answers so, `dropBlob` refuses before it uploads, and the drop pass offers no

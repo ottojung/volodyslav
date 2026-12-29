@@ -215,11 +215,17 @@ function isIndexedKey(state, rawKey) {
  * meanwhile (it is opening, or the caller holds the exclusive lock).
  *
  * A row that looks like a stub and does not parse as one (`stubRows`) is kept in
- * `state.damagedStubs`. When it still shows a whole hash after the stub prefix, it is
- * indexed as naming that blob, so that blob stays and every other delete goes on. When
- * it shows none, it may name any blob and nothing tells which, so while one is kept no
- * blob is deleted by its name (`deletesStopped`). The next scan that finds none lifts
- * that; mending the row (`value_cache/mend.js`) writes it again from its record.
+ * `state.damagedStubs`. When it still shows a whole hash after the stub prefix, and that
+ * hash is known to name a blob (one stored locally, or the one the row's own index row,
+ * written with the row, names: a dropped blob, kept in the cache folder), it counts in
+ * memory as naming that blob, so that blob stays and every other delete goes on. A
+ * hash that is neither may be the row's damage, and the blob the row named, which
+ * nothing else names, would go: such a row counts as showing none. When it shows
+ * none, it may name any blob and nothing tells which, so while one is kept no blob is
+ * deleted by its name (`deletesStopped`). The index row of a damaged row is neither
+ * written nor deleted, the one witness of what the row named. The next scan that
+ * finds none lifts that; mending the row (`value_cache/mend.js`) writes it again from
+ * its record.
  * @param {RootLevelType} db
  * @param {RawBatch} rawBatch
  * @param {StoredBytesState} state
@@ -234,23 +240,31 @@ async function rebuildStubIndex(db, rawBatch, state, version) {
     /** @type {import('./value_blob_rows').OnDamagedRow} */
     const onDamaged = (rawKey, sha256) => {
         damaged.set(rawKey, sha256);
-        if (sha256 !== undefined) found.set(rawKey, sha256);
     };
     for await (const row of stubRows(db, onDamaged)) {
         found.set(valuesRowKey(row.namespace, row.identifier), row.stub.sha256);
+    }
+    /** @type {Map<string, { indexKey: string, sha256: string }>} */
+    const indexed = new Map();
+    for await (const [indexKey, value] of rawRows(db, { gte: STUB_INDEX_PREFIX, lt: STUB_INDEX_UPPER_BOUND })) {
+        indexed.set(rawKeyOfStubIndexKey(indexKey), { indexKey, sha256: storedText(value) });
+    }
+    for (const [rawKey, sha256] of damaged) {
+        if (sha256 === undefined) continue;
+        if (indexed.get(rawKey)?.sha256 === sha256 || state.sizes.has(BLOBS_PREFIX + sha256)) found.set(rawKey, sha256);
+        else damaged.set(rawKey, undefined);
     }
     state.damagedStubs = damaged;
     /** @type {Array<Record<string, unknown>>} */
     const operations = [];
     /** @type {Set<string>} */
     const onDisk = new Set();
-    for await (const [indexKey, value] of rawRows(db, { gte: STUB_INDEX_PREFIX, lt: STUB_INDEX_UPPER_BOUND })) {
-        const rawKey = rawKeyOfStubIndexKey(indexKey);
-        if (found.get(rawKey) === storedText(value)) onDisk.add(rawKey);
-        else if (!found.has(rawKey)) operations.push({ type: 'del', key: indexKey, keyEncoding: 'utf8' });
+    for (const [rawKey, { indexKey, sha256 }] of indexed) {
+        if (found.get(rawKey) === sha256) onDisk.add(rawKey);
+        else if (!found.has(rawKey) && !damaged.has(rawKey)) operations.push({ type: 'del', key: indexKey, keyEncoding: 'utf8' });
     }
     for (const [rawKey, sha256] of found) {
-        if (!onDisk.has(rawKey)) {
+        if (!onDisk.has(rawKey) && !damaged.has(rawKey)) {
             operations.push({ type: 'put', key: stubIndexKeyFor(rawKey), value: sha256, keyEncoding: 'utf8', valueEncoding: 'utf8' });
         }
     }

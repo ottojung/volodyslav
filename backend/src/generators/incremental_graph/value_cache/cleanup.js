@@ -15,7 +15,9 @@
  * Journal range, may name any object, so while the scan finds one the cleanup deletes
  * nothing and logs the rows as a bug: the object such a row names may be the last copy
  * of its bytes. A value row that still shows a whole hash after the stub prefix names
- * that object, which is kept, and every other delete goes on.
+ * that object, which is kept, and every other delete goes on, but only when a blob of
+ * that hash is stored locally or listed in the folder: a hash that is neither may be
+ * the row's damage, and the object it named would go, so it stops every delete too.
  */
 
 const skrynia = require('../../../skrynia');
@@ -62,12 +64,13 @@ async function cleanUpCacheFolder(capabilities, access = liveDatabaseAccess(capa
                 else shown.push(sha256);
             });
             for (const sha256 of shown) if (!items.has(sha256)) items.set(sha256, 0);
+            const stored = storage.storedBlobs();
             for await (const row of storage.rangeStubRows()) {
                 const stub = parseJournalStub(row.text);
                 if (isRangeStub(stub)) items.set(stub.sha256, stub.bytes);
                 else damaged.push(row.replica + ' ' + row.key);
             }
-            return { items, damaged };
+            return { items, damaged, shown, stored };
         });
         // With no database to read the stubs from, which objects are in use is unknown:
         // delete nothing, rather than every object.
@@ -81,7 +84,17 @@ async function cleanUpCacheFolder(capabilities, access = liveDatabaseAccess(capa
         }
         const inUse = new Set([...named.items.keys(), ...pinnedCacheItems()]);
         const folder = skrynia.makeCacheFolder(client, { root: settings.root, device: settings.device, token: settings.cache.token });
-        for (const { key, sha256 } of await folder.list()) {
+        const listing = await folder.list();
+        const listed = new Set(listing.map((object) => object.sha256));
+        const unknown = named.shown.filter((sha256) => !named.stored.has(sha256) && !listed.has(sha256));
+        if (unknown.length > 0) {
+            capabilities.logger.logError(
+                { hashes: unknown },
+                'Damaged value rows show hashes no blob has; no cache object is deleted until they are mended (a bug)'
+            );
+            return result;
+        }
+        for (const { key, sha256 } of listing) {
             if (sha256 !== undefined && (inUse.has(sha256) || isCacheItemPinned(sha256))) {
                 result.kept += 1;
                 continue;

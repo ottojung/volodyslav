@@ -167,6 +167,27 @@ describe("a damaged stub row of a browser database", () => {
         expect(await storedLocally(host, shaA)).toBe(true);
     });
 
+    test("that shows a whole hash no blob has stops every delete, so the blob it named stays everywhere", async () => {
+        const { world, host, shaA, shaB } = await browserWithDrop();
+        // The dropped value's rows show 64 hex digits that are not its hash (review of Dec 29).
+        expect(await damageRowsNaming(host, shaB, (text) => CUT_END(text.replace(shaB, "e".repeat(64))))).toBeGreaterThan(0);
+        expect(await damagedShown(host)).toEqual({ count: expect.any(Number), deletesStopped: true });
+        expect(await valueCache.dropBlob(host.capabilities, shaA, NO_MERGE_RULES)).toMatchObject({ status: "refused" });
+        expect(await storedLocally(host, shaA)).toBe(true);
+        host.capabilities.logger.logError.mockClear();
+        expect(await valueCache.cleanUpCacheFolder(host.capabilities)).toEqual({ kept: 0, deleted: 0, changed: 0 });
+        expect(loggedBug(host)).toBe(true);
+        expect(world.store.peek(cacheKey(host, shaB))).toBeDefined();
+    });
+
+    test("that shows a whole hash no blob has keeps a stored value's blob", async () => {
+        const { host, shaA } = await browserWithDrop();
+        expect(await damageRowsNaming(host, shaA, (text) => CUT_END(text.replace(shaA, "e".repeat(64))))).toBeGreaterThan(0);
+        const collected = await withDb(host, async (db) => await db.browserStorage().collectUnusedBlobs());
+        expect(collected.deletesStopped).toBe(true);
+        expect(await storedLocally(host, shaA)).toBe(true);
+    });
+
     test("that shows no hash is shown in Settings, and the mend writes it again from its record", async () => {
         const { host, shaA, shaB } = await browserWithDrop();
         expect(await damageRowsNaming(host, shaB, CUT_HASH)).toBeGreaterThan(0);
