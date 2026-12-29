@@ -162,6 +162,24 @@ export async function isComplete(caches, root, version) {
 }
 
 /**
+ * The builds whose caches are whole, newest first as far as their names are ordered
+ * (`isOlder`).
+ * @param {CacheStorage} caches
+ * @param {URL} root
+ * @returns {Promise<Array<string>>}
+ */
+export async function completeBuilds(caches, root) {
+    /** @type {Array<string>} */
+    const complete = [];
+    for (const name of await caches.keys()) {
+        if (!name.startsWith(BUILD_CACHE_PREFIX)) continue;
+        const version = name.slice(BUILD_CACHE_PREFIX.length);
+        if (await isComplete(caches, root, version)) complete.push(version);
+    }
+    return complete.sort((a, b) => (isOlder(b, a) ? -1 : isOlder(a, b) ? 1 : 0));
+}
+
+/**
  * A registry made again from the builds whose caches are whole, for when the registry
  * itself is gone: the newest of them as `live`. Its engine opens the data only at its
  * own version, and otherwise answers the version the data is at, whose build is then
@@ -171,15 +189,7 @@ export async function isComplete(caches, root, version) {
  * @returns {Promise<Registry>}
  */
 export async function registryFromBuilds(caches, root) {
-    /** @type {string | undefined} */
-    let newest = undefined;
-    for (const name of await caches.keys()) {
-        if (!name.startsWith(BUILD_CACHE_PREFIX)) continue;
-        const version = name.slice(BUILD_CACHE_PREFIX.length);
-        if (!(await isComplete(caches, root, version))) continue;
-        if (newest === undefined || isOlder(newest, version)) newest = version;
-    }
-    return { ...emptyRegistry(), live: newest };
+    return { ...emptyRegistry(), live: (await completeBuilds(caches, root))[0] };
 }
 
 /** @param {ArrayBuffer} bytes @returns {Promise<string>} */

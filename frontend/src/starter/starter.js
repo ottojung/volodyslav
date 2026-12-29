@@ -12,14 +12,17 @@
  * could start, it downloads a new release beside the running one, which the next start
  * tries (`choose.js`, `registry.js`). What it keeps of these is a hint, written as far
  * as the browser's storage lets it: a start whose writes fail goes on, as the version
- * stored in the data decides which build opens.
+ * stored in the data decides which build opens. But an update runs only once its try is
+ * marked, so one that ends the tab does not run at every start, and builds are removed
+ * only once the registry names the one just opened.
  */
 
 import { afterOutcome, beforeAttempt, firstAttempt } from "./choose.js";
-import { buildFileUrl, fetchManifest, lookForUpdates, readRegistry, registryFromBuilds, writeRegistry } from "./registry.js";
+import { buildFileUrl, completeBuilds, fetchManifest, lookForUpdates, readRegistry, registryFromBuilds, writeRegistry } from "./registry.js";
 import { loadEntry } from "./contract.js";
 import { mountBuild, retryUpdate, starterHandle } from "./mount.js";
 import { takeTabLock } from "./lock.js";
+import { WORDS, isQuotaError, missingWords, noteStorage, show } from "./page.js";
 
 /** @typedef {import('./choose.js').Attempt} Attempt */
 /** @typedef {import('./choose.js').Outcome} Outcome */
@@ -30,30 +33,8 @@ import { takeTabLock } from "./lock.js";
 const CHECK_MILLIS = 60 * 60 * 1000;
 /** An update running this long offers "Skip for now". */
 const SKIP_OFFER_MILLIS = 20 * 1000;
-/** The note that this browser's storage refused a write, shown above the app. */
-const STORAGE_NOTE = "volodyslav-storage-note";
-
-const WORDS = {
-    noLocks: "This browser cannot make sure Volodyslav runs in one tab only, so it does not start here. Open it in a current version of Chrome, Firefox or Safari.",
-    elsewhere: "Volodyslav is open in another tab. To use it in this tab instead, close the other one, then press the button.",
-    useHere: "Use it here",
-    noCaches: "This browser cannot keep Volodyslav's files, so it does not start here. Open it in a current version of Chrome, Firefox or Safari.",
-    firstOffline: "Volodyslav could not be fetched from vau.place. Press Try again once this browser is online.",
-    updating: "Updating Volodyslav to a new version…",
-    updatingLong: "This is taking a while. You can skip the update for now: this version opens as it is, with every entry, and the update is tried again later.",
-    skip: "Skip for now",
-    tryAgain: "Try again",
-    storageFull: "This browser's storage for Volodyslav is full. Volodyslav opens as it is, but it may fail to save new entries, and it cannot download a new version. Free some space on this device, or set a lower storage limit in Settings.",
-};
-
-/** @param {string} version */
-function missingWords(version) {
-    return [
-        `This browser's data was last opened by Volodyslav ${version}, and the app's files of that version are neither in this browser nor could be fetched from vau.place.`,
-        "Nothing is opened or changed until they are here. Press Try again once this browser is online, and they are fetched from vau.place.",
-        "Only if vau.place no longer has them: the data can be loaded into this browser again from another owner device, with a restore link, after clearing this site's data here. Clearing this site's data deletes every entry saved in this browser that has not reached vau.place yet, so do it only when the restore link is ready.",
-    ];
-}
+/** How long "Try again" waits for a look for updates still running. */
+const LOOK_WAIT_MILLIS = 60 * 1000;
 
 /** The button that starts the app again in a fresh page. */
 const TRY_AGAIN = { label: WORDS.tryAgain, onClick: () => globalThis.location.reload() };
@@ -68,58 +49,34 @@ function appRoot() {
     return new URL(meta?.getAttribute("content") ?? "/", globalThis.location.href);
 }
 
-/** @param {unknown} error */
-function isQuotaError(error) {
-    return error !== null && typeof error === "object" && "name" in error && error.name === "QuotaExceededError";
-}
-
-/**
- * Say above the app that this browser's storage refused a write, once.
- * @param {HTMLElement} element
- * @param {unknown} error
- */
-function noteStorage(element, error) {
-    if (document.getElementById(STORAGE_NOTE) !== null) return;
-    const note = document.createElement("p");
-    note.id = STORAGE_NOTE;
-    note.setAttribute("role", "status");
-    note.textContent = isQuotaError(error) ? WORDS.storageFull : `Volodyslav could not write to this browser's storage (${String(error)}). It opens as it is, but it may not keep what it learned about updates.`;
-    element.before(note);
-}
-
 /**
  * Keep the registry as far as the storage lets it, and say so when it does not.
  * @param {HTMLElement} element
  * @param {URL} root
  * @param {Registry} registry
+ * @returns {Promise<boolean>} - Whether it was kept.
  */
 async function keepRegistry(element, root, registry) {
-    await writeRegistry(caches, root, registry).catch((error) => noteStorage(element, error));
+    return await writeRegistry(caches, root, registry).then(() => true, (error) => {
+        noteStorage(element, error);
+        return false;
+    });
+}
+
+/**
+ * The build of the version the data is at, as far as the registry knows, opened with
+ * nothing to migrate from.
+ * @param {Registry} registry
+ * @param {Attempt} attempt
+ * @returns {Attempt}
+ */
+function dataBuild(registry, attempt) {
+    return { version: registry.live ?? attempt.version, migrateFrom: [], candidate: false };
 }
 
 /** Whether this page is the camera hop's, which a photo in progress loads. */
 function cameraHop() {
     return new URL(globalThis.location.href).searchParams.has("request_identifier");
-}
-
-/**
- * Show plain words in place of the app, with a button if `button` is given.
- * @param {HTMLElement} element
- * @param {Array<string>} paragraphs
- * @param {{ label: string, onClick: () => void }} [button]
- */
-function show(element, paragraphs, button) {
-    element.replaceChildren(...paragraphs.map((text) => {
-        const paragraph = document.createElement("p");
-        paragraph.textContent = text;
-        return paragraph;
-    }));
-    if (button !== undefined) {
-        const control = document.createElement("button");
-        control.textContent = button.label;
-        control.addEventListener("click", button.onClick);
-        element.appendChild(control);
-    }
 }
 
 /**
@@ -143,7 +100,8 @@ function readEngine(engine) {
         const stored = text("storedVersion");
         return { engine: handle, outcome: { kind: "stayed", storedVersion: stored === "" ? undefined : stored, reason: text("reason"), detail: text("detail") } };
     }
-    return { engine: handle, outcome: { kind: "crashed", detail: text("detail") || "The engine stopped." } };
+    // An engine that could not open for a full storage says so (`engine/boot.js`).
+    return { engine: handle, outcome: { kind: "crashed", detail: text("detail") || "The engine stopped.", storageFull: text("reason") === "storage-full" } };
 }
 
 /**
@@ -203,28 +161,68 @@ async function tryWithWayOut(element, root, attempt) {
 }
 
 /**
+ * Wait for `looking`, at most `LOOK_WAIT_MILLIS`, as a look that never ends may hold
+ * nobody back.
+ * @param {Promise<void>} looking
+ */
+async function waitForLook(looking) {
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let timer = undefined;
+    const limit = new Promise((resolve) => { timer = setTimeout(resolve, LOOK_WAIT_MILLIS); });
+    try {
+        await Promise.race([looking, limit]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/**
  * Look for a new release now and hourly. When nothing could start, say why, with a
- * button that starts again and tries a downloaded update whatever its last try said.
+ * button that starts again and tries a downloaded update whatever its last try said;
+ * pressed while a look runs, it waits for that look, so a fix being downloaded is the
+ * one tried.
  * @param {HTMLElement} element
  * @param {URL} root
  * @param {{ registry: Registry }} state
- * @param {{ failure: string | undefined, prune: boolean }} how
+ * @param {{ failure: Array<string> | undefined, prune: boolean }} how
  */
 function keepLooking(element, root, state, how) {
     const { failure } = how;
+    let looking = Promise.resolve();
+    let busy = false;
+    const again = () => {
+        if (busy && failure !== undefined) show(element, [...failure, WORDS.looking]);
+        waitForLook(looking).then(() => retryUpdate(state, root)).catch(() => globalThis.location.reload());
+    };
     const say = () => {
         if (failure === undefined) return;
         const update = firstAttempt({ ...state.registry, retry: true }, nowMillis());
-        const words = update?.candidate === true ? [failure, `Volodyslav ${update.version} is downloaded, and is tried when you start again.`] : [failure];
-        show(element, words, { label: WORDS.tryAgain, onClick: () => { retryUpdate(state, root).catch(() => globalThis.location.reload()); } });
+        const words = update?.candidate === true ? [...failure, `Volodyslav ${update.version} is downloaded, and is tried when you start again.`] : failure;
+        show(element, words, { label: WORDS.tryAgain, onClick: again });
     };
     say();
     // Offline a look fails at once; only a full storage is worth a word.
     const look = () => {
-        lookForUpdates(caches, fetch, root, state, { prune: how.prune }).then(say, (error) => { if (isQuotaError(error)) noteStorage(element, error); });
+        busy = true;
+        looking = lookForUpdates(caches, fetch, root, state, { prune: how.prune })
+            .then(say, (error) => { if (isQuotaError(error)) noteStorage(element, error); })
+            .finally(() => { busy = false; });
     };
     look();
     setInterval(look, CHECK_MILLIS);
+}
+
+/**
+ * Another complete build here to try when the data's build is missing: its engine
+ * opens only its own version, or answers the one the data is at.
+ * @param {URL} root
+ * @param {Array<Attempt>} attempts
+ * @returns {Promise<Attempt | undefined>}
+ */
+async function otherBuild(root, attempts) {
+    const tried = (/** @type {string} */ version) => attempts.some((attempt) => attempt.version === version && attempt.migrateFrom.length === 0);
+    const version = (await completeBuilds(caches, root)).find((complete) => !tried(complete));
+    return version === undefined ? undefined : { version, migrateFrom: [], candidate: false };
 }
 
 async function start() {
@@ -249,7 +247,7 @@ async function start() {
     let attempt = firstAttempt(state.registry, nowMillis());
     // The camera hop loads a page in the middle of a photo, which opens the data's
     // build as it is; the update waits for a start of its own.
-    if (attempt?.candidate === true && cameraHop()) attempt = { version: state.registry.live ?? attempt.version, migrateFrom: [], candidate: false };
+    if (attempt?.candidate === true && cameraHop()) attempt = dataBuild(state.registry, attempt);
     if (attempt === undefined) {
         const newest = await fetchManifest(fetch, new URL("build.json", root).href);
         if (newest === undefined) { show(element, [WORDS.firstOffline], TRY_AGAIN); return; }
@@ -257,25 +255,38 @@ async function start() {
     }
     /** @type {Array<Attempt>} */
     const attempts = [];
+    /** The latest version whose build is neither here nor on vau.place. @type {string | undefined} */
+    let missing = undefined;
     for (;;) {
+        const before = beforeAttempt(state.registry, attempt, nowMillis());
+        // An update runs only once it is marked interrupted, so one that ends the tab or
+        // fails on a full storage is not run again at every start.
+        if (!(await keepRegistry(element, root, before)) && attempt.candidate) { attempt = dataBuild(state.registry, attempt); continue; }
         attempts.push(attempt);
-        state.registry = beforeAttempt(state.registry, attempt, nowMillis());
-        await keepRegistry(element, root, state.registry);
+        state.registry = before;
         const tried = await tryWithWayOut(element, root, attempt);
         const { registry, step } = afterOutcome(state.registry, attempts, tried.outcome, nowMillis());
         state.registry = registry;
-        await keepRegistry(element, root, state.registry);
+        const kept = await keepRegistry(element, root, state.registry);
         if (step.kind === "mount" && tried.manifest !== undefined && tried.engine !== undefined) {
             const failed = await mountBuild(element, root, tried.manifest, tried.engine.raw, starterHandle(state, root)).then(() => undefined, (error) => error);
             // The data's build is live whether or not its screens load, so a fixed
-            // release still comes, and the next start tries it.
-            keepLooking(element, root, state, { failure: failed === undefined ? undefined : `Volodyslav could not start: the screens of ${tried.manifest.version} did not load (${String(failed)}).`, prune: true });
+            // release still comes, and the next start tries it. Other builds go only
+            // once the registry here names this one live: until then the next start may
+            // try the build it named before.
+            keepLooking(element, root, state, { failure: failed === undefined ? undefined : [`Volodyslav could not start: the screens of ${tried.manifest.version} did not load (${String(failed)}).`], prune: kept });
             return;
         }
         tried.engine?.terminate();
         if (step.kind === "try") { attempt = step.attempt; continue; }
-        if (step.kind === "missing") { show(element, missingWords(step.version), TRY_AGAIN); return; }
-        keepLooking(element, root, state, { failure: "Volodyslav could not start: " + (step.kind === "fail" ? step.detail : "the app's files did not load."), prune: false });
+        if (step.kind === "missing") missing = step.version;
+        // With the data's build missing, another build here may be the data's own.
+        const other = missing === undefined ? undefined : await otherBuild(root, attempts);
+        if (other !== undefined) { attempt = other; continue; }
+        if (missing !== undefined) { show(element, missingWords(missing), TRY_AGAIN); return; }
+        const full = tried.outcome.kind === "crashed" && tried.outcome.storageFull === true;
+        const failure = full ? WORDS.storageFullStart : ["Volodyslav could not start: " + (step.kind === "fail" ? step.detail : "the app's files did not load.")];
+        keepLooking(element, root, state, { failure, prune: false });
         return;
     }
 }

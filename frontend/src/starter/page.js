@@ -1,0 +1,77 @@
+/**
+ * What the starter page says (`starter.js`, `docs/specs/skrynia-browser-runtime.md`,
+ * "Installing and updating the app"): its words, and how it shows them in place of the
+ * app or above it.
+ */
+
+/** The note that this browser's storage refused a write, shown above the app. */
+const STORAGE_NOTE = "volodyslav-storage-note";
+
+/** Clearing this site's data is never the way to free space: it deletes entries. */
+const KEEP_SITE_DATA = "Do not clear this site's data to make room: that deletes every entry saved in this browser that has not reached vau.place yet.";
+
+export const WORDS = {
+    noLocks: "This browser cannot make sure Volodyslav runs in one tab only, so it does not start here. Open it in a current version of Chrome, Firefox or Safari.",
+    elsewhere: "Volodyslav is open in another tab. To use it in this tab instead, close the other one, then press the button.",
+    useHere: "Use it here",
+    noCaches: "This browser cannot keep Volodyslav's files, so it does not start here. Open it in a current version of Chrome, Firefox or Safari.",
+    firstOffline: "Volodyslav could not be fetched from vau.place. Press Try again once this browser is online.",
+    updating: "Updating Volodyslav to a new version…",
+    updatingLong: "This is taking a while. You can skip the update for now: this version opens as it is, with every entry, and the update is tried again later.",
+    skip: "Skip for now",
+    tryAgain: "Try again",
+    looking: "Volodyslav is looking for a new version on vau.place, and starts again as soon as that is done.",
+    storageFull: "This browser's storage for Volodyslav is full. Volodyslav opens as it is, but it may fail to save new entries, and it cannot download a new version. Free some space on this device, or set a lower storage limit in Settings. " + KEEP_SITE_DATA,
+    storageFullStart: [
+        "Volodyslav could not start: this browser's storage is full, and opening Volodyslav needed to write to it. Nothing was changed or lost.",
+        "Free some space on this device, for example by deleting files or apps you no longer need, then press Try again. " + KEEP_SITE_DATA,
+    ],
+};
+
+/** @param {string} version */
+export function missingWords(version) {
+    return [
+        `This browser's data was last opened by Volodyslav ${version}, and the app's files of that version are neither in this browser nor could be fetched from vau.place.`,
+        "Nothing is opened or changed until they are here. Press Try again once this browser is online, and they are fetched from vau.place.",
+        "Only if vau.place no longer has them: the data can be loaded into this browser again from another owner device, with a restore link, after clearing this site's data here. Clearing this site's data deletes every entry saved in this browser that has not reached vau.place yet, so do it only when the restore link is ready.",
+    ];
+}
+
+/** @param {unknown} error */
+export function isQuotaError(error) {
+    return error !== null && typeof error === "object" && "name" in error && error.name === "QuotaExceededError";
+}
+
+/**
+ * Say above the app that this browser's storage refused a write, once.
+ * @param {HTMLElement} element
+ * @param {unknown} error
+ */
+export function noteStorage(element, error) {
+    if (document.getElementById(STORAGE_NOTE) !== null) return;
+    const note = document.createElement("p");
+    note.id = STORAGE_NOTE;
+    note.setAttribute("role", "status");
+    note.textContent = isQuotaError(error) ? WORDS.storageFull : `Volodyslav could not write to this browser's storage (${String(error)}). It opens as it is, but it may not keep what it learned about updates.`;
+    element.before(note);
+}
+
+/**
+ * Show plain words in place of the app, with a button if `button` is given.
+ * @param {HTMLElement} element
+ * @param {Array<string>} paragraphs
+ * @param {{ label: string, onClick: () => void }} [button]
+ */
+export function show(element, paragraphs, button) {
+    element.replaceChildren(...paragraphs.map((text) => {
+        const paragraph = document.createElement("p");
+        paragraph.textContent = text;
+        return paragraph;
+    }));
+    if (button !== undefined) {
+        const control = document.createElement("button");
+        control.textContent = button.label;
+        control.addEventListener("click", button.onClick);
+        element.appendChild(control);
+    }
+}

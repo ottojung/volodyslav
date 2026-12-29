@@ -5,7 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { CONTRACTS, buildCacheName, buildFileUrl, download, isComplete, lookForUpdates, parseManifest, prune, readRegistry, registryFromBuilds, writeRegistry } from "../src/starter/registry.js";
+import { CONTRACTS, buildCacheName, buildFileUrl, completeBuilds, download, isComplete, lookForUpdates, parseManifest, prune, readRegistry, registryFromBuilds, writeRegistry } from "../src/starter/registry.js";
 import { emptyRegistry } from "../src/starter/choose.js";
 
 /** Minimal `Headers`: what was given, read by name. */
@@ -182,6 +182,8 @@ describe("the registry", () => {
         await caches.open(buildCacheName("v0.1.0-12-gcccccccc"));
         expect(await registryFromBuilds(caches, ROOT)).toEqual({ ...emptyRegistry(), live: "v0.1.0-9-gbbbbbbbb" });
         expect(await registryFromBuilds(fakeCaches(), ROOT)).toEqual(emptyRegistry());
+        expect(await completeBuilds(caches, ROOT)).toEqual(["v0.1.0-9-gbbbbbbbb", "v0.1.0-5-gaaaaaaaa"]);
+        expect(await completeBuilds(fakeCaches(), ROOT)).toEqual([]);
     });
 });
 

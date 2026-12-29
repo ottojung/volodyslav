@@ -285,9 +285,10 @@ swapped if the update failed.
   output of their own), `registry.js` (Cache Storage), `mount.js` (the
   screens and what they learn of the starter), `contract.js` (how an
   entry announces itself; an entry loaded once in a page answers what it
-  announced then, as a module runs once per page) and `lock.js` (the Web
-  Lock), and the service worker `sw.js`. The release step lists every other
-  starter file in `sw.js` with the SHA-256 of its bytes as written, and
+  announced then, as a module runs once per page), `lock.js` (the Web
+  Lock) and `page.js` (what the page says), and the service worker
+  `sw.js`. The release step lists every other starter file in `sw.js`
+  with the SHA-256 of its bytes as written, and
   names its cache by a hash of that list; the worker installs only once
   every file it fetched past the HTTP cache (`cache: "reload"`) matches its
   hash. So a release published halfway, serving files of two starters, is
@@ -349,7 +350,10 @@ swapped if the update failed.
      the next start does the same, so code and data always match.
   4. It mounts only the build whose engine opened (`mount` refuses an engine
      of another build), records it as `live`, and only then deletes the
-     caches of every build but `live` and `next`.
+     caches of every build but `live` and `next`, and only once the
+     registry here names it `live`: when that write fails (a full storage),
+     nothing is deleted this start, as the next start may try the build the
+     registry still names.
   5. While the app is open it reads the root `build.json` at the start and
      hourly, downloads a new build into its own cache, and records it as
      `next`. A newer download takes the place of an older `next`. So with
@@ -357,7 +361,9 @@ swapped if the update failed.
      from `live`. It does the same when the screens of the data's build fail
      to load, or nothing could start (an engine that fails on its data):
      the page says why, with "Try again", which starts afresh and tries a
-     downloaded update whatever its last try said. So a fixed release still
+     downloaded update whatever its last try said. Pressed while a look for
+     updates runs, it says so and waits for that look, at most a minute, so
+     a fix being downloaded is the one tried. So a fixed release still
      arrives. A live build that can't be made whole doesn't hold back the
      newest one. It never takes as `next` a version that was ever live here,
      or one older than `live`: older is decided by the release order in the
@@ -379,8 +385,9 @@ swapped if the update failed.
   could start, tries it at once. Settings shows plainly that an update
   waits and why it hasn't started (`frontend/src/ConfigPage/UpdateCard.jsx`).
   A start tries at most three builds: the update, the build the registry
-  names, and the build of the version the data is at; it never opens the
-  same build twice with nothing to migrate from.
+  names, and the build of the version the data is at, and, when the data's
+  build is missing, each other complete build here once (a lost build,
+  below); it never opens the same build twice with nothing to migrate from.
 - **Storage full.** Opening the build of the stored version again needs no
   write (step 2), so with this browser's storage full the data's build
   opens and shows every entry. A write the storage refuses fails with a
@@ -391,12 +398,18 @@ swapped if the update failed.
   is full, nothing saved before is lost, free some space on this device,
   and don't clear this site's data to make room, as that deletes every
   entry not yet on vau.place. An engine that could not open for it answers
-  so (`frontend/src/engine/boot.js`): the page says that this browser's
-  storage is full in place of a bare error. An update tried then fails
-  before its switch (the old replica stays active), or goes through;
-  either way the build that opens matches the stored version. One that
-  failed for the full storage is recorded as `storage-full`, which
-  Settings says plainly, and waits a day like other failures. What the
+  so (`frontend/src/engine/boot.js`): when the data's own build could not
+  open, as opening it needed a write (its `VERSION` file named another
+  release, or the root database had to mend a mark after a migration that
+  stopped on the full storage), the page says that this browser's storage
+  is full and that nothing was lost, what to do, and "Try again". An
+  update tried then fails before its switch (the old replica stays active), or goes through;
+  either way the build that opens matches the stored version. An update is
+  tried only once it is marked `interrupted` (retries, above): when that
+  write fails, the update is not tried this start and the data's build
+  opens, so an update that ends the tab or fails on the full storage does
+  not run again at every start. One that failed for the full storage is
+  recorded as `storage-full`, which Settings says plainly, and waits a day like other failures. What the
   starter keeps in `vy-registry` is a hint, and its writes are
   best-effort: when one fails (a full quota), the start goes on, the build
   of the stored version still opens, and a note above the app says plainly
@@ -409,8 +422,13 @@ swapped if the update failed.
 - **A lost build** (Lemko's pick, Dec 29). The live build's files stay in
   their cache until a newer build is live. If the stored version's build is
   missing here, the starter fetches `b/<version>/` from vau.place; if it
-  can't (its `build.json` is neither here nor could be fetched), it says so
-  plainly and opens nothing, with "Try again" first; only then the reset
+  can't (its `build.json` is neither here nor could be fetched), it tries
+  each other complete build here, newest first, whose engine opens only its
+  own version or answers the stored one, so the data's own build opens if
+  it is here under another name than the registry gives (a registry write
+  that failed on a full storage can leave the registry naming a build
+  already deleted). Only if none is the data's, it says so plainly and
+  opens nothing, with "Try again" first; only then the reset
   steps (a restore link from another owner device), saying plainly that
   clearing this site's data deletes every entry saved in this browser that
   has not reached vau.place yet. It never opens the data with another
@@ -465,6 +483,6 @@ swapped if the update failed.
   the next start opens the stored version's build, every entry kept, and the
   update goes through on its next try), `browser_update_cuts_over_once.test.js`,
   and in the frontend `starter_choose`, `starter_registry`, `starter_sw`,
-  `starter_page`, `UpdateCard` and `ScreenGuard`.
+  `starter_page`, `starter_page_storage`, `UpdateCard` and `ScreenGuard`.
   The two-build headless-browser scenarios run outside the repository
   ([skrynia-testing.md](skrynia-testing.md)).
