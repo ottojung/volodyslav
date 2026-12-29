@@ -393,8 +393,9 @@ swapped if the update failed.
   opens and shows every entry. A write the storage refuses fails with a
   `QuotaExceededError`, often with no message, which the engine knows also
   as the cause of another error (`backend/src/storage_full.js`).
-  A request that needed such a write, an entry save for one, is answered
-  507 with plain words that the entry form shows: this browser's storage
+  A request that needed such a write, an entry save for one, or listing an
+  entry's photos, which may keep what it worked out, is answered 507 with
+  plain words, which the entry form shows: this browser's storage
   is full, nothing saved before is lost, free some space on this device,
   and don't clear this site's data to make room, as that deletes every
   entry not yet on vau.place. An engine that could not open for it answers

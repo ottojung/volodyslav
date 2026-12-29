@@ -6,8 +6,12 @@
  * cause of an error of its own. A Node installation never meets one.
  */
 
-/** What the page is told when a request needed a write that the full storage refused. */
-const STORAGE_FULL_MESSAGE = "This browser's storage is full, so this could not be saved. Nothing saved before is lost. Free some space on this device, then try again. Do not clear this site's data: that deletes every entry saved in this browser that has not reached vau.place yet.";
+/**
+ * What the page is told when a request needed a write that the full storage refused:
+ * saving an entry, and also a read that keeps what it worked out, such as an entry's
+ * photos listed.
+ */
+const STORAGE_FULL_MESSAGE = "This browser's storage is full, and this needed to write to it, so it was not done. Nothing saved before is lost. Free some space on this device, then try again. Do not clear this site's data: that deletes every entry saved in this browser that has not reached vau.place yet.";
 
 /** How deep a chain of causes is followed. */
 const MAX_CAUSES = 8;

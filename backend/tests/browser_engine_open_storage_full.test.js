@@ -14,7 +14,7 @@ jest.doMock("multer", () => require("../src/browser/shims/multer"));
 
 const { openOrStay } = require("../src/browser/engine_open");
 const { readStoredVersion } = require("../src/generators");
-const { STORAGE_FULL_MESSAGE, isStorageFullError } = require("../src/storage_full");
+const { STORAGE_FULL_MESSAGE, answerStorageFull, isStorageFullError } = require("../src/storage_full");
 const { makeSkryniaWorld } = require("./skrynia_helpers");
 const { dump, entries, goOffline, makeBrowserStorage, post, realWait, save, start, stop, switchTo } = require("./browser_update_helpers");
 
@@ -33,6 +33,19 @@ describe("isStorageFullError", () => {
         expect(isStorageFullError(new Error("wrapped", { cause: full }))).toBe(true);
         expect(isStorageFullError(new Error("other"))).toBe(false);
         expect(isStorageFullError(undefined)).toBe(false);
+    });
+
+    test("answerStorageFull answers 507 with plain words for it, and nothing for another error", () => {
+        const answered = { code: 0, body: undefined };
+        const res = {
+            headersSent: false,
+            status: (/** @type {number} */ code) => { answered.code = code; return res; },
+            json: (/** @type {unknown} */ body) => { answered.body = body; },
+        };
+        expect(answerStorageFull(res, new Error("other"))).toBe(false);
+        expect(answered.code).toBe(0);
+        expect(answerStorageFull(res, new Error("wrapped", { cause: new DOMException("", "QuotaExceededError") }))).toBe(true);
+        expect(answered).toEqual({ code: 507, body: { error: STORAGE_FULL_MESSAGE, storageFull: true } });
     });
 });
 
