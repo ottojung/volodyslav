@@ -2,9 +2,9 @@
  * The page side of the browser build (`docs/specs/skrynia-browser-runtime.md`,
  * "One engine per browser profile" and "Screens to engine").
  *
- * One tab of the browser profile holds the Web Lock and runs the engine worker; the
- * screens keep calling `fetch(API_BASE_URL + ...)`, and those requests are handed to
- * the worker instead of a server.
+ * The tab of the browser profile that holds the Web Lock runs the engine worker
+ * (`../starter/starter.js`); the screens keep calling `fetch(API_BASE_URL + ...)`,
+ * and those requests are handed to the worker instead of a server.
  */
 
 import { API_BASE_URL } from "../api_base_url.js";
@@ -47,6 +47,11 @@ function environment() {
  * @property {unknown} [memory]
  * @property {unknown} [mended]
  * @property {number} [limitBytes]
+ * @property {string} [status] - The open decision's answer: `open` or `stayed`.
+ * @property {string} [storedVersion]
+ * @property {string} [reason]
+ * @property {string} [detail]
+ * @property {string} [build] - The version of the build whose engine answered.
  */
 
 /**
@@ -145,30 +150,14 @@ function engineCall() {
 }
 
 /**
- * Start the engine in this tab, or report that another tab runs it, or that this
- * browser has no Web Locks to make sure no other tab does. Two engines on one profile
- * would each keep their own count of which blob each row names, and could delete a
- * blob the other had just named (the test round of Dec 27), so none starts without
- * the lock.
- * @returns {Promise<{ status: 'running', joined: boolean, call: (message: Record<string, unknown>) => Promise<EngineAnswer> } | { status: 'elsewhere' } | { status: 'no-locks' }>}
+ * Hand the screens' `/api` requests in this tab, and the service worker's requests for
+ * what the page does not fetch itself, to the engine behind `call`. The starter calls
+ * this through `mount` only once the engine opened, so a build that was only tried
+ * leaves nothing behind in the page.
+ * @param {(message: Record<string, unknown>) => Promise<EngineAnswer>} call
  */
-async function startEngine() {
-    const locks = globalThis.navigator?.locks;
-    if (locks === undefined || typeof locks.request !== "function") return { status: "no-locks" };
-    const held = await new Promise((resolve) => {
-        locks.request("volodyslav-engine", { ifAvailable: true }, (lock) => {
-            if (lock === null) { resolve(false); return undefined; }
-            resolve(true);
-            // Keep the lock for as long as this tab lives.
-            return new Promise(() => {});
-        });
-    });
-    if (!held) return { status: "elsewhere" };
-    globalThis.navigator?.storage?.persist?.();
-    const worker = new Worker(__BASE_PATH__ + "engine-worker.js", { type: "module" });
-    const call = makeCaller(worker);
+function installEngine(call) {
     runningCall = call;
-    const opened = await call({ type: "open", environment: environment() });
     const apiPrefix = new URL(API_BASE_URL + "/", globalThis.location.href).pathname;
     const nativeFetch = globalThis.fetch.bind(globalThis);
     globalThis.fetch = async (input, init) => {
@@ -185,7 +174,6 @@ async function startEngine() {
     answerServiceWorker(call, apiPrefix);
     // Access times in memory are written out before the page goes away, as a best effort.
     globalThis.addEventListener?.("pagehide", () => { call({ type: "write-out-access-times" }).catch(() => undefined); });
-    return { status: "running", joined: opened.joined === true, call };
 }
 
-export { engineCall, startEngine };
+export { engineCall, environment, installEngine, makeCaller };

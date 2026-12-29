@@ -1,0 +1,80 @@
+/**
+ * The release tree of the browser build (`docs/specs/skrynia-browser-runtime.md`,
+ * "Installing and updating the app").
+ *
+ * Vite writes the build itself into `b/<version>/` with that folder as its base, so
+ * every file and chunk it loads comes from its own folder. This plugin adds the build's
+ * `build.json` there (contract, version, every file, its two entries and the style
+ * sheets the screens need), and writes the starter beside it, at the app's root: the
+ * starter page and its modules, its service worker (named by a hash of the starter's
+ * files, so a new starter is a new service worker), the app manifest, the icons, and a
+ * copy of `build.json`, which names the newest build. Earlier releases' `b/<version>/`
+ * folders are not touched: the release step keeps them published.
+ */
+
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+const STARTER_MODULES = ["starter.js", "choose.js", "registry.js", "contract.js"];
+
+/**
+ * The style sheets an entry needs, its own and those of the chunks it imports.
+ * @param {Record<string, import('rollup').OutputAsset | import('rollup').OutputChunk>} bundle
+ * @param {string} fileName
+ * @param {Set<string>} seen
+ * @returns {Array<string>}
+ */
+function styleSheetsOf(bundle, fileName, seen) {
+    const chunk = bundle[fileName];
+    if (seen.has(fileName) || chunk === undefined || chunk.type !== "chunk") return [];
+    seen.add(fileName);
+    const own = [...(chunk.viteMetadata?.importedCss ?? [])];
+    return [...own, ...chunk.imports.flatMap((imported) => styleSheetsOf(bundle, imported, seen))];
+}
+
+/**
+ * @param {{ version: string, appRoot: string, outRoot: string, starterDir: string, publicDir: string, manifest: object }} options
+ * @returns {import('vite').Plugin}
+ */
+export function releaseLayout(options) {
+    let buildJson = "";
+    return {
+        name: "volodyslav-release-layout",
+        apply: "build",
+        enforce: "post",
+        generateBundle(_output, bundle) {
+            const entry = (name) => Object.values(bundle).find((file) => file.type === "chunk" && file.isEntry && file.name === name);
+            const boot = entry("boot");
+            const main = entry("main");
+            if (boot === undefined || main === undefined) this.error("the browser build needs its boot and main entries");
+            buildJson = JSON.stringify({
+                contract: 1,
+                version: options.version,
+                files: Object.keys(bundle).sort(),
+                boot: boot.fileName,
+                main: main.fileName,
+                css: [...new Set(styleSheetsOf(bundle, main.fileName, new Set()))],
+            });
+            this.emitFile({ type: "asset", fileName: "build.json", source: buildJson });
+        },
+        closeBundle() {
+            const { appRoot, outRoot, starterDir, publicDir } = options;
+            mkdirSync(outRoot, { recursive: true });
+            const files = [
+                ["index.html", readFileSync(path.join(starterDir, "index.html"), "utf8").replaceAll("__APP_ROOT__", appRoot)],
+                ...STARTER_MODULES.map((name) => [name, readFileSync(path.join(starterDir, name))]),
+                ["manifest.json", JSON.stringify(options.manifest, null, 2)],
+                ...readdirSync(publicDir).map((name) => [name, readFileSync(path.join(publicDir, name))]),
+            ];
+            const hash = createHash("sha256");
+            for (const [name, content] of files) {
+                writeFileSync(path.join(outRoot, name), content);
+                hash.update(name).update(content);
+            }
+            const worker = readFileSync(path.join(starterDir, "sw.js"), "utf8");
+            writeFileSync(path.join(outRoot, "sw.js"), worker.replace("__STARTER_HASH__", hash.digest("hex").slice(0, 16)));
+            writeFileSync(path.join(outRoot, "build.json"), buildJson);
+        },
+    };
+}

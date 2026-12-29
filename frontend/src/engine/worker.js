@@ -117,10 +117,8 @@ async function storageReport(schedule) {
  * Open the host and decide whether this build may open the database: only at its own
  * version, or by a migration from a version in `migrateFrom`
  * (`backend/src/browser/engine_open.js`). The timers start only once it opened.
- * Without `migrateFrom` it migrates from any stored version, as every build before
- * the starter did.
  * @param {Record<string, string>} environment
- * @param {Array<string> | undefined} migrateFrom
+ * @param {unknown} migrateFrom - The versions the starter lets it migrate from.
  */
 async function openEngine(environment, migrateFrom) {
     hosting ??= open(environment);
@@ -128,10 +126,9 @@ async function openEngine(environment, migrateFrom) {
     const { capabilities, schedule } = engine;
     const own = globalThis.VOLODYSLAV_BUILD?.version ?? "";
     if (opened === undefined) {
-        const stored = (await generators.readStoredVersion(capabilities)).version;
         const answer = await engineOpen.openOrStay(capabilities, {
             own,
-            migrateFrom: migrateFrom ?? (stored === undefined ? [] : [stored]),
+            migrateFrom: Array.isArray(migrateFrom) ? migrateFrom.filter((version) => typeof version === "string") : [],
             wait: (millis) => new Promise((resolve) => { setTimeout(resolve, millis); }),
         });
         if (answer.status === "stayed") return { ...answer, build: own };

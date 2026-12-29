@@ -4,6 +4,7 @@ import { VitePWA } from "vite-plugin-pwa";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { releaseLayout } from "./build/release_layout.js";
 
 // The browser-only build runs the engine in a worker of the page
 // (docs/specs/skrynia-browser-runtime.md); Node modules resolve to browser shims.
@@ -52,23 +53,67 @@ if (baseUrlEnv) {
     }
 }
 
+// The browser-only build lives in a folder of its own, `b/<version>/`, beside earlier
+// builds, and a starter at the app's root picks which one runs
+// (docs/specs/skrynia-browser-runtime.md, "Installing and updating the app").
+const buildBase = basePath + "b/" + encodeURIComponent(browserVersion) + "/";
+
 // Strip trailing slash for use in proxy key and PWA manifest
 const basePathNoTrailingSlash = basePath.endsWith("/") && basePath !== "/"
     ? basePath.slice(0, -1)
     : basePath;
 
+const appManifest = {
+    name: "Volodyslav",
+    short_name: "Volodyslav",
+    start_url: basePath,
+    display: "standalone",
+    background_color: "#ffffff",
+    theme_color: "#000000",
+    description: "Volodyslav PWA Application",
+    orientation: "portrait-primary",
+    scope: basePath,
+    icons: [
+        {
+            src: "icon-192.png",
+            sizes: "192x192",
+            type: "image/png",
+            purpose: "any maskable"
+        },
+        {
+            src: "icon-512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "any maskable"
+        }
+    ]
+};
+
+const browserPlugins = () => [
+    react(),
+    releaseLayout({
+        version: browserVersion,
+        appRoot: basePath,
+        outRoot: fileURLToPath(new URL("dist/", import.meta.url)),
+        starterDir: fileURLToPath(new URL("src/starter/", import.meta.url)),
+        publicDir: fileURLToPath(new URL("public/", import.meta.url)),
+        manifest: appManifest,
+    }),
+];
+
 export default defineConfig({
-    base: basePath,
+    base: browserOnly ? buildBase : basePath,
+    publicDir: browserOnly ? false : "public",
     define: {
         __BASE_PATH__: JSON.stringify(basePath),
-        "globalThis.VOLODYSLAV_BUILD": JSON.stringify({ browserOnly, version: browserVersion }),
+        "globalThis.VOLODYSLAV_BUILD": JSON.stringify(browserOnly ? { browserOnly, version: browserVersion, base: buildBase } : { browserOnly, version: browserVersion }),
         // The engine reads its settings from the environment the worker sets up.
         ...(browserOnly ? { "process.env": "globalThis.process.env" } : {}),
     },
     resolve: {
         alias: browserAliases,
     },
-    plugins: [
+    plugins: browserOnly ? browserPlugins() : [
         react(),
         VitePWA({
             strategies: "injectManifest",
@@ -80,31 +125,7 @@ export default defineConfig({
                 globPatterns: ['**/*.{js,css,html,ico,png,svg}']
             },
             includeAssets: ['**/*'],
-            manifest: {
-                name: "Volodyslav",
-                short_name: "Volodyslav",
-                start_url: basePath,
-                display: "standalone",
-                background_color: "#ffffff",
-                theme_color: "#000000",
-                description: "Volodyslav PWA Application",
-                orientation: "portrait-primary",
-                scope: basePath,
-                icons: [
-                    {
-                        src: "icon-192.png",
-                        sizes: "192x192",
-                        type: "image/png",
-                        purpose: "any maskable"
-                    },
-                    {
-                        src: "icon-512.png",
-                        sizes: "512x512",
-                        type: "image/png",
-                        purpose: "any maskable"
-                    }
-                ]
-            },
+            manifest: appManifest,
             injectManifest: {
                 swSrc: "src/sw.js",
                 // Include the output directory so Workbox can find the file
@@ -124,11 +145,13 @@ export default defineConfig({
         },
     },
     build: {
+        outDir: browserOnly ? "dist/b/" + browserVersion : "dist",
         minify: "oxc",
         // Optimize for Termux environment
         rollupOptions: {
             input: browserOnly ? {
-                main: fileURLToPath(new URL("index.html", import.meta.url)),
+                boot: fileURLToPath(new URL("src/engine/boot.js", import.meta.url)),
+                main: fileURLToPath(new URL("src/browser_main.jsx", import.meta.url)),
                 engine: fileURLToPath(new URL("src/engine/worker.js", import.meta.url)),
             } : undefined,
             output: {

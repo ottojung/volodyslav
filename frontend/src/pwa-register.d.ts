@@ -6,4 +6,4 @@ declare module 'virtual:pwa-register' {
 
 declare const __BASE_PATH__: string;
 /** Set by the build (frontend/vite.config.js). */
-declare var VOLODYSLAV_BUILD: { browserOnly: boolean, version: string } | undefined;
+declare var VOLODYSLAV_BUILD: { browserOnly: boolean, version: string, base?: string } | undefined;
