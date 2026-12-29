@@ -27,7 +27,7 @@ jest.setTimeout(3600000);
 /** @param {*} engine @param {string} own @param {Array<string>} migrateFrom */
 async function open(engine, own, migrateFrom) {
     switchTo(engine);
-    return await openOrStay(engine.capabilities, { own, migrateFrom, wait: realWait, beforeOpen: async () => undefined });
+    return await openOrStay(engine.capabilities, { own, migrateFrom, wait: realWait, beforeOpen: engine.prepare });
 }
 
 /** One browser with entries saved by `v-a`. */

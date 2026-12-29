@@ -29,7 +29,7 @@ test("an update of a browser moves the replica pointer in one write", async () =
     const b = await start(world, browser, "v-b");
     const control = watchWrites(b);
     switchTo(b);
-    expect(await openOrStay(b.capabilities, { own: "v-b", migrateFrom: ["v-a"], wait: realWait, beforeOpen: async () => undefined })).toEqual({ status: "open" });
+    expect(await openOrStay(b.capabilities, { own: "v-b", migrateFrom: ["v-a"], wait: realWait, beforeOpen: b.prepare })).toEqual({ status: "open" });
     control.counting = false;
     expect(control.pointerWrites).toBe(1);
     expect(await entries(b)).toEqual(saved);

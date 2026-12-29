@@ -45,7 +45,8 @@ function switchTo(engine) {
 
 /**
  * Start the engine of `browser` on its stored state, as a worker of the release `version`.
- * It joins `world` at its first start.
+ * It joins `world` at its first start. Nothing is written before the open decision
+ * (`engine_open.js`), whose `beforeOpen` is `engine.prepare`.
  * @param {*} world
  * @param {*} browser
  * @param {string} version
@@ -84,13 +85,21 @@ async function start(world, browser, version) {
     stubDatetime(capabilities);
     if (browser.now !== undefined) capabilities.datetime.setDateTime(browser.now);
     accessTimes.accessTimesOf(capabilities);
-    const engine = { browser, capabilities, vfs, app: express(), version };
+    // As the worker does (`frontend/src/engine/worker.js`), the release is written only
+    // once the open decision is to open or migrate: pass `engine.prepare` as
+    // `beforeOpen`.
+    const prepare = async () => {
+        switchTo(engine);
+        await vfs.promises.mkdir(realPath.dirname(VERSION_FILE), { recursive: true });
+        await vfs.promises.writeFile(VERSION_FILE, version);
+    };
+    const engine = { browser, capabilities, vfs, app: express(), version, prepare };
     switchTo(engine);
-    await vfs.promises.mkdir(realPath.dirname(VERSION_FILE), { recursive: true });
-    await vfs.promises.writeFile(VERSION_FILE, version);
     if (browser.joined) {
         capabilities.grantTransport = world.store.transport;
     } else {
+        // A browser joins once its first build has opened, with nothing stored yet.
+        await prepare();
         await joinHost(capabilities, world, browser.label, { keepMediaLibrary: true });
         browser.joined = true;
     }

@@ -30,7 +30,7 @@ jest.setTimeout(1800000);
  * @param {*} engine @param {string} own @param {Array<string>} migrateFrom
  * @param {() => Promise<void>} [beforeOpen]
  */
-async function open(engine, own, migrateFrom, beforeOpen = async () => undefined) {
+async function open(engine, own, migrateFrom, beforeOpen = engine.prepare) {
     switchTo(engine);
     return await openOrStay(engine.capabilities, { own, migrateFrom, wait: realWait, beforeOpen });
 }
@@ -87,7 +87,7 @@ describe("an engine that may migrate from the stored version", () => {
         // Offline: v-b stays, writes nothing, and writes nothing outside the database.
         let b = await start(world, browser, "v-b");
         goOffline(b);
-        const beforeOpen = jest.fn(async () => undefined);
+        const beforeOpen = jest.fn(b.prepare);
         expect(await open(b, "v-b", ["v-a"], beforeOpen)).toEqual({ status: "stayed", storedVersion: "v-a", reason: "needs-vau-place", detail: expect.any(String) });
         expect(beforeOpen).not.toHaveBeenCalled();
         await stop(b);
@@ -135,13 +135,13 @@ describe("an engine that may migrate from the stored version", () => {
         // v-a never opens the data at v-b, and writes nothing.
         const migrated = await dump(b);
         a = await start(world, browser, "v-a");
-        const staying = jest.fn(async () => undefined);
+        const staying = jest.fn(a.prepare);
         expect(await open(a, "v-a", [], staying)).toEqual({ status: "stayed", storedVersion: "v-b", reason: "other-version", detail: "" });
         expect(staying).not.toHaveBeenCalled();
         await stop(a);
         expect(await dump(a)).toEqual(migrated);
         b = await start(world, browser, "v-b");
-        const opening = jest.fn(async () => undefined);
+        const opening = jest.fn(b.prepare);
         expect(await open(b, "v-b", [], opening)).toEqual({ status: "open" });
         expect(opening).toHaveBeenCalledTimes(1);
         expect(await entries(b)).toEqual(offline);
