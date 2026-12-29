@@ -50,7 +50,7 @@ guessing would risk your history.
 | Version mismatch with a peer | read step 3 | per-peer failure as with Git (`JournalVersionCompatibilityError`); clears when both updated |
 | Browser refused persistent storage | `persist()` false | warning in settings |
 | Browser evicted the local data | transport settings missing at start | start as a fresh browser: offer re-join (spec 03) |
-| Another tab holds the engine | Web Lock | "Open in another tab" with "Use here" |
+| Another tab holds the engine | Web Lock | "Open in another tab" with "Use it here", which starts the tab afresh; it waits for no lock |
 | AI request fails | SDK error | the node stays not computed, retried on next pull |
 
 ## Re-joining after a stop

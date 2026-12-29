@@ -1714,8 +1714,8 @@ changes the retained state's format, so it is left to Lemko.
     and says why, and the old build opens the data and saves entries as
     usual; the next start tries again. Before such a migration the engine
     asks vau.place one small question with a five-second limit when the data
-    holds a dropped Journal range, so an offline start doesn't run most of a
-    migration first. Settings says that an update waits and why it hasn't
+    holds a dropped Journal range or a dropped value, so an offline start
+    doesn't run most of a migration first. Settings says that an update waits and why it hasn't
     started. Until Dec 29 the new build replaced the old one at once and
     served nothing until it could reach vau.place (the coordinator's pick of
     Dec 26, now gone). The update's own words in the routes' 503 answer

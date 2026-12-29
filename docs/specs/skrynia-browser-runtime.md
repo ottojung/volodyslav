@@ -70,10 +70,16 @@ in IndexedDB.
 
 - The engine runs in a dedicated Web Worker started by the tab that holds
   the Web Lock `volodyslav-engine` (`navigator.locks.request`, exclusive).
-- Any other tab shows "Volodyslav is open in another tab" with a "Use
-  here" button, which asks the first tab to close its engine and waits
-  for the lock to be released (decision D14). It never takes the lock
-  while the old engine may still be writing.
+- Any other tab shows "Volodyslav is open in another tab" with a "Use it
+  here" button, and waits for no lock: pressing the button starts it
+  afresh, which takes the lock only if it is free at that moment (close the
+  other tab first). So a tab in use never loses the app to a waiting tab
+  when it reloads or comes back from the camera. The tab that held the lock
+  marks itself in its own `sessionStorage`, and its next page waits up to
+  ten seconds for the lock its last page frees
+  (`frontend/src/starter/starter.js`). Decision D14 also has the button ask
+  the first tab to close its engine; that part is not built. No tab takes
+  the lock while the old engine may still be writing.
 - A browser without Web Locks (`navigator.locks`) gets no engine at all:
   the tab says the browser cannot make sure Volodyslav runs in one tab only
   and names current browsers (`frontend/src/starter/starter.js`).
@@ -242,7 +248,8 @@ a browser.
   old build opens and saves entries as usual; the next start while vau.place
   answers runs the update
   ([skrynia-local-storage-limit.md](skrynia-local-storage-limit.md),
-  "Migrations, rebuild and reset").
+  "Migrations, rebuild and reset"). The same holds for a browser with a
+  dropped value, which a migration may fetch.
 
 ### An update is one switch (built, Dec 29)
 
@@ -260,35 +267,56 @@ swapped if the update failed.
   `b/<version>/` (its Vite base, so every chunk and the engine worker load
   from there), with a `build.json`: contract 1, its version, every file, its
   two entries `boot` (starts the engine, `frontend/src/engine/boot.js`) and
-  `main` (the screens, `frontend/src/browser_main.jsx`), and its style
-  sheets. In the browser each build has its own cache, `vy-build-<version>`.
+  `main` (the screens, `frontend/src/browser_main.jsx`), its style
+  sheets, and the SHA-256 of every file as written. In the browser each
+  build has its own cache, `vy-build-<version>`, filled past the HTTP
+  cache; a file whose bytes don't match its hash is fetched once more, and
+  if it still doesn't match the download fails, so a build served or
+  fetched wrong is never complete and never tried.
   A new build is downloaded beside the old one; nothing is replaced. The
   release tree (`frontend/build/release_layout.js`): the starter at the app
   root, a root `build.json` naming the newest build, and the `b/` folders.
 - **The starter** belongs to no build and never touches the data: the page
   `index.html` with `starter.js`, `choose.js` (its choices, with no input or
-  output of their own), `registry.js` (Cache Storage) and `contract.js`
-  (how an entry announces itself), and the service worker `sw.js`. It keeps
-  two slots in `vy-registry`: `live`, the build the data was last opened
-  with, and `next`, the newest complete download. A build counts as
+  output of their own), `registry.js` (Cache Storage), `mount.js` (the
+  screens and what they learn of the starter) and `contract.js` (how an
+  entry announces itself), and the service worker `sw.js`, which stores the
+  starter's files past the HTTP cache (`cache: "reload"`), so a new starter
+  never keeps an older copy of one. It keeps two slots in `vy-registry`:
+  `live`, the build the data was last opened with, and `next`, the newest
+  complete download, and the list of every version that was ever live. If
+  the registry is gone, it is made again from the complete build caches
+  there, the newest as `live`: its engine opens only its own version or
+  answers the stored one, so offline the data's build still opens. A build counts as
   downloaded once its `build.json` is in its cache, put after every file it
   lists.
   1. It takes the Web Lock `volodyslav-engine` before any engine starts and
      holds it for the life of the tab. Another tab shows "Volodyslav is open
-     in another tab", waits for the lock, and then starts afresh. So no tab
-     runs another build during a cutover.
+     in another tab" with "Use it here", which starts it afresh ("One engine
+     per browser profile"). So no tab runs another build during a cutover.
   2. If an update waits and is due (retries, below), it loads `next`'s `boot`
-     and asks its engine to open with `migrateFrom: [live]`. The engine reads
+     and asks its engine to open with `migrateFrom: [live]`
+     (`openEngine(migrateFrom, signal)`). While it runs the page says
+     "Updating Volodyslav…"; after twenty seconds it offers "Skip for now",
+     and after fifteen minutes the starter stops it the same way: the
+     signal ends the update's worker, and the starter opens the build of the
+     version the data is at. That is safe whenever it happens, as the switch
+     is one write, made or not. A stopped update counts as a failure
+     (retries, below). The engine reads
      the stored version (`readStoredVersion`, the root database alone, no
      graph) and opens at its own version or with no database; migrates from
      a listed version; and otherwise stays away, writes nothing, and answers
      the stored version (`backend/src/browser/engine_open.js`). Before it
      opened, the worker refuses every request, synchronization and timer, so
-     nothing starts a migration by itself (`frontend/src/engine/worker.js`).
+     nothing starts a migration by itself (`frontend/src/engine/worker.js`),
+     and only once it is to open or migrate does it write its `VERSION` file
+     and set up its log in the virtual file system all builds share.
   3. If the engine stays away, its worker dies, or the build's files are
      missing, the starter ends that worker and opens the build of the stored
-     version, with nothing to migrate from. After a crash at any point the
-     next start does the same, so code and data always match.
+     version, with nothing to migrate from. That version is recorded as
+     `live` as soon as an engine answers it, whether or not its build then
+     opens, so a later update migrates from it. After a crash at any point
+     the next start does the same, so code and data always match.
   4. It mounts only the build whose engine opened (`mount` refuses an engine
      of another build), records it as `live`, and only then deletes the
      caches of every build but `live` and `next`.
@@ -296,17 +324,31 @@ swapped if the update failed.
      hourly, downloads a new build into its own cache, and records it as
      `next`. A newer download takes the place of an older `next`. So with
      several releases waiting only the newest is tried, as one migration
-     from `live`.
+     from `live`. It does the same when the screens of the data's build fail
+     to load, or nothing could start (an engine that fails on its data):
+     the page says why, with "Try again", which starts afresh and tries a
+     downloaded update whatever its last try said. So a fixed release still
+     arrives. A live build that can't be made whole doesn't hold back the
+     newest one. It never takes as `next` a version that was ever live here,
+     or one older than `live`: older is decided by the release order in the
+     version's `git describe` name, the commit count after the tag, when
+     both names have the same tag; other names are not ordered, and only
+     the list of versions ever live refuses them.
   6. A browser with no database yet starts the newest build.
-- **Retries** (Lemko's picks, Dec 29). After a try that failed for want of
-  vau.place, the update is tried at every start. Before such a migration the
-  engine asks vau.place one small question with a five-second limit, when
-  the data holds a dropped Journal range, and none at all when the browser
-  knows it is offline, so an offline start doesn't run most of a migration
-  first. After any other failure (no migration from the stored version, an
-  error, a crash, a tab closed during the try, which is recorded before the
-  try begins) it is tried at most once a day, or at once when "Try the
-  update again" is pressed in Settings. Settings shows plainly that an update
+- **Retries** (Lemko's picks, Dec 29). Before a migration that may need
+  vau.place, because the data holds a dropped Journal range or a dropped
+  value, the engine asks vau.place one small question with a five-second
+  limit, and none at all when the browser knows it is offline, so an
+  offline start doesn't run most of a migration first. After that check
+  failed, the update is tried at every start. After vau.place answered the
+  check and then stopped answering during the migration (the answer's
+  `midway`), it waits an hour. A try the tab or browser ended (recorded as
+  `interrupted` before the try begins) is tried again at the next start, up
+  to three in a row. After any other failure (no migration from the stored
+  version, an error, a crash, a skipped or stopped try, three interrupted
+  tries in a row) it is tried at most once a day. "Try the update again" in
+  Settings, or "Try again" on the page that says nothing could start,
+  tries it at once. Settings shows plainly that an update
   waits and why it hasn't started (`frontend/src/ConfigPage/UpdateCard.jsx`).
 - **A lost build** (Lemko's pick, Dec 29). The live build's files stay in
   their cache until a newer build is live. If the stored version's build is
@@ -316,9 +358,10 @@ swapped if the update failed.
   opens nothing: it never opens the data with another build.
 - **For the release step**: vau.place must keep every earlier release's
   `b/<version>/` folder published, and a release never goes back to an
-  older version: the starter takes any build that isn't `live` as newer, so
-  going back would migrate the data to older code. To undo a release, make
-  a new one.
+  older version. The starter refuses a version that was live here or is
+  older than `live` by its `git describe` name, but a browser that never
+  ran the newer one, or names it can't order, would still migrate its data
+  to the older code. To undo a release, make a new one.
 - **Rules every release keeps**:
   1. A browser migration cuts over once: one cutover per update, even across
      a chain of versions. Every chain today is one edge;
@@ -349,6 +392,7 @@ swapped if the update failed.
   answering: the new build stays and writes nothing, the old one opens and
   saves entries, also after reopening; online the update keeps every entry;
   the old build never opens data at the new version),
+  `stored_version_dropped_value.test.js` (which data holds a dropped value),
   `browser_engine_open_crash.test.js` (a crash at every write of an update:
   the next start opens the stored version's build, every entry kept, and the
   update goes through on its next try), and in the frontend
