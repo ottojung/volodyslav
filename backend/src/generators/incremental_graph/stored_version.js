@@ -61,6 +61,30 @@ async function readStoredVersion(capabilities) {
     }
 }
 
+/**
+ * Whether a `values` row of this browser's database names a blob whose bytes are not
+ * stored here, so a migration may fetch it from vau.place. Reads every stub row once;
+ * a Node database, or none at all, holds no such row. Opens the root database and
+ * closes it again.
+ * @param {DatabaseCapabilities} capabilities
+ * @returns {Promise<boolean>}
+ */
+async function holdsDroppedValue(capabilities) {
+    if ((await capabilities.checker.directoryExists(liveDatabasePath(capabilities))) === null) return false;
+    const database = await getRootDatabase(capabilities);
+    try {
+        const storage = database.browserStorage();
+        if (storage === undefined) return false;
+        for (const sha256 of (await storage.namedValueBlobs()).keys()) {
+            if ((await storage.readLocalBlob(sha256)) === undefined) return true;
+        }
+        return false;
+    } finally {
+        await database.close();
+    }
+}
+
 module.exports = {
+    holdsDroppedValue,
     readStoredVersion,
 };

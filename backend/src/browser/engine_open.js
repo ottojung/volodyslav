@@ -11,7 +11,10 @@
  *   replica is verified. If that works, it opens; if not, the old replica is still the
  *   active one, untouched, and it answers `stayed` with the reason;
  * - any other version: it answers `stayed` and writes nothing.
- * After `stayed` the starter starts the build of the stored version instead.
+ * After `stayed` the starter starts the build of the stored version instead. Only once
+ * it is to open or migrate does it call `beforeOpen`, which writes what the engine
+ * keeps outside the database (its `VERSION` file, its log), so an engine that stays
+ * away writes nothing anywhere.
  */
 
 const generators = require("../generators");
@@ -27,7 +30,9 @@ const { registrationKey } = require("../skrynia");
  */
 
 /**
- * @typedef {{ status: 'open' } | { status: 'stayed', storedVersion: string | undefined, reason: StayReason, detail: string }} OpenAnswer
+ * `midway` is set when the migration needed vau.place after vau.place answered the
+ * check before it, so the starter waits a while before it tries again.
+ * @typedef {{ status: 'open' } | { status: 'stayed', storedVersion: string | undefined, reason: StayReason, detail: string, midway: boolean }} OpenAnswer
  */
 
 /** How long the quick look at vau.place before a migration that needs it may take. */
@@ -81,22 +86,27 @@ async function vauPlaceAnswers(capabilities, wait) {
  * Open the database for the build at `own`, migrating it only from a version in
  * `migrateFrom`, or stay away from it.
  * @param {Capabilities} capabilities
- * @param {{ own: string, migrateFrom: ReadonlyArray<string>, wait: (millis: number) => Promise<void> }} options
+ * @param {{ own: string, migrateFrom: ReadonlyArray<string>, wait: (millis: number) => Promise<void>, beforeOpen: () => Promise<void> }} options
  * @returns {Promise<OpenAnswer>}
  */
 async function openOrStay(capabilities, options) {
     const stored = await generators.readStoredVersion(capabilities);
     const decision = openDecision(stored.version, options.own, options.migrateFrom);
-    if (decision === "open") return { status: "open" };
     if (decision === "stay") {
-        return { status: "stayed", storedVersion: stored.version, reason: "other-version", detail: "" };
+        return { status: "stayed", storedVersion: stored.version, reason: "other-version", detail: "", midway: false };
     }
-    // A migration of a database with dropped Journal ranges reads them back from
-    // vau.place in its whole-history checks, after most of its work; with vau.place out
-    // of reach it would fail there, so it is not started.
-    if (stored.droppedJournal && !(await vauPlaceAnswers(capabilities, options.wait))) {
-        return { status: "stayed", storedVersion: stored.version, reason: "needs-vau-place", detail: "vau.place cannot be reached" };
+    if (decision === "open") {
+        await options.beforeOpen();
+        return { status: "open" };
     }
+    // A migration of a database with dropped Journal ranges or dropped values may read
+    // them back from vau.place, after most of its work; with vau.place out of reach it
+    // would fail there, so it is not started.
+    const mayNeedVauPlace = stored.droppedJournal || await generators.holdsDroppedValue(capabilities);
+    if (mayNeedVauPlace && !(await vauPlaceAnswers(capabilities, options.wait))) {
+        return { status: "stayed", storedVersion: stored.version, reason: "needs-vau-place", detail: "vau.place cannot be reached", midway: false };
+    }
+    await options.beforeOpen();
     try {
         await capabilities.interface.ensureInitialized();
         return { status: "open" };
@@ -107,7 +117,8 @@ async function openOrStay(capabilities, options) {
         if (after.version === options.own) return { status: "open" };
         const detail = error instanceof Error ? error.message : String(error);
         capabilities.logger.logError({ error, stored: after.version, own: options.own }, "The update did not start");
-        return { status: "stayed", storedVersion: after.version, reason: stayReasonOf(error), detail };
+        const reason = stayReasonOf(error);
+        return { status: "stayed", storedVersion: after.version, reason, detail, midway: reason === "needs-vau-place" };
     }
 }
 

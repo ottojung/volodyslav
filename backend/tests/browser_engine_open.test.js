@@ -16,7 +16,9 @@ jest.doMock("express", () => require("../src/browser/shims/express"));
 jest.doMock("multer", () => require("../src/browser/shims/multer"));
 
 const { openDecision, openOrStay } = require("../src/browser/engine_open");
-const { readStoredVersion } = require("../src/generators");
+const generators = require("../src/generators");
+const { readStoredVersion } = generators;
+const { GrantTransportError } = require("../src/skrynia/errors");
 const { makeSkryniaWorld } = require("./skrynia_helpers");
 const {
     dropAll, dump, entries, goOffline, hang, inactiveRows, makeBrowserStorage, post, realWait, start, stop, switchTo, sync,
@@ -24,10 +26,26 @@ const {
 
 jest.setTimeout(1800000);
 
-/** @param {*} engine @param {string} own @param {Array<string>} migrateFrom */
-async function open(engine, own, migrateFrom) {
+/**
+ * @param {*} engine @param {string} own @param {Array<string>} migrateFrom
+ * @param {() => Promise<void>} [beforeOpen]
+ */
+async function open(engine, own, migrateFrom, beforeOpen = async () => undefined) {
     switchTo(engine);
-    return await openOrStay(engine.capabilities, { own, migrateFrom, wait: realWait });
+    return await openOrStay(engine.capabilities, { own, migrateFrom, wait: realWait, beforeOpen });
+}
+
+/** vau.place answers the first request, the check before a migration, and no other. @param {*} engine */
+function answerOnce(engine) {
+    const transport = engine.capabilities.grantTransport;
+    let answered = 0;
+    engine.capabilities.grantTransport = {
+        post: (/** @type {string} */ endpoint, /** @type {Uint8Array} */ body) => {
+            answered += 1;
+            return answered === 1 ? transport.post(endpoint, body) : Promise.reject(new GrantTransportError("vau.place stopped answering"));
+        },
+        reachable: () => true,
+    };
 }
 
 describe("openDecision", () => {
@@ -66,12 +84,15 @@ describe("an engine that may migrate from the stored version", () => {
         expect(await readStoredVersion(a.capabilities)).toEqual({ version: "v-a", droppedJournal: true });
         const rows = await dump(a);
 
-        // Offline: v-b stays, and writes nothing.
+        // Offline: v-b stays, writes nothing, and writes nothing outside the database.
         let b = await start(world, browser, "v-b");
         goOffline(b);
-        expect(await open(b, "v-b", ["v-a"])).toEqual({ status: "stayed", storedVersion: "v-a", reason: "needs-vau-place", detail: expect.any(String) });
+        const beforeOpen = jest.fn(async () => undefined);
+        expect(await open(b, "v-b", ["v-a"], beforeOpen)).toEqual({ status: "stayed", storedVersion: "v-a", reason: "needs-vau-place", detail: expect.any(String), midway: false });
+        expect(beforeOpen).not.toHaveBeenCalled();
         await stop(b);
         expect(await dump(b)).toEqual(rows);
+
 
         // vau.place reachable as far as the browser knows, but not answering: the same.
         b = await start(world, browser, "v-b");
@@ -79,6 +100,14 @@ describe("an engine that may migrate from the stored version", () => {
         expect(await open(b, "v-b", ["v-a"])).toMatchObject({ status: "stayed", storedVersion: "v-a", reason: "needs-vau-place" });
         await stop(b);
         expect(await dump(b)).toEqual(rows);
+
+        // vau.place answers the check, then stops answering during the migration: the
+        // old replica stays active, and the answer says the try failed midway.
+        b = await start(world, browser, "v-b");
+        answerOnce(b);
+        expect(await open(b, "v-b", ["v-a"])).toMatchObject({ status: "stayed", storedVersion: "v-a", reason: "needs-vau-place", midway: true });
+        await stop(b);
+        expect((await readStoredVersion(b.capabilities)).version).toBe("v-a");
 
         // v-a opens offline and saves entries, also after closing and opening again.
         a = await start(world, browser, "v-a");
@@ -106,13 +135,43 @@ describe("an engine that may migrate from the stored version", () => {
         // v-a never opens the data at v-b, and writes nothing.
         const migrated = await dump(b);
         a = await start(world, browser, "v-a");
-        expect(await open(a, "v-a", [])).toEqual({ status: "stayed", storedVersion: "v-b", reason: "other-version", detail: "" });
+        const staying = jest.fn(async () => undefined);
+        expect(await open(a, "v-a", [], staying)).toEqual({ status: "stayed", storedVersion: "v-b", reason: "other-version", detail: "", midway: false });
+        expect(staying).not.toHaveBeenCalled();
         await stop(a);
         expect(await dump(a)).toEqual(migrated);
         b = await start(world, browser, "v-b");
-        expect(await open(b, "v-b", [])).toEqual({ status: "open" });
+        const opening = jest.fn(async () => undefined);
+        expect(await open(b, "v-b", [], opening)).toEqual({ status: "open" });
+        expect(opening).toHaveBeenCalledTimes(1);
         expect(await entries(b)).toEqual(offline);
         await stop(b);
+    });
+
+    test("with a dropped value and no dropped Journal range: stays away offline, and migrates online", async () => {
+        const world = await makeSkryniaWorld();
+        const browser = makeBrowserStorage("a");
+        const a = await start(world, browser, "v-a");
+        await post(a, "note one");
+        const before = await entries(a);
+        await stop(a);
+        expect(await readStoredVersion(a.capabilities)).toEqual({ version: "v-a", droppedJournal: false });
+        // Which values a drop pass may drop is told by `stored_version_dropped_value.test.js`.
+        const dropped = jest.spyOn(generators, "holdsDroppedValue").mockResolvedValue(true);
+        try {
+            const rows = await dump(a);
+            let b = await start(world, browser, "v-b");
+            goOffline(b);
+            expect(await open(b, "v-b", ["v-a"])).toEqual({ status: "stayed", storedVersion: "v-a", reason: "needs-vau-place", detail: expect.any(String), midway: false });
+            await stop(b);
+            expect(await dump(b)).toEqual(rows);
+            b = await start(world, browser, "v-b");
+            expect(await open(b, "v-b", ["v-a"])).toEqual({ status: "open" });
+            expect(await entries(b)).toEqual(before);
+            await stop(b);
+        } finally {
+            dropped.mockRestore();
+        }
     });
 
     test("a migration with nothing dropped runs offline", async () => {
@@ -123,6 +182,7 @@ describe("an engine that may migrate from the stored version", () => {
         await post(a, "note two");
         const before = await entries(a);
         await stop(a);
+        expect(await generators.holdsDroppedValue(a.capabilities)).toBe(false);
         const b = await start(world, browser, "v-b");
         goOffline(b);
         expect(await open(b, "v-b", ["v-a"])).toEqual({ status: "open" });

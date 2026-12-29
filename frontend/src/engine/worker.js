@@ -32,7 +32,12 @@ const STORAGE_TICK_MS = 60 * 1000;
 
 /** @typedef {ReturnType<typeof generators.makeDefaultStorageLimitSchedule>} StorageLimitSchedule */
 
-/** @typedef {{ app: App, capabilities: Capabilities, schedule: StorageLimitSchedule }} Engine */
+/**
+ * `prepare` writes what the engine keeps outside the database, its `VERSION` file and
+ * its log, in the virtual file system all builds share; it runs only once the open
+ * decision is to open or migrate (`engine_open.js`).
+ * @typedef {{ app: App, capabilities: Capabilities, schedule: StorageLimitSchedule, prepare: () => Promise<void> }} Engine
+ */
 
 /** The host, once opened; the database is not touched by opening it. @type {Promise<Engine> | undefined} */
 let hosting;
@@ -51,9 +56,11 @@ async function open(environment) {
         makeRoot: rootCapabilities.make,
         nowMillis: () => performance.timeOrigin + performance.now(),
     });
-    // The engine reads its release from a VERSION file next to its sources.
-    await vfs.promises.writeFile("/VERSION", globalThis.VOLODYSLAV_BUILD?.version ?? "");
-    await capabilities.logger.setup().catch(() => undefined);
+    const prepare = async () => {
+        // The engine reads its release from a VERSION file next to its sources.
+        await vfs.promises.writeFile("/VERSION", globalThis.VOLODYSLAV_BUILD?.version ?? "");
+        await capabilities.logger.setup().catch(() => undefined);
+    };
     const app = express();
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
@@ -66,7 +73,7 @@ async function open(environment) {
     await schedule.applyMemoryCap().catch((error) => {
         capabilities.logger.logError({ error }, "Could not apply the memory setting");
     });
-    return { app, capabilities, schedule };
+    return { app, capabilities, schedule, prepare };
 }
 
 /**
@@ -130,6 +137,7 @@ async function openEngine(environment, migrateFrom) {
             own,
             migrateFrom: Array.isArray(migrateFrom) ? migrateFrom.filter((version) => typeof version === "string") : [],
             wait: (millis) => new Promise((resolve) => { setTimeout(resolve, millis); }),
+            beforeOpen: engine.prepare,
         });
         if (answer.status === "stayed") return { ...answer, build: own };
         opened = engine;

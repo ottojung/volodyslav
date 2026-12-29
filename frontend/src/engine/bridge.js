@@ -51,6 +51,8 @@ function environment() {
  * @property {string} [storedVersion]
  * @property {string} [reason]
  * @property {string} [detail]
+ * @property {boolean} [midway] - With `needs-vau-place`: vau.place stopped answering
+ *   during the migration, after it answered the check before it.
  * @property {string} [build] - The version of the build whose engine answered.
  */
 

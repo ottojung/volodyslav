@@ -55,7 +55,7 @@ function watchWrites(engine) {
 /** @param {*} engine @param {string} own @param {Array<string>} migrateFrom */
 async function open(engine, own, migrateFrom) {
     switchTo(engine);
-    return await openOrStay(engine.capabilities, { own, migrateFrom, wait: realWait });
+    return await openOrStay(engine.capabilities, { own, migrateFrom, wait: realWait, beforeOpen: async () => undefined });
 }
 
 /** One browser with entries saved by `v-a`. */
@@ -80,7 +80,7 @@ async function reopen(world, browser) {
     const answer = await open(a, "v-a", []);
     if (answer.status === "open") return a;
     await stop(a);
-    expect(answer).toEqual({ status: "stayed", storedVersion: "v-b", reason: "other-version", detail: "" });
+    expect(answer).toEqual({ status: "stayed", storedVersion: "v-b", reason: "other-version", detail: "", midway: false });
     const b = await start(world, browser, "v-b");
     expect(await open(b, "v-b", [])).toEqual({ status: "open" });
     return b;
