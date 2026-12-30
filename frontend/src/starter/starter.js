@@ -22,7 +22,7 @@ import { buildFileUrl, completeBuilds, fetchManifest, lookForUpdates, readRegist
 import { loadEntry } from "./contract.js";
 import { mountBuild, retryUpdate, starterHandle } from "./mount.js";
 import { takeTabLock } from "./lock.js";
-import { WORDS, isQuotaError, missingWords, noteStorage, show } from "./page.js";
+import { WORDS, isQuotaError, missingWords, noteStorage, screensFailedWords, show } from "./page.js";
 
 /** @typedef {import('./choose.js').Attempt} Attempt */
 /** @typedef {import('./choose.js').Outcome} Outcome */
@@ -203,18 +203,25 @@ function keepLooking(element, root, state, how) {
         if (busy && failure !== undefined) show(element, [...failure, WORDS.looking]);
         waitForLook(looking).then(() => retryUpdate(state, root)).catch(() => globalThis.location.reload());
     };
-    const say = () => {
+    /** @param {Array<string>} [extra] */
+    const say = (extra = []) => {
         if (failure === undefined) return;
         const update = firstAttempt({ ...state.registry, retry: true }, nowMillis());
         const words = update?.candidate === true ? [...failure, `Volodyslav ${update.version} is downloaded, and is tried when you start again.`] : failure;
-        show(element, words, { label: WORDS.tryAgain, onClick: again });
+        show(element, [...words, ...extra], { label: WORDS.tryAgain, onClick: again });
     };
     say();
-    // Offline a look fails at once; only a full storage is worth a word.
+    // Offline a look fails at once; only a full storage is worth a word: above the app,
+    // or on the page that says nothing could start, as no fix can come then.
+    const noRoom = (/** @type {unknown} */ error) => {
+        if (!isQuotaError(error)) return;
+        if (failure === undefined) noteStorage(element, error);
+        else if (failure !== WORDS.storageFullStart) say([WORDS.noRoomForFix]);
+    };
     const look = () => {
         busy = true;
         looking = lookForUpdates(caches, fetch, root, state, { prune: how.prune })
-            .then(say, (error) => { if (isQuotaError(error)) noteStorage(element, error); })
+            .then(() => say(), noRoom)
             .finally(() => { busy = false; });
     };
     look();
@@ -276,7 +283,7 @@ async function start() {
             // release still comes, and the next start tries it. Every other build goes
             // but those the registry here names, which the next start may try, also when
             // the registry could not be written (`registry.js`, `lookForUpdates`).
-            keepLooking(element, root, state, { failure: failed === undefined ? undefined : [`Volodyslav could not start: the screens of ${tried.manifest.version} did not load (${String(failed)}).`], prune: true });
+            keepLooking(element, root, state, { failure: failed === undefined ? undefined : screensFailedWords(tried.manifest.version, failed), prune: true });
             return;
         }
         tried.engine?.terminate();

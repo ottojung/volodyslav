@@ -61,7 +61,11 @@ describe("the starter page", () => {
     test("the screens of the data's build failing: it says so, still downloads a fixed release, and the next start tries it", async () => {
         const page = await startPage({ registry: { ...emptyRegistry(), live: "a", next: "b", wasLive: ["a"] }, answers: { a: STAYS_AT("b"), b: OPEN }, newest: "c", served: ["b", "c"], mountFails: ["b"] });
         expect(page.mounted).toEqual([]);
-        expect(page.text()).toContain("the screens of b did not load");
+        // Plain words first; the browser's own text only as the details line.
+        const lines = [...document.querySelectorAll("#root p")].map((p) => p.textContent);
+        expect(lines[0]).toBe("Volodyslav could not start: the screens of this version (b) did not load. Nothing saved is lost.");
+        expect(lines[1]).toContain("looks for a fixed version on vau.place");
+        expect(lines[2]).toBe("Details: Error: the screens fail to load");
         expect(page.text()).toContain("Volodyslav c is downloaded");
         const registry = await readRegistry(page.caches, ROOT);
         expect(registry).toMatchObject({ live: "b", next: "c" });

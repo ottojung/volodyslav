@@ -27,11 +27,27 @@ export const WORDS = {
         "Volodyslav could not start: this browser's storage is full, and opening Volodyslav needed to write to it. Nothing was changed or lost.",
         "Free some space on this device, for example by deleting files or apps you no longer need, then press Try again. " + KEEP_SITE_DATA,
     ],
+    noRoomForFix: "A new version could not be downloaded: this browser's storage is full. Free some space on this device, for example by deleting files or apps you no longer need, then press Try again. " + KEEP_SITE_DATA,
     storageFullRead: [
         "Volodyslav could not start: this browser's storage for Volodyslav is full, so full that the browser refused even to read the app's own files. Nothing was changed or lost.",
         "Free some space on this device, for example by deleting files or apps you no longer need, then press Try again. " + KEEP_SITE_DATA,
     ],
 };
+
+/**
+ * What the page says when the screens of the data's build did not load: plain words,
+ * and the browser's own text only as a details line.
+ * @param {string} version
+ * @param {unknown} error
+ * @returns {Array<string>}
+ */
+export function screensFailedWords(version, error) {
+    return [
+        `Volodyslav could not start: the screens of this version (${version}) did not load. Nothing saved is lost.`,
+        "Volodyslav looks for a fixed version on vau.place, and tries it when you press Try again.",
+        `Details: ${String(error)}`,
+    ];
+}
 
 /** @param {string} version */
 export function missingWords(version) {

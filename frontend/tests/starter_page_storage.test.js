@@ -114,7 +114,7 @@ describe("the starter page", () => {
         let arrive = () => undefined;
         const until = new Promise((resolve) => { arrive = () => resolve(undefined); });
         const page = await startPage({ registry: { ...emptyRegistry(), live: "a", wasLive: ["a"] }, answers: { a: OPEN }, newest: "c", served: ["a", "c"], mountFails: ["a"], slow: { version: "c", until } });
-        expect(page.text()).toContain("the screens of a did not load");
+        expect(page.text()).toContain("the screens of this version (a) did not load");
         [...document.querySelectorAll("button")].find((button) => button.textContent === "Try again")?.click();
         await settle();
         expect(page.text()).toContain("looking for a new version on vau.place");
@@ -122,6 +122,16 @@ describe("the starter page", () => {
         arrive();
         await settle();
         expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: "a", next: "c", retry: true });
+    });
+
+    test("the screens failing while the storage is too full for the fix: the page says so, with Try again", async () => {
+        const quota = { full: false };
+        const fills = () => { quota.full = true; return OPEN(); };
+        const page = await startPage({ registry: { ...emptyRegistry(), live: "a", wasLive: ["a"] }, answers: { a: fills }, newest: "c", served: ["a", "c"], mountFails: ["a"], quota });
+        expect(page.text()).toContain("the screens of this version (a) did not load");
+        expect(page.text()).toContain("A new version could not be downloaded: this browser's storage is full.");
+        expect(page.text()).toContain("Do not clear this site's data");
+        expect([...document.querySelectorAll("#root button")].map((button) => button.textContent)).toEqual(["Try again"]);
     });
 });
 

@@ -457,7 +457,11 @@ The details follow.
      several releases waiting only the newest is tried, as one migration
      from `live`. It does the same when the screens of the data's build fail
      to load, or nothing could start (an engine that fails on its data):
-     the page says why, with "Try again", which starts afresh and tries a
+     the page says why, in plain words (for screens that did not load: the
+     screens of this version did not load, nothing saved is lost, and a fix
+     is looked for on vau.place; the browser's own text only as a details
+     line), and when the storage is too full for a fix to download, it says
+     so on that page; with "Try again", which starts afresh and tries a
      downloaded update whatever its last try said. Pressed while a look for
      updates runs, it says so and waits for that look, at most a minute, so
      a fix being downloaded is the one tried. So a fixed release still
