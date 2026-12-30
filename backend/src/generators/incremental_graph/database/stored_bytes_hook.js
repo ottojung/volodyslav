@@ -493,7 +493,12 @@ function installStoredBytesCounting(db, accessTimes, version) {
         storedWrites += 1;
         const total = { type: 'put', key: TOTAL_KEY, value: '', keyEncoding: 'utf8', valueEncoding: 'utf8', [TOTAL_OPERATION]: true };
         const times = accessTimes.takeWrites();
-        await writeCounted(counting, [...operations, ...times, total], options, () => { accessTimes.writeFailed(times); });
+        // A count the full storage did not let the open write is recounted at the next
+        // open: the marker goes with the first batch written (`recountAsFarAsStored`).
+        const owed = counting.state?.recountOwed === true;
+        const marker = owed ? [{ type: 'put', key: RECOUNT_KEY, value: 'true', keyEncoding: 'utf8', valueEncoding: 'utf8' }] : [];
+        await writeCounted(counting, [...operations, ...times, ...marker, total], options, () => { accessTimes.writeFailed(times); });
+        if (owed && counting.state !== undefined) counting.state.recountOwed = false;
     }
     /**
      * @param {unknown[]} args

@@ -23,6 +23,8 @@ const {
     utf8ByteLength,
 } = require('./stored_bytes');
 
+const { isStorageFullError } = require('../../../storage_full');
+
 /** @typedef {import('./types').RootLevelType} RootLevelType */
 /** @typedef {import('./stored_bytes').StoredBytesState} StoredBytesState */
 /** @typedef {(operations: Array<Record<string, unknown>>) => Promise<void>} RawBatch */
@@ -229,6 +231,32 @@ async function recountStoredBytes(db, rawBatch, state) {
     state.driftBytes = 0;
     state.sizes = counted.recorded;
     await writeEndingWithTotal(rawBatch, state, operations);
+    state.recountOwed = false;
+}
+
+/**
+ * `recountStoredBytes`, as far as a browser's full storage lets it: when it refuses the
+ * count's writes, the count is kept in memory alone, and the next batch that is written
+ * writes the recount marker with it (`recountOwed`), so the next open counts again. So
+ * opening a database never fails for a full storage (`docs/specs/skrynia-browser-runtime.md`,
+ * "An update is one switch").
+ * @param {RootLevelType} db
+ * @param {RawBatch} rawBatch
+ * @param {StoredBytesState} state
+ * @returns {Promise<void>}
+ */
+async function recountAsFarAsStored(db, rawBatch, state) {
+    try {
+        await recountStoredBytes(db, rawBatch, state);
+    } catch (error) {
+        if (!isStorageFullError(error)) throw error;
+        const counted = await countRows(db, {});
+        state.bytes = counted.bytes;
+        state.blobBytes = counted.blobBytes;
+        state.driftBytes = 0;
+        state.sizes = counted.recorded;
+        state.recountOwed = true;
+    }
 }
 
 /**
@@ -244,7 +272,8 @@ async function rawGetText(db, key) {
 
 /**
  * The count a database holds, or a fresh count when it holds none, holds the recount
- * marker, or has drifted past its bound.
+ * marker, or has drifted past its bound; a fresh count the full storage refuses to
+ * write stays in memory (`recountAsFarAsStored`).
  * @param {RootLevelType} db
  * @param {RawBatch} rawBatch
  * @returns {Promise<StoredBytesState>}
@@ -255,7 +284,7 @@ async function loadStoredBytes(db, rawBatch) {
     const marker = await rawGetText(db, RECOUNT_KEY);
     const total = totalStored === undefined ? undefined : parseTotal(parseJsonOrUndefined(totalStored));
     if (total === undefined || marker !== undefined) {
-        await recountStoredBytes(db, rawBatch, state);
+        await recountAsFarAsStored(db, rawBatch, state);
         return state;
     }
     state.bytes = total.bytes;
@@ -265,7 +294,7 @@ async function loadStoredBytes(db, rawBatch) {
         state.sizes.set(rawKeyOfSizeKey(sizeKey), Number(storedText(value)));
     }
     if (driftCallsForRecount(state)) {
-        await recountStoredBytes(db, rawBatch, state);
+        await recountAsFarAsStored(db, rawBatch, state);
     }
     return state;
 }

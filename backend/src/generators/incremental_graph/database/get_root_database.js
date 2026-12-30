@@ -53,8 +53,11 @@ function isDatabaseInitializationError(object) {
  * Gets or creates a RootDatabase instance for the generators module.
  * The database is stored in the Volodyslav data directory.
  *
+ * With `plainRead` (`makeRootDatabase`) the directory must exist, and nothing is
+ * created or written.
+ *
  * @param {DatabaseCapabilities} capabilities - The capabilities object
- * @param {{forProjectionRebuild?: boolean}} [options] - See `makeRootDatabase`.
+ * @param {{forProjectionRebuild?: boolean, plainRead?: boolean}} [options] - See `makeRootDatabase`.
  * @returns {Promise<import('./root_database').RootDatabase>} The root database instance
  * @throws {DatabaseInitializationError} If database initialization fails
  */
@@ -69,7 +72,9 @@ async function getRootDatabase(capabilities, options = {}) {
 
     // Ensure the LevelDB directory exists before LevelDB opens.
     try {
-        await capabilities.creator.createDirectory(databasePath);
+        if (options.plainRead !== true) {
+            await capabilities.creator.createDirectory(databasePath);
+        }
     } catch (error) {
         const err = error instanceof Error ? error : new Error(String(error));
         throw new DatabaseInitializationError(

@@ -54,6 +54,7 @@ const { requireValidFingerprint } = require('./fingerprint');
 const { inlineValueRows, sharedBlobValueRows } = require('./value_blobs');
 const { installBrowserStorage } = require('./stored_bytes_open');
 const { accessTimesOfLevel } = require('./access_times');
+const { isStorageFullError } = require('../../../storage_full');
 
 const {
     clearSyncStaging: clearSyncStagingHelper,
@@ -378,6 +379,13 @@ class RootDatabaseClass {
      * @type {import('./replica_mirror').MirrorWatch}
      */
     _mirrorWatch;
+
+    /**
+     * Whether the `mirror` marker on disk no longer describes the inactive replica, but
+     * a full storage refused its delete when this database opened: it is not trusted.
+     * @type {boolean}
+     */
+    _staleMirrorMarker = false;
 
     /**
       * @private
@@ -918,6 +926,8 @@ class RootDatabaseClass {
                 });
             }
             await this.db.batch(pointerOperations);
+            // That batch wrote or deleted the marker, so a stale one is gone.
+            this._staleMirrorMarker = false;
             // The watch starts only once the pointer batch is written, so a write of the
             // replica being left that raced this batch would keep the marker. This relies on
             // the pointer moving while no other write is in flight, as under the
@@ -1158,6 +1168,9 @@ class RootDatabaseClass {
      * @returns {Promise<boolean>}
      */
     async inactiveReplicaIsFaithful() {
+        if (this._staleMirrorMarker) {
+            return false;
+        }
         const marker = await this._mirrorMarker();
         const inactive = this.otherReplicaName();
         if (marker === undefined || marker.replica !== inactive) {
@@ -1182,7 +1195,12 @@ class RootDatabaseClass {
             this._mirrorWatch.replica = this.otherReplicaName();
             return;
         }
-        await this._rootMetaSublevel.del(MIRROR_KEY);
+        // A full storage may refuse the delete: the marker then stays on disk, but this
+        // process no longer trusts it, and the next open deletes it again.
+        await this._rootMetaSublevel.del(MIRROR_KEY).catch((error) => {
+            if (!isStorageFullError(error)) throw error;
+            this._staleMirrorMarker = true;
+        });
     }
 
     /**
@@ -1650,9 +1668,15 @@ function clearMayReach(options, replicas) {
  * (`database-lifecycle.md` §11), and the rebuild never reads them. The replica's
  * fingerprint must still be valid. No other caller passes it.
  *
+ * With `plainRead`, it opens only to read what the database holds: it loads no byte
+ * count, mends no index or marker, loads no identifier map and writes nothing, not
+ * even a missing pointer (the active replica is then `x`, as a first open would make
+ * it), so a browser whose storage is full can always read it. Only reading the stored
+ * version passes it (`stored_version.js`), and nothing may write through it.
+ *
  * @param {RootDatabaseCapabilities} capabilities - The capabilities required to create the database
  * @param {string} databasePath - Path to the database directory
- * @param {{forProjectionRebuild?: boolean}} [options]
+ * @param {{forProjectionRebuild?: boolean, plainRead?: boolean}} [options]
  * @returns {Promise<RootDatabaseClass>}
  */
 async function makeRootDatabase(capabilities, databasePath, options = {}) {
@@ -1693,6 +1717,9 @@ async function makeRootDatabase(capabilities, databasePath, options = {}) {
     // process (a retried startup, a restore or the projection rebuild) is not refused
     // by its lock. Closing an already closed handle is harmless.
     try {
+        if (options.plainRead === true) {
+            return await openForPlainRead(capabilities, db, version, mirrorWatch, layout);
+        }
         if (layout.kind === 'browser') {
             await layout.storage.attach();
             const damaged = layout.storage.damagedStubRows();
@@ -1711,6 +1738,25 @@ async function makeRootDatabase(capabilities, databasePath, options = {}) {
         await db.close();
         throw error;
     }
+}
+
+/**
+ * The part of `makeRootDatabase` with `plainRead` after LevelDB has opened: the root
+ * database on the replica the pointer names, with nothing loaded or written.
+ * @param {RootDatabaseCapabilities} capabilities
+ * @param {RootLevelType} db
+ * @param {Version} version
+ * @param {ReturnType<typeof makeMirrorWatch>} mirrorWatch
+ * @param {DatabaseLayout} layout
+ * @returns {Promise<RootDatabaseClass>}
+ */
+async function openForPlainRead(capabilities, db, version, mirrorWatch, layout) {
+    const rootMetaSublevel = db.sublevel('_meta', { valueEncoding: declaredValueEncodingForSublevelName('_meta') });
+    const storedReplica = await rootMetaSublevel.get('current_replica');
+    if (storedReplica !== undefined && storedReplica !== 'x' && storedReplica !== 'y') {
+        throw new InvalidReplicaPointerError(storedReplica);
+    }
+    return new RootDatabaseClass(db, version, storedReplica ?? 'x', capabilities.seed, mirrorWatch, layout);
 }
 
 /**

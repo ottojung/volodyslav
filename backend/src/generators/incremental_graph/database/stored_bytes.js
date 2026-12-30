@@ -152,6 +152,13 @@ class StoredBytesStateClass {
     /** @type {Map<string, number>} */
     sizes = new Map();
     /**
+     * Whether this count was made at an open whose writes a full storage refused, so
+     * the rows' recorded sizes and total may be stale: the next batch written writes
+     * the recount marker with it (`stored_bytes_hook.js`), so the next open counts again.
+     * @type {boolean}
+     */
+    recountOwed = false;
+    /**
      * The hash each stub row names, by the row's raw key (`stub_index.js`).
      * @type {Map<string, string>}
      */

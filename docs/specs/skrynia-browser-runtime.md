@@ -476,10 +476,19 @@ The details follow.
   500, and the entry form and the entry list show them: this browser's storage
   is full, nothing saved before is lost, free some space on this device,
   and don't clear this site's data to make room, as that deletes every
-  entry not yet on vau.place. An engine that could not open for it answers
-  so (`frontend/src/engine/boot.js`): when the data's own build could not
-  open, as opening it needed a write (the root database had to mend a mark
-  after a migration that stopped on the full storage), the page says that this browser's storage
+  entry not yet on vau.place. Reading the stored version writes nothing:
+  the root database is opened to read only (`plainRead` in
+  `makeRootDatabase`, `stored_version.js`), with no byte count loaded and
+  no pointer, mark or index mended. Opening the data's build mends what it
+  finds as far as the storage lets it: the byte count a refused save left
+  to be recounted (its recount marker), the index of which blob each stub
+  names, and a mirror marker that no longer describes the inactive replica
+  are kept right in memory when the full storage refuses their writes, and
+  mended at a later open (`recountAsFarAsStored`, `rebuildStubIndex`,
+  `_watchFaithfulInactiveReplica`; `browser_engine_open_full_recount.test.js`).
+  An engine that could not open for it all the same answers so
+  (`frontend/src/engine/boot.js`): when the data's own build could not
+  open, as opening it needed a write, the page says that this browser's storage
   is full and that nothing was lost, what to do, and "Try again". An
   update tried then fails before its switch (the old replica stays active), or goes through;
   either way the build that opens matches the stored version. An update is

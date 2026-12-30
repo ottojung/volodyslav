@@ -6,8 +6,10 @@
  * first reads the version the database is stored at: only that version, and the
  * versions the starter lists as ones to migrate from, may open it. Reading it opens
  * the root database alone, which checks no graph scheme, so any build can read what
- * any other build stored. A browser with no database yet has no version, and nothing
- * is created for it here.
+ * any other build stored, and opens it to read only (`plainRead`): it loads no byte
+ * count and writes nothing, so a browser whose storage is full can still read which
+ * build is to open its data. A browser with no database yet has no version, and
+ * nothing is created for it here.
  */
 
 const path = require("path");
@@ -35,7 +37,7 @@ function liveDatabasePath(capabilities) {
 
 /**
  * Read the version the database is stored at, and whether it holds a dropped Journal
- * range. Opens the root database and closes it again.
+ * range. Opens the root database to read only, and closes it again.
  * @param {DatabaseCapabilities} capabilities
  * @returns {Promise<StoredVersion>}
  */
@@ -43,7 +45,7 @@ async function readStoredVersion(capabilities) {
     if ((await capabilities.checker.directoryExists(liveDatabasePath(capabilities))) === null) {
         return { version: undefined, droppedJournal: false };
     }
-    const database = await getRootDatabase(capabilities);
+    const database = await getRootDatabase(capabilities, { plainRead: true });
     try {
         const stored = await database.getGlobalVersion();
         const journal = database.schemaStorageForReplica(database.currentReplicaName()).journal;
@@ -64,14 +66,14 @@ async function readStoredVersion(capabilities) {
 /**
  * Whether a `values` row of this browser's database names a blob whose bytes are not
  * stored here, so a migration may fetch it from vau.place. Reads every stub row once;
- * a Node database, or none at all, holds no such row. Opens the root database and
- * closes it again.
+ * a Node database, or none at all, holds no such row. Opens the root database to read
+ * only, and closes it again.
  * @param {DatabaseCapabilities} capabilities
  * @returns {Promise<boolean>}
  */
 async function holdsDroppedValue(capabilities) {
     if ((await capabilities.checker.directoryExists(liveDatabasePath(capabilities))) === null) return false;
-    const database = await getRootDatabase(capabilities);
+    const database = await getRootDatabase(capabilities, { plainRead: true });
     try {
         const storage = database.browserStorage();
         if (storage === undefined) return false;

@@ -6,7 +6,8 @@
  */
 
 const crypto = require("crypto");
-const { getRootDatabase } = require("../src/generators/incremental_graph/database");
+const path = require("path");
+const { getRootDatabase, LIVE_DATABASE_WORKING_PATH } = require("../src/generators/incremental_graph/database");
 const { measureStoredBytes } = require("../src/generators/incremental_graph/database/stored_bytes_recount");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubEnvironment, stubDatetime, stubLogger } = require("./stubs");
@@ -237,6 +238,66 @@ describe("the stub index of a browser database", () => {
             const next = bigValue("t");
             await db.db.batch([db.getSchemaStorage().values.putOp(ID, next)]);
             expect(blobKeys(await rawRows(db))).toEqual([blobKeyOf(next)]);
+        } finally {
+            await db.close();
+        }
+    });
+
+    test("a full storage that refuses the mend, the recount and the stale mirror marker's delete still opens, with them in memory", async () => {
+        const { capabilities, db: first } = await openBrowserDatabase();
+        const value = bigValue("f");
+        await first.db.batch([first.getSchemaStorage().values.putOp(ID, value)]);
+        await first.copyWholeReplica("x", "y");
+        await first.setCurrentReplicaPointer("y");
+        await first.setCurrentReplicaPointer("x");
+        expect(await first.inactiveReplicaIsFaithful()).toBe(true);
+        await first.close();
+        // The index misses a row, the count is to be recounted, and an older build wrote
+        // the inactive replica without the hook, so the mirror marker is stale.
+        const unhooked = capabilities.levelDatabase.initialize(path.join(capabilities.environment.workingDirectory(), LIVE_DATABASE_WORKING_PATH));
+        await unhooked.open();
+        await unhooked.del(INDEX_ROW_OF_Y, { keyEncoding: "utf8" });
+        await unhooked.put("!storage!recount", "true", { keyEncoding: "utf8", valueEncoding: "utf8" });
+        await unhooked.put("!y!!journal!state", "{\"written\":\"elsewhere\"}", { keyEncoding: "utf8", valueEncoding: "utf8" });
+        await unhooked.close();
+
+        // Every write of the Level database fails as a full storage fails it.
+        const full = { on: true };
+        const initialize = capabilities.levelDatabase.initialize;
+        capabilities.levelDatabase.initialize = (/** @type {string} */ databasePath) => {
+            const level = initialize(databasePath);
+            const prototype = Object.getPrototypeOf(level);
+            for (const method of ["_batch", "_put", "_del", "_clear"]) {
+                level[method] = async function (...args) {
+                    if (full.on) throw Object.assign(new Error(""), { name: "QuotaExceededError" });
+                    return await prototype[method].apply(this, args);
+                };
+            }
+            return level;
+        };
+        const opened = await getRootDatabase(capabilities);
+        try {
+            expect(await opened.getSchemaStorage().values.get(ID)).toEqual(value);
+            expect(await opened.inactiveReplicaIsFaithful()).toBe(false);
+            const measured = await measureStoredBytes(opened.db);
+            expect(opened.storedBytesUsage().storedBytes).toBe(measured.bytes);
+            expect(opened.storedBytesUsage().blobBytes).toBe(measured.blobBytes);
+            // Nothing was written: what was to be mended is as it was on disk.
+            const rows = await rawRows(opened);
+            expect(rows.has(INDEX_ROW_OF_Y)).toBe(false);
+            expect(rows.has("!storage!recount")).toBe(true);
+            expect(rows.has("!_meta!mirror")).toBe(true);
+        } finally {
+            await opened.close();
+        }
+
+        full.on = false;
+        const db = await getRootDatabase(capabilities);
+        try {
+            await expectIndexMatchesRows(db);
+            const rows = await rawRows(db);
+            expect(rows.has("!storage!recount")).toBe(false);
+            expect(rows.has("!_meta!mirror")).toBe(false);
         } finally {
             await db.close();
         }

@@ -27,6 +27,7 @@ const { VALUE_BLOB_THRESHOLD_BYTES, valueStubOfText } = require('./value_blobs')
 const { BLOBS_PREFIX, STORAGE_PREFIX, storedByteLength, storedText } = require('./stored_bytes');
 const { rawRows } = require('./stored_bytes_recount');
 const { stubRows, valuesRowKey } = require('./value_blob_rows');
+const { isStorageFullError } = require('../../../storage_full');
 
 /** @typedef {import('./types').RootLevelType} RootLevelType */
 /** @typedef {import('./stored_bytes').StoredBytesState} StoredBytesState */
@@ -209,6 +210,27 @@ function isIndexedKey(state, rawKey) {
 }
 
 /**
+ * Write the mended index rows, then the marker of the version that indexed them.
+ * @param {RootLevelType} db
+ * @param {RawBatch} rawBatch
+ * @param {Array<Record<string, unknown>>} operations
+ * @param {string} version
+ * @returns {Promise<void>}
+ */
+async function writeIndexRows(db, rawBatch, operations, version) {
+    for (let start = 0; start < operations.length; start += INDEX_BATCH_SIZE) {
+        await rawBatch(operations.slice(start, start + INDEX_BATCH_SIZE));
+    }
+    let marked = false;
+    for await (const [key, value] of rawRows(db, { gte: STUBS_INDEXED_KEY, lte: STUBS_INDEXED_KEY })) {
+        if (key === STUBS_INDEXED_KEY && storedText(value) === version) marked = true;
+    }
+    if (!marked) {
+        await rawBatch([{ type: 'put', key: STUBS_INDEXED_KEY, value: version, keyEncoding: 'utf8', valueEncoding: 'utf8' }]);
+    }
+}
+
+/**
  * Index the stub rows the database holds now: scan them, write the index rows that
  * differ from them and, when it holds another version, the marker, and replace the
  * index in memory. The caller holds the database so that nothing writes a `values` row
@@ -226,13 +248,18 @@ function isIndexedKey(state, rawKey) {
  * written nor deleted, the one witness of what the row named. The next scan that
  * finds none lifts that; mending the row (`value_cache/mend.js`) writes it again from
  * its record.
+ * With `asFarAsStored`, as a database opens, a full storage that refuses the mended
+ * index rows leaves them as they are on disk: the index in memory is the one the rows
+ * give all the same, and the next open mends the rows again
+ * (`docs/specs/skrynia-browser-runtime.md`, "An update is one switch").
  * @param {RootLevelType} db
  * @param {RawBatch} rawBatch
  * @param {StoredBytesState} state
  * @param {string} version - The running app version, for the marker.
+ * @param {{ asFarAsStored?: boolean }} [options]
  * @returns {Promise<{ changed: number, damaged: Array<string> }>}
  */
-async function rebuildStubIndex(db, rawBatch, state, version) {
+async function rebuildStubIndex(db, rawBatch, state, version, options = {}) {
     /** @type {Map<string, string>} */
     const found = new Map();
     /** @type {Map<string, string | undefined>} */
@@ -273,16 +300,9 @@ async function rebuildStubIndex(db, rawBatch, state, version) {
     // browser's storage is full, whichever build opened it last
     // (`docs/specs/skrynia-browser-runtime.md`, "An update is one switch").
     if (operations.length > 0) {
-        for (let start = 0; start < operations.length; start += INDEX_BATCH_SIZE) {
-            await rawBatch(operations.slice(start, start + INDEX_BATCH_SIZE));
-        }
-        let marked = false;
-        for await (const [key, value] of rawRows(db, { gte: STUBS_INDEXED_KEY, lte: STUBS_INDEXED_KEY })) {
-            if (key === STUBS_INDEXED_KEY && storedText(value) === version) marked = true;
-        }
-        if (!marked) {
-            await rawBatch([{ type: 'put', key: STUBS_INDEXED_KEY, value: version, keyEncoding: 'utf8', valueEncoding: 'utf8' }]);
-        }
+        await writeIndexRows(db, rawBatch, operations, version).catch((error) => {
+            if (options.asFarAsStored !== true || !isStorageFullError(error)) throw error;
+        });
     }
     state.stubs.clear();
     state.blobRefs.clear();

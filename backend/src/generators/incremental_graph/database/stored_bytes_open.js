@@ -361,14 +361,16 @@ class BrowserStorageClass {
  * Load the count of a database that opens, and the index of which blob each stub row
  * names, checked against the rows (`stub_index.js`). The check reads every `values`
  * row once: about 20 ms for 6,000 rows and 140 ms for 60,000 on Node's Level in the
- * test round of Dec 27, on top of reading the index and size rows.
+ * test round of Dec 27, on top of reading the index and size rows. What either mends
+ * is written as far as the storage lets it: a full storage leaves the count and the
+ * index in memory, and the next open mends them again, so an open never fails on one.
  * @param {RootLevelType} db
  * @param {StoredBytesCounting} counting
  * @returns {Promise<StoredBytesState>}
  */
 async function loadCount(db, counting) {
     const state = await loadStoredBytes(db, counting.rawBatch);
-    await rebuildStubIndex(db, counting.rawBatch, state, counting.version);
+    await rebuildStubIndex(db, counting.rawBatch, state, counting.version, { asFarAsStored: true });
     return state;
 }
 
