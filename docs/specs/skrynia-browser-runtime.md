@@ -288,9 +288,12 @@ version stored in the data. An update builds the new version beside the old
 one and switches with one write; until that write the old version is
 untouched and the old build opens it, after it the new build does. A failed,
 skipped, killed or offline update leaves the data at the old version, and
-the old build opens it with no write of its own, also on a full storage, so
-an update can never lock the user out; what a failed update built is cleared
-as far as the storage lets it. Whatever the starter's registry says, or
+the old build opens it, also on a full storage, so an update can never lock
+the user out: reading the stored version writes nothing, and opening writes
+nothing it needs, as it repairs what the storage allows and skips a repair
+the storage refuses ("Storage full", below). What a failed update built is
+cleared as far as the storage lets it, and what an update killed before its
+switch had built is cleared at the next open, by the data's build. Whatever the starter's registry says, or
 whether it is there at all, is only a hint: every build's engine opens only
 its own version or answers the stored one, so the wrong build never opens
 the data, and the starter tries the builds here until the data's own opens.
@@ -300,10 +303,10 @@ paths.
 
 | Registry | Builds here | Stored version | Storage, network | What opens |
 |---|---|---|---|---|
-| present | live whole, no update due | live | any | live, writing nothing to the data |
+| present | live whole, no update due | live | any | live; it writes nothing it needs, and repairs what the storage allows |
 | present | live and next whole, update due | live | room, online | next, after its migration and switch; old builds then pruned |
 | present | live and next whole, update due | live | offline, data holds a dropped value or range | live; next stayed away after a five-second check, wrote nothing, and is tried at every start |
-| present | live and next whole, update due | live | fills during the migration | live, with no write; next failed before its switch, cleared what it built, waits a day (`storage-full`) |
+| present | live and next whole, update due | live | fills during the migration | live, writing nothing it needs; next failed before its switch, cleared what it built, waits a day (`storage-full`) |
 | present, but its write fails | live and next whole, update due | live | full | live; the update is not tried, as its try can't be marked |
 | present | next broken (crashes, doesn't load, skipped, tab ended) | live | any | live; next waits a day, or "Try again" |
 | present | live, next | next (switch made, then a crash) | any | next: live answers that the data is at next |
@@ -314,7 +317,7 @@ paths.
 | names a build deleted here | others whole | that build's | offline | another whole build here if it is the data's own; else plain words, nothing opens |
 | any | live partly here | live | online / offline | live, its files filled in / as above, as missing |
 | any | none, or no database yet | none | online / offline | the newest build / plain words, "Try again" |
-| any | data's build whole | live | full | live, with no write; a save, delete or restore answers 507 in plain words |
+| any | data's build whole | live | full | live, writing nothing it needs; a save, delete or restore answers 507 in plain words |
 | any | data's build whole, its open hangs | live | any | after twenty seconds plain words with "Try again" |
 
 The details follow.
@@ -422,7 +425,10 @@ The details follow.
      and only once it is to open or migrate does it set up its log in the
      virtual file system all builds share; a log that can't be set up stops
      nothing. Its own version is a constant of its build, so opening the
-     data's own build writes nothing, whatever an update tried before wrote.
+     data's own build needs no write, whatever an update tried before wrote: it
+     clears what an update killed before its switch left and mends what it
+     finds, as far as the storage lets it, and skips what the storage
+     refuses.
   3. If the engine stays away, its worker dies, or the build's files are
      missing, the starter ends that worker and opens the build of the stored
      version, with nothing to migrate from; a build that stayed away with
