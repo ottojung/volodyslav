@@ -237,6 +237,16 @@ describe("a look for updates", () => {
             .toEqual([buildCacheName("v0.1.0-5-gaaaaaaa"), buildCacheName("v0.1.0-7-gaaaaaaa"), buildCacheName("v0.1.0-9-gbbbbbbb")]);
     });
 
+    test("a newer release taking next's place prunes the old next in the same look, once the registry names the new one", async () => {
+        const caches = fakeCaches();
+        for (const version of ["v0.1.0-5-gaaaaaaa", "v0.1.0-7-gaaaaaaa"]) await download(caches, server({}), ROOT, { ...MANIFEST, version, files: [] });
+        const newest = { ...MANIFEST, version: "v0.1.0-9-gbbbbbbb", files: [] };
+        const state = { registry: { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaa", next: "v0.1.0-7-gaaaaaaa", wasLive: ["v0.1.0-5-gaaaaaaa"] } };
+        await lookForUpdates(caches, server({ [new URL("build.json", ROOT).href]: JSON.stringify(newest) }), ROOT, state, { prune: true });
+        expect(state.registry.next).toBe(newest.version);
+        expect(await completeBuilds(caches, ROOT)).toEqual([newest.version, "v0.1.0-5-gaaaaaaa"]);
+    });
+
     test("a half download of an older release goes, and the newest one's files fetched already are not fetched again", async () => {
         const caches = fakeCaches();
         for (const version of ["v0.1.0-5-gaaaaaaa"]) await download(caches, server({}), ROOT, { ...MANIFEST, version, files: [] });

@@ -58,6 +58,11 @@ Durability:
   settings when the browser refuses.
 - Losing the local data is recoverable (re-join, spec 03), but unpublished
   captures would be lost, which is why publish runs after every commit.
+  A browser does lose it: Firefox ESR 128, whose storage limit was set
+  below what the origin stored and which had refused persistent storage,
+  deleted every IndexedDB database and cache of the origin at its next
+  start, before any page of it ran (the u6f probe of Dec 30; the app then
+  asks for the invitation link). Only persistent storage prevents that.
 
 `browser-level` iterators read in chunks and may not give a snapshot while
 other writes run. The engine's own lock serialises maintenance; any place
