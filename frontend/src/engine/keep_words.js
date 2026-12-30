@@ -26,15 +26,17 @@ export function riskWords(engine) {
 }
 
 /**
- * What helps, in this engine.
+ * What helps, in this engine, and once the browser was asked and did not allow it
+ * (`refused`).
  * @param {BrowserEngine} engine
  * @param {KeepState} state
+ * @param {boolean} [refused]
  * @returns {Array<string>}
  */
-export function helpWords(engine, state) {
+export function helpWords(engine, state, refused = false) {
     if (engine === "firefox") {
-        if (state.denied) {
-            return ["Keeping it was not allowed here before. To allow it, click the icon left of the address, remove the block on storing data in persistent storage, then press the button below."];
+        if (state.denied || refused) {
+            return ["Firefox did not allow it. If it showed no box to choose Allow in, keeping it is blocked for this site: click the icon left of the address, remove the block on storing data in persistent storage, then press the button below again."];
         }
         return [`Press “${KEEP_BUTTON}”, then choose Allow in the box Firefox shows.`];
     }

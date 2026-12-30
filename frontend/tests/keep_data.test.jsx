@@ -59,6 +59,7 @@ describe("the browser engine", () => {
         expect(riskWords("webkit").join(" ")).toContain("seven days");
         expect(helpWords("firefox", { persisted: false, denied: false }).join(" ")).toContain("choose Allow");
         expect(helpWords("firefox", { persisted: false, denied: true }).join(" ")).toContain("remove the block");
+        expect(helpWords("firefox", { persisted: false, denied: false }, true).join(" ")).toContain("remove the block");
         expect(helpWords("chromium", { persisted: false, denied: false }).join(" ")).toContain("install Volodyslav");
         expect(helpWords("webkit", { persisted: false, denied: false }).join(" ")).toContain("Add to Home Screen");
     });

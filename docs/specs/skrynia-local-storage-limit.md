@@ -2122,7 +2122,7 @@ with it. Persistent storage prevents that, and only the browser grants it:
 
 | Engine | How it is granted | What the app does |
 | --- | --- | --- |
-| Firefox | a prompt the user answers, shown only for a request made from a user action | asks from the button "Keep my diary on this device"; where it was refused before, says how to remove the block in the site's permissions |
+| Firefox | a prompt the user answers, shown only for a request made from a user action | asks from the button "Keep my diary on this device"; where `permissions.query` reports it refused, and after any press that is not allowed, says how to remove the block in the site's permissions (Firefox ESR 128 with persistent storage blocked by default answered `prompt`, so a block may show only after a press) |
 | Chromium | by itself, without asking: an installed app gets it (a fresh profile answers `false`) | says to install Volodyslav, then press the button there |
 | Safari | to an app on the Home Screen or in the Dock | says to add it there and use it from there, which keeps its data apart from the Safari page, so it joins with a new invitation link |
 

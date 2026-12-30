@@ -45,7 +45,7 @@ export function KeepDataNotice({ unsentText, onDismiss }) {
             <VStack gap={2} align="stretch">
                 {riskWords(engine).map((text) => <Text key={text} fontSize="sm">{text}</Text>)}
                 {unsentText !== undefined && <Text fontSize="sm">{unsentText}</Text>}
-                {helpWords(engine, state).map((text) => <Text key={text} fontSize="sm">{text}</Text>)}
+                {helpWords(engine, state, asked).map((text) => <Text key={text} fontSize="sm">{text}</Text>)}
                 {asked && <Text fontSize="sm" fontWeight="semibold">{REFUSED_TEXT}</Text>}
                 <HStack>
                     <Button size="sm" onClick={() => { void ask(); }} loading={busy}>{KEEP_BUTTON}</Button>
