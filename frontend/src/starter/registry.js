@@ -278,8 +278,11 @@ export async function fetchManifest(fetcher, url) {
 /**
  * Keep the live build whole, and download a new release beside it as `next`, if it may
  * be one (`mayBeNext`). A live build that cannot be made whole does not hold back a
- * newer release. With `prune`, once the data's build is live, delete every other
- * build's cache.
+ * newer release. With `prune`, once the registry here names the data's build live,
+ * delete every build's cache that is neither `live` nor `next`, as the registry names
+ * them before and after this look, whether or not the download works: a download that
+ * fails for a full storage, offline or halfway, holds back no space the old builds take.
+ * A half download goes too; the next look fetches it again.
  * @param {CacheStorage} caches
  * @param {typeof fetch} fetcher
  * @param {URL} root
@@ -287,19 +290,22 @@ export async function fetchManifest(fetcher, url) {
  * @param {{ prune: boolean }} options
  */
 export async function lookForUpdates(caches, fetcher, root, state, options) {
-    const { live } = state.registry;
-    if (live !== undefined && !(await isComplete(caches, root, live))) {
-        const own = await fetchManifest(fetcher, buildFileUrl(root, live, "build.json"));
-        if (own !== undefined) await download(caches, fetcher, root, own).catch(() => undefined);
-    }
-    const newest = await fetchManifest(fetcher, new URL("build.json", root).href);
-    if (newest !== undefined && mayBeNext(state.registry, newest.version)) {
-        const waiting = newest.version === state.registry.next && await isComplete(caches, root, newest.version);
-        if (!waiting) {
-            await download(caches, fetcher, root, newest);
-            state.registry = { ...state.registry, next: newest.version };
-            await writeRegistry(caches, root, state.registry);
+    const before = state.registry;
+    try {
+        if (before.live !== undefined && !(await isComplete(caches, root, before.live))) {
+            const own = await fetchManifest(fetcher, buildFileUrl(root, before.live, "build.json"));
+            if (own !== undefined) await download(caches, fetcher, root, own).catch(() => undefined);
         }
+        const newest = await fetchManifest(fetcher, new URL("build.json", root).href);
+        if (newest !== undefined && mayBeNext(state.registry, newest.version)) {
+            const waiting = newest.version === state.registry.next && await isComplete(caches, root, newest.version);
+            if (!waiting) {
+                await download(caches, fetcher, root, newest);
+                state.registry = { ...state.registry, next: newest.version };
+                await writeRegistry(caches, root, state.registry);
+            }
+        }
+    } finally {
+        if (options.prune) await prune(caches, [before.live, before.next, state.registry.live, state.registry.next]);
     }
-    if (options.prune) await prune(caches, [state.registry.live, state.registry.next]);
 }

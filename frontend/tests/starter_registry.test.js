@@ -218,4 +218,30 @@ describe("a look for updates", () => {
         expect(state.registry.next).toBeUndefined();
         expect(await isComplete(caches, ROOT, older.version)).toBe(false);
     });
+
+    test("old builds are pruned while the download of a new one fails, and live and next are kept", async () => {
+        const caches = fakeCaches();
+        const put = async (/** @type {string} */ version) => {
+            await download(caches, server({}), ROOT, { ...MANIFEST, version, files: [] });
+        };
+        for (const version of ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gaaaaaaa", "v0.1.0-7-gaaaaaaa"]) await put(version);
+        const newest = { ...MANIFEST, version: "v0.1.0-9-gbbbbbbb", files: ["boot-1.js"] };
+        // The newest release's file cannot be fetched: its download fails halfway.
+        const fetcher = server({ [new URL("build.json", ROOT).href]: JSON.stringify(newest) });
+        const state = { registry: { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaa", next: "v0.1.0-7-gaaaaaaa", wasLive: ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gaaaaaaa"] } };
+        await expect(lookForUpdates(caches, fetcher, ROOT, state, { prune: true })).rejects.toThrow();
+        expect(state.registry.next).toBe("v0.1.0-7-gaaaaaaa");
+        expect(await completeBuilds(caches, ROOT)).toEqual(["v0.1.0-7-gaaaaaaa", "v0.1.0-5-gaaaaaaa"]);
+        expect([...caches.stores.keys()].filter((name) => name.startsWith("vy-build-")).sort())
+            .toEqual([buildCacheName("v0.1.0-5-gaaaaaaa"), buildCacheName("v0.1.0-7-gaaaaaaa")]);
+    });
+
+    test("without the registry naming the data's build, nothing is pruned when the download fails", async () => {
+        const caches = fakeCaches();
+        await download(caches, server({}), ROOT, { ...MANIFEST, version: "v0.1.0-3-gaaaaaaa", files: [] });
+        const newest = { ...MANIFEST, version: "v0.1.0-9-gbbbbbbb", files: ["boot-1.js"] };
+        const state = { registry: { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaa", wasLive: ["v0.1.0-5-gaaaaaaa"] } };
+        await expect(lookForUpdates(caches, server({ [new URL("build.json", ROOT).href]: JSON.stringify(newest) }), ROOT, state, { prune: false })).rejects.toThrow();
+        expect(await isComplete(caches, ROOT, "v0.1.0-3-gaaaaaaa")).toBe(true);
+    });
 });

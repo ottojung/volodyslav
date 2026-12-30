@@ -18,6 +18,7 @@ export const WORDS = {
     firstOffline: "Volodyslav could not be fetched from vau.place. Press Try again once this browser is online.",
     updating: "Updating Volodyslav to a new version…",
     updatingLong: "This is taking a while. You can skip the update for now: this version opens as it is, with every entry, and the update is tried again later.",
+    openingLong: "Volodyslav is taking a long time to open. It may still open: wait a little, or press Try again to start it afresh. Nothing is lost either way.",
     skip: "Skip for now",
     tryAgain: "Try again",
     looking: "Volodyslav is looking for a new version on vau.place, and starts again as soon as that is done.",

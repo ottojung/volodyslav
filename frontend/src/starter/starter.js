@@ -31,7 +31,7 @@ import { WORDS, isQuotaError, missingWords, noteStorage, show } from "./page.js"
 /** @typedef {{ raw: object, terminate: () => void }} Engine */
 
 const CHECK_MILLIS = 60 * 60 * 1000;
-/** An update running this long offers "Skip for now". */
+/** An update running this long offers "Skip for now"; the data's own open, "Try again". */
 const SKIP_OFFER_MILLIS = 20 * 1000;
 /** How long "Try again" waits for a look for updates still running. */
 const LOOK_WAIT_MILLIS = 60 * 1000;
@@ -133,10 +133,12 @@ async function tryBuild(root, attempt, signal) {
 }
 
 /**
- * Try a build, and an update with a way out: after a while "Skip for now" ends its
- * worker. That is safe whenever it happens: the switch to the new version is one write,
- * made or not, and the next build tried opens the data at whichever version it is. An
- * update has no time limit of its own, as a long migration on a slow phone is no fault.
+ * Try a build with a way out. After a while an update offers "Skip for now", which ends
+ * its worker: that is safe whenever it happens, as the switch to the new version is one
+ * write, made or not, and the next build tried opens the data at whichever version it
+ * is. An update has no time limit of its own, as a long migration on a slow phone is no
+ * fault. The data's own open that runs as long says so, with "Try again", which starts
+ * afresh; there is nothing to skip to.
  * @param {HTMLElement} element
  * @param {URL} root
  * @param {Attempt} attempt
@@ -144,7 +146,14 @@ async function tryBuild(root, attempt, signal) {
  */
 async function tryWithWayOut(element, root, attempt) {
     const controller = new AbortController();
-    if (!attempt.candidate) return await tryBuild(root, attempt, controller.signal);
+    if (!attempt.candidate) {
+        const slow = setTimeout(() => { show(element, [WORDS.openingLong], TRY_AGAIN); }, SKIP_OFFER_MILLIS);
+        try {
+            return await tryBuild(root, attempt, controller.signal);
+        } finally {
+            clearTimeout(slow);
+        }
+    }
     let done = false;
     show(element, [WORDS.updating]);
     const offer = setTimeout(() => {
@@ -212,19 +221,6 @@ function keepLooking(element, root, state, how) {
     setInterval(look, CHECK_MILLIS);
 }
 
-/**
- * Another complete build here to try when the data's build is missing: its engine
- * opens only its own version, or answers the one the data is at.
- * @param {URL} root
- * @param {Array<Attempt>} attempts
- * @returns {Promise<Attempt | undefined>}
- */
-async function otherBuild(root, attempts) {
-    const tried = (/** @type {string} */ version) => attempts.some((attempt) => attempt.version === version && attempt.migrateFrom.length === 0);
-    const version = (await completeBuilds(caches, root)).find((complete) => !tried(complete));
-    return version === undefined ? undefined : { version, migrateFrom: [], candidate: false };
-}
-
 async function start() {
     const element = document.getElementById("root");
     if (element === null) return;
@@ -257,6 +253,8 @@ async function start() {
     const attempts = [];
     /** The latest version whose build is neither here nor on vau.place. @type {string | undefined} */
     let missing = undefined;
+    /** Whether the data's build could not open for a full storage, this start. */
+    let full = false;
     for (;;) {
         const before = beforeAttempt(state.registry, attempt, nowMillis());
         // An update runs only once it is marked interrupted, so one that ends the tab or
@@ -265,7 +263,11 @@ async function start() {
         attempts.push(attempt);
         state.registry = before;
         const tried = await tryWithWayOut(element, root, attempt);
-        const { registry, step } = afterOutcome(state.registry, attempts, tried.outcome, nowMillis());
+        if (!attempt.candidate && tried.outcome.kind === "crashed" && tried.outcome.storageFull === true) full = true;
+        // Where an answer gives up on opening, another complete build here is tried
+        // (`choose.js`, `orAnotherBuild`).
+        const complete = await completeBuilds(caches, root).catch(() => []);
+        const { registry, step } = afterOutcome(state.registry, attempts, tried.outcome, nowMillis(), complete);
         state.registry = registry;
         const kept = await keepRegistry(element, root, state.registry);
         if (step.kind === "mount" && tried.manifest !== undefined && tried.engine !== undefined) {
@@ -278,13 +280,9 @@ async function start() {
             return;
         }
         tried.engine?.terminate();
-        if (step.kind === "try") { attempt = step.attempt; continue; }
+        if (step.kind === "try") { missing = step.missing ?? missing; attempt = step.attempt; continue; }
         if (step.kind === "missing") missing = step.version;
-        // With the data's build missing, another build here may be the data's own.
-        const other = missing === undefined ? undefined : await otherBuild(root, attempts);
-        if (other !== undefined) { attempt = other; continue; }
         if (missing !== undefined) { show(element, missingWords(missing), TRY_AGAIN); return; }
-        const full = tried.outcome.kind === "crashed" && tried.outcome.storageFull === true;
         const failure = full ? WORDS.storageFullStart : ["Volodyslav could not start: " + (step.kind === "fail" ? step.detail : "the app's files did not load.")];
         keepLooking(element, root, state, { failure, prune: false });
         return;

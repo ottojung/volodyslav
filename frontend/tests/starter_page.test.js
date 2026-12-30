@@ -111,6 +111,26 @@ describe("the starter page", () => {
         expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: "b", next: undefined });
     });
 
+    test("the data's own open running long says so with Try again, and nothing to skip", async () => {
+        const page = await startPage({
+            registry: { ...emptyRegistry(), live: "a", wasLive: ["a"] }, answers: { a: () => new Promise(() => {}) }, newest: "a", served: ["a"],
+            delays: (ms) => (ms === 20000 ? 1 : ms > 20000 ? 2 ** 31 - 1 : ms),
+        });
+        expect(page.text()).toContain("taking a long time to open");
+        const buttons = [...document.querySelectorAll("button")].map((button) => button.textContent);
+        expect(buttons).toEqual(["Try again"]);
+        expect(page.mounted).toEqual([]);
+    });
+
+    test("a registry made again whose newest build crashes: the data's own build here still opens", async () => {
+        const [older, broken] = ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gbbbbbbb"];
+        const crashes = () => ({ status: "crashed", detail: "The engine stopped." });
+        const page = await startPage({ answers: { [older]: OPEN, [broken]: crashes }, newest: broken, served: [], cached: [older, broken] });
+        expect(page.engines.map((e) => e.version)).toEqual([broken, older]);
+        expect(page.mounted).toEqual([older]);
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: older });
+    });
+
     test("an update running long is never stopped by the starter itself", async () => {
         const page = await startPage({
             registry: { ...emptyRegistry(), live: "a", next: "b", wasLive: ["a"] }, answers: { a: OPEN, b: RUNS_LONG }, newest: "b", served: ["a", "b"],

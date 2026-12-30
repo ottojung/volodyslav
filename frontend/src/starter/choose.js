@@ -7,8 +7,9 @@
  * `next`, the newest complete download. At each start it tries `next` first, asking it
  * to migrate from `live`; if `next` stays away, or no update waits, it opens the build
  * of the version the data is at. These functions say which build to try, and what to
- * do with each answer. A release never goes back: no version that was ever live here,
- * and none older than `live`, is taken as `next`.
+ * do with each answer, given the builds whose files are whole here. A release never
+ * goes back: no version that was ever live here, and none older than `live`, is taken
+ * as `next`.
  */
 
 /** How long after a failure that is not for want of vau.place an update waits. */
@@ -53,9 +54,10 @@ export const RETRY_MILLIS = 24 * 60 * 60 * 1000;
  */
 
 /**
- * What to do next: mount the build just opened; try another; say that the files of
- * the version the data is at are not here; or say that nothing could start.
- * @typedef {{ kind: 'mount' } | { kind: 'try', attempt: Attempt } | { kind: 'missing', version: string } | { kind: 'fail', detail: string }} Step
+ * What to do next: mount the build just opened; try another (`missing` names the
+ * version the data is at when its files are neither here nor on vau.place); say that
+ * those files are not here; or say that nothing could start.
+ * @typedef {{ kind: 'mount' } | { kind: 'try', attempt: Attempt, missing?: string } | { kind: 'missing', version: string } | { kind: 'fail', detail: string }} Step
  */
 
 /** @returns {Registry} */
@@ -157,19 +159,50 @@ function withLive(registry, version) {
 }
 
 /**
+ * Whether this start already opened `version`'s build with nothing to migrate from.
+ * @param {Array<Attempt>} attempts
+ * @param {string} version
+ * @returns {boolean}
+ */
+function triedPlain(attempts, version) {
+    return attempts.some((other) => other.version === version && other.migrateFrom.length === 0);
+}
+
+/**
  * Open the build of `attempt`, unless this start already tried it with nothing to
  * migrate from. An engine opens its own version or answers the one the data is at, so
- * a start tries at most three builds: the update, the build the registry names, and
- * the build of the version the data is at.
+ * a start tries the update, the build the registry names, and the build of the version
+ * the data is at, and then each other complete build here (`orAnotherBuild`).
  * @param {Array<Attempt>} attempts
  * @param {Attempt} attempt
  * @returns {Step}
  */
 function tryOpening(attempts, attempt) {
-    if (attempts.some((other) => other.version === attempt.version && other.migrateFrom.length === 0)) {
+    if (triedPlain(attempts, attempt.version)) {
         return { kind: "fail", detail: `The app's files of version ${attempt.version} did not open its data.` };
     }
     return { kind: "try", attempt };
+}
+
+/**
+ * The step after `step` when it gives up on opening (`fail` or `missing`): the next of
+ * the complete builds here, newest first, not yet opened with nothing to migrate from.
+ * Its engine opens only its own version or answers the one the data is at, so a guess
+ * that fails (a registry made again whose newest build is a broken former update, the
+ * data's build under another name than the registry gives) never keeps the data's own
+ * build from being tried, and nothing opens the data at another version. When every
+ * one was tried, `step` itself.
+ * @param {Array<Attempt>} attempts
+ * @param {ReadonlyArray<string>} complete - The builds whose files are whole here, newest first.
+ * @param {Step} step
+ * @returns {Step}
+ */
+function orAnotherBuild(attempts, complete, step) {
+    if (step.kind !== "fail" && step.kind !== "missing") return step;
+    const version = complete.find((other) => !triedPlain(attempts, other));
+    if (version === undefined) return step;
+    const attempt = { version, migrateFrom: [], candidate: false };
+    return step.kind === "missing" ? { kind: "try", attempt, missing: step.version } : { kind: "try", attempt };
 }
 
 /**
@@ -182,14 +215,30 @@ function failureBesides(registry, version) {
 }
 
 /**
- * The registry after `outcome` of the last of `attempts`, and the next step.
+ * The registry after `outcome` of the last of `attempts`, and the next step: where that
+ * gives up on opening, another complete build here (`orAnotherBuild`).
  * @param {Registry} registry - As before that attempt (`beforeAttempt` included).
  * @param {Array<Attempt>} attempts - Every attempt of this start, the last one just made.
  * @param {Outcome} outcome
  * @param {number} nowMillis
+ * @param {ReadonlyArray<string>} complete - The builds whose files are whole here, newest first.
  * @returns {{ registry: Registry, step: Step }}
  */
-export function afterOutcome(registry, attempts, outcome, nowMillis) {
+export function afterOutcome(registry, attempts, outcome, nowMillis, complete) {
+    const next = choiceAfter(registry, attempts, outcome, nowMillis);
+    return { registry: next.registry, step: orAnotherBuild(attempts, complete, next.step) };
+}
+
+/**
+ * The registry after `outcome` of the last of `attempts`, and the step its own answer
+ * says.
+ * @param {Registry} registry
+ * @param {Array<Attempt>} attempts
+ * @param {Outcome} outcome
+ * @param {number} nowMillis
+ * @returns {{ registry: Registry, step: Step }}
+ */
+function choiceAfter(registry, attempts, outcome, nowMillis) {
     const attempt = attempts[attempts.length - 1];
     if (attempt === undefined) return { registry, step: { kind: "fail", detail: "Nothing was tried." } };
     const { version, candidate } = attempt;

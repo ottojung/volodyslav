@@ -316,7 +316,9 @@ swapped if the update failed.
   complete download, and the list of every version that was ever live. If
   the registry is gone, it is made again from the complete build caches
   there, the newest as `live`: its engine opens only its own version or
-  answers the stored one, so offline the data's build still opens. A build counts as
+  answers the stored one, so offline the data's build still opens, and if
+  that newest build is a broken one (a former update that failed), the
+  other complete builds are tried (retries, below). A build counts as
   downloaded once its `build.json` is in its cache, put after every file it
   lists.
   1. It takes the Web Lock `volodyslav-engine` before any engine starts and
@@ -352,7 +354,9 @@ swapped if the update failed.
      here or on vau.place but whose entry does not load is a fault of that
      build: it counts as its failure (an update waits a day; the data's own
      build says it could not start, with "Try again"), never as files
-     missing. That version is recorded as
+     missing. The data's own open that runs twenty seconds says that it is
+     taking long, with "Try again", which starts afresh; there is nothing
+     to skip to, and it may still open. That version is recorded as
      `live` as soon as an engine answers it, whether or not its build then
      opens, so a later update migrates from it. After a crash at any point
      the next start does the same, so code and data always match.
@@ -361,7 +365,11 @@ swapped if the update failed.
      caches of every build but `live` and `next`, and only once the
      registry here names it `live`: when that write fails (a full storage),
      nothing is deleted this start, as the next start may try the build the
-     registry still names.
+     registry still names. Each look for updates (step 5) deletes them
+     likewise whether or not its download works (`lookForUpdates` in
+     `registry.js`), so a download that fails for a full storage, offline or
+     halfway holds back no space the old builds take; a half download goes
+     too, and the next look fetches it again.
   5. While the app is open it reads the root `build.json` at the start and
      hourly, downloads a new build into its own cache, and records it as
      `next`. A newer download takes the place of an older `next`. So with
@@ -392,10 +400,16 @@ swapped if the update failed.
   update again" in Settings, or "Try again" on the page that says nothing
   could start, tries it at once. Settings shows plainly that an update
   waits and why it hasn't started (`frontend/src/ConfigPage/UpdateCard.jsx`).
-  A start tries at most three builds: the update, the build the registry
-  names, and the build of the version the data is at, and, when the data's
-  build is missing, each other complete build here once (a lost build,
-  below); it never opens the same build twice with nothing to migrate from.
+  A start tries the update, the build the registry names, and the build of
+  the version the data is at; whenever that gives up (an engine that
+  crashes or does not load, an answer naming a build already tried, the
+  data's build missing), it tries each other complete build here once,
+  newest first (`orAnotherBuild` in `choose.js`, which gets the list of
+  complete builds, so every choice is in that one module). Their engines
+  open only their own version or answer the stored one, so a guess that
+  fails never keeps the data's own build from opening, and nothing opens
+  the data at another version. It never opens the same build twice with
+  nothing to migrate from.
 - **Storage full.** Opening the build of the stored version again needs no
   write (step 2), so with this browser's storage full the data's build
   opens and shows every entry. A write the storage refuses fails with a

@@ -19,21 +19,25 @@ function failureOf(reason, fields = {}) {
 
 /**
  * Run one start: every attempt, with the outcome `answer` gives for it, until a step
- * that is not another try.
+ * that is not another try; `complete` are the builds whose files are whole here.
  * @param {import('../src/starter/choose.js').Registry} start
  * @param {(attempt: import('../src/starter/choose.js').Attempt) => import('../src/starter/choose.js').Outcome} answer
+ * @param {Array<string>} [complete]
  */
-function runStart(start, answer) {
+function runStart(start, answer, complete = []) {
     let current = start;
     let attempt = firstAttempt(current, NOW);
     const attempts = [];
+    /** @type {string | undefined} */
+    let missing = undefined;
     for (;;) {
         if (attempt === undefined) return { registry: current, attempts, step: { kind: "fetch-newest" } };
         attempts.push(attempt);
         current = beforeAttempt(current, attempt, NOW);
-        const { registry: after, step } = afterOutcome(current, attempts, answer(attempt), NOW);
+        const { registry: after, step } = afterOutcome(current, attempts, answer(attempt), NOW, complete);
         current = after;
-        if (step.kind !== "try") return { registry: current, attempts, step };
+        if (step.kind !== "try") return { registry: current, attempts, step, missing };
+        if (step.missing !== undefined) missing = step.missing;
         attempt = step.attempt;
     }
 }
@@ -224,5 +228,44 @@ describe("a start", () => {
         const run = runStart(registry({ live: "a" }), stubborn);
         expect(run.step.kind).toBe("fail");
         expect(run.attempts).toHaveLength(1);
+    });
+});
+
+describe("a start whose guess fails", () => {
+    /** A broken former update `c` crashes; the others answer as engines over data at `a`. */
+    const brokenC = (/** @type {{ stored: string }} */ data) => (/** @type {import('../src/starter/choose.js').Attempt} */ attempt) => (attempt.version === "c" ? { kind: "crashed", detail: "The engine stopped." } : engines(data)(attempt));
+
+    test("a registry made again names a broken build: the other complete builds are tried, and the data's own opens", () => {
+        const run = runStart(registry({ live: "c" }), brokenC({ stored: "a" }), ["c", "b", "a"]);
+        expect(run.step).toEqual({ kind: "mount" });
+        expect(run.attempts.map((a) => [a.version, a.migrateFrom])).toEqual([["c", []], ["b", []], ["a", []]]);
+        expect(run.registry).toMatchObject({ live: "a" });
+    });
+
+    test("the data's own build is the newest complete one but the registry is gone: it opens first", () => {
+        const run = runStart(registry({ live: "a" }), engines({ stored: "a" }), ["a", "c"]);
+        expect(run.attempts.map((a) => a.version)).toEqual(["a"]);
+        expect(run.step).toEqual({ kind: "mount" });
+    });
+
+    test("every complete build tried and none opens: the start says so, trying none twice", () => {
+        const crashing = () => ({ kind: "crashed", detail: "The engine stopped." });
+        const run = runStart(registry({ live: "c" }), crashing, ["c", "b", "a"]);
+        expect(run.step.kind).toBe("fail");
+        expect(run.attempts.map((a) => a.version)).toEqual(["c", "b", "a"]);
+    });
+
+    test("the data's build is missing and another complete build is not the data's: it still says the files are missing", () => {
+        const run = runStart(registry({ live: "a" }), engines({ stored: "a" }, { missing: ["a"] }), ["b"]);
+        expect(run.attempts.map((a) => a.version)).toEqual(["a", "b"]);
+        expect(run.step.kind).toBe("fail");
+        expect(run.missing).toBe("a");
+    });
+
+    test("an update that fails, then a live build that crashes: the other complete builds are tried too", () => {
+        const answer = (/** @type {import('../src/starter/choose.js').Attempt} */ attempt) => (attempt.candidate ? { kind: "stayed", storedVersion: "a", reason: "error", detail: "no" } : attempt.version === "a" ? { kind: "crashed", detail: "The engine stopped." } : engines({ stored: "a" })(attempt));
+        const run = runStart(registry({ live: "a", next: "b" }), answer, ["b", "a", "z"]);
+        expect(run.attempts.map((a) => [a.version, a.candidate])).toEqual([["b", true], ["a", false], ["b", false], ["z", false]]);
+        expect(run.step.kind).toBe("fail");
     });
 });
