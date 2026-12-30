@@ -7,8 +7,15 @@
 
 import { announce } from "../starter/contract.js";
 import { environment, makeCaller } from "./bridge.js";
+import storageFull from "../../../backend/src/storage_full.js";
 
 const VERSION = globalThis.VOLODYSLAV_BUILD?.version ?? "";
+
+/** The names a full storage's refusal goes by, as a worker that stopped may only say them. */
+const STORAGE_FULL_WORDS = /QuotaExceededError|NS_ERROR_FILE_NO_DEVICE_SPACE|NS_ERROR_DOM_QUOTA_EXCEEDED_ERR/;
+
+/** What the starter is told of an engine that could not open for a full storage. */
+const STORAGE_FULL_ANSWER = { status: "crashed", reason: "storage-full", detail: "This browser's storage is full." };
 
 /**
  * Start this build's engine worker, from this build's own folder, and ask it to open
@@ -26,7 +33,10 @@ async function openEngine(migrateFrom, signal) {
     const call = makeCaller(worker);
     /** @type {Promise<Record<string, unknown>>} */
     const crashed = new Promise((resolve) => {
-        worker.addEventListener("error", (event) => resolve({ status: "crashed", detail: event.message || "The engine stopped." }));
+        worker.addEventListener("error", (event) => {
+            const message = typeof event.message === "string" ? event.message : "";
+            resolve(STORAGE_FULL_WORDS.test(message) ? STORAGE_FULL_ANSWER : { status: "crashed", detail: message || "The engine stopped." });
+        });
     });
     /** @type {() => void} */
     let stop = () => undefined;
@@ -38,8 +48,8 @@ async function openEngine(migrateFrom, signal) {
     else signal?.addEventListener("abort", stop, { once: true });
     /** @type {Promise<Record<string, unknown>>} */
     const answered = call({ type: "open", environment: environment(), migrateFrom })
-        .then((answer) => ({ ...answer }), (error) => (error instanceof Error && error.name === "QuotaExceededError"
-            ? { status: "crashed", reason: "storage-full", detail: "This browser's storage is full." }
+        .then((answer) => ({ ...answer }), (error) => (storageFull.isStorageFullError(error)
+            ? STORAGE_FULL_ANSWER
             : { status: "crashed", detail: String(error) }));
     const answer = await Promise.race([answered, crashed, stopped]);
     // Once answered, the signal no longer ends the worker.

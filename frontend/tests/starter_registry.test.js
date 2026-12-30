@@ -229,6 +229,7 @@ describe("a look for updates", () => {
         // The newest release's file cannot be fetched: its download fails halfway.
         const fetcher = server({ [new URL("build.json", ROOT).href]: JSON.stringify(newest) });
         const state = { registry: { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaa", next: "v0.1.0-7-gaaaaaaa", wasLive: ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gaaaaaaa"] } };
+        await writeRegistry(caches, ROOT, state.registry);
         await expect(lookForUpdates(caches, fetcher, ROOT, state, { prune: true })).rejects.toThrow();
         expect(state.registry.next).toBe("v0.1.0-7-gaaaaaaa");
         expect(await completeBuilds(caches, ROOT)).toEqual(["v0.1.0-7-gaaaaaaa", "v0.1.0-5-gaaaaaaa"]);
@@ -266,6 +267,32 @@ describe("a look for updates", () => {
         expect(state.registry.next).toBe(newest.version);
         expect(fetched).not.toContain(buildFileUrl(ROOT, newest.version, "boot-1.js"));
         expect(await completeBuilds(caches, ROOT)).toEqual([newest.version, "v0.1.0-5-gaaaaaaa"]);
+    });
+
+    test("with the registry not written, every build goes but the one open, those the registry here names and the newest half download", async () => {
+        const caches = fakeCaches();
+        for (const version of ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gaaaaaaa", "v0.1.0-7-gaaaaaaa"]) await download(caches, server({}), ROOT, { ...MANIFEST, version, files: [] });
+        // Two half downloads: only the newest release's stays.
+        for (const version of ["v0.1.0-8-gaaaaaaa", "v0.1.0-9-gbbbbbbb"]) {
+            await download(caches, server({ [buildFileUrl(ROOT, version, "boot-1.js")]: "code" }), ROOT, { ...MANIFEST, version, files: ["boot-1.js", "main-1.js"] }).catch(() => undefined);
+        }
+        // The registry here still names the build before the update; the update to 7
+        // went through, but the write that names it live failed.
+        await writeRegistry(caches, ROOT, { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaa", next: "v0.1.0-7-gaaaaaaa", wasLive: ["v0.1.0-5-gaaaaaaa"] });
+        const state = { registry: { ...emptyRegistry(), live: "v0.1.0-7-gaaaaaaa", wasLive: ["v0.1.0-5-gaaaaaaa", "v0.1.0-7-gaaaaaaa"] } };
+        // Offline: no release is read.
+        await lookForUpdates(caches, server({}), ROOT, state, { prune: true });
+        expect([...caches.stores.keys()].filter((name) => name.startsWith("vy-build-")).sort())
+            .toEqual(["v0.1.0-5-gaaaaaaa", "v0.1.0-7-gaaaaaaa", "v0.1.0-9-gbbbbbbb"].map(buildCacheName));
+    });
+
+    test("a registry that cannot be read holds back every build", async () => {
+        const caches = fakeCaches();
+        for (const version of ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gaaaaaaa"]) await download(caches, server({}), ROOT, { ...MANIFEST, version, files: [] });
+        const refusing = { ...caches, match: async () => { throw Object.assign(new Error("File error: No device space"), { name: "NS_ERROR_FILE_NO_DEVICE_SPACE" }); } };
+        const state = { registry: { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaa", wasLive: ["v0.1.0-5-gaaaaaaa"] } };
+        await expect(lookForUpdates(refusing, server({}), ROOT, state, { prune: true })).rejects.toThrow();
+        expect(await completeBuilds(caches, ROOT)).toEqual(["v0.1.0-5-gaaaaaaa", "v0.1.0-3-gaaaaaaa"]);
     });
 
     test("without the registry naming the data's build, nothing is pruned when the download fails", async () => {

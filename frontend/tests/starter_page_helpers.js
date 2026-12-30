@@ -17,7 +17,17 @@ class FakeResponse {
     async json() { return JSON.parse(String(this.body)); }
 }
 
-/** @param {{ full: boolean }} quota - While `full`, every write fails as a full storage fails it. */
+/** What Firefox throws at a site over its share for a read of its Cache Storage: no `Error`. */
+const NO_DEVICE_SPACE = {
+    name: "NS_ERROR_FILE_NO_DEVICE_SPACE",
+    result: 0x80520010,
+    toString: () => '[Exception... "File error: No device space" nsresult: "0x80520010 (NS_ERROR_FILE_NO_DEVICE_SPACE)" location: "<unknown>" data: no]',
+};
+
+/**
+ * @param {{ full: boolean, refuseReads?: boolean }} quota - While `full`, every write fails as
+ *   a full storage fails it; while `refuseReads`, every read too.
+ */
 function fakeCaches(quota) {
     /** @type {Map<string, Map<string, FakeResponse>>} */
     const stores = new Map();
@@ -25,7 +35,7 @@ function fakeCaches(quota) {
         const store = stores.get(name) ?? new Map();
         stores.set(name, store);
         return {
-            match: async (/** @type {string} */ url) => store.get(url),
+            match: async (/** @type {string} */ url) => { if (quota.refuseReads === true) throw NO_DEVICE_SPACE; return store.get(url); },
             put: async (/** @type {string} */ url, /** @type {*} */ r) => {
                 if (quota.full) throw Object.assign(new Error("Quota exceeded."), { name: "QuotaExceededError" });
                 store.set(url, r);
@@ -36,8 +46,8 @@ function fakeCaches(quota) {
         stores,
         quota,
         open: async (/** @type {string} */ name) => cacheOf(name),
-        match: async (/** @type {string} */ url, /** @type {*} */ { cacheName }) => stores.get(cacheName)?.get(url),
-        keys: async () => [...stores.keys()],
+        match: async (/** @type {string} */ url, /** @type {*} */ { cacheName }) => { if (quota.refuseReads === true) throw NO_DEVICE_SPACE; return stores.get(cacheName)?.get(url); },
+        keys: async () => { if (quota.refuseReads === true) throw NO_DEVICE_SPACE; return [...stores.keys()]; },
         delete: async (/** @type {string} */ name) => stores.delete(name),
     };
 }
@@ -56,7 +66,7 @@ function manifestOf(version) {
  * as in a browser.
  * The files of `slow.version` arrive only once `slow.until` resolves; `quota` is the
  * storage's, which an engine may fill.
- * @param {{ registry?: *, answers: Record<string, (migrateFrom: Array<string>, signal: AbortSignal) => *>, newest: string | undefined, served: Array<string>, cached?: Array<string>, mountFails?: Array<string>, bootFails?: Array<string>, full?: boolean, lock?: boolean, locks?: boolean, delays?: (ms: number) => number, slow?: { version: string, until: Promise<unknown> }, quota?: { full: boolean } }} setup
+ * @param {{ registry?: *, answers: Record<string, (migrateFrom: Array<string>, signal: AbortSignal) => *>, newest: string | undefined, served: Array<string>, cached?: Array<string>, mountFails?: Array<string>, bootFails?: Array<string>, full?: boolean, refuseReads?: boolean, lock?: boolean, locks?: boolean, delays?: (ms: number) => number, slow?: { version: string, until: Promise<unknown> }, quota?: { full: boolean, refuseReads?: boolean } }} setup
  */
 export async function startPage(setup) {
     const quota = setup.quota ?? { full: false };
@@ -70,6 +80,7 @@ export async function startPage(setup) {
         await store.put(buildFileUrl(ROOT, version, "build.json"), new FakeResponse(JSON.stringify(manifestOf(version))));
     }
     quota.full = setup.full === true;
+    quota.refuseReads = setup.refuseReads === true;
     const cachedVersion = (/** @type {string} */ url) => (setup.cached ?? []).find((v) => url.startsWith(buildFileUrl(ROOT, v, "")) && caches.stores.has("vy-build-" + v));
     globalThis.fetch = jest.fn(async (/** @type {string} */ url) => {
         if (url === new URL("build.json", ROOT).href) {

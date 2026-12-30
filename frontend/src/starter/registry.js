@@ -276,14 +276,50 @@ export async function fetchManifest(fetcher, url) {
 }
 
 /**
+ * The newest release half downloaded here, if no whole build is newer: its files stay,
+ * so the next look goes on with them.
+ * @param {CacheStorage} caches
+ * @param {URL} root
+ * @returns {Promise<string | undefined>}
+ */
+async function newestHalfDownload(caches, root) {
+    /** @type {Array<string>} */
+    const versions = [];
+    for (const name of await caches.keys()) {
+        if (name.startsWith(BUILD_CACHE_PREFIX)) versions.push(name.slice(BUILD_CACHE_PREFIX.length));
+    }
+    const newest = versions.sort((a, b) => (isOlder(b, a) ? -1 : isOlder(a, b) ? 1 : 0))[0];
+    return newest === undefined || (await isComplete(caches, root, newest)) ? undefined : newest;
+}
+
+/**
+ * Delete every build's cache but the build just opened (`live` in `state`), the
+ * builds the registry here names, which the next start may try, and the newest
+ * release's half download. The registry is read as it is here, so a registry that
+ * could not be written holds back no build it does not name. Where it cannot be read,
+ * nothing is deleted.
+ * @param {CacheStorage} caches
+ * @param {URL} root
+ * @param {string | undefined} opened
+ * @param {string | undefined} downloading - The release this look downloads, if any.
+ */
+async function pruneAfterLook(caches, root, opened, downloading) {
+    const here = await readRegistry(caches, root).catch(() => undefined);
+    if (here === undefined) return;
+    const half = downloading ?? await newestHalfDownload(caches, root);
+    await prune(caches, [opened, here.live, here.next, half]);
+}
+
+/**
  * Keep the live build whole, and download a new release beside it as `next`, if it may
  * be one (`mayBeNext`). A live build that cannot be made whole does not hold back a
- * newer release. With `prune`, once the registry here names the data's build live,
- * delete every build's cache that is neither `live` nor `next` nor the release this look
- * downloads, whether or not the download works: a download that fails for a full
- * storage, offline or halfway, holds back no space the old builds take, and the next look
- * goes on with the files of the newest release it already has. Until the registry here
- * names a new `next`, the one it named before is kept too, as the next start may try it.
+ * newer release. With `prune`, once the data's build is open, delete every build's
+ * cache but the open one, those the registry here names and the newest release's
+ * half download (`pruneAfterLook`), whether or not the download works: a download that
+ * fails for a full storage, offline or halfway, holds back no space the old builds take,
+ * and the next look goes on with the files of the newest release it already has. Until
+ * the registry here names a new `next`, the one it named before is kept too, as the
+ * next start may try it.
  * @param {CacheStorage} caches
  * @param {typeof fetch} fetcher
  * @param {URL} root
@@ -294,8 +330,6 @@ export async function lookForUpdates(caches, fetcher, root, state, options) {
     const before = state.registry;
     /** @type {string | undefined} */
     let downloading = undefined;
-    /** Whether the registry here names what `state.registry` names now. */
-    let written = true;
     try {
         if (before.live !== undefined && !(await isComplete(caches, root, before.live))) {
             const own = await fetchManifest(fetcher, buildFileUrl(root, before.live, "build.json"));
@@ -308,13 +342,10 @@ export async function lookForUpdates(caches, fetcher, root, state, options) {
                 downloading = newest.version;
                 await download(caches, fetcher, root, newest);
                 state.registry = { ...state.registry, next: newest.version };
-                written = false;
                 await writeRegistry(caches, root, state.registry);
-                written = true;
             }
         }
     } finally {
-        const named = written ? [] : [before.live, before.next];
-        if (options.prune) await prune(caches, [...named, state.registry.live, state.registry.next, downloading]);
+        if (options.prune) await pruneAfterLook(caches, root, state.registry.live, downloading);
     }
 }

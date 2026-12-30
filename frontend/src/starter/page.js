@@ -27,6 +27,10 @@ export const WORDS = {
         "Volodyslav could not start: this browser's storage is full, and opening Volodyslav needed to write to it. Nothing was changed or lost.",
         "Free some space on this device, for example by deleting files or apps you no longer need, then press Try again. " + KEEP_SITE_DATA,
     ],
+    storageFullRead: [
+        "Volodyslav could not start: this browser's storage for Volodyslav is full, so full that the browser refused even to read the app's own files. Nothing was changed or lost.",
+        "Free some space on this device, for example by deleting files or apps you no longer need, then press Try again. " + KEEP_SITE_DATA,
+    ],
 };
 
 /** @param {string} version */
@@ -40,13 +44,47 @@ export function missingWords(version) {
 
 /**
  * The names a browser gives a write it refused for want of space: Firefox's Cache
- * Storage fails one with a file error (as `backend/src/storage_full.js` knows them).
+ * Storage fails one with a file error, and may fail even a read of its list so, when
+ * the site is over its share (as `backend/src/storage_full.js` knows them).
  */
 const QUOTA_NAMES = ["QuotaExceededError", "NS_ERROR_FILE_NO_DEVICE_SPACE", "NS_ERROR_DOM_QUOTA_EXCEEDED_ERR"];
 
-/** @param {unknown} error */
+/** The results of Firefox's file and quota errors, which its exceptions carry. */
+const QUOTA_RESULTS = [0x80520010, 0x80530016];
+
+/** How deep a chain of causes is followed. */
+const MAX_CAUSES = 8;
+
+/**
+ * Whether `error` itself is a full storage's refusal. Firefox throws its own exceptions,
+ * which are not `Error` objects, so their name, their result and their text count too.
+ * @param {object} error
+ * @returns {boolean}
+ */
+function isOwnQuotaError(error) {
+    if ("name" in error && typeof error.name === "string" && QUOTA_NAMES.includes(error.name)) return true;
+    if ("result" in error && typeof error.result === "number" && QUOTA_RESULTS.includes(error.result)) return true;
+    let text = "";
+    try {
+        text = String(error);
+    } catch {
+        return false;
+    }
+    return QUOTA_NAMES.some((name) => text.includes("(" + name + ")"));
+}
+
+/**
+ * Whether `error`, or an error it was caused by, is a full storage's refusal.
+ * @param {unknown} error
+ */
 export function isQuotaError(error) {
-    return error !== null && typeof error === "object" && "name" in error && typeof error.name === "string" && QUOTA_NAMES.includes(error.name);
+    let current = error;
+    for (let depth = 0; depth < MAX_CAUSES; depth += 1) {
+        if (current === null || typeof current !== "object") return false;
+        if (isOwnQuotaError(current)) return true;
+        current = "cause" in current ? current.cause : undefined;
+    }
+    return false;
 }
 
 /**

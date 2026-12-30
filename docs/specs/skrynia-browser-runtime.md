@@ -402,15 +402,18 @@ The details follow.
      the next start does the same, so code and data always match.
   4. It mounts only the build whose engine opened (`mount` refuses an engine
      of another build), records it as `live`, and only then deletes the
-     caches of every build but `live` and `next`, and only once the
-     registry here names it `live`: when that write fails (a full storage),
-     nothing is deleted this start, as the next start may try the build the
-     registry still names. Each look for updates (step 5) deletes them
-     likewise whether or not its download works (`lookForUpdates` in
-     `registry.js`), so a download that fails for a full storage, offline or
-     halfway holds back no space the old builds take. The newest release's
-     half download stays, so the next look goes on with the files it
-     already has; an older one's goes.
+     caches of every build but the one it opened and those the registry
+     here names, read as it is here: when the write that names the opened
+     build `live` fails (a full storage), the builds the registry still
+     names stay, as the next start may try them, and every other build goes
+     all the same, as the space it holds is what the storage lacks; where
+     the registry can't be read, nothing is deleted. Each look for updates
+     (step 5) deletes them likewise whether or not its download works
+     (`lookForUpdates` and `pruneAfterLook` in `registry.js`), so a download
+     that fails for a full storage, offline or halfway holds back no space
+     the old builds take. The newest release's half download stays, also
+     on a look that could not read the release, so the next look goes on
+     with the files it already has; an older one's goes.
   5. While the app is open it reads the root `build.json` at the start and
      hourly, downloads a new build into its own cache, and records it as
      `next`. A newer download takes the place of an older `next`. So with
@@ -489,7 +492,15 @@ The details follow.
   best-effort: when one fails (a full quota), the start goes on, the build
   of the stored version still opens, and a note above the app says plainly
   that this browser's storage is full and what it means. A look for
-  updates that fails on the quota says the same.
+  updates that fails on the quota says the same. Firefox may refuse even
+  to list or read the caches of a site that stores more than its share
+  (persistent storage granted, the u7t round of Dec 30), with an exception
+  of its own that is no `Error` (`NS_ERROR_FILE_NO_DEVICE_SPACE`, result
+  `0x80520010`); then nothing can start, as the builds live in those
+  caches, and the page says in plain words that this browser's storage is
+  full, that nothing was changed or lost, and what to do, with "Try again"
+  (`isQuotaError` in `page.js` knows it by its name, its result or its
+  text, also as the cause of another error).
 - **A screen that throws.** The screens of a browser build render inside an
   error boundary (`frontend/src/ScreenGuard.jsx`): a screen that throws as
   it renders shows the error in plain words with "Try again", which starts

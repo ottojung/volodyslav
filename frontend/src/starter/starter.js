@@ -13,8 +13,8 @@
  * tries (`choose.js`, `registry.js`). What it keeps of these is a hint, written as far
  * as the browser's storage lets it: a start whose writes fail goes on, as the version
  * stored in the data decides which build opens. But an update runs only once its try is
- * marked, so one that ends the tab does not run at every start, and builds are removed
- * only once the registry names the one just opened.
+ * marked, so one that ends the tab does not run at every start, and a build is removed
+ * only when it is neither the one just opened nor one the registry here names.
  */
 
 import { afterOutcome, beforeAttempt, firstAttempt } from "./choose.js";
@@ -269,14 +269,14 @@ async function start() {
         const complete = await completeBuilds(caches, root).catch(() => []);
         const { registry, step } = afterOutcome(state.registry, attempts, tried.outcome, nowMillis(), complete);
         state.registry = registry;
-        const kept = await keepRegistry(element, root, state.registry);
+        await keepRegistry(element, root, state.registry);
         if (step.kind === "mount" && tried.manifest !== undefined && tried.engine !== undefined) {
             const failed = await mountBuild(element, root, tried.manifest, tried.engine.raw, starterHandle(state, root)).then(() => undefined, (error) => error);
             // The data's build is live whether or not its screens load, so a fixed
-            // release still comes, and the next start tries it. Other builds go only
-            // once the registry here names this one live: until then the next start may
-            // try the build it named before.
-            keepLooking(element, root, state, { failure: failed === undefined ? undefined : [`Volodyslav could not start: the screens of ${tried.manifest.version} did not load (${String(failed)}).`], prune: kept });
+            // release still comes, and the next start tries it. Every other build goes
+            // but those the registry here names, which the next start may try, also when
+            // the registry could not be written (`registry.js`, `lookForUpdates`).
+            keepLooking(element, root, state, { failure: failed === undefined ? undefined : [`Volodyslav could not start: the screens of ${tried.manifest.version} did not load (${String(failed)}).`], prune: true });
             return;
         }
         tried.engine?.terminate();
@@ -293,5 +293,7 @@ async function start() {
 document.documentElement.dataset["starter"] = "running";
 start().catch((error) => {
     const element = document.getElementById("root");
-    if (element !== null) show(element, ["Volodyslav could not start: " + String(error)], TRY_AGAIN);
+    // Firefox refuses even to list the caches of a site over its share, with an
+    // exception of its own (`page.js`, `isQuotaError`).
+    if (element !== null) show(element, isQuotaError(error) ? WORDS.storageFullRead : ["Volodyslav could not start: " + String(error)], TRY_AGAIN);
 });

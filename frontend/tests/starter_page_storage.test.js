@@ -32,7 +32,7 @@ describe("the starter page", () => {
         expect(page.mounted).toEqual(["a"]);
         expect(document.getElementById("volodyslav-storage-note")?.textContent).toContain("storage for Volodyslav is full");
         expect(await readRegistry(page.caches, ROOT)).toEqual(registry);
-        // Nothing is deleted while nothing could be written.
+        // The build that opened stays, with those the registry here names.
         expect(buildCaches(page.caches)).toContain("vy-build-a");
         jest.restoreAllMocks();
         const again = await startPage({ registry, answers: { b }, newest: "b", served: ["a", "b"] });
@@ -66,6 +66,21 @@ describe("the starter page", () => {
         expect(again.engines.map((e) => [e.version, e.migrateFrom])).toEqual([["b", []]]);
         expect(again.mounted).toEqual(["b"]);
         expect(await readRegistry(again.caches, ROOT)).toMatchObject({ live: "b", next: undefined });
+    });
+
+    test("the storage full: an old build goes all the same, though the registry cannot be written", async () => {
+        const registry = { ...emptyRegistry(), live: "a", wasLive: ["z", "a"] };
+        const page = await startPage({ registry, answers: { a: OPEN }, newest: undefined, served: [], cached: ["z", "a"], full: true });
+        expect(page.mounted).toEqual(["a"]);
+        expect(buildCaches(page.caches)).toEqual(["vy-build-a"]);
+    });
+
+    test("a storage so full that the browser refuses to list its caches: plain words, not the browser's exception", async () => {
+        const page = await startPage({ registry: { ...emptyRegistry(), live: "a", wasLive: ["a"] }, answers: { a: OPEN }, newest: "a", served: ["a"], refuseReads: true });
+        expect(page.mounted).toEqual([]);
+        expect(page.text()).toContain("refused even to read the app's own files");
+        expect(page.text()).not.toContain("NS_ERROR");
+        expect([...document.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Try again"]);
     });
 
     test("the data's build missing, with another whole build here that is not the data's: it says the files are missing", async () => {
@@ -114,5 +129,14 @@ describe("a full storage's refusal", () => {
         expect(isQuotaError(Object.assign(new Error("File error: No device space"), { name: "NS_ERROR_FILE_NO_DEVICE_SPACE" }))).toBe(true);
         expect(isQuotaError(new Error("other"))).toBe(false);
         expect(isQuotaError(undefined)).toBe(false);
+    });
+
+    test("is known also as Firefox's own exception, which is no Error, and as the cause of another error", () => {
+        const exception = { name: "NS_ERROR_FILE_NO_DEVICE_SPACE", result: 0x80520010 };
+        expect(isQuotaError(exception)).toBe(true);
+        expect(isQuotaError({ result: 0x80520010 })).toBe(true);
+        expect(isQuotaError({ toString: () => '[Exception... "File error: No device space" nsresult: "0x80520010 (NS_ERROR_FILE_NO_DEVICE_SPACE)"]' })).toBe(true);
+        expect(isQuotaError(new Error("wrapped", { cause: exception }))).toBe(true);
+        expect(isQuotaError(Object.create(null))).toBe(false);
     });
 });
