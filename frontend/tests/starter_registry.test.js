@@ -185,6 +185,16 @@ describe("the registry", () => {
         expect(await completeBuilds(caches, ROOT)).toEqual(["v0.1.0-9-gbbbbbbbb", "v0.1.0-5-gaaaaaaaa"]);
         expect(await completeBuilds(fakeCaches(), ROOT)).toEqual([]);
     });
+
+    test("lost, takes as live the same build whatever order the caches were made in, when their names are of two tags", async () => {
+        const [older, newer] = ["v0.1.0-9009-gaaaaaaa", "v0.2.0-2-gbbbbbbb"];
+        for (const order of [[older, newer], [newer, older]]) {
+            const caches = fakeCaches();
+            for (const version of order) await download(caches, async () => new FakeResponse("code"), ROOT, { ...MANIFEST, version });
+            expect(await completeBuilds(caches, ROOT)).toEqual([newer, older]);
+            expect(await registryFromBuilds(caches, ROOT)).toEqual({ ...emptyRegistry(), live: newer });
+        }
+    });
 });
 
 describe("a look for updates", () => {

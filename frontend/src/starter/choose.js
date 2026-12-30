@@ -69,20 +69,46 @@ export function emptyRegistry() {
 
 /**
  * The tag and commit count of a `git describe` version such as `v0.1.0-7669-g6fd92509`
- * (a suffix after the hash allowed), or `undefined` for any other name.
+ * (a suffix after the hash allowed). Any other name counts as a tag with no commits
+ * after it, as `git describe` names a release made at its tag.
  * @param {string} version
- * @returns {{ tag: string, count: number } | undefined}
+ * @returns {{ tag: string, count: number }}
  */
 function describeParts(version) {
     const match = /^(.+)-(\d+)-g[0-9a-f]{7,}(?:$|-)/.exec(version);
-    if (match === null || match[1] === undefined || match[2] === undefined) return undefined;
+    if (match === null || match[1] === undefined || match[2] === undefined) return { tag: version, count: 0 };
     return { tag: match[1], count: Number(match[2]) };
 }
 
 /**
- * Whether release `version` comes before release `than`: both are `git describe`
- * versions of the same tag, and `version` counts fewer commits. Any other pair is not
- * ordered here.
+ * The numbers of a tag such as `v0.2.0`, or `undefined` for a tag of another form.
+ * @param {string} tag
+ * @returns {Array<number> | undefined}
+ */
+function tagNumbers(tag) {
+    return /^v?\d+(?:\.\d+)*$/.test(tag) ? tag.replace(/^v/, "").split(".").map(Number) : undefined;
+}
+
+/**
+ * Below 0, 0 or above 0 as the numbers `own` come before, with or after `other`, a
+ * missing part counting as 0.
+ * @param {Array<number>} own
+ * @param {Array<number>} other
+ * @returns {number}
+ */
+function compareNumbers(own, other) {
+    for (let index = 0; index < Math.max(own.length, other.length); index += 1) {
+        const difference = (own[index] ?? 0) - (other[index] ?? 0);
+        if (difference !== 0) return difference;
+    }
+    return 0;
+}
+
+/**
+ * Whether release `version` provably comes before release `than`, by their `git
+ * describe` names: of one tag, `version` counts fewer commits after it; of two tags
+ * that are both numbers such as `v0.1.0` and `v0.2.0`, its tag's numbers are lower.
+ * Any other pair is not ordered, and neither is older.
  * @param {string} version
  * @param {string} than
  * @returns {boolean}
@@ -90,7 +116,35 @@ function describeParts(version) {
 export function isOlder(version, than) {
     const own = describeParts(version);
     const other = describeParts(than);
-    return own !== undefined && other !== undefined && own.tag === other.tag && own.count < other.count;
+    if (own.tag === other.tag) return own.count < other.count;
+    const ownNumbers = tagNumbers(own.tag);
+    const otherNumbers = tagNumbers(other.tag);
+    return ownNumbers !== undefined && otherNumbers !== undefined && compareNumbers(ownNumbers, otherNumbers) < 0;
+}
+
+/**
+ * The order a list of builds is kept in, newest first wherever `isOlder` orders two of
+ * them. Names whose tags are no numbers come after the rest, and names nothing else
+ * tells apart go by the name itself, so the order is one and the same whatever order
+ * the names come in.
+ * @param {string} first
+ * @param {string} second
+ * @returns {number}
+ */
+export function newestFirst(first, second) {
+    const own = describeParts(first);
+    const other = describeParts(second);
+    const ownNumbers = tagNumbers(own.tag);
+    const otherNumbers = tagNumbers(other.tag);
+    if (ownNumbers === undefined || otherNumbers === undefined) {
+        if (ownNumbers !== otherNumbers) return ownNumbers === undefined ? 1 : -1;
+    } else {
+        const tags = compareNumbers(otherNumbers, ownNumbers);
+        if (tags !== 0) return tags;
+    }
+    if (own.tag !== other.tag) return own.tag < other.tag ? 1 : -1;
+    if (own.count !== other.count) return other.count - own.count;
+    return first === second ? 0 : first < second ? 1 : -1;
 }
 
 /**

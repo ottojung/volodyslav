@@ -3,7 +3,7 @@
  * answer leads to, for every way a start can go.
  */
 
-import { RETRY_MILLIS, afterOutcome, beforeAttempt, emptyRegistry, firstAttempt, isOlder, mayBeNext, shouldTryNext, waitingUpdate } from "../src/starter/choose.js";
+import { RETRY_MILLIS, afterOutcome, beforeAttempt, emptyRegistry, firstAttempt, isOlder, mayBeNext, newestFirst, shouldTryNext, waitingUpdate } from "../src/starter/choose.js";
 
 const NOW = 1_000_000_000;
 
@@ -102,8 +102,31 @@ describe("the order of releases", () => {
         expect(isOlder("v0.1.0-7660-g6fd92509", "v0.1.0-7669-gaaaaaaaa")).toBe(true);
         expect(isOlder("v0.1.0-7669-gaaaaaaaa", "v0.1.0-7660-g6fd92509")).toBe(false);
         expect(isOlder("v0.1.0-7669-g6fd92509-u1A", "v0.1.0-7669-g6fd92509-u1B")).toBe(false);
-        expect(isOlder("v0.1.0-7660-g6fd92509", "v0.2.0-3-gbbbbbbbb")).toBe(false);
+        expect(isOlder("v0.1.0-7669-g6fd92509-u1B", "v0.1.0-7669-g6fd92509-u1A")).toBe(false);
+        expect(isOlder("v0.2.0", "v0.2.0-1-gaaaaaaa")).toBe(true);
+    });
+    test("of two tags that are numbers, is the order of their numbers", () => {
+        expect(isOlder("v0.1.0-9009-g6fd92509", "v0.2.0-2-gbbbbbbbb")).toBe(true);
+        expect(isOlder("v0.2.0-2-gbbbbbbbb", "v0.1.0-9009-g6fd92509")).toBe(false);
+        expect(isOlder("v0.9.0-5-gaaaaaaa", "v0.10.0-1-gaaaaaaa")).toBe(true);
+        expect(isOlder("v0.1.0-9009-g6fd92509", "v0.2.0")).toBe(true);
+    });
+    test("does not order names it cannot read as releases, nor tags that are not numbers", () => {
         expect(isOlder("a", "b")).toBe(false);
+        expect(isOlder("b", "a")).toBe(false);
+        expect(isOlder("v0.1.0-3-gaaaaaaa", "milestone-1-gaaaaaaa")).toBe(false);
+        expect(isOlder("milestone-1-gaaaaaaa", "v0.1.0-3-gaaaaaaa")).toBe(false);
+        expect(isOlder("v1.0-3-gaaaaaaa", "v1.0.0-1-gaaaaaaa")).toBe(false);
+        expect(isOlder("v1.0.0-1-gaaaaaaa", "v1.0-3-gaaaaaaa")).toBe(false);
+    });
+    test("lists builds newest first, those it cannot order last, in one order whatever order they come in", () => {
+        const newestToOldest = ["v0.10.0-1-gaaaaaaa", "v0.2.0-2-gbbbbbbb", "v0.2.0", "v0.1.0-9009-gccccccc-u10B", "v0.1.0-9009-gccccccc-u10A", "v0.1.0-12-gaaaaaaa", "zeta-4-gaaaaaaa", "zeta", "b", "a"];
+        const shuffled = [5, 9, 0, 7, 2, 4, 8, 1, 6, 3].map((index) => newestToOldest[index] ?? "");
+        expect([...shuffled].sort(newestFirst)).toEqual(newestToOldest);
+        expect([...shuffled].reverse().sort(newestFirst)).toEqual(newestToOldest);
+        for (const [index, version] of newestToOldest.entries()) {
+            for (const older of newestToOldest.slice(index + 1)) expect(isOlder(version, older)).toBe(false);
+        }
     });
     test("no version that was live here, and none older than live, is taken as the update", () => {
         const current = registry({ live: "v0.1.0-20-gbbbbbbbb", wasLive: ["v0.1.0-30-gcccccccc", "v0.1.0-20-gbbbbbbbb"] });

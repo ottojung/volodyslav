@@ -13,7 +13,7 @@
  * Web Lock writes either, so no two writers race.
  */
 
-import { emptyRegistry, isOlder, mayBeNext } from "./choose.js";
+import { emptyRegistry, mayBeNext, newestFirst } from "./choose.js";
 
 /**
  * The contracts this starter runs builds of (`contract.js`): every contract of a build
@@ -162,8 +162,8 @@ export async function isComplete(caches, root, version) {
 }
 
 /**
- * The builds whose caches are whole, newest first as far as their names are ordered
- * (`isOlder`).
+ * The builds whose caches are whole, newest first as far as their names are ordered,
+ * in one order whatever order the caches are listed in (`newestFirst`).
  * @param {CacheStorage} caches
  * @param {URL} root
  * @returns {Promise<Array<string>>}
@@ -176,7 +176,7 @@ export async function completeBuilds(caches, root) {
         const version = name.slice(BUILD_CACHE_PREFIX.length);
         if (await isComplete(caches, root, version)) complete.push(version);
     }
-    return complete.sort((a, b) => (isOlder(b, a) ? -1 : isOlder(a, b) ? 1 : 0));
+    return complete.sort(newestFirst);
 }
 
 /**
@@ -288,7 +288,7 @@ async function newestHalfDownload(caches, root) {
     for (const name of await caches.keys()) {
         if (name.startsWith(BUILD_CACHE_PREFIX)) versions.push(name.slice(BUILD_CACHE_PREFIX.length));
     }
-    const newest = versions.sort((a, b) => (isOlder(b, a) ? -1 : isOlder(a, b) ? 1 : 0))[0];
+    const newest = versions.sort(newestFirst)[0];
     return newest === undefined || (await isComplete(caches, root, newest)) ? undefined : newest;
 }
 
