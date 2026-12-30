@@ -2108,6 +2108,51 @@ a second copy of it on vau.place: a fetch is one `get` of a name that never
 changes, checked by its hash. The synced Journal stays as the way back when a
 cache object is lost.
 
+## A browser may delete it all (built, Dec 30)
+
+The limit keeps what Volodyslav stores under a number the user sets. It does
+not stop the browser itself from deleting all of it, and that is a real
+risk the limit does not remove. A browser keeps a site's data only as "best
+effort" until the site is granted persistent storage, and may then delete
+every IndexedDB database and cache of the site, without asking: under
+storage pressure, and Firefox ESR 128 also at its start when the site holds
+more than its share, before any page of the site runs (the u6f probe and
+the u7t round of Dec 30, on two commits). Entries not yet on vau.place go
+with it. Persistent storage prevents that, and only the browser grants it:
+
+| Engine | How it is granted | What the app does |
+| --- | --- | --- |
+| Firefox | a prompt the user answers, shown only for a request made from a user action | asks from the button "Keep my diary on this device"; where it was refused before, says how to remove the block in the site's permissions |
+| Chromium | by itself, without asking: an installed app gets it (a fresh profile answers `false`) | says to install Volodyslav, then press the button there |
+| Safari | to an app on the Home Screen or in the Dock | says to add it there and use it from there, which keeps its data apart from the Safari page, so it joins with a new invitation link |
+
+What is built (`frontend/src/engine/keep_data.js`, `keep_words.js`,
+`KeepDataNotice.jsx`, `NoDiaryHere.jsx`):
+
+- Every start of the starter still calls `navigator.storage.persist()`,
+  which Chromium may grant by itself. Its answer is not what the app goes
+  by.
+- Right after joining, the home screen asks, while the browser does not
+  keep the data: what may happen in this engine, what helps, the button,
+  and "Not now".
+- Settings' storage section reads `navigator.storage.persisted()` each time
+  it opens, and says in plain words whether this browser may delete the
+  diary's data, what would be lost (what of it is not on vau.place yet, by
+  size, as the storage report counts it: the report counts bytes, not
+  entries), and what helps, with the button, until the browser keeps it.
+  A browser that can't say says so.
+- Where this browser holds no diary, the app says so, that a browser that
+  was used before may have deleted it, that everything that had reached
+  vau.place is still there, and the steps: open the invitation link, or,
+  to load the diary again, make a restore link for this browser on another
+  owner device. A field takes the link. The app cannot tell a wiped site
+  from one never joined: the browser deletes every mark the app could keep,
+  the starter's registry and the cache folder's grant included, so the
+  words cover both.
+
+Tests: `frontend/tests/keep_data.test.jsx`, and the Firefox and Chromium
+quota drives with the permission denied, prompted and allowed.
+
 ## Settings (built, stage 6b)
 
 Settings (the Configuration page, `frontend/src/ConfigPage/StorageCard.jsx`)
@@ -2383,6 +2428,12 @@ Dec 26; its note says how):
   replica's summary for carried records when the schema derives the same
   one, instead of replaying the target (section "Migrations, rebuild and
   reset", "Why they are not avoided"): a new kind of migration, not built.
+- Whether a browser that does not keep the diary's data (no persistent
+  storage, section "A browser may delete it all") should keep asking: today
+  the home screen asks only right after joining, and Settings says it until
+  the browser keeps it. A browser can still delete everything not yet on
+  vau.place, which no limit prevents, so he may want the home screen to ask
+  at every start until it does, or the app to refuse to save until it does.
 - Whether to make the entry list's retained proof shard stop growing with
   every merged change. It is more than half of the floor's
   growth. This is a Journal change in the area of #1607, which he left

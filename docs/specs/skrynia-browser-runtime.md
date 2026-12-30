@@ -54,15 +54,20 @@ Durability:
 - Journal and media writes use IndexedDB's `strict` durability where the
   browser supports it. Even so, publish checks that its last published
   record is still in local storage (spec 04 step 3).
-- Call `navigator.storage.persist()` at first start, and show a warning in
-  settings when the browser refuses.
+- Call `navigator.storage.persist()` at every start, and ask from a button
+  right after joining and in Settings while the browser does not keep the
+  data, saying in plain words what may happen and what helps in this
+  engine ([skrynia-local-storage-limit.md](skrynia-local-storage-limit.md),
+  "A browser may delete it all").
 - Losing the local data is recoverable (re-join, spec 03), but unpublished
   captures would be lost, which is why publish runs after every commit.
   A browser does lose it: Firefox ESR 128, whose storage limit was set
   below what the origin stored and which had refused persistent storage,
   deleted every IndexedDB database and cache of the origin at its next
   start, before any page of it ran (the u6f probe of Dec 30; the app then
-  asks for the invitation link). Only persistent storage prevents that.
+  says that this browser holds no diary, what may have happened and the
+  steps to join or load it again, with a field for the link). Only
+  persistent storage prevents that.
 
 `browser-level` iterators read in chunks and may not give a snapshot while
 other writes run. The engine's own lock serialises maintenance; any place

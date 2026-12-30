@@ -10,12 +10,15 @@ import {
 import { logger } from './DescriptionEntry/logger.js';
 import { SyncSection } from './Sync/SyncSection.jsx';
 import { fetchVersion } from './version_api.js';
+import { KeepDataNotice } from './KeepDataNotice.jsx';
+import { joinedNow } from './engine/joined_now.js';
 
 function App() {
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [isInstallable, setIsInstallable] = useState(false);
   const [version, setVersion] = useState('');
   const [versionState, setVersionState] = useState('loading');
+  const [askToKeep, setAskToKeep] = useState(joinedNow);
 
   useEffect(() => {
     // @ts-expect-error - beforeinstallprompt is a browser API not in TS types
@@ -98,6 +101,7 @@ function App() {
   return (
     <Box p={6}>
       <VStack gap={4} align="stretch">
+        {askToKeep && <KeepDataNotice onDismiss={() => setAskToKeep(false)} />}
         {isInstallable && (
           <Box p={4} bg="blue.50" borderRadius="md" border="1px" borderColor="blue.200">
             <Text mb={2} fontSize="sm" color="blue.800">

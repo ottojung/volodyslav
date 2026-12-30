@@ -5,6 +5,8 @@ import { ScreenGuard } from './ScreenGuard.jsx';
 import { announce } from './starter/contract.js';
 import { installEngine } from './engine/bridge.js';
 import { linkStarter } from './engine/starter_link.js';
+import { markJoinedNow } from './engine/joined_now.js';
+import { NoDiaryHere } from './NoDiaryHere.jsx';
 
 /**
  * The entry of a browser build that shows its screens (contract 1,
@@ -42,14 +44,25 @@ async function mount(root, engine, starter) {
     const { call, joined } = engineOf(engine);
     installEngine(call);
     linkStarter(starter);
-    let message = joined ? null : 'Open the invitation link for this device to start.';
+    const screen = ReactDOM.createRoot(root);
+    const showApp = () => { screen.render(<ScreenGuard><AppRoutes /></ScreenGuard>); };
+    /** @param {string} link */
+    const join = async (link) => {
+        await call({ type: 'join', link });
+        // Asked right after joining whether the browser may keep the diary (`App.jsx`).
+        markJoinedNow();
+    };
     const hash = globalThis.location.hash;
     if (hash.includes('k=')) {
         const link = globalThis.location.href;
         globalThis.history.replaceState(null, '', globalThis.location.pathname + globalThis.location.search);
-        message = await call({ type: 'join', link }).then(() => null, (error) => String(error));
+        const message = await join(link).then(() => null, (error) => String(error));
+        if (message === null) showApp();
+        else screen.render(<p>{message}</p>);
+        return;
     }
-    ReactDOM.createRoot(root).render(message !== null ? <p>{message}</p> : <ScreenGuard><AppRoutes /></ScreenGuard>);
+    if (joined) showApp();
+    else screen.render(<NoDiaryHere join={join} onJoined={showApp} />);
 }
 
 announce('main', VERSION, { mount });

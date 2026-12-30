@@ -3,6 +3,7 @@ import { Box, Button, Card, Field, Heading, HStack, Input, Spinner, Text, VStack
 import { DateTime } from "luxon";
 import { useToast } from "../toast.jsx";
 import { isBrowserBuild } from "../engine/device_keys.js";
+import { KeepDataNotice } from "../KeepDataNotice.jsx";
 import { fetchMemory, fetchStorage, mendDamagedRows, saveMemoryCap, saveStorageLimit } from "./storage_api.js";
 import {
     ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, UNCOMPRESSED_TEXT, UNSENT_UNKNOWN_TEXT,
@@ -233,6 +234,7 @@ export function StorageCard() {
                         Volodyslav keeps what it stores in this browser under this limit by moving older data to
                         vau.place, and fetches it back when it is needed.
                     </Text>
+                    <KeepDataNotice unsentText={report === undefined ? undefined : safetyText(report.counted)} />
                     {failure !== "" && <Text color="red.600" fontSize="sm">Could not read the storage: {failure}</Text>}
                     {report === undefined && failure === "" && <HStack><Spinner size="sm" /><Text fontSize="sm">Counting…</Text></HStack>}
                     {report !== undefined && (
