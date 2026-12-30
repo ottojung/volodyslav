@@ -18,7 +18,7 @@
  */
 
 import { afterOutcome, beforeAttempt, firstAttempt } from "./choose.js";
-import { buildFileUrl, completeBuilds, fetchManifest, lookForUpdates, readRegistry, registryFromBuilds, writeRegistry } from "./registry.js";
+import { buildFileUrl, buildsHere, fetchManifest, lookForUpdates, readRegistry, registryFromBuilds, writeRegistry } from "./registry.js";
 import { loadEntry } from "./contract.js";
 import { mountBuild, retryUpdate, starterHandle } from "./mount.js";
 import { takeTabLock } from "./lock.js";
@@ -189,11 +189,12 @@ async function waitForLook(looking) {
  * Look for a new release now and hourly. When nothing could start, say why, with a
  * button that starts again and tries a downloaded update whatever its last try said;
  * pressed while a look runs, it waits for that look, so a fix being downloaded is the
- * one tried.
+ * one tried. A download is offered as the fix only when this start did not try it, so
+ * a build that just failed is never named as what comes next.
  * @param {HTMLElement} element
  * @param {URL} root
  * @param {{ registry: Registry }} state
- * @param {{ failure: Array<string> | undefined, prune: boolean }} how
+ * @param {{ failure: Array<string> | undefined, prune: boolean, tried: Array<string> }} how
  */
 function keepLooking(element, root, state, how) {
     const { failure } = how;
@@ -207,7 +208,8 @@ function keepLooking(element, root, state, how) {
     const say = (extra = []) => {
         if (failure === undefined) return;
         const update = firstAttempt({ ...state.registry, retry: true }, nowMillis());
-        const words = update?.candidate === true ? [...failure, `Volodyslav ${update.version} is downloaded, and is tried when you start again.`] : failure;
+        const fix = update?.candidate === true && !how.tried.includes(update.version) ? update.version : undefined;
+        const words = fix === undefined ? failure : [...failure, `Volodyslav ${fix} is downloaded, and is tried when you start again.`];
         show(element, [...words, ...extra], { label: WORDS.tryAgain, onClick: again });
     };
     say();
@@ -271,10 +273,10 @@ async function start() {
         state.registry = before;
         const tried = await tryWithWayOut(element, root, attempt);
         if (!attempt.candidate && tried.outcome.kind === "crashed" && tried.outcome.storageFull === true) full = true;
-        // Where an answer gives up on opening, another complete build here is tried
-        // (`choose.js`, `orAnotherBuild`).
-        const complete = await completeBuilds(caches, root).catch(() => []);
-        const { registry, step } = afterOutcome(state.registry, attempts, tried.outcome, nowMillis(), complete);
+        // Where an answer gives up on opening, another build here is tried, its files
+        // fetched from vau.place where they are gone (`choose.js`, `orAnotherBuild`).
+        const here = await buildsHere(caches, root).catch(() => []);
+        const { registry, step } = afterOutcome(state.registry, attempts, tried.outcome, nowMillis(), here);
         state.registry = registry;
         await keepRegistry(element, root, state.registry);
         if (step.kind === "mount" && tried.manifest !== undefined && tried.engine !== undefined) {
@@ -283,7 +285,7 @@ async function start() {
             // release still comes, and the next start tries it. Every other build goes
             // but those the registry here names, which the next start may try, also when
             // the registry could not be written (`registry.js`, `lookForUpdates`).
-            keepLooking(element, root, state, { failure: failed === undefined ? undefined : screensFailedWords(tried.manifest.version, failed), prune: true });
+            keepLooking(element, root, state, { failure: failed === undefined ? undefined : screensFailedWords(tried.manifest.version, failed), prune: true, tried: attempts.map((other) => other.version) });
             return;
         }
         tried.engine?.terminate();
@@ -295,7 +297,7 @@ async function start() {
         if (step.kind === "missing") missing = step.version;
         if (missing !== undefined) { show(element, missingWords(missing), TRY_AGAIN); return; }
         const failure = full ? WORDS.storageFullStart : ["Volodyslav could not start: " + (step.kind === "fail" ? step.detail : "the app's files did not load.")];
-        keepLooking(element, root, state, { failure, prune: false });
+        keepLooking(element, root, state, { failure, prune: false, tried: attempts.map((other) => other.version) });
         return;
     }
 }

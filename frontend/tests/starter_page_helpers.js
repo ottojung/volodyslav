@@ -62,14 +62,14 @@ function manifestOf(version) {
 
 /**
  * Start the starter page over builds whose engines answer as `answers` says, with the
- * newest release `newest` and the builds `served` on the fake vau.place, and the builds
- * `cached` already downloaded here. The fake service worker answers a build's files
+ * newest release `newest` and the builds `served` on the fake vau.place, the builds
+ * `cached` already downloaded here, and the caches `named` with no file in them. The fake service worker answers a build's files
  * from its cache first, as `sw.js` does.
  * A module script runs once per document, so an entry loaded again announces nothing,
  * as in a browser.
  * The files of `slow.version` arrive only once `slow.until` resolves; `quota` is the
  * storage's, which an engine may fill.
- * @param {{ registry?: *, answers: Record<string, (migrateFrom: Array<string>, signal: AbortSignal) => *>, newest: string | undefined, served: Array<string>, cached?: Array<string>, mountFails?: Array<string>, bootFails?: Array<string>, full?: boolean, refuseReads?: boolean, lock?: boolean, locks?: boolean, delays?: (ms: number) => number, slow?: { version: string, until: Promise<unknown> }, quota?: { full: boolean, refuseReads?: boolean } }} setup
+ * @param {{ registry?: *, answers: Record<string, (migrateFrom: Array<string>, signal: AbortSignal) => *>, newest: string | undefined, served: Array<string>, cached?: Array<string>, named?: Array<string>, mountFails?: Array<string>, bootFails?: Array<string>, full?: boolean, refuseReads?: boolean, lock?: boolean, locks?: boolean, delays?: (ms: number) => number, slow?: { version: string, until: Promise<unknown> }, quota?: { full: boolean, refuseReads?: boolean } }} setup
  */
 export async function startPage(setup) {
     const quota = setup.quota ?? { full: false };
@@ -82,6 +82,7 @@ export async function startPage(setup) {
         for (const file of manifestOf(version).files) await store.put(buildFileUrl(ROOT, version, file), new FakeResponse("code"));
         await store.put(buildFileUrl(ROOT, version, "build.json"), new FakeResponse(JSON.stringify(manifestOf(version))));
     }
+    for (const version of setup.named ?? []) await caches.open("vy-build-" + version);
     quota.full = setup.full === true;
     quota.refuseReads = setup.refuseReads === true;
     const cachedVersion = (/** @type {string} */ url) => (setup.cached ?? []).find((v) => url.startsWith(buildFileUrl(ROOT, v, "")) && caches.stores.has("vy-build-" + v));

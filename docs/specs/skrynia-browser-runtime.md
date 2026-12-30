@@ -316,6 +316,8 @@ paths.
 | present | any | a version no slot names | any | that version's build, fetched if not here |
 | absent | some whole builds | any | any | the newest whole build if it is the data's; if its name proves it newer, it is tried at once as the update from the data's version, and on a failure the data's build opens; if it is older, or of no known order, the data's build opens; if it crashes, each other whole build in turn |
 | absent | none whole (lost with the registry) | older than the newest release | online | the newest release, tried at once as the update from the data's version; on a failure, the data's build, fetched |
+| absent | none whole, the caches' names kept (WebKit's automation sessions) | any | online, the newest release crashes | each build a cache here names, its files fetched from vau.place, until the data's own opens |
+| absent | none, not even a cache's name | any | online, the newest release crashes | nothing: no engine could say the stored version and nothing here names it; plain words with "Try again", never offering the broken release as the fix; the next release that starts opens the data's build |
 | names a build deleted here | others whole | that build's | online | that build, fetched from vau.place |
 | names a build deleted here | others whole | that build's | offline | another whole build here if it is the data's own; else plain words, nothing opens |
 | any | live partly here | live | online / offline | live, its files filled in / as above, as missing |
@@ -387,7 +389,9 @@ The details follow.
   answers the stored one, so offline the data's build still opens, and if
   that newest build is a broken one (a former update that failed), the
   other complete builds are tried (retries, below). With no complete build
-  either, the newest release on vau.place is tried. A build tried with
+  either, the newest release on vau.place is tried; if it crashes, each
+  build whose cache is still named here, its files gone, is tried with its
+  files fetched from vau.place. A build tried with
   nothing to migrate from that stays away from data at another version is
   tried at once as the update from that version, in the same start, where
   its name proves it newer than that version (step 5), the registry names
@@ -473,8 +477,10 @@ The details follow.
      is looked for on vau.place; the browser's own text only as a details
      line), and when the storage is too full for a fix to download, it says
      so on that page; with "Try again", which starts afresh and tries a
-     downloaded update whatever its last try said. Pressed while a look for
-     updates runs, it says so and waits for that look, at most a minute, so
+     downloaded update whatever its last try said; the page names a
+     download as what is tried next only when this start did not try it,
+     so a build that just failed is never offered as the fix. Pressed while
+     a look for updates runs, it says so and waits for that look, at most a minute, so
      a fix being downloaded is the one tried. So a fixed release still
      arrives. A live build that can't be made whole doesn't hold back the
      newest one. It takes as `next` only a version whose name proves it
@@ -503,15 +509,29 @@ The details follow.
   does not load, a skip, a try the tab or browser ended, which is recorded
   as `interrupted` before the try begins) it is tried once a day. "Try the
   update again" in Settings, or "Try again" on the page that says nothing
-  could start, tries it at once. Settings shows plainly that an update
+  could start, tries it at once. These rules live in the registry, the
+  mark that a try was interrupted and the time of the last failure, so a
+  registry lost before a start loses them: a broken update whose build is
+  still here is then tried again at that start, as a guess tried at once
+  as the update (`asUpdate`), and in a browser that loses its registry
+  before every start (WebKitGTK's automation sessions, above) at every
+  start. Each such try fails before its switch or goes through, so the
+  data's build still opens and nothing is lost; the start only takes
+  longer. No more is kept for that: only a browser that loses Cache
+  Storage is affected. Settings shows plainly that an update
   waits and why it hasn't started (`frontend/src/ConfigPage/UpdateCard.jsx`).
   A start tries the update, the build the registry names, and the build of
   the version the data is at (and, where no other `next` is named, a build
   that stayed away and whose name proves it newer, as the update from that version); whenever that gives up (an engine that
   crashes or does not load, an answer naming a build already tried, the
-  data's build missing), it tries each other complete build here once,
-  newest first (`orAnotherBuild` in `choose.js`, which gets the list of
-  complete builds, so every choice is in that one module). Their engines
+  data's build missing), it tries each other build here once: those whose
+  files are whole first, then those whose cache is only partly here or
+  still named with its files gone, their files fetched from vau.place, each
+  part newest first (`buildsHere` in `registry.js`, `orAnotherBuild` in
+  `choose.js`, which gets that list, so every choice is in that one
+  module). Only the build the registry names as `live` is ever said to be
+  missing; a guess whose files are gone is one more build that did not
+  open. Their engines
   open only their own version or answer the stored one, so a guess that
   fails never keeps the data's own build from opening, and nothing opens
   the data at another version. It never opens the same build twice with

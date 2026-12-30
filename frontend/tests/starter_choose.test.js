@@ -22,14 +22,16 @@ function failureOf(reason, fields = {}) {
 
 /**
  * Run one start: every attempt, with the outcome `answer` gives for it, until a step
- * that is not another try; `complete` are the builds whose files are whole here.
+ * that is not another try; `here` are the builds here, whole ones first; `first` the
+ * first attempt, where the starter takes the newest release from vau.place.
  * @param {import('../src/starter/choose.js').Registry} start
  * @param {(attempt: import('../src/starter/choose.js').Attempt) => import('../src/starter/choose.js').Outcome} answer
- * @param {Array<string>} [complete]
+ * @param {Array<string>} [here]
+ * @param {import('../src/starter/choose.js').Attempt} [first]
  */
-function runStart(start, answer, complete = []) {
+function runStart(start, answer, here = [], first = undefined) {
     let current = start;
-    let attempt = firstAttempt(current, NOW);
+    let attempt = first ?? firstAttempt(current, NOW);
     const attempts = [];
     /** @type {string | undefined} */
     let missing = undefined;
@@ -37,7 +39,7 @@ function runStart(start, answer, complete = []) {
         if (attempt === undefined) return { registry: current, attempts, step: { kind: "fetch-newest" } };
         attempts.push(attempt);
         current = beforeAttempt(current, attempt, NOW);
-        const { registry: after, step } = afterOutcome(current, attempts, answer(attempt), NOW, complete);
+        const { registry: after, step } = afterOutcome(current, attempts, answer(attempt), NOW, here);
         current = after;
         if (step.kind !== "try") return { registry: current, attempts, step, missing };
         if (step.missing !== undefined) missing = step.missing;
@@ -306,6 +308,33 @@ describe("a start whose guess fails", () => {
         expect(run.attempts.map((a) => [a.version, a.migrateFrom])).toEqual([[A, []], [B, []], [B, [A]]]);
         expect(run.step).toEqual({ kind: "mount" });
         expect(run.registry).toMatchObject({ live: B, next: undefined });
+    });
+});
+
+describe("a start with nothing here whole", () => {
+    const crashesAt = (/** @type {string} */ broken, /** @type {{ stored: string }} */ data) => (/** @type {import('../src/starter/choose.js').Attempt} */ attempt) => (attempt.version === broken ? { kind: "crashed", detail: "The engine stopped." } : engines(data)(attempt));
+    const newest = (/** @type {string} */ version) => ({ version, migrateFrom: [], candidate: false });
+
+    test("a newest release that crashes: each build a cache here still names is tried, and the data's own opens", () => {
+        const run = runStart(emptyRegistry(), crashesAt(E, { stored: C }), [E, C], newest(E));
+        expect(run.attempts.map((a) => [a.version, a.migrateFrom])).toEqual([[E, []], [C, []]]);
+        expect(run.step).toEqual({ kind: "mount" });
+        expect(run.registry).toMatchObject({ live: C });
+    });
+
+    test("a newest release that crashes, a named build older than the data: it answers the data's version, whose build opens", () => {
+        const run = runStart(emptyRegistry(), crashesAt(E, { stored: C }), [E, B], newest(E));
+        expect(run.attempts.map((a) => [a.version, a.migrateFrom, a.candidate])).toEqual([[E, [], false], [B, [], false], [C, [], false]]);
+        expect(run.step).toEqual({ kind: "mount" });
+    });
+
+    test("a guess whose files are gone is not said to be the data's missing build", () => {
+        const run = runStart(registry({ live: A }), crashesAt(A, { stored: C }), [A, B], undefined);
+        const missingB = (/** @type {import('../src/starter/choose.js').Attempt} */ attempt) => (attempt.version === B ? { kind: "missing", detail: "gone" } : crashesAt(A, { stored: C })(attempt));
+        const gone = runStart(registry({ live: A }), missingB, [A, B]);
+        expect(gone.step.kind).toBe("fail");
+        expect(gone.missing).toBeUndefined();
+        expect(run.attempts.map((a) => a.version)).toEqual([A, B, C]);
     });
 });
 

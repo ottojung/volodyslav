@@ -231,20 +231,21 @@ function tryOpening(attempts, attempt) {
 
 /**
  * The step after `step` when it gives up on opening (`fail` or `missing`): the next of
- * the complete builds here, newest first, not yet opened with nothing to migrate from.
- * Its engine opens only its own version or answers the one the data is at, so a guess
- * that fails (a registry made again whose newest build is a broken former update, the
- * data's build under another name than the registry gives) never keeps the data's own
- * build from being tried, and nothing opens the data at another version. When every
- * one was tried, `step` itself.
+ * the builds here not yet opened with nothing to migrate from, those whose files are
+ * whole first (`buildsHere` in `registry.js`). Its engine opens only its own version
+ * or answers the one the data is at, so a guess that fails (a registry made again
+ * whose newest build is a broken former update, the data's build under another name
+ * than the registry gives, a newest release that crashes with nothing here whole)
+ * never keeps the data's own build from being tried, and nothing opens the data at
+ * another version. When every one was tried, `step` itself.
  * @param {Array<Attempt>} attempts
- * @param {ReadonlyArray<string>} complete - The builds whose files are whole here, newest first.
+ * @param {ReadonlyArray<string>} here - The builds here, whole ones first, each part newest first.
  * @param {Step} step
  * @returns {Step}
  */
-function orAnotherBuild(attempts, complete, step) {
+function orAnotherBuild(attempts, here, step) {
     if (step.kind !== "fail" && step.kind !== "missing") return step;
-    const version = complete.find((other) => !triedPlain(attempts, other));
+    const version = here.find((other) => !triedPlain(attempts, other));
     if (version === undefined) return step;
     const attempt = { version, migrateFrom: [], candidate: false };
     return step.kind === "missing" ? { kind: "try", attempt, missing: step.version } : { kind: "try", attempt };
@@ -266,12 +267,12 @@ function failureBesides(registry, version) {
  * @param {Array<Attempt>} attempts - Every attempt of this start, the last one just made.
  * @param {Outcome} outcome
  * @param {number} nowMillis
- * @param {ReadonlyArray<string>} complete - The builds whose files are whole here, newest first.
+ * @param {ReadonlyArray<string>} here - The builds here, whole ones first, each part newest first.
  * @returns {{ registry: Registry, step: Step }}
  */
-export function afterOutcome(registry, attempts, outcome, nowMillis, complete) {
+export function afterOutcome(registry, attempts, outcome, nowMillis, here) {
     const next = choiceAfter(registry, attempts, outcome, nowMillis);
-    return { registry: next.registry, step: orAnotherBuild(attempts, complete, next.step) };
+    return { registry: next.registry, step: orAnotherBuild(attempts, here, next.step) };
 }
 
 /**
@@ -340,7 +341,9 @@ function choiceAfter(registry, attempts, outcome, nowMillis) {
         const failure = { version, reason: outcome.kind === "skipped" ? "skipped" : full ? "storage-full" : "error", detail, atMillis: nowMillis };
         return { registry: { ...registry, failure }, step: tryOpening(attempts, { version: registry.live ?? version, migrateFrom: [], candidate: false }) };
     }
-    if (!candidate) return { registry, step: { kind: "missing", version } };
+    // Only the build of the version the data is at, as far as is known here, is said to
+    // be missing; a guess whose files are gone is one more build that did not open.
+    if (!candidate) return { registry, step: version === registry.live ? { kind: "missing", version } : { kind: "fail", detail: outcome.detail } };
     // A download whose files are gone is fetched again by the next look for updates.
     const after = { ...registry, next: undefined, failure: failureBesides(registry, version) };
     if (registry.live === undefined) return { registry: after, step: { kind: "fail", detail: outcome.detail } };

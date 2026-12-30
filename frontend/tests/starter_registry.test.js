@@ -5,7 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { CONTRACTS, buildCacheName, buildFileUrl, completeBuilds, download, isComplete, lookForUpdates, parseManifest, prune, readRegistry, registryFromBuilds, writeRegistry } from "../src/starter/registry.js";
+import { CONTRACTS, buildCacheName, buildFileUrl, buildsHere, completeBuilds, download, isComplete, lookForUpdates, parseManifest, prune, readRegistry, registryFromBuilds, writeRegistry } from "../src/starter/registry.js";
 import { emptyRegistry } from "../src/starter/choose.js";
 
 /** Minimal `Headers`: what was given, read by name. */
@@ -184,6 +184,15 @@ describe("the registry", () => {
         expect(await registryFromBuilds(fakeCaches(), ROOT)).toEqual(emptyRegistry());
         expect(await completeBuilds(caches, ROOT)).toEqual(["v0.1.0-9-gbbbbbbbb", "v0.1.0-5-gaaaaaaaa"]);
         expect(await completeBuilds(fakeCaches(), ROOT)).toEqual([]);
+    });
+
+    test("names every build a cache is kept for, those whose files are whole first", async () => {
+        const caches = fakeCaches();
+        for (const version of ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gaaaaaaa"]) await download(caches, async () => new FakeResponse("code"), ROOT, { ...MANIFEST, version });
+        for (const version of ["v0.1.0-4-gaaaaaaa", "v0.1.0-9-gaaaaaaa"]) await caches.open(buildCacheName(version));
+        await caches.open("vy-registry");
+        expect(await buildsHere(caches, ROOT)).toEqual(["v0.1.0-5-gaaaaaaa", "v0.1.0-3-gaaaaaaa", "v0.1.0-9-gaaaaaaa", "v0.1.0-4-gaaaaaaa"]);
+        expect(await buildsHere(fakeCaches(), ROOT)).toEqual([]);
     });
 
     test("lost, takes as live the same build whatever order the caches were made in, when their names are of two tags", async () => {

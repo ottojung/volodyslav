@@ -9,7 +9,7 @@
 
 import { readRegistry, buildFileUrl } from "../src/starter/registry.js";
 import { emptyRegistry } from "../src/starter/choose.js";
-import { A, B, C, OFFLINE, OPEN, ROOT, RUNS_LONG, STAYS_AT, buildCaches, settle, startPage } from "./starter_page_helpers.js";
+import { A, B, C, D, OFFLINE, OPEN, ROOT, RUNS_LONG, STAYS_AT, buildCaches, settle, startPage } from "./starter_page_helpers.js";
 
 afterEach(() => {
     jest.restoreAllMocks();
@@ -188,6 +188,21 @@ describe("the starter page", () => {
         expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([[newest, []], [newest, [older]]]);
         expect(page.mounted).toEqual([newest]);
         expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: newest, next: undefined });
+    });
+
+    test("every file gone but the caches' names (as WebKit's automation sessions keep them), the newest release broken: the data's build is fetched and opens", async () => {
+        const page = await startPage({ answers: { [C]: OPEN }, newest: D, served: [C, D], named: [C, D], bootFails: [D] });
+        expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([[C, []]]);
+        expect(page.mounted).toEqual([C]);
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: C });
+    });
+
+    test("the newest release broken and nothing else known here: the page says it could not start, and never offers that build as the fix", async () => {
+        const page = await startPage({ answers: {}, newest: D, served: [C, D], bootFails: [D] });
+        expect(page.mounted).toEqual([]);
+        expect(page.text()).toContain(`Volodyslav could not start: The app's files of ${D} did not load`);
+        expect(page.text()).not.toContain("is downloaded");
+        expect([...document.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Try again"]);
     });
 
     test("the registry gone on the camera hop's page: the data's build opens, and the update waits for a start of its own", async () => {

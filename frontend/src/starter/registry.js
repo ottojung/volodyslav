@@ -178,6 +178,23 @@ export async function completeBuilds(caches, root) {
 }
 
 /**
+ * Every build this browser has a cache of: those whose files are whole first, then
+ * those whose files are partly here or gone, each part newest first (`newestFirst`).
+ * A cache whose files are gone still names a build, whose files are then fetched from
+ * vau.place: WebKit's automation sessions drop every file a site keeps in Cache
+ * Storage and keep the caches' names, so the names may be all that says which build
+ * the data was at.
+ * @param {CacheStorage} caches
+ * @param {URL} root
+ * @returns {Promise<Array<string>>}
+ */
+export async function buildsHere(caches, root) {
+    const whole = await completeBuilds(caches, root);
+    const named = (await caches.keys()).filter((name) => name.startsWith(BUILD_CACHE_PREFIX)).map((name) => name.slice(BUILD_CACHE_PREFIX.length));
+    return [...whole, ...named.filter((version) => !whole.includes(version)).sort(newestFirst)];
+}
+
+/**
  * A registry made again from the builds whose caches are whole, for when the registry
  * itself is gone: the newest of them as `live`. Its engine opens the data only at its
  * own version, and otherwise answers the version the data is at, whose build is then
