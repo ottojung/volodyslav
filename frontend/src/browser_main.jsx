@@ -5,7 +5,7 @@ import { ScreenGuard } from './ScreenGuard.jsx';
 import { announce } from './starter/contract.js';
 import { installEngine } from './engine/bridge.js';
 import { linkStarter } from './engine/starter_link.js';
-import { markJoinedNow } from './engine/joined_now.js';
+import { markJoinedBeforeRestart, markJoinedNow } from './engine/joined_now.js';
 import { NoDiaryHere } from './NoDiaryHere.jsx';
 
 /**
@@ -16,6 +16,8 @@ import { NoDiaryHere } from './NoDiaryHere.jsx';
  */
 
 const VERSION = globalThis.VOLODYSLAV_BUILD?.version ?? "";
+const OPENING_LINK = "Opening the link and loading your diary from vau.place…";
+const RESTARTING = "Your diary is loaded. Volodyslav starts again to open it…";
 
 /**
  * The open engine's message channel, from what `openEngine` gave the starter. Only an
@@ -48,7 +50,16 @@ async function mount(root, engine, starter) {
     const showApp = () => { screen.render(<ScreenGuard><AppRoutes /></ScreenGuard>); };
     /** @param {string} link */
     const join = async (link) => {
-        await call({ type: 'join', link });
+        const answer = await call({ type: 'join', link });
+        if (answer.restart === true) {
+            // The link brought data at another version than this build's: the starter
+            // starts again and opens the build of that data or runs the update, so this
+            // build's screens never show it.
+            markJoinedBeforeRestart();
+            screen.render(<p>{RESTARTING}</p>);
+            globalThis.location.reload();
+            await new Promise(() => undefined);
+        }
         // Asked right after joining whether the browser may keep the diary (`App.jsx`).
         markJoinedNow();
     };
@@ -56,6 +67,7 @@ async function mount(root, engine, starter) {
     if (hash.includes('k=')) {
         const link = globalThis.location.href;
         globalThis.history.replaceState(null, '', globalThis.location.pathname + globalThis.location.search);
+        screen.render(<p>{OPENING_LINK}</p>);
         const message = await join(link).then(() => null, (error) => String(error));
         if (message === null) showApp();
         else screen.render(<p>{message}</p>);

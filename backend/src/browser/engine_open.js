@@ -111,7 +111,7 @@ async function openOrStay(capabilities, options) {
         // Setting up what the engine keeps outside the database may fail too: the
         // database is then untouched.
         await options.beforeOpen();
-        await capabilities.interface.ensureInitialized();
+        await capabilities.interface.ensureInitialized({ migrateFrom: options.migrateFrom });
         return { status: "open" };
     } catch (error) {
         // A failed start closes the database (`lifecycle.js`). What it is stored at now

@@ -43,6 +43,7 @@ const {
     isDatabaseBehindCheckpointError,
     liveDatabaseIsEmpty,
     moveDirectoryAside,
+    versionToString,
 } = require('./database');
 const { makeMigrationStorage, isMigrationStorage } = require('./migration_storage');
 const { runMigration, runMigrationUnsafe } = require('./migration_runner');
@@ -123,6 +124,7 @@ const {
 /** @typedef {import('./journal').StampedChange} StampedChange */
 
 module.exports = {
+    versionToString,
     compareMergeStamps,
     computedValueViolation,
     mergeOfNodeDefs,

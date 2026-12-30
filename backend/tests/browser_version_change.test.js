@@ -22,6 +22,7 @@ jest.doMock("multer", () => require("../src/browser/shims/multer"));
 
 const express = require("express");
 const { openHost } = require("../src/browser/host");
+const { openOrStay } = require("../src/browser/engine_open");
 const { fs: fsShim, unavailable } = require("../src/browser/shims");
 const { getMockedRootCapabilities } = require("./spies");
 const { stubDatetime, stubLogger } = require("./stubs");
@@ -220,7 +221,10 @@ async function update(world, engine, version) {
     await stop(engine);
     const before = await replica(engine);
     const updated = await start(world, engine.browser, version);
-    // The first request after the start runs the migration.
+    // The open decision runs the migration, as the starter asks it to; a request of the
+    // new build alone never migrates (`version_gate.js`).
+    expect((await updated.app.handle({ method: "GET", url: "/api/entries?limit=100", headers: {} })).status).toBe(500);
+    expect(await openOrStay(updated.capabilities, { own: version, migrateFrom: [before.version], wait: async () => undefined, beforeOpen: async () => undefined })).toEqual({ status: "open" });
     expect(await entries(updated)).toEqual(listed);
     await stop(updated);
     const after = await replica(updated);

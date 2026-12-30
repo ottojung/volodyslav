@@ -45,6 +45,15 @@ const STORAGE_TICK_MS = 60 * 1000;
 let hosting;
 /** The engine, once the open decision opened the database. @type {Engine | undefined} */
 let opened;
+/**
+ * Set once the data turned out to be at another version than this build's after the
+ * engine opened, as a restore link's data may be: nothing is served or synchronized
+ * then, and the page starts again, so the starter opens the data's build or runs the
+ * update (`engine_open.js`).
+ */
+let away = false;
+/** This build's own version, a constant of the build (`version.js`). */
+const OWN = globalThis.VOLODYSLAV_BUILD?.version ?? "";
 
 /**
  * @param {Record<string, string>} environment
@@ -82,11 +91,12 @@ async function open(environment) {
  * @param {StorageLimitSchedule} schedule
  */
 async function synchronizeQuietly(capabilities, schedule) {
-    if (!(await generators.skryniaSync.isSkryniaTransportSelected(capabilities))) return;
+    if (away || !(await generators.skryniaSync.isSkryniaTransportSelected(capabilities))) return;
     const succeeded = await sync.synchronizeAll(capabilities).then(() => true, (error) => {
         capabilities.logger.logError({ error }, "Synchronization with vau.place failed");
         return false;
     });
+    if (!succeeded && await leaveIfOtherVersion(capabilities)) return;
     // A synchronization replaces values: `afterSync` deletes the blobs no stub names any
     // more, when this engine wrote since it last did, before it measures for a pass.
     await schedule.afterSync(succeeded).catch((error) => {
@@ -99,9 +109,57 @@ async function synchronizeQuietly(capabilities, schedule) {
  * @param {StorageLimitSchedule} schedule
  */
 async function storageTick(capabilities, schedule) {
+    if (away) return;
     await schedule.tick().catch((error) => {
         capabilities.logger.logError({ error }, "The storage limit's regular work failed");
     });
+}
+
+/**
+ * Whether the data is now at another version than this build's: only a database this
+ * engine has not opened may be, as one brought by a restore link (`version_gate.js`).
+ * @param {Capabilities} capabilities
+ */
+async function atOtherVersion(capabilities) {
+    if (capabilities.interface.isInitialized()) return false;
+    const stored = await generators.readStoredVersion(capabilities).catch(() => undefined);
+    return stored?.version !== undefined && stored.version !== OWN;
+}
+
+/**
+ * Stop serving and tell the page to start again when the data is at another version.
+ * @param {Capabilities} capabilities
+ * @returns {Promise<boolean>} - Whether it did.
+ */
+async function leaveIfOtherVersion(capabilities) {
+    if (away || !(await atOtherVersion(capabilities))) return away;
+    away = true;
+    self.postMessage({ type: "restart" });
+    return true;
+}
+
+/**
+ * Join this browser with `link`, and load what the link brings: the diary a restore
+ * link continues, or a fresh one. It answers only once the data is at this build's
+ * version, or answers `restart` when the data the link brought is at another one, so
+ * the page never shows this build's screens on it.
+ * @param {Engine} engine
+ * @param {string} link
+ */
+async function join(engine, link) {
+    const { capabilities, schedule } = engine;
+    await generators.skryniaSync.joinWithInvitationLink(capabilities, link);
+    // A start that fails here (vau.place out of reach) is tried again by the next
+    // synchronization, under the same rule.
+    await capabilities.interface.ensureInitialized().catch((error) => {
+        capabilities.logger.logError({ error }, "Loading the diary after joining failed");
+    });
+    if (await atOtherVersion(capabilities)) {
+        away = true;
+        return { restart: true };
+    }
+    synchronizeQuietly(capabilities, schedule);
+    return { restart: false };
 }
 
 /**
@@ -132,7 +190,7 @@ async function openEngine(environment, migrateFrom) {
     hosting ??= open(environment);
     const engine = await hosting;
     const { capabilities, schedule } = engine;
-    const own = globalThis.VOLODYSLAV_BUILD?.version ?? "";
+    const own = OWN;
     if (opened === undefined) {
         const answer = await engineOpen.openOrStay(capabilities, {
             own,
@@ -162,12 +220,10 @@ async function onMessage(event) {
         }
         // Nothing reaches the database before the open decision opened it, so no
         // request, synchronization or timer can start a migration by itself.
-        if (opened === undefined) throw new Error("the engine is not open");
+        if (opened === undefined || away) throw new Error("the engine is not open");
         const { app, capabilities, schedule } = opened;
         if (type === "join") {
-            await generators.skryniaSync.joinWithInvitationLink(capabilities, event.data.link);
-            self.postMessage({ id, ok: true });
-            synchronizeQuietly(capabilities, schedule);
+            self.postMessage({ id, ok: true, ...(await join(opened, event.data.link)) });
             return;
         }
         if (type === "sync") {
@@ -207,6 +263,7 @@ async function onMessage(event) {
         if (type === "request") {
             const response = await app.handle(event.data.request);
             self.postMessage({ id, ok: true, response });
+            if (response.status >= 500) await leaveIfOtherVersion(capabilities);
             return;
         }
         throw new Error("unknown message " + String(type));

@@ -51,6 +51,13 @@ const { makeSynchronizeDatabaseError, makeUnresolvedCanonicalBootstrapError } = 
 const { config, diarySummary, ontology } = require("../individual");
 const { whileReplacingGraph } = require("./graph_access");
 const { withUpdateWording } = require("./update_wording");
+const { refuseUnaskedBrowserMigration } = require("./version_gate");
+
+/**
+ * What a start may do: in a browser, migrate only from a version in `migrateFrom`,
+ * which only the open decision gives (`version_gate.js`).
+ * @typedef {{ migrateFrom?: ReadonlyArray<string> }} StartOptions
+ */
 
 /** @param {InterfaceLifecycleAccess} interfaceInstance */
 function internalIsInitialized(interfaceInstance) {
@@ -70,9 +77,10 @@ function internalRequireInitializedGraph(interfaceInstance) {
 
 /**
  * @param {InterfaceLifecycleAccess} interfaceInstance
+ * @param {StartOptions} [options]
  * @returns {Promise<IncrementalGraph>}
  */
-async function internalEnsureInitialized(interfaceInstance) {
+async function internalEnsureInitialized(interfaceInstance, options) {
     if (interfaceInstance._incrementalGraph !== null) {
         return interfaceInstance._incrementalGraph;
     }
@@ -81,7 +89,7 @@ async function internalEnsureInitialized(interfaceInstance) {
     // whose row is dropped, may fetch from this browser's cache folder.
     return await holidayActivity(capabilities.sleeper, async () => {
         return await skryniaSync.withMaintenanceFetching(capabilities,
-            async () => await internalEnsureInitializedNoLock(interfaceInstance));
+            async () => await internalEnsureInitializedNoLock(interfaceInstance, options));
     });
 }
 
@@ -91,9 +99,10 @@ async function internalEnsureInitialized(interfaceInstance) {
  * source decides between restoring this installation's own history and fresh creation
  * (`database-lifecycle.md` §4), before any fingerprint is generated.
  * @param {InterfaceLifecycleAccess} interfaceInstance
+ * @param {StartOptions} [options]
  * @returns {Promise<IncrementalGraph>}
  */
-async function internalEnsureInitializedNoLock(interfaceInstance) {
+async function internalEnsureInitializedNoLock(interfaceInstance, options) {
     if (interfaceInstance._incrementalGraph !== null) {
         return interfaceInstance._incrementalGraph;
     }
@@ -115,7 +124,7 @@ async function internalEnsureInitializedNoLock(interfaceInstance) {
         await internalBootstrap(capabilities, liveDbPath);
     }
 
-    const ret = await internalEnsureInitializedWithMigration(interfaceInstance, runMigrationUnsafe);
+    const ret = await internalEnsureInitializedWithMigration(interfaceInstance, runMigrationUnsafe, options);
 
     capabilities.logger.logInfo(
         {},
@@ -201,11 +210,13 @@ async function internalBootstrap(capabilities, liveDbPath) {
 /**
  * @param {InterfaceLifecycleAccess} interfaceInstance
  * @param {(capabilities: GeneratorsCapabilities, database: RootDatabase, nodeDefs: Array<NodeDef>, callback: (storage: MigrationStorage) => Promise<void>, codec?: import('../incremental_graph/migration_codec').JournalFormatCodec, chain?: import('../incremental_graph/journal_migration_chain').CanonicalMigrationChain) => Promise<RootDatabase>} runMigrationProcedure
+ * @param {StartOptions} [options]
  * @returns {Promise<IncrementalGraph>}
  */
 async function internalEnsureInitializedWithMigration(
     interfaceInstance,
-    runMigrationProcedure
+    runMigrationProcedure,
+    options
 ) {
     if (interfaceInstance._incrementalGraph !== null) {
         return interfaceInstance._incrementalGraph;
@@ -224,6 +235,9 @@ async function internalEnsureInitializedWithMigration(
         ontologyBox
     );
     try {
+        // A browser's data at another version, such as a restore link's, is left as it
+        // is, before any gate writes, for the starter to open its build or run the update.
+        await refuseUnaskedBrowserMigration(capabilities, database, options?.migrateFrom);
         // A supported pre-Journal replica must establish its shared canonical
         // Journal identity before any ordinary migration can author Journal
         // records. Otherwise an older global/version takes the migration

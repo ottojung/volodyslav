@@ -40,6 +40,7 @@ export function NoDiaryHere({ join, onJoined }) {
             <label htmlFor="join-link">Invitation or restore link</label>
             <input id="join-link" value={link} onChange={(event) => setLink(event.target.value)} />
             <button type="button" onClick={() => { void open(); }} disabled={busy || link.trim() === ""}>Open the link</button>
+            {busy && <p>Opening the link and loading your diary from vau.place…</p>}
             {problem !== "" && <p role="alert">{problem}</p>}
         </div>
     );

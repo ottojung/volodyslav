@@ -52,6 +52,7 @@ function environment() {
  * @property {string} [reason]
  * @property {string} [detail]
  * @property {string} [build] - The version of the build whose engine answered.
+ * @property {boolean} [restart] - A join brought data at another version: start again.
  */
 
 /**
@@ -62,6 +63,12 @@ function makeCaller(worker) {
     /** @type {Map<number, { resolve: (value: EngineAnswer) => void, reject: (error: Error) => void }>} */
     const waiting = new Map();
     worker.addEventListener("message", (event) => {
+        // The data turned out to be at another version than this build's, as a restore
+        // link's may (`worker.js`): the starter starts again and opens the build it needs.
+        if (event.data?.type === "restart") {
+            globalThis.location.reload();
+            return;
+        }
         const entry = waiting.get(event.data.id);
         if (entry === undefined) return;
         waiting.delete(event.data.id);
