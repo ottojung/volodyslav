@@ -3,6 +3,7 @@ const eventId = event.id;
 const { restoreEntry } = require("../../entry");
 const { isEntryNotFoundError } = require("../../event_log_storage");
 const { answerNeedsVauPlace } = require("../needs_vau_place");
+const { answerStorageFull } = require("../../storage_full");
 
 /**
  * @typedef {import('../../environment').Environment} Environment
@@ -79,7 +80,7 @@ async function handleEntryRestore(req, res, capabilities, reqId) {
         if (isEntryNotFoundError(error)) {
             return res.status(404).json({ error: "Deleted entry not found" });
         }
-        if (answerNeedsVauPlace(res, error)) {
+        if (answerNeedsVauPlace(res, error) || answerStorageFull(res, error)) {
             return res;
         }
         capabilities.logger.logError(

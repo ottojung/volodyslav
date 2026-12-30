@@ -37,9 +37,15 @@ export function missingWords(version) {
     ];
 }
 
+/**
+ * The names a browser gives a write it refused for want of space: Firefox's Cache
+ * Storage fails one with a file error (as `backend/src/storage_full.js` knows them).
+ */
+const QUOTA_NAMES = ["QuotaExceededError", "NS_ERROR_FILE_NO_DEVICE_SPACE", "NS_ERROR_DOM_QUOTA_EXCEEDED_ERR"];
+
 /** @param {unknown} error */
 export function isQuotaError(error) {
-    return error !== null && typeof error === "object" && "name" in error && error.name === "QuotaExceededError";
+    return error !== null && typeof error === "object" && "name" in error && typeof error.name === "string" && QUOTA_NAMES.includes(error.name);
 }
 
 /**

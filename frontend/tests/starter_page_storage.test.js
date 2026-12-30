@@ -9,6 +9,7 @@
 
 import { readRegistry } from "../src/starter/registry.js";
 import { emptyRegistry } from "../src/starter/choose.js";
+import { isQuotaError } from "../src/starter/page.js";
 import { OPEN, ROOT, STAYS_AT, buildCaches, settle, startPage } from "./starter_page_helpers.js";
 
 afterEach(() => {
@@ -104,5 +105,14 @@ describe("the starter page", () => {
         arrive();
         await settle();
         expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: "a", next: "c", retry: true });
+    });
+});
+
+describe("a full storage's refusal", () => {
+    test("is known by Firefox's file error too, so the note says the storage is full", () => {
+        expect(isQuotaError(Object.assign(new Error("Quota exceeded."), { name: "QuotaExceededError" }))).toBe(true);
+        expect(isQuotaError(Object.assign(new Error("File error: No device space"), { name: "NS_ERROR_FILE_NO_DEVICE_SPACE" }))).toBe(true);
+        expect(isQuotaError(new Error("other"))).toBe(false);
+        expect(isQuotaError(undefined)).toBe(false);
     });
 });

@@ -2,6 +2,7 @@ const express = require("express");
 const { getOntology, setOntology } = require("../ontology_api");
 const { serialize, tryDeserialize } = require("../ontology");
 const { answerNeedsVauPlace } = require("./needs_vau_place");
+const { answerStorageFull } = require("../storage_full");
 
 /** @typedef {import('../environment').Environment} Environment */
 /** @typedef {import('../logger').Logger} Logger */
@@ -72,7 +73,7 @@ async function handleOntologyGet(_req, res, capabilities) {
         const serializedOntology = serialize(ontology);
         res.json({ ontology: serializedOntology });
     } catch (error) {
-        if (answerNeedsVauPlace(res, error)) {
+        if (answerNeedsVauPlace(res, error) || answerStorageFull(res, error)) {
             return;
         }
         const message = error instanceof Error ? error.message : String(error);
@@ -117,7 +118,7 @@ async function handleOntologyPut(req, res, capabilities) {
         const serializedOntology = serialize(validatedOntology);
         res.json({ ontology: serializedOntology });
     } catch (error) {
-        if (answerNeedsVauPlace(res, error)) {
+        if (answerNeedsVauPlace(res, error) || answerStorageFull(res, error)) {
             return;
         }
         const message = error instanceof Error ? error.message : String(error);

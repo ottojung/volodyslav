@@ -7,6 +7,7 @@ const { sanitizeFilename, isFilenameValidationError } = require("../../temporary
 const { makeFromData } = require("../../filesystem").file_ref;
 const { parseClientTimezone } = require("../../datetime");
 const { answerNeedsVauPlace } = require("../needs_vau_place");
+const { answerStorageFull } = require("../../storage_full");
 
 /**
  * @typedef {import('../../environment').Environment} Environment
@@ -303,7 +304,7 @@ async function handleEntryPost(req, res, capabilities, reqId) {
             return res.status(400).json({ error: error.message });
         }
 
-        if (answerNeedsVauPlace(res, error)) {
+        if (answerNeedsVauPlace(res, error) || answerStorageFull(res, error)) {
             return res;
         }
 

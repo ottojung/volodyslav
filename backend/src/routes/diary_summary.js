@@ -2,6 +2,7 @@ const express = require("express");
 const { diarySummaryExclusiveProcess, runDiarySummaryPipeline } = require("../jobs");
 const { skryniaSync } = require("../generators");
 const { answerNeedsVauPlace } = require("./needs_vau_place");
+const { answerStorageFull } = require("../storage_full");
 
 /** @typedef {import('../capabilities/root').Capabilities} Capabilities */
 /** @typedef {import('../generators/incremental_graph/database/types').DiaryMostImportantInfoSummaryEntry} DiaryMostImportantInfoSummaryEntry */
@@ -39,7 +40,7 @@ async function handleGetDiarySummary(capabilities, _req, res) {
         const summary = await capabilities.interface.getDiarySummary();
         res.json(summary);
     } catch (error) {
-        if (answerNeedsVauPlace(res, error)) {
+        if (answerNeedsVauPlace(res, error) || answerStorageFull(res, error)) {
             return;
         }
         const errorMessage = error instanceof Error ? error.message : String(error);

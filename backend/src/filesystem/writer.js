@@ -25,11 +25,13 @@ class FileWriterError extends Error {
     /**
      * @param {string} message
      * @param {string} filePath
+     * @param {unknown} cause - What the file system failed with, a browser's full storage for one.
      */
-    constructor(message, filePath) {
+    constructor(message, filePath, cause) {
         super(message);
         this.name = "FileWriterError";
         this.filePath = filePath;
+        this.cause = cause;
     }
 }
 
@@ -66,7 +68,8 @@ async function writeFile(file, content) {
     } catch (err) {
         throw new FileWriterError(
             `Failed to write to file: ${file.path}`,
-            file.path
+            file.path,
+            err
         );
     }
 }
@@ -83,7 +86,8 @@ async function writeBuffer(file, data) {
     } catch (err) {
         throw new FileWriterError(
             `Failed to write buffer to file: ${file.path}`,
-            file.path
+            file.path,
+            err
         );
     }
 }
@@ -118,7 +122,8 @@ async function syncPath(targetPath, flags, unsupportedCodes) {
         }
         throw new FileWriterError(
             `Failed to sync to disk: ${targetPath}: ${String(err)}`,
-            targetPath
+            targetPath,
+            err
         );
     }
 }
