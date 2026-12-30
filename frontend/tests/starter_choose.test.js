@@ -238,8 +238,10 @@ describe("a start whose guess fails", () => {
     test("a registry made again names a broken build: the other complete builds are tried, and the data's own opens", () => {
         const run = runStart(registry({ live: "c" }), brokenC({ stored: "a" }), ["c", "b", "a"]);
         expect(run.step).toEqual({ kind: "mount" });
-        expect(run.attempts.map((a) => [a.version, a.migrateFrom])).toEqual([["c", []], ["b", []], ["a", []]]);
-        expect(run.registry).toMatchObject({ live: "a" });
+        // `b` stays away from the data at `a`, so it is tried as the update from `a`,
+        // which fails here; the data's own build then opens.
+        expect(run.attempts.map((a) => [a.version, a.migrateFrom])).toEqual([["c", []], ["b", []], ["b", ["a"]], ["a", []]]);
+        expect(run.registry).toMatchObject({ live: "a", next: "b", failure: { version: "b", reason: "error" } });
     });
 
     test("the data's own build is the newest complete one but the registry is gone: it opens first", () => {
@@ -255,17 +257,60 @@ describe("a start whose guess fails", () => {
         expect(run.attempts.map((a) => a.version)).toEqual(["c", "b", "a"]);
     });
 
-    test("the data's build is missing and another complete build is not the data's: it still says the files are missing", () => {
-        const run = runStart(registry({ live: "a" }), engines({ stored: "a" }, { missing: ["a"] }), ["b"]);
-        expect(run.attempts.map((a) => a.version)).toEqual(["a", "b"]);
-        expect(run.step.kind).toBe("fail");
-        expect(run.missing).toBe("a");
-    });
-
     test("an update that fails, then a live build that crashes: the other complete builds are tried too", () => {
         const answer = (/** @type {import('../src/starter/choose.js').Attempt} */ attempt) => (attempt.candidate ? { kind: "stayed", storedVersion: "a", reason: "error", detail: "no" } : attempt.version === "a" ? { kind: "crashed", detail: "The engine stopped." } : engines({ stored: "a" })(attempt));
         const run = runStart(registry({ live: "a", next: "b" }), answer, ["b", "a", "z"]);
         expect(run.attempts.map((a) => [a.version, a.candidate])).toEqual([["b", true], ["a", false], ["b", false], ["z", false]]);
         expect(run.step.kind).toBe("fail");
+    });
+
+    test("the data's build is missing and another complete build is not the data's: it still says the files are missing", () => {
+        const run = runStart(registry({ live: "a" }), engines({ stored: "a" }, { missing: ["a"] }), ["b"]);
+        expect(run.attempts.map((a) => [a.version, a.candidate])).toEqual([["a", false], ["b", false], ["b", true]]);
+        expect(run.step.kind).toBe("fail");
+        expect(run.missing).toBe("a");
+    });
+
+    test("the data's build is missing and another complete build migrates from it: that update opens", () => {
+        const run = runStart(registry({ live: "a" }), engines({ stored: "a" }, { missing: ["a"], migrates: true }), ["b"]);
+        expect(run.attempts.map((a) => [a.version, a.migrateFrom])).toEqual([["a", []], ["b", []], ["b", ["a"]]]);
+        expect(run.step).toEqual({ kind: "mount" });
+        expect(run.registry).toMatchObject({ live: "b", next: undefined, wasLive: ["a", "b"] });
+    });
+});
+
+describe("a start whose registry did not last", () => {
+    test("the newest build, made live again, stays away from older data: it is tried as the update at once", () => {
+        const data = { stored: "b" };
+        const run = runStart(registry({ live: "d" }), engines(data, { migrates: true }), ["d"]);
+        expect(run.attempts.map((a) => [a.version, a.migrateFrom, a.candidate])).toEqual([["d", [], false], ["d", ["b"], true]]);
+        expect(run.step).toEqual({ kind: "mount" });
+        expect(data.stored).toBe("d");
+        expect(run.registry).toMatchObject({ live: "d", next: undefined, failure: undefined, wasLive: ["b", "d"] });
+    });
+
+    test("an update tried at once that fails: the data's build opens, and the update waits a day", () => {
+        const run = runStart(registry({ live: "d" }), engines({ stored: "b" }, { failWith: "incompatible" }), ["d"]);
+        expect(run.attempts.map((a) => [a.version, a.candidate])).toEqual([["d", false], ["d", true], ["b", false]]);
+        expect(run.step).toEqual({ kind: "mount" });
+        expect(run.registry).toMatchObject({ live: "b", next: "d", failure: { version: "d", reason: "incompatible" } });
+        expect(firstAttempt(run.registry, NOW + 1)).toEqual({ version: "b", migrateFrom: [], candidate: false });
+    });
+
+    test("not when the registry names another update, nor for a version that was live here", () => {
+        const waiting = registry({ live: "c", next: "e", failure: failureOf("error", { version: "e" }) });
+        expect(runStart(waiting, engines({ stored: "b" })).attempts.map((a) => a.version)).toEqual(["c", "b"]);
+        const former = registry({ live: "c", wasLive: ["c"] });
+        expect(runStart(former, engines({ stored: "b" })).attempts.map((a) => a.version)).toEqual(["c", "b"]);
+        const older = registry({ live: "v0.1.0-10-gaaaaaaaa" });
+        const run = runStart(older, engines({ stored: "v0.1.0-20-gbbbbbbbb" }));
+        expect(run.attempts.map((a) => a.candidate)).toEqual([false, false]);
+    });
+
+    test("not after a recent failure of that update, unless it is for want of vau.place", () => {
+        const failed = registry({ live: "d", failure: failureOf("error", { version: "d" }) });
+        expect(runStart(failed, engines({ stored: "b" })).attempts.map((a) => a.candidate)).toEqual([false, false]);
+        const offline = registry({ live: "d", failure: failureOf("needs-vau-place", { version: "d" }) });
+        expect(runStart(offline, engines({ stored: "b" }, { migrates: true })).attempts.map((a) => a.candidate)).toEqual([false, true]);
     });
 });

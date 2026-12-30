@@ -280,7 +280,11 @@ async function start() {
             return;
         }
         tried.engine?.terminate();
-        if (step.kind === "try") { missing = step.missing ?? missing; attempt = step.attempt; continue; }
+        if (step.kind === "try") {
+            missing = step.missing ?? missing;
+            attempt = step.attempt.candidate && cameraHop() ? dataBuild(state.registry, step.attempt) : step.attempt;
+            continue;
+        }
         if (step.kind === "missing") missing = step.version;
         if (missing !== undefined) { show(element, missingWords(missing), TRY_AGAIN); return; }
         const failure = full ? WORDS.storageFullStart : ["Volodyslav could not start: " + (step.kind === "fail" ? step.detail : "the app's files did not load.")];

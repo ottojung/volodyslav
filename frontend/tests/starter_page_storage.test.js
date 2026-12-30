@@ -85,7 +85,9 @@ describe("the starter page", () => {
 
     test("the data's build missing, with another whole build here that is not the data's: it says the files are missing", async () => {
         const page = await startPage({ registry: { ...emptyRegistry(), live: "a" }, answers: { b: STAYS_AT("a") }, newest: undefined, served: [], cached: ["b"] });
-        expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([["b", []]]);
+        // `b` stays away from the data at `a`, so it is tried as the update from `a`
+        // too, which stays away here as well.
+        expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([["b", []], ["b", ["a"]]]);
         expect(page.mounted).toEqual([]);
         expect(page.text()).toContain("last opened by Volodyslav a");
         expect([...document.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Try again"]);

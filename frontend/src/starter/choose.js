@@ -6,7 +6,9 @@
  * The starter keeps two builds: `live`, the one the data was last opened with, and
  * `next`, the newest complete download. At each start it tries `next` first, asking it
  * to migrate from `live`; if `next` stays away, or no update waits, it opens the build
- * of the version the data is at. These functions say which build to try, and what to
+ * of the version the data is at; a build that stays away from data at another version,
+ * where no other `next` is named, is tried as its update in the same start
+ * (`asUpdate`). These functions say which build to try, and what to
  * do with each answer, given the builds whose files are whole here. A release never
  * goes back: no version that was ever live here, and none older than `live`, is taken
  * as `next`.
@@ -230,6 +232,29 @@ export function afterOutcome(registry, attempts, outcome, nowMillis, complete) {
 }
 
 /**
+ * A build opened with nothing to migrate from that answered the data at `stored` may be
+ * the data's update: where the registry here names no other `next` (it was made again
+ * from the builds here, or from the newest release on vau.place, as the registry was
+ * gone), it is tried as the update from `stored` in this very start, as it would be at
+ * the next, under the same rules (`mayBeNext`, `shouldTryNext`). So a browser whose
+ * registry does not last between starts still updates. `undefined` when it may not be,
+ * or this start already tried it as the update.
+ * @param {Registry} registry - With `stored` live.
+ * @param {Array<Attempt>} attempts
+ * @param {string} version
+ * @param {string} stored
+ * @param {number} nowMillis
+ * @returns {{ registry: Registry, step: Step } | undefined}
+ */
+function asUpdate(registry, attempts, version, stored, nowMillis) {
+    if (attempts.some((other) => other.candidate && other.version === version)) return undefined;
+    if (registry.next !== undefined && registry.next !== version) return undefined;
+    const withNext = { ...registry, next: version };
+    if (!shouldTryNext(withNext, nowMillis)) return undefined;
+    return { registry: withNext, step: { kind: "try", attempt: { version, migrateFrom: [stored], candidate: true } } };
+}
+
+/**
  * The registry after `outcome` of the last of `attempts`, and the step its own answer
  * says.
  * @param {Registry} registry
@@ -257,7 +282,9 @@ function choiceAfter(registry, attempts, outcome, nowMillis) {
         if (outcome.storedVersion === undefined) return { registry: after, step: { kind: "fail", detail: outcome.detail } };
         // The data is at that version: it is live here whether or not its build opens,
         // so a later update migrates from it.
-        return { registry: withLive(after, outcome.storedVersion), step: tryOpening(attempts, { version: outcome.storedVersion, migrateFrom: [], candidate: false }) };
+        const atData = withLive(after, outcome.storedVersion);
+        const update = candidate || outcome.reason !== "other-version" ? undefined : asUpdate(atData, attempts, version, outcome.storedVersion, nowMillis);
+        return update ?? { registry: atData, step: tryOpening(attempts, { version: outcome.storedVersion, migrateFrom: [], candidate: false }) };
     }
     if (outcome.kind === "crashed" || outcome.kind === "skipped") {
         const detail = outcome.kind === "crashed" ? outcome.detail : "";

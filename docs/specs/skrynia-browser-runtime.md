@@ -308,7 +308,8 @@ paths.
 | present | next broken (crashes, doesn't load, skipped, tab ended) | live | any | live; next waits a day, or "Try again" |
 | present | live, next | next (switch made, then a crash) | any | next: live answers that the data is at next |
 | present | any | a version no slot names | any | that version's build, fetched if not here |
-| absent | some whole builds | any | any | the newest whole build if it is the data's; else the one it names; if it crashes, each other whole build in turn |
+| absent | some whole builds | any | any | the newest whole build if it is the data's; if it is newer, it is tried at once as the update from the data's version, and on a failure the data's build opens; if it crashes, each other whole build in turn |
+| absent | none whole (lost with the registry) | older than the newest release | online | the newest release, tried at once as the update from the data's version; on a failure, the data's build, fetched |
 | names a build deleted here | others whole | that build's | online | that build, fetched from vau.place |
 | names a build deleted here | others whole | that build's | offline | another whole build here if it is the data's own; else plain words, nothing opens |
 | any | live partly here | live | online / offline | live, its files filled in / as above, as missing |
@@ -371,12 +372,28 @@ The details follow.
   starter shows anything the page says "Starting Volodyslav…", also during
   the lock wait of a reload and in a duplicated tab. It keeps two slots in
   `vy-registry`: `live`, the build the data was last opened with, and `next`, the newest
-  complete download, and the list of every version that was ever live. If
+  complete download, and the list of every version that was ever live. The
+  registry is one entry, written with one `put` of the whole, never deleted
+  first, so a tab that closes during a write leaves the old entry or the
+  new one. If
   the registry is gone, it is made again from the complete build caches
   there, the newest as `live`: its engine opens only its own version or
   answers the stored one, so offline the data's build still opens, and if
   that newest build is a broken one (a former update that failed), the
-  other complete builds are tried (retries, below). A build counts as
+  other complete builds are tried (retries, below). With no complete build
+  either, the newest release on vau.place is tried. A build tried with
+  nothing to migrate from that stays away from data at another version is
+  tried at once as the update from that version, in the same start, where
+  the registry names no other `next` and the retries below allow it
+  (`asUpdate` in `choose.js`): so a browser whose registry is lost, or never
+  lasts between starts, still updates, and is not left on the old version
+  for good. WebKitGTK's automation sessions, which keep a site's data in
+  memory, are such a browser: once no page or worker of the site is alive
+  they drop every Cache Storage entry of it, the registry's and every
+  build's files, keeping only the caches' names, while IndexedDB stays (the
+  u9t round of Dec 30, and a probe the same day: three entries put, the tab
+  closed, none left three seconds later). The camera hop's page tries no
+  such update either. A build counts as
   downloaded once its `build.json` is in its cache, put after every file it
   lists.
   1. It takes the Web Lock `volodyslav-engine` before any engine starts and
@@ -408,7 +425,9 @@ The details follow.
      data's own build writes nothing, whatever an update tried before wrote.
   3. If the engine stays away, its worker dies, or the build's files are
      missing, the starter ends that worker and opens the build of the stored
-     version, with nothing to migrate from. A build whose `build.json` is
+     version, with nothing to migrate from; a build that stayed away with
+     nothing to migrate from, where no other `next` is named, is first
+     tried as the update from it (`asUpdate`, above). A build whose `build.json` is
      here or on vau.place but whose entry does not load is a fault of that
      build: it counts as its failure (an update waits a day; the data's own
      build says it could not start, with "Try again"), never as files
@@ -463,7 +482,8 @@ The details follow.
   could start, tries it at once. Settings shows plainly that an update
   waits and why it hasn't started (`frontend/src/ConfigPage/UpdateCard.jsx`).
   A start tries the update, the build the registry names, and the build of
-  the version the data is at; whenever that gives up (an engine that
+  the version the data is at (and, where no other `next` is named, a build
+  that stayed away, as the update from that version); whenever that gives up (an engine that
   crashes or does not load, an answer naming a build already tried, the
   data's build missing), it tries each other complete build here once,
   newest first (`orAnotherBuild` in `choose.js`, which gets the list of

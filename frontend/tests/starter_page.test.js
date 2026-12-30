@@ -177,6 +177,28 @@ describe("the starter page", () => {
         expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: "a" });
     });
 
+    test("the registry and every build gone (as WebKit's automation sessions lose them): the newest release updates the older data at once", async () => {
+        const [older, newest] = ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gbbbbbbb"];
+        const updates = (/** @type {Array<string>} */ from) => (from.includes(older) ? OPEN() : STAYS_AT(older)());
+        const page = await startPage({ answers: { [older]: OPEN, [newest]: updates }, newest, served: [older, newest] });
+        expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([[newest, []], [newest, [older]]]);
+        expect(page.mounted).toEqual([newest]);
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: newest, next: undefined, wasLive: [older, newest] });
+    });
+
+    test("the registry gone on the camera hop's page: the data's build opens, and the update waits for a start of its own", async () => {
+        globalThis.history.replaceState(null, "", "/a/volodyslav/describe?request_identifier=camera_1");
+        try {
+            const [older, newest] = ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gbbbbbbb"];
+            const page = await startPage({ answers: { [older]: OPEN, [newest]: STAYS_AT(older) }, newest, served: [older, newest] });
+            expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([[newest, []], [older, []]]);
+            expect(page.mounted).toEqual([older]);
+            expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: older, next: newest, failure: undefined });
+        } finally {
+            globalThis.history.replaceState(null, "", "/");
+        }
+    });
+
     test("the data's build missing here and on vau.place: it says so and opens nothing", async () => {
         const page = await startPage({ registry: { ...emptyRegistry(), live: "a" }, answers: {}, newest: "c", served: [] });
         expect(page.engines).toEqual([]);
