@@ -265,6 +265,41 @@ a browser.
 Lemko's rule (Dec 29): an app update is one atomic operation; no version is
 swapped if the update failed.
 
+**What it guarantees.** The code that runs is always the build of the
+version stored in the data. An update builds the new version beside the old
+one and switches with one write; until that write the old version is
+untouched and the old build opens it, after it the new build does. A failed,
+skipped, killed or offline update leaves the data at the old version, and
+the old build opens it with no write of its own, also on a full storage, so
+an update can never lock the user out; what a failed update built is cleared
+as far as the storage lets it. Whatever the starter's registry says, or
+whether it is there at all, is only a hint: every build's engine opens only
+its own version or answers the stored one, so the wrong build never opens
+the data, and the starter tries the builds here until the data's own opens.
+Only when the data's build is neither here nor on vau.place does nothing
+open, and the page says so. Nothing saved is ever lost on any of these
+paths.
+
+| Registry | Builds here | Stored version | Storage, network | What opens |
+|---|---|---|---|---|
+| present | live whole, no update due | live | any | live, writing nothing to the data |
+| present | live and next whole, update due | live | room, online | next, after its migration and switch; old builds then pruned |
+| present | live and next whole, update due | live | offline, data holds a dropped value or range | live; next stayed away after a five-second check, wrote nothing, and is tried at every start |
+| present | live and next whole, update due | live | fills during the migration | live, with no write; next failed before its switch, cleared what it built, waits a day (`storage-full`) |
+| present, but its write fails | live and next whole, update due | live | full | live; the update is not tried, as its try can't be marked |
+| present | next broken (crashes, doesn't load, skipped, tab ended) | live | any | live; next waits a day, or "Try again" |
+| present | live, next | next (switch made, then a crash) | any | next: live answers that the data is at next |
+| present | any | a version no slot names | any | that version's build, fetched if not here |
+| absent | some whole builds | any | any | the newest whole build if it is the data's; else the one it names; if it crashes, each other whole build in turn |
+| names a build deleted here | others whole | that build's | online | that build, fetched from vau.place |
+| names a build deleted here | others whole | that build's | offline | another whole build here if it is the data's own; else plain words, nothing opens |
+| any | live partly here | live | online / offline | live, its files filled in / as above, as missing |
+| any | none, or no database yet | none | online / offline | the newest build / plain words, "Try again" |
+| any | data's build whole | live | full | live, with no write; a save, delete or restore answers 507 in plain words |
+| any | data's build whole, its open hangs | live | any | after twenty seconds plain words with "Try again" |
+
+The details follow.
+
 - **The switch** is the version stored in the database, and nothing else.
   A migration builds the new version in the inactive replica and moves the
   replica pointer in one write (`cutOverMigration` in
@@ -461,8 +496,12 @@ swapped if the update failed.
   build. The first visit offline and every other page that says nothing
   could start have "Try again" too.
 - **For the release step**: vau.place must keep every earlier release's
-  `b/<version>/` folder published, and a release never goes back to an
-  older version. The starter refuses a version that was live here or is
+  `b/<version>/` folder published, a published `b/<version>/` never
+  changes, and a release never goes back to an older version. (Chosen over
+  checking the hashes of cached files at each download: a browser keeps a
+  build's files once they matched their `build.json`, so a folder changed in
+  place would leave two builds under one version, and the release step
+  refuses to publish over an existing folder instead.) The starter refuses a version that was live here or is
   older than `live` by its `git describe` name, but a browser that never
   ran the newer one, or names it can't order, would still migrate its data
   to the older code. To undo a release, make a new one.
@@ -480,7 +519,14 @@ swapped if the update failed.
      (the `PhotoStorage` IndexedDB database the camera hop writes and the
      page it returns to reads, which a later build may read too). A release keeps
      reading earlier formats there, and the root database stays openable by
-     earlier builds as far as reading the stored version.
+     earlier builds as far as reading the stored version. Before its switch,
+     an update writes shared state only in formats the build it migrates
+     from reads, and nothing that build must write back before it can open:
+     no build keeps its own version in shared state (it is a constant of the
+     build), and opening a database writes nothing when nothing needs
+     mending (`stub_index.js` marks the index only when it mends it).
+     `browser_update_failed_full.test.js` opens with the old build after the
+     new one failed halfway through its migration on a full storage.
   3. After the switch there is no local way back: the old replica is cleared.
      If the new build fails after a verified switch, the data is whole at the
      new version and a fixed release opens it.
