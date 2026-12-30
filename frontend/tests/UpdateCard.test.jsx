@@ -19,6 +19,16 @@ describe("UpdateCard", () => {
         expect(screen.queryByText("Try the update again")).not.toBeInTheDocument();
     });
 
+    test("says plainly that a newer release can't be taken here, and what to do", () => {
+        linkStarter({ update: () => null, refused: () => ({ version: "v0.3.1", live: "v0.3.1-rc2" }), retryUpdate: jest.fn() });
+        renderWithProviders(<UpdateCard />);
+        expect(screen.getByText("A newer release can't be taken here")).toBeInTheDocument();
+        expect(screen.getByText(/Volodyslav v0.3.1 is out, but this browser can't take it as an update by itself/)).toBeInTheDocument();
+        expect(screen.getByText(/doesn't sync with devices that run v0.3.1/)).toBeInTheDocument();
+        expect(screen.getByText(/make an invitation link for this browser/)).toBeInTheDocument();
+        expect(screen.queryByText("Try the update again")).not.toBeInTheDocument();
+    });
+
     test("says that an update waits for vau.place, and its button tries it again", async () => {
         const retryUpdate = jest.fn(async () => undefined);
         linkStarter({ update: () => ({ version: "v2", failure: { reason: "needs-vau-place", detail: "offline", atMillis: 0 } }), retryUpdate });

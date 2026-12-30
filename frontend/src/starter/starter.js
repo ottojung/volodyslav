@@ -205,7 +205,7 @@ async function waitForLook(looking) {
  * a build that just failed is never named as what comes next.
  * @param {HTMLElement} element
  * @param {URL} root
- * @param {{ registry: Registry }} state
+ * @param {{ registry: Registry, refused?: string }} state
  * @param {{ failure: Array<string> | undefined, prune: boolean, tried: Array<string> }} how
  */
 function keepLooking(element, root, state, how) {

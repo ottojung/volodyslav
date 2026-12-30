@@ -46,13 +46,16 @@ export async function retryUpdate(state, root) {
 }
 
 /**
- * The starter as a build's screens see it (`frontend/src/engine/starter_link.js`).
- * @param {{ registry: Registry }} state
+ * The starter as a build's screens see it (`frontend/src/engine/starter_link.js`):
+ * `refused` is the newest release when this browser may not take it as the update,
+ * with the version the data is at.
+ * @param {{ registry: Registry, refused?: string }} state
  * @param {URL} root
  */
 export function starterHandle(state, root) {
     return {
         update: () => waitingUpdate(state.registry) ?? null,
+        refused: () => (state.refused === undefined || state.registry.live === undefined ? null : { version: state.refused, live: state.registry.live }),
         retryUpdate: async () => { await retryUpdate(state, root); },
     };
 }

@@ -47,6 +47,18 @@ export function waitingUpdate() {
     return { version: update.version, failure: { reason, detail, atMillis } };
 }
 
+/**
+ * The newest release when this browser can't take it as an update by itself, as its
+ * name is not ordered after the version the data is at, `live`; `undefined` otherwise.
+ * @returns {{ version: string, live: string } | undefined}
+ */
+export function refusedUpdate() {
+    const refused = callLinked("refused");
+    if (refused === null || typeof refused !== "object" || !("version" in refused) || !("live" in refused)) return undefined;
+    const { version, live } = refused;
+    return typeof version === "string" && typeof live === "string" ? { version, live } : undefined;
+}
+
 /** Start the app again, trying the waiting update whatever the last try said. */
 export async function retryUpdate() {
     await callLinked("retryUpdate");

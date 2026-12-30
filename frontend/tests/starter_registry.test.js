@@ -252,6 +252,18 @@ describe("a look for updates", () => {
         expect(await isComplete(caches, ROOT, live.version)).toBe(false);
     });
 
+    test("a release whose name is not ordered after the data's is not downloaded, and is named as refused", async () => {
+        const caches = fakeCaches();
+        const final = hashed({ ...MANIFEST, version: "v0.3.1", files: [] });
+        const state = { registry: { ...emptyRegistry(), live: "v0.3.1-rc2" } };
+        await lookForUpdates(caches, server({ [new URL("build.json", ROOT).href]: JSON.stringify(final) }), ROOT, state, { prune: false });
+        expect(state.registry.next).toBeUndefined();
+        expect(state.refused).toBe("v0.3.1");
+        const live = { registry: { ...emptyRegistry(), live: "v0.3.1" } };
+        await lookForUpdates(caches, server({ [new URL("build.json", ROOT).href]: JSON.stringify(final) }), ROOT, live, { prune: false });
+        expect(live.refused).toBeUndefined();
+    });
+
     test("a release that goes back is not downloaded", async () => {
         const caches = fakeCaches();
         const older = hashed({ ...MANIFEST, version: "v0.1.0-5-gaaaaaaaa", files: [] });
