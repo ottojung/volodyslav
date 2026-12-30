@@ -14,7 +14,7 @@
  * Web Lock writes either, so no two writers race.
  */
 
-import { emptyRegistry, mayBeNext, newestFirst } from "./choose.js";
+import { emptyRegistry, mayBeNext, newestFirst, refusedRelease } from "./choose.js";
 
 /**
  * The contracts this starter runs builds of (`contract.js`): every contract of a build
@@ -359,9 +359,10 @@ export async function lookForUpdates(caches, fetcher, root, state, options) {
             if (own !== undefined) await download(caches, fetcher, root, own).catch(() => undefined);
         }
         const newest = await fetchManifest(fetcher, new URL("build.json", root).href);
-        // A release this browser can't take by itself, as its name is not ordered after
-        // the data's, is said in Settings (`frontend/src/ConfigPage/UpdateCard.jsx`).
-        if (newest !== undefined) state.refused = newest.version !== state.registry.live && !mayBeNext(state.registry, newest.version) ? newest.version : undefined;
+        // A release this browser can't take by itself, as its name is not ordered against
+        // the data's, is said in Settings (`frontend/src/ConfigPage/UpdateCard.jsx`); one
+        // that goes back, which the release step never publishes, is not.
+        if (newest !== undefined) state.refused = refusedRelease(state.registry, newest.version);
         if (newest !== undefined && mayBeNext(state.registry, newest.version)) {
             const waiting = newest.version === state.registry.next && await isComplete(caches, root, newest.version);
             if (!waiting) {

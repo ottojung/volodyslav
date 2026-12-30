@@ -3,7 +3,7 @@
  * answer leads to, for every way a start can go.
  */
 
-import { RETRY_MILLIS, afterOutcome, beforeAttempt, emptyRegistry, firstAttempt, isOlder, mayBeNext, newestFirst, shouldTryNext, waitingUpdate } from "../src/starter/choose.js";
+import { RETRY_MILLIS, afterOutcome, beforeAttempt, emptyRegistry, firstAttempt, isOlder, mayBeNext, newestFirst, refusedRelease, shouldTryNext, waitingUpdate } from "../src/starter/choose.js";
 
 const NOW = 1_000_000_000;
 
@@ -147,6 +147,22 @@ describe("the order of releases", () => {
         expect(shouldTryNext(back, NOW)).toBe(false);
         expect(waitingUpdate(back)).toBeUndefined();
         expect(firstAttempt(back, NOW)).toEqual({ version: "v0.1.0-20-gbbbbbbbb", migrateFrom: [], candidate: false });
+    });
+});
+
+describe("a release this browser can't take", () => {
+    test("is one whose name is ordered neither before nor after the data's", () => {
+        const at = (/** @type {string} */ live) => ({ ...emptyRegistry(), live });
+        expect(refusedRelease(at("v0.3.1-rc2"), "v0.3.1")).toBe("v0.3.1");
+        expect(refusedRelease(at("journal-production-ready-210-gaaaaaaa"), "v0.4.0-10-gbbbbbbb")).toBe("v0.4.0-10-gbbbbbbb");
+        expect(refusedRelease(at("v0.3.0-9-gaaaaaaa"), "v0.3.0-9-gaaaaaaa-dirty")).toBe("v0.3.0-9-gaaaaaaa-dirty");
+    });
+    test("is not one that is newer, the data's own, one that goes back, or any with nothing live", () => {
+        const at = (/** @type {string} */ live) => ({ ...emptyRegistry(), live });
+        expect(refusedRelease(at("v0.3.0-9-gaaaaaaa"), "v0.3.0-10-gbbbbbbb")).toBeUndefined();
+        expect(refusedRelease(at("v0.3.0-9-gaaaaaaa"), "v0.3.0-9-gaaaaaaa")).toBeUndefined();
+        expect(refusedRelease(at("v0.3.0-9-gaaaaaaa"), "v0.1.9-500-gbbbbbbb")).toBeUndefined();
+        expect(refusedRelease(emptyRegistry(), "v0.3.1-rc2")).toBeUndefined();
     });
 });
 

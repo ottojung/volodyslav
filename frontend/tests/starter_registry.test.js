@@ -270,6 +270,7 @@ describe("a look for updates", () => {
         const state = { registry: { ...emptyRegistry(), live: "v0.1.0-9-gbbbbbbbb" } };
         await lookForUpdates(caches, server({ [new URL("build.json", ROOT).href]: JSON.stringify(older) }), ROOT, state, { prune: false });
         expect(state.registry.next).toBeUndefined();
+        expect(state.refused).toBeUndefined();
         expect(await isComplete(caches, ROOT, older.version)).toBe(false);
     });
 

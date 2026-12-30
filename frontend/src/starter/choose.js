@@ -160,6 +160,19 @@ export function mayBeNext(registry, version) {
 }
 
 /**
+ * `version` when it is the newest release (`lookForUpdates` in `registry.js`) and its name is ordered neither before nor
+ * after the version the data is at, so this browser can't take it as the update.
+ * @param {Registry} registry
+ * @param {string} version
+ * @returns {string | undefined}
+ */
+export function refusedRelease(registry, version) {
+    const { live } = registry;
+    if (live === undefined || version === live || mayBeNext(registry, version) || isOlder(version, live)) return undefined;
+    return version;
+}
+
+/**
  * Whether `next` is to be tried now: when it was not tried, or the button was pressed;
  * at every start after it failed for want of vau.place; and after any other failure
  * (a skip and a try the tab ended included), once a day.
