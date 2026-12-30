@@ -217,7 +217,7 @@ function triedPlain(attempts, version) {
  * Open the build of `attempt`, unless this start already tried it with nothing to
  * migrate from. An engine opens its own version or answers the one the data is at, so
  * a start tries the update, the build the registry names, and the build of the version
- * the data is at, and then each other complete build here (`orAnotherBuild`).
+ * the data is at, and then each other build here (`orAnotherBuild`).
  * @param {Array<Attempt>} attempts
  * @param {Attempt} attempt
  * @returns {Step}
@@ -262,7 +262,7 @@ function failureBesides(registry, version) {
 
 /**
  * The registry after `outcome` of the last of `attempts`, and the next step: where that
- * gives up on opening, another complete build here (`orAnotherBuild`).
+ * gives up on opening, another build here (`orAnotherBuild`).
  * @param {Registry} registry - As before that attempt (`beforeAttempt` included).
  * @param {Array<Attempt>} attempts - Every attempt of this start, the last one just made.
  * @param {Outcome} outcome

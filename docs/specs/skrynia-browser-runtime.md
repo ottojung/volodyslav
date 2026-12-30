@@ -606,7 +606,7 @@ The details follow.
   their cache until a newer build is live. If the stored version's build is
   missing here, the starter fetches `b/<version>/` from vau.place; if it
   can't (its `build.json` is neither here nor could be fetched), it tries
-  each other complete build here, newest first, whose engine opens only its
+  each other build here, whole ones first, newest first, whose engine opens only its
   own version or answers the stored one, so the data's own build opens if
   it is here under another name than the registry gives (a registry write
   that failed on a full storage can leave the registry naming a build
