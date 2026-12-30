@@ -8,6 +8,9 @@ import { announce } from "../src/starter/contract.js";
 import { buildFileUrl, writeRegistry } from "../src/starter/registry.js";
 
 export const ROOT = new URL("http://localhost/a/volodyslav/");
+
+/** Releases of one tag, oldest first, so each one's name proves it newer than the one before. */
+export const [Z, A, B, C, D] = [0, 1, 2, 3, 4].map((count) => `v0.1.0-${count}-g000000${count}`);
 const realSetTimeout = globalThis.setTimeout;
 
 /** A minimal `Response`: jsdom has none. */
@@ -156,7 +159,7 @@ export function buildCaches(caches) {
 
 
 export const OPEN = () => ({ status: "open", joined: true });
-export const OFFLINE = () => ({ status: "stayed", storedVersion: "a", reason: "needs-vau-place", detail: "offline" });
+export const OFFLINE = () => ({ status: "stayed", storedVersion: A, reason: "needs-vau-place", detail: "offline" });
 export const STAYS_AT = (/** @type {string} */ stored) => () => ({ status: "stayed", storedVersion: stored, reason: "other-version", detail: "" });
 /** An update that runs until the starter ends its worker. */
 export const RUNS_LONG = (/** @type {Array<string>} */ _from, /** @type {AbortSignal} */ signal) => new Promise((resolve) => {

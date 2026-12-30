@@ -9,9 +9,10 @@
  * of the version the data is at; a build that stays away from data at another version,
  * where no other `next` is named, is tried as its update in the same start
  * (`asUpdate`). These functions say which build to try, and what to
- * do with each answer, given the builds whose files are whole here. A release never
- * goes back: no version that was ever live here, and none older than `live`, is taken
- * as `next`.
+ * do with each answer, given the builds here. A release never goes back: a build is
+ * tried as the update only when its name proves it newer than the version it migrates
+ * from (`mayBeNext`), so the data never moves to an older build, nor to one whose
+ * order is not known.
  */
 
 /** How long after a failure that is not for want of vau.place an update waits. */
@@ -37,7 +38,6 @@ export const RETRY_MILLIS = 24 * 60 * 60 * 1000;
  * @property {string | undefined} next - A complete download newer than `live`.
  * @property {Failure | undefined} failure - The last failed try of `next`.
  * @property {boolean} retry - "Try the update again" was pressed.
- * @property {Array<string>} wasLive - Every version that was ever `live` here.
  */
 
 /**
@@ -64,7 +64,7 @@ export const RETRY_MILLIS = 24 * 60 * 60 * 1000;
 
 /** @returns {Registry} */
 export function emptyRegistry() {
-    return { live: undefined, next: undefined, failure: undefined, retry: false, wasLive: [] };
+    return { live: undefined, next: undefined, failure: undefined, retry: false };
 }
 
 /**
@@ -148,15 +148,15 @@ export function newestFirst(first, second) {
 }
 
 /**
- * Whether `version` may be the update: it is not live, was never live here, and is not
- * older than live.
+ * Whether `version` may be the update: its name proves it newer than live (`isOlder`),
+ * which no version live here before is, as the data only moves forward. With nothing
+ * live, any build may be tried, as it migrates from nothing.
  * @param {Registry} registry
  * @param {string} version
  * @returns {boolean}
  */
 export function mayBeNext(registry, version) {
-    const { live } = registry;
-    return version !== live && !registry.wasLive.includes(version) && !(live !== undefined && isOlder(version, live));
+    return registry.live === undefined || isOlder(registry.live, version);
 }
 
 /**
@@ -201,17 +201,6 @@ export function beforeAttempt(registry, attempt, nowMillis) {
     if (!attempt.candidate) return registry;
     const detail = "The update stopped before it finished: the tab closed or the browser stopped during it.";
     return { ...registry, failure: { version: attempt.version, reason: "interrupted", detail, atMillis: nowMillis }, retry: false };
-}
-
-/**
- * The registry with `version` live, and kept among the versions ever live.
- * @param {Registry} registry
- * @param {string} version
- * @returns {Registry}
- */
-function withLive(registry, version) {
-    const wasLive = registry.wasLive.includes(version) ? registry.wasLive : [...registry.wasLive, version];
-    return { ...registry, live: version, wasLive };
 }
 
 /**
@@ -286,13 +275,14 @@ export function afterOutcome(registry, attempts, outcome, nowMillis, complete) {
 }
 
 /**
- * A build opened with nothing to migrate from that answered the data at `stored` may be
- * the data's update: where the registry here names no other `next` (it was made again
- * from the builds here, or from the newest release on vau.place, as the registry was
- * gone), it is tried as the update from `stored` in this very start, as it would be at
- * the next, under the same rules (`mayBeNext`, `shouldTryNext`). So a browser whose
- * registry does not last between starts still updates. `undefined` when it may not be,
- * or this start already tried it as the update.
+ * A build that answered the data at `stored` is tried as the data's update in this very
+ * start, as it would be at the next, under the same rules: where its name proves it
+ * newer than `stored` (`mayBeNext`, with `stored` live), the registry here names no
+ * other `next` (it was made again from the builds here, or from the newest release on
+ * vau.place, as the registry was gone), and the retries allow it (`shouldTryNext`). So
+ * a browser whose registry does not last between starts still updates, and a guess
+ * older than the data, or of no known order, is never its update. `undefined` when it
+ * may not be, or this start already tried it as the update.
  * @param {Registry} registry - With `stored` live.
  * @param {Array<Attempt>} attempts
  * @param {string} version
@@ -324,7 +314,7 @@ function choiceAfter(registry, attempts, outcome, nowMillis) {
     if (outcome.kind === "open") {
         const next = registry.next === version ? undefined : registry.next;
         const retry = candidate ? false : registry.retry;
-        return { registry: withLive({ ...registry, next, failure: failureBesides(registry, version), retry }, version), step: { kind: "mount" } };
+        return { registry: { ...registry, live: version, next, failure: failureBesides(registry, version), retry }, step: { kind: "mount" } };
     }
     if (outcome.kind === "stayed") {
         // Data at a version the update was not told to migrate from is no failure of
@@ -336,9 +326,9 @@ function choiceAfter(registry, attempts, outcome, nowMillis) {
         if (outcome.storedVersion === undefined) return { registry: after, step: { kind: "fail", detail: outcome.detail } };
         // The data is at that version: it is live here whether or not its build opens,
         // so a later update migrates from it.
-        const atData = withLive(after, outcome.storedVersion);
-        const update = candidate || outcome.reason !== "other-version" ? undefined : asUpdate(atData, attempts, version, outcome.storedVersion, nowMillis);
-        return update ?? { registry: atData, step: tryOpening(attempts, { version: outcome.storedVersion, migrateFrom: [], candidate: false }) };
+        const atData = { ...after, live: outcome.storedVersion };
+        return asUpdate(atData, attempts, version, outcome.storedVersion, nowMillis)
+            ?? { registry: atData, step: tryOpening(attempts, { version: outcome.storedVersion, migrateFrom: [], candidate: false }) };
     }
     if (outcome.kind === "crashed" || outcome.kind === "skipped") {
         const detail = outcome.kind === "crashed" ? outcome.detail : "";

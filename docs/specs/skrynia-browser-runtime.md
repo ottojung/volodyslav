@@ -296,7 +296,10 @@ cleared as far as the storage lets it, and what an update killed before its
 switch had built is cleared at the next open, by the data's build. Whatever the starter's registry says, or
 whether it is there at all, is only a hint: every build's engine opens only
 its own version or answers the stored one, so the wrong build never opens
-the data, and the starter tries the builds here until the data's own opens.
+the data, and the starter tries the builds here until the data's own opens. An
+update moves the data only to a build whose name proves it newer than the
+version the data is at, so the data never moves to an older build, with
+the registry or without it.
 Only when the data's build is neither here nor on vau.place does nothing
 open, and the page says so. Nothing saved is ever lost on any of these
 paths.
@@ -311,7 +314,7 @@ paths.
 | present | next broken (crashes, doesn't load, skipped, tab ended) | live | any | live; next waits a day, or "Try again" |
 | present | live, next | next (switch made, then a crash) | any | next: live answers that the data is at next |
 | present | any | a version no slot names | any | that version's build, fetched if not here |
-| absent | some whole builds | any | any | the newest whole build if it is the data's; if it is newer, it is tried at once as the update from the data's version, and on a failure the data's build opens; if it crashes, each other whole build in turn |
+| absent | some whole builds | any | any | the newest whole build if it is the data's; if its name proves it newer, it is tried at once as the update from the data's version, and on a failure the data's build opens; if it is older, or of no known order, the data's build opens; if it crashes, each other whole build in turn |
 | absent | none whole (lost with the registry) | older than the newest release | online | the newest release, tried at once as the update from the data's version; on a failure, the data's build, fetched |
 | names a build deleted here | others whole | that build's | online | that build, fetched from vau.place |
 | names a build deleted here | others whole | that build's | offline | another whole build here if it is the data's own; else plain words, nothing opens |
@@ -375,7 +378,7 @@ The details follow.
   starter shows anything the page says "Starting Volodyslav…", also during
   the lock wait of a reload and in a duplicated tab. It keeps two slots in
   `vy-registry`: `live`, the build the data was last opened with, and `next`, the newest
-  complete download, and the list of every version that was ever live. The
+  complete download. The
   registry is one entry, written with one `put` of the whole, never deleted
   first, so a tab that closes during a write leaves the old entry or the
   new one. If
@@ -387,8 +390,9 @@ The details follow.
   either, the newest release on vau.place is tried. A build tried with
   nothing to migrate from that stays away from data at another version is
   tried at once as the update from that version, in the same start, where
-  the registry names no other `next` and the retries below allow it
-  (`asUpdate` in `choose.js`): so a browser whose registry is lost, or never
+  its name proves it newer than that version (step 5), the registry names
+  no other `next`, and the retries below allow it (`asUpdate` in
+  `choose.js`): so a browser whose registry is lost, or never
   lasts between starts, still updates, and is not left on the old version
   for good. WebKitGTK's automation sessions, which keep a site's data in
   memory, are such a browser: once no page or worker of the site is alive
@@ -432,8 +436,9 @@ The details follow.
   3. If the engine stays away, its worker dies, or the build's files are
      missing, the starter ends that worker and opens the build of the stored
      version, with nothing to migrate from; a build that stayed away with
-     nothing to migrate from, where no other `next` is named, is first
-     tried as the update from it (`asUpdate`, above). A build whose `build.json` is
+     nothing to migrate from, where no other `next` is named and its name
+     proves it newer than the stored version, is first tried as the update
+     from it (`asUpdate`, above). A build whose `build.json` is
      here or on vau.place but whose entry does not load is a fault of that
      build: it counts as its failure (an update waits a day; the data's own
      build says it could not start, with "Try again"), never as files
@@ -472,11 +477,20 @@ The details follow.
      updates runs, it says so and waits for that look, at most a minute, so
      a fix being downloaded is the one tried. So a fixed release still
      arrives. A live build that can't be made whole doesn't hold back the
-     newest one. It never takes as `next` a version that was ever live here,
-     or one older than `live`: older is decided by the release order in the
-     version's `git describe` name, the commit count after the tag, when
-     both names have the same tag; other names are not ordered, and only
-     the list of versions ever live refuses them.
+     newest one. It takes as `next` only a version whose name proves it
+     newer than `live`, the version the data is at (`mayBeNext` in
+     `choose.js`): the order is that of `git describe` names, by the commit
+     count after the tag when both names have the same tag, and by the tags'
+     numbers when both tags are numbers (`v0.1.0-9009-g…` before
+     `v0.2.0-2-g…`; a name with no count is its tag at count 0); other
+     pairs are not ordered, and a release of no known order is never taken
+     as an update. As the data only moves forward, no version that was live
+     here before is newer than `live`, so this holds whatever the registry
+     remembers, also once it is lost or made again. Lists of builds (the
+     newest whole build a registry made again takes as `live`, the order
+     other builds are tried in, the newest half download) are kept newest
+     first in one order whatever order the caches are listed in, names of
+     no known order last (`newestFirst`).
   6. A browser with no database yet starts the newest build.
 - **Retries** (Lemko's picks, Dec 29, simplified after review). Before a
   migration that may need vau.place, because the data holds a dropped
@@ -493,7 +507,7 @@ The details follow.
   waits and why it hasn't started (`frontend/src/ConfigPage/UpdateCard.jsx`).
   A start tries the update, the build the registry names, and the build of
   the version the data is at (and, where no other `next` is named, a build
-  that stayed away, as the update from that version); whenever that gives up (an engine that
+  that stayed away and whose name proves it newer, as the update from that version); whenever that gives up (an engine that
   crashes or does not load, an answer naming a build already tried, the
   data's build missing), it tries each other complete build here once,
   newest first (`orAnotherBuild` in `choose.js`, which gets the list of
@@ -589,10 +603,14 @@ The details follow.
   checking the hashes of cached files at each download: a browser keeps a
   build's files once they matched their `build.json`, so a folder changed in
   place would leave two builds under one version, and the release step
-  refuses to publish over an existing folder instead.) The starter refuses a version that was live here or is
-  older than `live` by its `git describe` name, but a browser that never
-  ran the newer one, or names it can't order, would still migrate its data
-  to the older code. To undo a release, make a new one.
+  refuses to publish over an existing folder instead.) The starter takes as
+  an update only a version whose name proves it newer than the data's
+  (step 5), so no browser migrates its data to a release that goes back,
+  whether or not it ran the newer one and whether or not its registry
+  lasted; a release whose name it can't order against the data's (a tag
+  that is not numbers, a name that is no `git describe` version) is never
+  taken as an update either, and browsers stay on the version they have.
+  To undo a release, make a new one.
 - **Rules every release keeps**:
   1. A browser migration cuts over once: one cutover per update, even across
      a chain of versions. Every chain today is one edge;

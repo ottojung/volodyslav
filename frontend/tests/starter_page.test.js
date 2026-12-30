@@ -9,7 +9,7 @@
 
 import { readRegistry, buildFileUrl } from "../src/starter/registry.js";
 import { emptyRegistry } from "../src/starter/choose.js";
-import { OFFLINE, OPEN, ROOT, RUNS_LONG, STAYS_AT, buildCaches, settle, startPage } from "./starter_page_helpers.js";
+import { A, B, C, OFFLINE, OPEN, ROOT, RUNS_LONG, STAYS_AT, buildCaches, settle, startPage } from "./starter_page_helpers.js";
 
 afterEach(() => {
     jest.restoreAllMocks();
@@ -21,72 +21,72 @@ afterEach(() => {
 
 describe("the starter page", () => {
     test("with an update that needs vau.place offline: the old build opens, the new one only was tried, and both stay", async () => {
-        const page = await startPage({ registry: { ...emptyRegistry(), live: "a", next: "b" }, answers: { a: OPEN, b: OFFLINE }, newest: "b", served: ["a", "b"] });
-        expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([["b", ["a"]], ["a", []]]);
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A, next: B }, answers: { [A]: OPEN, [B]: OFFLINE }, newest: B, served: [A, B] });
+        expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([[B, [A]], [A, []]]);
         expect(page.engines[0].terminate).toHaveBeenCalled();
         expect(page.engines[1].terminate).not.toHaveBeenCalled();
-        expect(page.mounted).toEqual(["a"]);
-        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: "a", next: "b", failure: { version: "b", reason: "needs-vau-place" } });
-        expect(buildCaches(page.caches)).toEqual(["vy-build-a", "vy-build-b"]);
+        expect(page.mounted).toEqual([A]);
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: A, next: B, failure: { version: B, reason: "needs-vau-place" } });
+        expect(buildCaches(page.caches)).toEqual(["vy-build-" + A, "vy-build-" + B]);
     });
 
     test("with the update going through: the new build alone opens, and the old one's files go", async () => {
-        const page = await startPage({ registry: { ...emptyRegistry(), live: "a", next: "b", wasLive: ["a"] }, answers: { a: OPEN, b: OPEN }, newest: "b", served: ["a", "b"] });
-        expect(page.engines.map((e) => e.version)).toEqual(["b"]);
-        expect(page.mounted).toEqual(["b"]);
-        expect(await readRegistry(page.caches, ROOT)).toEqual({ ...emptyRegistry(), live: "b", wasLive: ["a", "b"] });
-        expect(buildCaches(page.caches)).toEqual(["vy-build-b"]);
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A, next: B }, answers: { [A]: OPEN, [B]: OPEN }, newest: B, served: [A, B] });
+        expect(page.engines.map((e) => e.version)).toEqual([B]);
+        expect(page.mounted).toEqual([B]);
+        expect(await readRegistry(page.caches, ROOT)).toEqual({ ...emptyRegistry(), live: B });
+        expect(buildCaches(page.caches)).toEqual(["vy-build-" + B]);
     });
 
     test("a first visit opens the newest build, and downloads it whole", async () => {
-        const page = await startPage({ answers: { b: OPEN }, newest: "b", served: ["b"] });
-        expect(page.mounted).toEqual(["b"]);
-        expect(await readRegistry(page.caches, ROOT)).toEqual({ ...emptyRegistry(), live: "b", wasLive: ["b"] });
-        expect([...page.caches.stores.get("vy-build-b")?.keys() ?? []]).toContain(buildFileUrl(ROOT, "b", "build.json"));
+        const page = await startPage({ answers: { [B]: OPEN }, newest: B, served: [B] });
+        expect(page.mounted).toEqual([B]);
+        expect(await readRegistry(page.caches, ROOT)).toEqual({ ...emptyRegistry(), live: B });
+        expect([...page.caches.stores.get("vy-build-" + B)?.keys() ?? []]).toContain(buildFileUrl(ROOT, B, "build.json"));
     });
 
     test("a new release is downloaded beside the running build, for the next start", async () => {
-        const page = await startPage({ registry: { ...emptyRegistry(), live: "a" }, answers: { a: OPEN }, newest: "c", served: ["a", "c"] });
-        expect(page.mounted).toEqual(["a"]);
-        expect(await readRegistry(page.caches, ROOT)).toEqual({ ...emptyRegistry(), live: "a", next: "c", wasLive: ["a"] });
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A }, answers: { [A]: OPEN }, newest: C, served: [A, C] });
+        expect(page.mounted).toEqual([A]);
+        expect(await readRegistry(page.caches, ROOT)).toEqual({ ...emptyRegistry(), live: A, next: C });
     });
 
-    test("a release that was live here before is not taken as an update", async () => {
-        const page = await startPage({ registry: { ...emptyRegistry(), live: "b", wasLive: ["a", "b"] }, answers: { b: OPEN }, newest: "a", served: ["a", "b"] });
-        expect(page.mounted).toEqual(["b"]);
-        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: "b", next: undefined });
-        expect(buildCaches(page.caches)).toEqual(["vy-build-b"]);
+    test("a release older than live is not taken as an update", async () => {
+        const page = await startPage({ registry: { ...emptyRegistry(), live: B }, answers: { [B]: OPEN }, newest: A, served: [A, B] });
+        expect(page.mounted).toEqual([B]);
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: B, next: undefined });
+        expect(buildCaches(page.caches)).toEqual(["vy-build-" + B]);
     });
 
     test("the screens of the data's build failing: it says so, still downloads a fixed release, and the next start tries it", async () => {
-        const page = await startPage({ registry: { ...emptyRegistry(), live: "a", next: "b", wasLive: ["a"] }, answers: { a: STAYS_AT("b"), b: OPEN }, newest: "c", served: ["b", "c"], mountFails: ["b"] });
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A, next: B }, answers: { [A]: STAYS_AT(B), [B]: OPEN }, newest: C, served: [B, C], mountFails: [B] });
         expect(page.mounted).toEqual([]);
         // Plain words first; the browser's own text only as the details line.
         const lines = [...document.querySelectorAll("#root p")].map((p) => p.textContent);
-        expect(lines[0]).toBe("Volodyslav could not start: the screens of this version (b) did not load. Nothing saved is lost.");
+        expect(lines[0]).toBe(`Volodyslav could not start: the screens of this version (${B}) did not load. Nothing saved is lost.`);
         expect(lines[1]).toContain("looks for a fixed version on vau.place");
         expect(lines[2]).toBe("Details: Error: the screens fail to load");
-        expect(page.text()).toContain("Volodyslav c is downloaded");
+        expect(page.text()).toContain(`Volodyslav ${C} is downloaded`);
         const registry = await readRegistry(page.caches, ROOT);
-        expect(registry).toMatchObject({ live: "b", next: "c" });
+        expect(registry).toMatchObject({ live: B, next: C });
         jest.restoreAllMocks();
-        const again = await startPage({ registry, answers: { b: OPEN, c: OPEN }, newest: "c", served: ["b", "c"] });
-        expect(again.engines.map((e) => [e.version, e.migrateFrom])).toEqual([["c", ["b"]]]);
-        expect(again.mounted).toEqual(["c"]);
+        const again = await startPage({ registry, answers: { [B]: OPEN, [C]: OPEN }, newest: C, served: [B, C] });
+        expect(again.engines.map((e) => [e.version, e.migrateFrom])).toEqual([[C, [B]]]);
+        expect(again.mounted).toEqual([C]);
     });
 
     test("the data's own engine failing: it says so, and still downloads a fixed release", async () => {
         const crashes = () => ({ status: "crashed", detail: "b fails on its data" });
-        const page = await startPage({ registry: { ...emptyRegistry(), live: "b", wasLive: ["a", "b"] }, answers: { b: crashes }, newest: "c", served: ["b", "c"] });
+        const page = await startPage({ registry: { ...emptyRegistry(), live: B }, answers: { [B]: crashes }, newest: C, served: [B, C] });
         expect(page.text()).toContain("b fails on its data");
-        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: "b", next: "c" });
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: B, next: C });
         // Nothing is pruned while no engine has opened the data.
-        expect(buildCaches(page.caches)).toEqual(["vy-build-b", "vy-build-c"]);
+        expect(buildCaches(page.caches)).toEqual(["vy-build-" + B, "vy-build-" + C]);
     });
 
     test("an update running long offers Skip for now, which ends its worker and opens the live build", async () => {
         const page = await startPage({
-            registry: { ...emptyRegistry(), live: "a", next: "b", wasLive: ["a"] }, answers: { a: OPEN, b: RUNS_LONG }, newest: "b", served: ["a", "b"],
+            registry: { ...emptyRegistry(), live: A, next: B }, answers: { [A]: OPEN, [B]: RUNS_LONG }, newest: B, served: [A, B],
             delays: (ms) => (ms === 20000 ? 1 : ms > 20000 ? 2 ** 31 - 1 : ms),
         });
         expect(page.text()).toContain("Updating Volodyslav");
@@ -94,30 +94,30 @@ describe("the starter page", () => {
         expect(skip).toBeDefined();
         skip?.click();
         await settle();
-        expect(page.mounted).toEqual(["a"]);
-        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: "a", next: "b", failure: { version: "b", reason: "skipped" } });
+        expect(page.mounted).toEqual([A]);
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: A, next: B, failure: { version: B, reason: "skipped" } });
     });
 
     test("an update skipped just as it switched the data: the old build stays away, and the new one opens", async () => {
-        const data = { stored: "a" };
+        const data = { stored: A };
         const b = (/** @type {Array<string>} */ from, /** @type {AbortSignal} */ signal) => (from.length === 0 ? OPEN() : new Promise((resolve) => {
-            signal.addEventListener("abort", () => { data.stored = "b"; resolve({ status: "crashed", detail: "ended" }); });
+            signal.addEventListener("abort", () => { data.stored = B; resolve({ status: "crashed", detail: "ended" }); });
         }));
-        const a = () => (data.stored === "a" ? OPEN() : STAYS_AT(data.stored)());
+        const a = () => (data.stored === A ? OPEN() : STAYS_AT(data.stored)());
         const page = await startPage({
-            registry: { ...emptyRegistry(), live: "a", next: "b", wasLive: ["a"] }, answers: { a, b }, newest: "b", served: ["a", "b"],
+            registry: { ...emptyRegistry(), live: A, next: B }, answers: { [A]: a, [B]: b }, newest: B, served: [A, B],
             delays: (ms) => (ms === 20000 ? 1 : ms > 20000 ? 2 ** 31 - 1 : ms),
         });
         [...document.querySelectorAll("button")].find((button) => button.textContent === "Skip for now")?.click();
         await settle();
-        expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([["b", ["a"]], ["a", []], ["b", []]]);
-        expect(page.mounted).toEqual(["b"]);
-        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: "b", next: undefined });
+        expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([[B, [A]], [A, []], [B, []]]);
+        expect(page.mounted).toEqual([B]);
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: B, next: undefined });
     });
 
     test("the data's own open running long says so with Try again, and nothing to skip", async () => {
         const page = await startPage({
-            registry: { ...emptyRegistry(), live: "a", wasLive: ["a"] }, answers: { a: () => new Promise(() => {}) }, newest: "a", served: ["a"],
+            registry: { ...emptyRegistry(), live: A }, answers: { [A]: () => new Promise(() => {}) }, newest: A, served: [A],
             delays: (ms) => (ms === 20000 ? 1 : ms > 20000 ? 2 ** 31 - 1 : ms),
         });
         expect(page.text()).toContain("taking a long time to open");
@@ -137,7 +137,7 @@ describe("the starter page", () => {
 
     test("an update running long is never stopped by the starter itself", async () => {
         const page = await startPage({
-            registry: { ...emptyRegistry(), live: "a", next: "b", wasLive: ["a"] }, answers: { a: OPEN, b: RUNS_LONG }, newest: "b", served: ["a", "b"],
+            registry: { ...emptyRegistry(), live: A, next: B }, answers: { [A]: OPEN, [B]: RUNS_LONG }, newest: B, served: [A, B],
             delays: (ms) => (ms === 20000 ? 2 ** 31 - 1 : 1),
         });
         expect(page.engines).toEqual([]);
@@ -146,14 +146,14 @@ describe("the starter page", () => {
     });
 
     test("an update whose entry does not load although its files are here: a failure of it, and the live build opens", async () => {
-        const page = await startPage({ registry: { ...emptyRegistry(), live: "a", next: "b", wasLive: ["a"] }, answers: { a: OPEN }, newest: "b", served: ["a", "b"], bootFails: ["b"] });
-        expect(page.mounted).toEqual(["a"]);
-        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: "a", next: "b", failure: { version: "b", reason: "error", detail: expect.stringContaining("did not load") } });
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A, next: B }, answers: { [A]: OPEN }, newest: B, served: [A, B], bootFails: [B] });
+        expect(page.mounted).toEqual([A]);
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: A, next: B, failure: { version: B, reason: "error", detail: expect.stringContaining("did not load") } });
     });
 
     test("the data's build whose entry does not load: it says it could not start, with Try again, and never that files are missing", async () => {
-        const page = await startPage({ registry: { ...emptyRegistry(), live: "a", wasLive: ["a"] }, answers: {}, newest: "a", served: ["a"], bootFails: ["a"] });
-        expect(page.text()).toContain("Volodyslav could not start: The app's files of a did not load");
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A }, answers: {}, newest: A, served: [A], bootFails: [A] });
+        expect(page.text()).toContain(`Volodyslav could not start: The app's files of ${A} did not load`);
         expect(page.text()).not.toContain("clearing");
         expect([...document.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Try again"]);
     });
@@ -161,9 +161,9 @@ describe("the starter page", () => {
     test("the page the camera hop loads opens the data's build and leaves the update waiting", async () => {
         globalThis.history.replaceState(null, "", "/a/volodyslav/describe?request_identifier=camera_1");
         try {
-            const page = await startPage({ registry: { ...emptyRegistry(), live: "a", next: "b", wasLive: ["a"] }, answers: { a: OPEN, b: OPEN }, newest: "b", served: ["a", "b"] });
-            expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([["a", []]]);
-            expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: "a", next: "b", failure: undefined });
+            const page = await startPage({ registry: { ...emptyRegistry(), live: A, next: B }, answers: { [A]: OPEN, [B]: OPEN }, newest: B, served: [A, B] });
+            expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([[A, []]]);
+            expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: A, next: B, failure: undefined });
         } finally {
             globalThis.history.replaceState(null, "", "/");
         }
@@ -176,9 +176,9 @@ describe("the starter page", () => {
     });
 
     test("the registry lost, offline: it is made again from the builds here, and the data's build opens", async () => {
-        const page = await startPage({ answers: { a: OPEN, b: STAYS_AT("a") }, newest: undefined, served: [], cached: ["a", "b"] });
-        expect(page.mounted).toEqual(["a"]);
-        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: "a" });
+        const page = await startPage({ answers: { [A]: OPEN, [B]: STAYS_AT(A) }, newest: undefined, served: [], cached: [A, B] });
+        expect(page.mounted).toEqual([A]);
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: A });
     });
 
     test("the registry and every build gone (as WebKit's automation sessions lose them): the newest release updates the older data at once", async () => {
@@ -187,7 +187,7 @@ describe("the starter page", () => {
         const page = await startPage({ answers: { [older]: OPEN, [newest]: updates }, newest, served: [older, newest] });
         expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([[newest, []], [newest, [older]]]);
         expect(page.mounted).toEqual([newest]);
-        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: newest, next: undefined, wasLive: [older, newest] });
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: newest, next: undefined });
     });
 
     test("the registry gone on the camera hop's page: the data's build opens, and the update waits for a start of its own", async () => {
@@ -204,7 +204,7 @@ describe("the starter page", () => {
     });
 
     test("the data's build missing here and on vau.place: it says so and opens nothing", async () => {
-        const page = await startPage({ registry: { ...emptyRegistry(), live: "a" }, answers: {}, newest: "c", served: [] });
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A }, answers: {}, newest: C, served: [] });
         expect(page.engines).toEqual([]);
         expect(page.mounted).toEqual([]);
         expect(page.text()).toContain("the app's files of that version are neither in this browser nor could be fetched from vau.place");
@@ -213,7 +213,7 @@ describe("the starter page", () => {
     });
 
     test("another tab holds the lock: no engine starts here, nothing waits for the lock, and the button starts afresh", async () => {
-        const page = await startPage({ registry: { ...emptyRegistry(), live: "a" }, answers: { a: OPEN }, newest: "a", served: ["a"], lock: false });
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A }, answers: { [A]: OPEN }, newest: A, served: [A], lock: false });
         expect(page.engines).toEqual([]);
         expect(page.text()).toContain("open in another tab");
         expect(page.request).toHaveBeenCalledTimes(1);
@@ -223,13 +223,13 @@ describe("the starter page", () => {
 
     test("the tab that held the lock waits for it on its next page", async () => {
         globalThis.sessionStorage.setItem("volodyslav-engine-tab", "1");
-        const page = await startPage({ registry: { ...emptyRegistry(), live: "a" }, answers: { a: OPEN }, newest: "a", served: ["a"] });
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A }, answers: { [A]: OPEN }, newest: A, served: [A] });
         expect(page.request).toHaveBeenCalledWith("volodyslav-engine", { signal: expect.any(AbortSignal) }, expect.any(Function));
-        expect(page.mounted).toEqual(["a"]);
+        expect(page.mounted).toEqual([A]);
     });
 
     test("a browser without Web Locks runs no engine", async () => {
-        const page = await startPage({ registry: { ...emptyRegistry(), live: "a" }, answers: { a: OPEN }, newest: "a", served: ["a"], locks: false });
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A }, answers: { [A]: OPEN }, newest: A, served: [A], locks: false });
         expect(page.engines).toEqual([]);
         expect(page.text()).toContain("one tab only");
     });

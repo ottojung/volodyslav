@@ -131,13 +131,11 @@ export async function readRegistry(caches, root) {
     /** @type {unknown} */
     const value = await stored.json().catch(() => undefined);
     if (value === null || typeof value !== "object") return emptyRegistry();
-    const wasLive = "wasLive" in value && isStringList(value.wasLive) ? value.wasLive : [];
     return {
         live: optionalString("live" in value ? value.live : undefined),
         next: optionalString("next" in value ? value.next : undefined),
         failure: parseFailure("failure" in value ? value.failure : undefined),
         retry: "retry" in value && value.retry === true,
-        wasLive,
     };
 }
 
