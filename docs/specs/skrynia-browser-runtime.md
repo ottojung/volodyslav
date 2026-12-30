@@ -449,14 +449,21 @@ The details follow.
   write (step 2), so with this browser's storage full the data's build
   opens and shows every entry. A write the storage refuses fails with a
   `QuotaExceededError`, often with no message (a `DOMException`, code 22),
-  or in Firefox also with the file error `NS_ERROR_FILE_NO_DEVICE_SPACE`;
-  the engine knows each also as the cause of another error, a failed file
-  write's included (`backend/src/storage_full.js`, `filesystem/writer.js`).
+  or in Firefox also with the file error `NS_ERROR_FILE_NO_DEVICE_SPACE`.
+  Right after an IndexedDB connection's transaction failed so, Firefox
+  refuses that connection's next write with an `InvalidStateError`, "A
+  mutation operation was attempted on a database that did not allow
+  mutations.", and takes writes again after it (a probe on Firefox ESR 128,
+  Dec 30: the test round's saves and lists that answered 500 after an
+  update under a near-full limit were these); that counts as the same
+  refusal. The engine knows each also as the cause of another error, a
+  failed file write's included (`backend/src/storage_full.js`,
+  `filesystem/writer.js`).
   A request that needed such a write, an entry save, delete or restore,
   saving the config or the ontology, or a read that may keep what it worked
   out (the entry list, an entry, its photos, the diary summary), is answered
   507 with plain words wherever its route catches the refusal, never a bare
-  500, and the entry form shows them: this browser's storage
+  500, and the entry form and the entry list show them: this browser's storage
   is full, nothing saved before is lost, free some space on this device,
   and don't clear this site's data to make room, as that deletes every
   entry not yet on vau.place. An engine that could not open for it answers

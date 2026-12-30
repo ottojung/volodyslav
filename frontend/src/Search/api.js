@@ -54,6 +54,20 @@ async function needsVauPlaceText(response) {
     return data.ownWords === true && typeof data.error === "string" ? data.error : NEEDS_VAU_PLACE_TEXT;
 }
 
+/**
+ * The engine's own plain words when a response says this browser's storage is full
+ * (507 with `storageFull`, `docs/specs/skrynia-browser-runtime.md`, "Storage full"),
+ * `undefined` otherwise.
+ * @param {Response} response
+ * @returns {Promise<string | undefined>}
+ */
+async function storageFullText(response) {
+    if (response.status !== 507) return undefined;
+    const data = await response.json().catch(() => null);
+    if (data === null || typeof data !== "object" || data.storageFull !== true || typeof data.error !== "string") return undefined;
+    return data.error;
+}
+
 /** The number of entries on one page of search results. */
 export const PAGE_SIZE = 50;
 
@@ -132,6 +146,11 @@ async function fetchEntriesPage(pattern, page, limit, deleted) {
         const waitText = await needsVauPlaceText(response);
         if (waitText !== undefined) {
             return { results: [], hasMore: false, error: waitText, needsVauPlace: true };
+        }
+
+        const fullText = await storageFullText(response);
+        if (fullText !== undefined) {
+            return { results: [], hasMore: false, error: fullText };
         }
 
         logger.warn("Failed to search entries:", response.status);

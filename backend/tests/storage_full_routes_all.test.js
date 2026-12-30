@@ -80,6 +80,12 @@ describe("a full storage's refusal", () => {
         expect(coded.code).toBe(22);
         expect(isStorageFullError(new Error("outer", { cause: new Error("middle", { cause: coded }) }))).toBe(true);
         expect(isStorageFullError(new DOMException("", "AbortError"))).toBe(false);
+        // Firefox refuses a connection's next write so, right after one failed for want of space.
+        const afterFull = new DOMException("A mutation operation was attempted on a database that did not allow mutations.", "InvalidStateError");
+        expect(isStorageFullError(new Error("wrapped", { cause: afterFull }))).toBe(true);
+        expect(isStorageFullError(Object.assign(new Error("x"), { name: "InvalidStateError", result: 0x80660006 }))).toBe(true);
+        // Any other invalid state is not the storage's.
+        expect(isStorageFullError(new DOMException("The database connection is closing.", "InvalidStateError"))).toBe(false);
         expect(isStorageFullError(Object.assign(new Error("a system error"), { code: "ENOSPC" }))).toBe(false);
         expect(isStorageFullError({ code: 22 })).toBe(false);
     });

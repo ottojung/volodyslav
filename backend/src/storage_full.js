@@ -4,8 +4,12 @@
  * When the browser refuses a write for want of space, IndexedDB fails it with a
  * `QuotaExceededError`, often with no message, and a Level database may wrap it as the
  * cause of an error of its own. Firefox may also fail it with the file error
- * `NS_ERROR_FILE_NO_DEVICE_SPACE`, as its Cache Storage does. A Node installation never
- * meets one.
+ * `NS_ERROR_FILE_NO_DEVICE_SPACE`, as its Cache Storage does, and after an IndexedDB
+ * transaction of a connection failed for want of space, Firefox refuses that
+ * connection's next write with an `InvalidStateError` of its own, "A mutation
+ * operation was attempted on a database that did not allow mutations." (its result
+ * `NS_ERROR_DOM_INDEXEDDB_NOT_ALLOWED_ERR`), and takes writes again after that one
+ * (the Firefox ESR 128 probe of Dec 30). A Node installation never meets one.
  */
 
 /**
@@ -24,14 +28,33 @@ const STORAGE_FULL_NAMES = ["QuotaExceededError", "NS_ERROR_FILE_NO_DEVICE_SPACE
 /** The legacy code of a `DOMException` named `QuotaExceededError`. */
 const QUOTA_EXCEEDED_CODE = 22;
 
+/** Firefox's `NS_ERROR_DOM_INDEXEDDB_NOT_ALLOWED_ERR`, the result of its refusal after a full storage. */
+const FIREFOX_NOT_ALLOWED_RESULT = 0x80660006;
+
+/** The words of that refusal. */
+const FIREFOX_NOT_ALLOWED_MESSAGE = "did not allow mutations";
+
 /**
- * Whether `error` itself is a full storage's refusal: by its name, or as a
- * `DOMException` by its legacy code.
+ * Whether `error` is Firefox's refusal of a connection's write right after that
+ * connection failed one for want of space.
+ * @param {object} error
+ * @returns {boolean}
+ */
+function isFirefoxRefusalAfterFull(error) {
+    if (!("name" in error) || error.name !== "InvalidStateError") return false;
+    if ("result" in error && error.result === FIREFOX_NOT_ALLOWED_RESULT) return true;
+    return "message" in error && typeof error.message === "string" && error.message.includes(FIREFOX_NOT_ALLOWED_MESSAGE);
+}
+
+/**
+ * Whether `error` itself is a full storage's refusal: by its name, as a `DOMException`
+ * by its legacy code, or as Firefox's refusal right after one.
  * @param {object} error
  * @returns {boolean}
  */
 function isRefusalForSpace(error) {
     if ("name" in error && typeof error.name === "string" && STORAGE_FULL_NAMES.includes(error.name)) return true;
+    if (isFirefoxRefusalAfterFull(error)) return true;
     return typeof DOMException === "function" && error instanceof DOMException && error.code === QUOTA_EXCEEDED_CODE;
 }
 

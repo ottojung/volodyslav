@@ -96,6 +96,12 @@ describe("Search api: data kept on vau.place only", () => {
         global.fetch = jest.fn();
     });
 
+    it("the list shows the engine's plain words when the browser's storage is full", async () => {
+        const words = "This browser's storage is full, and this needed to write to it, so it was not done.";
+        global.fetch.mockResolvedValue(makeResponse(507, { error: words, storageFull: true }));
+        await expect(searchEntries("")).resolves.toEqual({ results: [], hasMore: false, error: words });
+    });
+
     it("the list says it needs vau.place when the server answers so", async () => {
         global.fetch.mockResolvedValue(makeResponse(503, { error: "needs vau.place", needsVauPlace: true }));
         await expect(searchEntries("")).resolves.toEqual({ results: [], hasMore: false, error: NEEDS_VAU_PLACE_TEXT, needsVauPlace: true });
