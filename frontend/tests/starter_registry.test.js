@@ -5,7 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { CONTRACTS, buildCacheName, buildFileUrl, buildsHere, completeBuilds, download, isComplete, lookForUpdates, parseManifest, prune, readRegistry, registryFromBuilds, writeRegistry } from "../src/starter/registry.js";
+import { CONTRACTS, buildCacheName, buildFileUrl, completeBuilds, download, isComplete, lookForUpdates, parseManifest, prune, readRegistry, registryFromBuilds, writeRegistry } from "../src/starter/registry.js";
 import { emptyRegistry } from "../src/starter/choose.js";
 
 /** Minimal `Headers`: what was given, read by name. */
@@ -26,6 +26,7 @@ class FakeResponse {
         this.headers = new FakeHeaders(init.headers ?? {});
     }
     async json() { return JSON.parse(String(this.body)); }
+    async text() { return typeof this.body === "string" || this.body === null ? String(this.body) : new TextDecoder().decode(this.body); }
     async arrayBuffer() { return typeof this.body === "string" || this.body === null ? new TextEncoder().encode(String(this.body)).buffer : this.body; }
 }
 
@@ -57,7 +58,17 @@ function fakeCaches() {
 }
 
 const ROOT = new URL("https://vau.place/a/volodyslav/");
-const MANIFEST = { contract: 1, version: "v2", files: ["boot-1.js", "main-1.js", "engine-worker.js", "assets/x-1.js"], hashes: {}, boot: "boot-1.js", main: "main-1.js", css: [] };
+
+/**
+ * `manifest` with the hash of each of its files as `bodyOf` serves it.
+ * @param {*} manifest
+ * @param {(url: string) => string} [bodyOf]
+ */
+function hashed(manifest, bodyOf = () => "code") {
+    return { ...manifest, hashes: Object.fromEntries(manifest.files.map((/** @type {string} */ file) => [file, hashOf(bodyOf(buildFileUrl(ROOT, manifest.version, file)))])) };
+}
+
+const MANIFEST = hashed({ contract: 1, version: "v2", files: ["boot-1.js", "main-1.js", "engine-worker.js", "assets/x-1.js"], boot: "boot-1.js", main: "main-1.js", css: [] }, (url) => "code of " + url);
 
 /** The platform's SHA-256, which jsdom lacks. */
 const subtle = { digest: async (/** @type {string} */ _name, /** @type {ArrayBuffer} */ bytes) => new Uint8Array(createHash("sha256").update(new Uint8Array(bytes)).digest()).buffer };
@@ -90,6 +101,24 @@ describe("a build's files", () => {
         expect(await isComplete(caches, ROOT, "v2")).toBe(true);
         expect(fetched).toEqual(["engine-worker.js", "assets/x-1.js"].map((file) => buildFileUrl(ROOT, "v2", file)));
         expect([...caches.stores.get(buildCacheName("v2"))?.keys() ?? []].sort()).toEqual([...MANIFEST.files, "build.json"].map((file) => buildFileUrl(ROOT, "v2", file)).sort());
+    });
+
+    test("a file already here with other bytes than its hash names is fetched again, and a whole, checked build is not written to", async () => {
+        const caches = fakeCaches();
+        const url = buildFileUrl(ROOT, "v2", "engine-worker.js");
+        // Another build of the same name left its engine worker here.
+        await (await caches.open(buildCacheName("v2"))).put(url, new FakeResponse("the engine of another build"));
+        const fetched = [];
+        const fetcher = async (/** @type {string} */ asked) => { fetched.push(asked); return new FakeResponse("code of " + asked); };
+        await download(caches, fetcher, ROOT, MANIFEST);
+        expect(fetched).toContain(url);
+        expect(await caches.stores.get(buildCacheName("v2"))?.get(url)?.text()).toBe("code of " + url);
+        const writes = [];
+        const watched = { ...caches, open: async (/** @type {string} */ name) => { const cache = await caches.open(name); return { ...cache, put: async (/** @type {string} */ at, /** @type {*} */ response) => { writes.push(at); await cache.put(at, response); } }; } };
+        fetched.length = 0;
+        await download(watched, fetcher, ROOT, MANIFEST);
+        expect(fetched).toEqual([]);
+        expect(writes).toEqual([]);
     });
 
     test("a file the server refuses fails the download", async () => {
@@ -138,9 +167,12 @@ describe("a build's files", () => {
 describe("a release's build.json", () => {
     test("is read when it is one this starter runs", () => {
         expect(parseManifest(MANIFEST)).toEqual(MANIFEST);
+        // Every file it lists has its hash, or no file of it could be checked.
         const unhashed = Object.fromEntries(Object.entries(MANIFEST).filter(([key]) => key !== "hashes"));
-        expect(parseManifest(unhashed)).toEqual(MANIFEST);
-        expect(parseManifest({ ...MANIFEST, hashes: { "boot-1.js": 5 } })).toBeUndefined();
+        expect(parseManifest(unhashed)).toBeUndefined();
+        expect(parseManifest({ ...MANIFEST, hashes: { ...MANIFEST.hashes, "boot-1.js": 5 } })).toBeUndefined();
+        expect(parseManifest({ ...MANIFEST, hashes: { ...MANIFEST.hashes, "main-1.js": undefined } })).toBeUndefined();
+        expect(parseManifest({ ...MANIFEST, hashes: { ...MANIFEST.hashes, "main-1.js": "not a hash" } })).toBeUndefined();
         expect(parseManifest({ ...MANIFEST, contract: 2 })).toBeUndefined();
         expect(parseManifest({ ...MANIFEST, contract: "1" })).toBeUndefined();
         expect(parseManifest({ ...MANIFEST, version: "" })).toBeUndefined();
@@ -177,7 +209,7 @@ describe("the registry", () => {
     test("lost, is made again from the whole builds here, the newest of them live", async () => {
         const caches = fakeCaches();
         for (const version of ["v0.1.0-5-gaaaaaaaa", "v0.1.0-9-gbbbbbbbb"]) {
-            await download(caches, async () => new FakeResponse("code"), ROOT, { ...MANIFEST, version });
+            await download(caches, async () => new FakeResponse("code"), ROOT, hashed({ ...MANIFEST, version }));
         }
         await caches.open(buildCacheName("v0.1.0-12-gcccccccc"));
         expect(await registryFromBuilds(caches, ROOT)).toEqual({ ...emptyRegistry(), live: "v0.1.0-9-gbbbbbbbb" });
@@ -186,20 +218,11 @@ describe("the registry", () => {
         expect(await completeBuilds(fakeCaches(), ROOT)).toEqual([]);
     });
 
-    test("names every build a cache is kept for, those whose files are whole first", async () => {
-        const caches = fakeCaches();
-        for (const version of ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gaaaaaaa"]) await download(caches, async () => new FakeResponse("code"), ROOT, { ...MANIFEST, version });
-        for (const version of ["v0.1.0-4-gaaaaaaa", "v0.1.0-9-gaaaaaaa"]) await caches.open(buildCacheName(version));
-        await caches.open("vy-registry");
-        expect(await buildsHere(caches, ROOT)).toEqual(["v0.1.0-5-gaaaaaaa", "v0.1.0-3-gaaaaaaa", "v0.1.0-9-gaaaaaaa", "v0.1.0-4-gaaaaaaa"]);
-        expect(await buildsHere(fakeCaches(), ROOT)).toEqual([]);
-    });
-
     test("lost, takes as live the same build whatever order the caches were made in, when their names are of two tags", async () => {
         const [older, newer] = ["v0.1.0-9009-gaaaaaaa", "v0.2.0-2-gbbbbbbb"];
         for (const order of [[older, newer], [newer, older]]) {
             const caches = fakeCaches();
-            for (const version of order) await download(caches, async () => new FakeResponse("code"), ROOT, { ...MANIFEST, version });
+            for (const version of order) await download(caches, async () => new FakeResponse("code"), ROOT, hashed({ ...MANIFEST, version }));
             expect(await completeBuilds(caches, ROOT)).toEqual([newer, older]);
             expect(await registryFromBuilds(caches, ROOT)).toEqual({ ...emptyRegistry(), live: newer });
         }
@@ -215,7 +238,7 @@ describe("a look for updates", () => {
     test("a live build that cannot be made whole does not hold back a newer release", async () => {
         const caches = fakeCaches();
         const live = { ...MANIFEST, version: "v0.1.0-5-gaaaaaaaa", files: ["boot-1.js"], hashes: { "boot-1.js": hashOf("right") } };
-        const newest = { ...MANIFEST, version: "v0.1.0-9-gbbbbbbbb", files: ["boot-1.js"] };
+        const newest = hashed({ ...MANIFEST, version: "v0.1.0-9-gbbbbbbbb", files: ["boot-1.js"] });
         const fetcher = server({
             [buildFileUrl(ROOT, live.version, "build.json")]: JSON.stringify(live),
             [buildFileUrl(ROOT, live.version, "boot-1.js")]: "wrong",
@@ -231,7 +254,7 @@ describe("a look for updates", () => {
 
     test("a release that goes back is not downloaded", async () => {
         const caches = fakeCaches();
-        const older = { ...MANIFEST, version: "v0.1.0-5-gaaaaaaaa", files: [] };
+        const older = hashed({ ...MANIFEST, version: "v0.1.0-5-gaaaaaaaa", files: [] });
         const state = { registry: { ...emptyRegistry(), live: "v0.1.0-9-gbbbbbbbb" } };
         await lookForUpdates(caches, server({ [new URL("build.json", ROOT).href]: JSON.stringify(older) }), ROOT, state, { prune: false });
         expect(state.registry.next).toBeUndefined();
@@ -241,10 +264,10 @@ describe("a look for updates", () => {
     test("old builds are pruned while the download of a new one fails, and live and next are kept", async () => {
         const caches = fakeCaches();
         const put = async (/** @type {string} */ version) => {
-            await download(caches, server({}), ROOT, { ...MANIFEST, version, files: [] });
+            await download(caches, server({}), ROOT, hashed({ ...MANIFEST, version, files: [] }));
         };
         for (const version of ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gaaaaaaa", "v0.1.0-7-gaaaaaaa"]) await put(version);
-        const newest = { ...MANIFEST, version: "v0.1.0-9-gbbbbbbb", files: ["boot-1.js"] };
+        const newest = hashed({ ...MANIFEST, version: "v0.1.0-9-gbbbbbbb", files: ["boot-1.js"] });
         // The newest release's file cannot be fetched: its download fails halfway.
         const fetcher = server({ [new URL("build.json", ROOT).href]: JSON.stringify(newest) });
         const state = { registry: { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaa", next: "v0.1.0-7-gaaaaaaa" } };
@@ -259,8 +282,8 @@ describe("a look for updates", () => {
 
     test("a newer release taking next's place prunes the old next in the same look, once the registry names the new one", async () => {
         const caches = fakeCaches();
-        for (const version of ["v0.1.0-5-gaaaaaaa", "v0.1.0-7-gaaaaaaa"]) await download(caches, server({}), ROOT, { ...MANIFEST, version, files: [] });
-        const newest = { ...MANIFEST, version: "v0.1.0-9-gbbbbbbb", files: [] };
+        for (const version of ["v0.1.0-5-gaaaaaaa", "v0.1.0-7-gaaaaaaa"]) await download(caches, server({}), ROOT, hashed({ ...MANIFEST, version, files: [] }));
+        const newest = hashed({ ...MANIFEST, version: "v0.1.0-9-gbbbbbbb", files: [] });
         const state = { registry: { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaa", next: "v0.1.0-7-gaaaaaaa" } };
         await lookForUpdates(caches, server({ [new URL("build.json", ROOT).href]: JSON.stringify(newest) }), ROOT, state, { prune: true });
         expect(state.registry.next).toBe(newest.version);
@@ -269,10 +292,10 @@ describe("a look for updates", () => {
 
     test("a half download of an older release goes, and the newest one's files fetched already are not fetched again", async () => {
         const caches = fakeCaches();
-        for (const version of ["v0.1.0-5-gaaaaaaa"]) await download(caches, server({}), ROOT, { ...MANIFEST, version, files: [] });
-        const older = { ...MANIFEST, version: "v0.1.0-7-gaaaaaaa", files: ["boot-1.js", "main-1.js"] };
+        for (const version of ["v0.1.0-5-gaaaaaaa"]) await download(caches, server({}), ROOT, hashed({ ...MANIFEST, version, files: [] }));
+        const older = hashed({ ...MANIFEST, version: "v0.1.0-7-gaaaaaaa", files: ["boot-1.js", "main-1.js"] });
         await download(caches, server({ [buildFileUrl(ROOT, older.version, "boot-1.js")]: "code" }), ROOT, older).catch(() => undefined);
-        const newest = { ...MANIFEST, version: "v0.1.0-9-gbbbbbbb", files: ["boot-1.js", "main-1.js"] };
+        const newest = hashed({ ...MANIFEST, version: "v0.1.0-9-gbbbbbbb", files: ["boot-1.js", "main-1.js"] });
         const firstHalf = server({ [new URL("build.json", ROOT).href]: JSON.stringify(newest), [buildFileUrl(ROOT, newest.version, "boot-1.js")]: "code" });
         const state = { registry: { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaa" } };
         await expect(lookForUpdates(caches, firstHalf, ROOT, state, { prune: true })).rejects.toThrow();
@@ -290,10 +313,10 @@ describe("a look for updates", () => {
 
     test("with the registry not written, every build goes but the one open, those the registry here names and the newest half download", async () => {
         const caches = fakeCaches();
-        for (const version of ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gaaaaaaa", "v0.1.0-7-gaaaaaaa"]) await download(caches, server({}), ROOT, { ...MANIFEST, version, files: [] });
+        for (const version of ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gaaaaaaa", "v0.1.0-7-gaaaaaaa"]) await download(caches, server({}), ROOT, hashed({ ...MANIFEST, version, files: [] }));
         // Two half downloads: only the newest release's stays.
         for (const version of ["v0.1.0-8-gaaaaaaa", "v0.1.0-9-gbbbbbbb"]) {
-            await download(caches, server({ [buildFileUrl(ROOT, version, "boot-1.js")]: "code" }), ROOT, { ...MANIFEST, version, files: ["boot-1.js", "main-1.js"] }).catch(() => undefined);
+            await download(caches, server({ [buildFileUrl(ROOT, version, "boot-1.js")]: "code" }), ROOT, hashed({ ...MANIFEST, version, files: ["boot-1.js", "main-1.js"] })).catch(() => undefined);
         }
         // The registry here still names the build before the update; the update to 7
         // went through, but the write that names it live failed.
@@ -307,7 +330,7 @@ describe("a look for updates", () => {
 
     test("a registry that cannot be read holds back every build", async () => {
         const caches = fakeCaches();
-        for (const version of ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gaaaaaaa"]) await download(caches, server({}), ROOT, { ...MANIFEST, version, files: [] });
+        for (const version of ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gaaaaaaa"]) await download(caches, server({}), ROOT, hashed({ ...MANIFEST, version, files: [] }));
         const refusing = { ...caches, match: async () => { throw Object.assign(new Error("File error: No device space"), { name: "NS_ERROR_FILE_NO_DEVICE_SPACE" }); } };
         const state = { registry: { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaa" } };
         await expect(lookForUpdates(refusing, server({}), ROOT, state, { prune: true })).rejects.toThrow();
@@ -316,8 +339,8 @@ describe("a look for updates", () => {
 
     test("without the registry naming the data's build, nothing is pruned when the download fails", async () => {
         const caches = fakeCaches();
-        await download(caches, server({}), ROOT, { ...MANIFEST, version: "v0.1.0-3-gaaaaaaa", files: [] });
-        const newest = { ...MANIFEST, version: "v0.1.0-9-gbbbbbbb", files: ["boot-1.js"] };
+        await download(caches, server({}), ROOT, hashed({ ...MANIFEST, version: "v0.1.0-3-gaaaaaaa", files: [] }));
+        const newest = hashed({ ...MANIFEST, version: "v0.1.0-9-gbbbbbbb", files: ["boot-1.js"] });
         const state = { registry: { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaa" } };
         await expect(lookForUpdates(caches, server({ [new URL("build.json", ROOT).href]: JSON.stringify(newest) }), ROOT, state, { prune: false })).rejects.toThrow();
         expect(await isComplete(caches, ROOT, "v0.1.0-3-gaaaaaaa")).toBe(true);

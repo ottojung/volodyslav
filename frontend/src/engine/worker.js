@@ -215,6 +215,9 @@ async function onMessage(event) {
     const { id, type } = event.data;
     try {
         if (type === "open") {
+            // An engine worker of another build than the entry that started it, as a
+            // cache filled in from elsewhere may give, touches nothing.
+            if (event.data.version !== OWN) throw new Error(`the engine worker is of Volodyslav ${OWN}, not ${String(event.data.version)}`);
             self.postMessage({ id, ok: true, ...(await openEngine(event.data.environment, event.data.migrateFrom)) });
             return;
         }

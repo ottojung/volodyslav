@@ -13,14 +13,15 @@ const shims = fileURLToPath(new URL("../backend/src/browser/shims/", import.meta
 /**
  * The release a browser-only build carries: the same string a Node install reads from
  * its VERSION file or `git describe`, because devices only synchronize within one
- * version.
+ * version. A tree with changes not committed gets the `-dirty` suffix, so its build
+ * never takes the name of a clean release.
  * @returns {string}
  */
 function releaseVersion() {
     try {
         return readFileSync(new URL("../VERSION", import.meta.url), "utf8").trim();
     } catch {
-        return execFileSync("git", ["describe"], { cwd: fileURLToPath(new URL("..", import.meta.url)) }).toString().trim();
+        return execFileSync("git", ["describe", "--dirty"], { cwd: fileURLToPath(new URL("..", import.meta.url)) }).toString().trim();
     }
 }
 const browserVersion = browserOnly ? releaseVersion() : "";

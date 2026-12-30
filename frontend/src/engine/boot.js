@@ -47,7 +47,8 @@ async function openEngine(migrateFrom, signal) {
     if (signal?.aborted === true) stop();
     else signal?.addEventListener("abort", stop, { once: true });
     /** @type {Promise<Record<string, unknown>>} */
-    const answered = call({ type: "open", environment: environment(), migrateFrom })
+    // The worker refuses to open when its own version is not this entry's.
+    const answered = call({ type: "open", environment: environment(), migrateFrom, version: VERSION })
         .then((answer) => ({ ...answer }), (error) => (storageFull.isStorageFullError(error)
             ? STORAGE_FULL_ANSWER
             : { status: "crashed", detail: String(error) }));

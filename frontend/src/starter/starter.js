@@ -18,7 +18,7 @@
  */
 
 import { afterOutcome, beforeAttempt, firstAttempt } from "./choose.js";
-import { buildFileUrl, buildsHere, fetchManifest, lookForUpdates, readRegistry, registryFromBuilds, writeRegistry } from "./registry.js";
+import { buildFileUrl, completeBuilds, download, fetchManifest, lookForUpdates, readRegistry, registryFromBuilds, writeRegistry } from "./registry.js";
 import { loadEntry } from "./contract.js";
 import { mountBuild, retryUpdate, starterHandle } from "./mount.js";
 import { takeTabLock } from "./lock.js";
@@ -80,17 +80,22 @@ function cameraHop() {
 }
 
 /**
- * The engine an entry's `openEngine` gave, and what it answered.
+ * The engine an entry's `openEngine` gave, and what it answered; an engine of another
+ * build than `version` counts as a crash, as its own version would decide the migration.
  * @param {unknown} engine
+ * @param {string} version
  * @returns {{ engine: Engine | undefined, outcome: Outcome }}
  */
-function readEngine(engine) {
+function readEngine(engine, version) {
     if (engine === null || typeof engine !== "object" || !("answer" in engine) || !("terminate" in engine)) {
         return { engine: undefined, outcome: { kind: "crashed", detail: "The build answered no engine." } };
     }
     const terminate = engine.terminate;
     const answer = engine.answer;
     const handle = { raw: engine, terminate: () => { if (typeof terminate === "function") terminate(); } };
+    if ("build" in engine && engine.build !== version) {
+        return { engine: handle, outcome: { kind: "crashed", detail: `The engine of ${version} is of another build (${String(engine.build)}).` } };
+    }
     if (answer === null || typeof answer !== "object" || !("status" in answer)) {
         return { engine: handle, outcome: { kind: "crashed", detail: "The engine gave no answer." } };
     }
@@ -118,6 +123,13 @@ async function tryBuild(root, attempt, signal) {
     if (manifest === undefined || manifest.version !== version) {
         return { engine: undefined, manifest: undefined, outcome: { kind: "missing", detail: `The files of ${version} are not here.` } };
     }
+    // A build that may migrate the data runs only from its whole cache, every file
+    // checked against its hash, so its engine is the one its name says; a plain open,
+    // which writes nothing it does not own, may take a file from vau.place.
+    if (attempt.migrateFrom.length > 0) {
+        const whole = await download(caches, fetch, root, manifest).then(() => true, () => false);
+        if (!whole) return { engine: undefined, manifest: undefined, outcome: { kind: "missing", detail: `The files of ${version} are not all here, checked.` } };
+    }
     // Its files are here or on vau.place, so an entry that does not load is a fault of
     // the build, which counts as its failure, not as files missing.
     let openEngine;
@@ -129,7 +141,7 @@ async function tryBuild(root, attempt, signal) {
     if (typeof openEngine !== "function") return { engine: undefined, manifest, outcome: { kind: "crashed", detail: `The app's files of ${version} start no engine.` } };
     /** @type {unknown} */
     const engine = await Promise.resolve(openEngine(attempt.migrateFrom, signal)).catch((error) => ({ answer: { status: "crashed", detail: String(error) }, terminate: undefined }));
-    return { ...readEngine(engine), manifest };
+    return { ...readEngine(engine, version), manifest };
 }
 
 /**
@@ -273,9 +285,9 @@ async function start() {
         state.registry = before;
         const tried = await tryWithWayOut(element, root, attempt);
         if (!attempt.candidate && tried.outcome.kind === "crashed" && tried.outcome.storageFull === true) full = true;
-        // Where an answer gives up on opening, another build here is tried, its files
-        // fetched from vau.place where they are gone (`choose.js`, `orAnotherBuild`).
-        const here = await buildsHere(caches, root).catch(() => []);
+        // Where an answer gives up on opening, another whole build here is tried
+        // (`choose.js`, `orAnotherBuild`).
+        const here = await completeBuilds(caches, root).catch(() => []);
         const { registry, step } = afterOutcome(state.registry, attempts, tried.outcome, nowMillis(), here);
         state.registry = registry;
         await keepRegistry(element, root, state.registry);

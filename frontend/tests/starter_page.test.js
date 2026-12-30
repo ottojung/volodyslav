@@ -181,7 +181,7 @@ describe("the starter page", () => {
         expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: A });
     });
 
-    test("the registry and every build gone (as WebKit's automation sessions lose them): the newest release updates the older data at once", async () => {
+    test("the registry and every build gone: the newest release updates the older data at once", async () => {
         const [older, newest] = ["v0.1.0-3-gaaaaaaa", "v0.1.0-5-gbbbbbbb"];
         const updates = (/** @type {Array<string>} */ from) => (from.includes(older) ? OPEN() : STAYS_AT(older)());
         const page = await startPage({ answers: { [older]: OPEN, [newest]: updates }, newest, served: [older, newest] });
@@ -190,11 +190,30 @@ describe("the starter page", () => {
         expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: newest, next: undefined });
     });
 
-    test("every file gone but the caches' names (as WebKit's automation sessions keep them), the newest release broken: the data's build is fetched and opens", async () => {
+    test("every file gone but the caches' names, the newest release broken: a name alone is no build here, and nothing opens", async () => {
         const page = await startPage({ answers: { [C]: OPEN }, newest: D, served: [C, D], named: [C, D], bootFails: [D] });
-        expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([[C, []]]);
-        expect(page.mounted).toEqual([C]);
-        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: C });
+        expect(page.engines).toEqual([]);
+        expect(page.mounted).toEqual([]);
+        expect(page.text()).toContain(`Volodyslav could not start: The app's files of ${D} did not load`);
+    });
+
+    test("an update runs only from its whole cache, every file checked: a file of other bytes is fetched again before it is tried", async () => {
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A, next: B }, answers: { [A]: OPEN, [B]: OPEN }, newest: B, served: [A, B], cached: [A, B], wrongBytes: [B] });
+        expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([[B, [A]]]);
+        expect(page.mounted).toEqual([B]);
+        expect(await page.caches.stores.get("vy-build-" + B)?.get(buildFileUrl(ROOT, B, `boot-${B}.js`))?.text()).toBe("code");
+    });
+
+    test("an update whose files can't be made whole and checked is not tried, and the data's build opens", async () => {
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A, next: B }, answers: { [A]: OPEN, [B]: OPEN }, newest: undefined, served: [A], cached: [A, B], wrongBytes: [B], unfetchable: [B] });
+        expect(page.engines.map((e) => [e.version, e.migrateFrom])).toEqual([[A, []]]);
+        expect(page.mounted).toEqual([A]);
+    });
+
+    test("an engine of another build than the folder it came from is never mounted", async () => {
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A }, answers: { [A]: OPEN }, newest: A, served: [A], cached: [A], engineOf: { [A]: B } });
+        expect(page.mounted).toEqual([]);
+        expect(page.text()).toContain(`The engine of ${A} is of another build (${B})`);
     });
 
     test("the newest release broken and nothing else known here: the page says it could not start, and never offers that build as the fix", async () => {

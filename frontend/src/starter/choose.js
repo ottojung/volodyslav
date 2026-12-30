@@ -231,15 +231,14 @@ function tryOpening(attempts, attempt) {
 
 /**
  * The step after `step` when it gives up on opening (`fail` or `missing`): the next of
- * the builds here not yet opened with nothing to migrate from, those whose files are
- * whole first (`buildsHere` in `registry.js`). Its engine opens only its own version
- * or answers the one the data is at, so a guess that fails (a registry made again
- * whose newest build is a broken former update, the data's build under another name
- * than the registry gives, a newest release that crashes with nothing here whole)
- * never keeps the data's own build from being tried, and nothing opens the data at
+ * the whole builds here not yet opened with nothing to migrate from (`completeBuilds`
+ * in `registry.js`). Its engine opens only its own version or answers the one the data
+ * is at, so a guess that fails (a registry made again whose newest build is a broken
+ * former update, the data's build under another name than the registry gives) never
+ * keeps the data's own build from being tried, and nothing opens the data at
  * another version. When every one was tried, `step` itself.
  * @param {Array<Attempt>} attempts
- * @param {ReadonlyArray<string>} here - The builds here, whole ones first, each part newest first.
+ * @param {ReadonlyArray<string>} here - The whole builds here, newest first.
  * @param {Step} step
  * @returns {Step}
  */
@@ -267,7 +266,7 @@ function failureBesides(registry, version) {
  * @param {Array<Attempt>} attempts - Every attempt of this start, the last one just made.
  * @param {Outcome} outcome
  * @param {number} nowMillis
- * @param {ReadonlyArray<string>} here - The builds here, whole ones first, each part newest first.
+ * @param {ReadonlyArray<string>} here - The whole builds here, newest first.
  * @returns {{ registry: Registry, step: Step }}
  */
 export function afterOutcome(registry, attempts, outcome, nowMillis, here) {

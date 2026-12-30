@@ -7,8 +7,9 @@
  * of the app. A build is complete once its `build.json` is in its cache: that is put
  * last, after every file it lists, each checked against the hash `build.json` gives
  * it, so a download cut off halfway or fetched wrong is never taken for a whole build,
- * and the next download fills in what is missing. A build's files never change, so
- * nothing already downloaded is fetched again. The registry, one entry of
+ * and the next download fills in what is missing. A file already here is kept when its
+ * bytes match that hash, and fetched again when they don't, so one name never holds
+ * the files of two builds. The registry, one entry of
  * `vy-registry`, names `live` and `next` (`choose.js`). Only the tab that holds the
  * Web Lock writes either, so no two writers race.
  */
@@ -62,16 +63,19 @@ function isStringList(value) {
 }
 
 /**
+ * The SHA-256 of every file in `files`, or `undefined` when one has none: a file that
+ * can't be checked is never kept as a build's.
  * @param {unknown} value
+ * @param {Array<string>} files
  * @returns {Record<string, string> | undefined}
  */
-function parseHashes(value) {
-    if (value === undefined) return {};
+function parseHashes(value, files) {
     if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
     /** @type {Record<string, string>} */
     const hashes = {};
-    for (const [file, hash] of Object.entries(value)) {
-        if (typeof hash !== "string") return undefined;
+    for (const file of files) {
+        const hash = file in value ? Reflect.get(value, file) : undefined;
+        if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) return undefined;
         hashes[file] = hash;
     }
     return hashes;
@@ -87,11 +91,12 @@ export function parseManifest(value) {
     const contract = "contract" in value ? value.contract : undefined;
     const version = "version" in value ? value.version : undefined;
     const files = "files" in value ? value.files : undefined;
-    const hashes = parseHashes("hashes" in value ? value.hashes : undefined);
     const boot = "boot" in value ? value.boot : undefined;
     const main = "main" in value ? value.main : undefined;
     const css = "css" in value ? value.css : undefined;
-    if (typeof contract !== "number" || !CONTRACTS.includes(contract) || typeof version !== "string" || version === "" || !isStringList(files) || hashes === undefined) return undefined;
+    if (typeof contract !== "number" || !CONTRACTS.includes(contract) || typeof version !== "string" || version === "" || !isStringList(files)) return undefined;
+    const hashes = parseHashes("hashes" in value ? value.hashes : undefined, files);
+    if (hashes === undefined) return undefined;
     if (typeof boot !== "string" || typeof main !== "string" || !isStringList(css)) return undefined;
     return { contract, version, files, hashes, boot, main, css };
 }
@@ -178,23 +183,6 @@ export async function completeBuilds(caches, root) {
 }
 
 /**
- * Every build this browser has a cache of: those whose files are whole first, then
- * those whose files are partly here or gone, each part newest first (`newestFirst`).
- * A cache whose files are gone still names a build, whose files are then fetched from
- * vau.place: WebKit's automation sessions drop every file a site keeps in Cache
- * Storage and keep the caches' names, so the names may be all that says which build
- * the data was at.
- * @param {CacheStorage} caches
- * @param {URL} root
- * @returns {Promise<Array<string>>}
- */
-export async function buildsHere(caches, root) {
-    const whole = await completeBuilds(caches, root);
-    const named = (await caches.keys()).filter((name) => name.startsWith(BUILD_CACHE_PREFIX)).map((name) => name.slice(BUILD_CACHE_PREFIX.length));
-    return [...whole, ...named.filter((version) => !whole.includes(version)).sort(newestFirst)];
-}
-
-/**
  * A registry made again from the builds whose caches are whole, for when the registry
  * itself is gone: the newest of them as `live`. Its engine opens the data only at its
  * own version, and otherwise answers the version the data is at, whose build is then
@@ -228,14 +216,13 @@ function contentTypeOf(response) {
  * again when its bytes do not match `hash`.
  * @param {typeof fetch} fetcher
  * @param {string} url
- * @param {string | undefined} hash
+ * @param {string} hash
  * @returns {Promise<Response>}
  */
 async function fetchChecked(fetcher, url, hash) {
     for (let fetches = 0; fetches < FETCHES_PER_FILE; fetches += 1) {
         const response = await fetcher(url, { cache: "no-store" });
         if (!response.ok) throw new Error(`Fetching ${url} answered ${String(response.status)}`);
-        if (hash === undefined) return response;
         const bytes = await response.arrayBuffer();
         // Only its type is kept: the body is the decoded bytes, so the server's length
         // and encoding, of a gzipped answer for one, would not describe it.
@@ -245,7 +232,21 @@ async function fetchChecked(fetcher, url, hash) {
 }
 
 /**
- * Download every file of the build that its cache lacks, then its `build.json`.
+ * Whether `cache` holds `url` with the bytes `hash` names.
+ * @param {Cache} cache
+ * @param {string} url
+ * @param {string} hash
+ */
+async function holdsChecked(cache, url, hash) {
+    const cached = await cache.match(url);
+    return cached !== undefined && (await sha256Hex(await cached.arrayBuffer())) === hash;
+}
+
+/**
+ * Make the build's cache whole and checked: every file it lacks, or holds with other
+ * bytes than its `build.json` gives (a file another build of the same name left, or the
+ * service worker filled in from the network), is fetched; then its `build.json`. A
+ * cache already whole and checked is not written to.
  * @param {CacheStorage} caches
  * @param {typeof fetch} fetcher
  * @param {URL} root
@@ -253,13 +254,19 @@ async function fetchChecked(fetcher, url, hash) {
  */
 export async function download(caches, fetcher, root, manifest) {
     const cache = await caches.open(buildCacheName(manifest.version));
+    let fetched = false;
     for (const file of manifest.files) {
         const url = buildFileUrl(root, manifest.version, file);
-        if ((await cache.match(url)) !== undefined) continue;
-        await cache.put(url, await fetchChecked(fetcher, url, manifest.hashes[file]));
+        const hash = manifest.hashes[file] ?? "";
+        if (await holdsChecked(cache, url, hash)) continue;
+        await cache.put(url, await fetchChecked(fetcher, url, hash));
+        fetched = true;
     }
+    const manifestUrl = buildFileUrl(root, manifest.version, "build.json");
     const body = JSON.stringify(manifest);
-    await cache.put(buildFileUrl(root, manifest.version, "build.json"), new Response(body, { headers: { "content-type": "application/json" } }));
+    const kept = await cache.match(manifestUrl);
+    if (!fetched && kept !== undefined && (await kept.text()) === body) return;
+    await cache.put(manifestUrl, new Response(body, { headers: { "content-type": "application/json" } }));
 }
 
 /**

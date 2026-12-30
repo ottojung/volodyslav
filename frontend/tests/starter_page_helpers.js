@@ -4,6 +4,7 @@
  * as each test says.
  */
 
+import { createHash } from "node:crypto";
 import { announce } from "../src/starter/contract.js";
 import { buildFileUrl, writeRegistry } from "../src/starter/registry.js";
 
@@ -15,10 +16,17 @@ const realSetTimeout = globalThis.setTimeout;
 
 /** A minimal `Response`: jsdom has none. */
 class FakeResponse {
-    /** @param {string | null} body @param {{ status?: number }} [init] */
-    constructor(body, init = {}) { this.body = body; this.status = init.status ?? 200; this.ok = this.status < 300; this.headers = {}; }
-    async json() { return JSON.parse(String(this.body)); }
+    /** @param {string | null | ArrayBuffer} body @param {{ status?: number }} [init] */
+    constructor(body, init = {}) { this.body = body; this.status = init.status ?? 200; this.ok = this.status < 300; this.headers = { get: () => null }; }
+    async text() { return typeof this.body === "string" || this.body === null ? String(this.body) : Buffer.from(this.body).toString("utf8"); }
+    async json() { return JSON.parse(await this.text()); }
+    async arrayBuffer() { return typeof this.body === "string" || this.body === null ? new TextEncoder().encode(String(this.body)).buffer : this.body; }
 }
+
+/** The platform's SHA-256, which jsdom lacks. */
+const subtle = { digest: async (/** @type {string} */ _name, /** @type {ArrayBuffer} */ bytes) => new Uint8Array(createHash("sha256").update(new Uint8Array(bytes)).digest()).buffer };
+/** The SHA-256 of a fake build's every file, whose text is "code". */
+const CODE_HASH = createHash("sha256").update("code").digest("hex");
 
 /** What Firefox throws at a site over its share for a read of its Cache Storage: no `Error`. */
 const NO_DEVICE_SPACE = {
@@ -56,8 +64,9 @@ function fakeCaches(quota) {
 }
 
 /** @param {string} version */
-function manifestOf(version) {
-    return { contract: 1, version, files: [`boot-${version}.js`, `main-${version}.js`], boot: `boot-${version}.js`, main: `main-${version}.js`, css: [] };
+export function manifestOf(version) {
+    const files = [`boot-${version}.js`, `main-${version}.js`];
+    return { contract: 1, version, files, hashes: Object.fromEntries(files.map((file) => [file, CODE_HASH])), boot: `boot-${version}.js`, main: `main-${version}.js`, css: [] };
 }
 
 /**
@@ -69,17 +78,21 @@ function manifestOf(version) {
  * as in a browser.
  * The files of `slow.version` arrive only once `slow.until` resolves; `quota` is the
  * storage's, which an engine may fill.
- * @param {{ registry?: *, answers: Record<string, (migrateFrom: Array<string>, signal: AbortSignal) => *>, newest: string | undefined, served: Array<string>, cached?: Array<string>, named?: Array<string>, mountFails?: Array<string>, bootFails?: Array<string>, full?: boolean, refuseReads?: boolean, lock?: boolean, locks?: boolean, delays?: (ms: number) => number, slow?: { version: string, until: Promise<unknown> }, quota?: { full: boolean, refuseReads?: boolean } }} setup
+ * The builds of `wrongBytes` are cached with other bytes than their `build.json` gives;
+ * no file of the builds `unfetchable` can be fetched.
+ * An engine answers as the build `engineOf` names for its version, or its own.
+ * @param {{ wrongBytes?: Array<string>, unfetchable?: Array<string>, engineOf?: Record<string, string>, registry?: *, answers: Record<string, (migrateFrom: Array<string>, signal: AbortSignal) => *>, newest: string | undefined, served: Array<string>, cached?: Array<string>, named?: Array<string>, mountFails?: Array<string>, bootFails?: Array<string>, full?: boolean, refuseReads?: boolean, lock?: boolean, locks?: boolean, delays?: (ms: number) => number, slow?: { version: string, until: Promise<unknown> }, quota?: { full: boolean, refuseReads?: boolean } }} setup
  */
 export async function startPage(setup) {
     const quota = setup.quota ?? { full: false };
     const caches = fakeCaches(quota);
     globalThis.caches = caches;
     globalThis.Response = FakeResponse;
+    Object.defineProperty(globalThis.crypto, "subtle", { value: subtle, configurable: true });
     if (setup.registry !== undefined) await writeRegistry(caches, ROOT, setup.registry);
     for (const version of setup.cached ?? []) {
         const store = await caches.open("vy-build-" + version);
-        for (const file of manifestOf(version).files) await store.put(buildFileUrl(ROOT, version, file), new FakeResponse("code"));
+        for (const file of manifestOf(version).files) await store.put(buildFileUrl(ROOT, version, file), new FakeResponse((setup.wrongBytes ?? []).includes(version) ? "other bytes" : "code"));
         await store.put(buildFileUrl(ROOT, version, "build.json"), new FakeResponse(JSON.stringify(manifestOf(version))));
     }
     for (const version of setup.named ?? []) await caches.open("vy-build-" + version);
@@ -92,7 +105,7 @@ export async function startPage(setup) {
             return new FakeResponse(JSON.stringify(manifestOf(setup.newest)));
         }
         const version = setup.served.find((v) => url.startsWith(buildFileUrl(ROOT, v, ""))) ?? cachedVersion(url);
-        if (version === undefined) return new FakeResponse("not found", { status: 404 });
+        if (version === undefined || (setup.unfetchable ?? []).includes(version)) return new FakeResponse("not found", { status: 404 });
         if (setup.slow !== undefined && version === setup.slow.version && !url.endsWith("build.json")) await setup.slow.until;
         return new FakeResponse(url.endsWith("build.json") ? JSON.stringify(manifestOf(version)) : "code");
     });
@@ -126,7 +139,7 @@ export async function startPage(setup) {
             if (src.includes("/boot-")) {
                 announce("boot", version, {
                     openEngine: async (/** @type {Array<string>} */ migrateFrom, /** @type {AbortSignal} */ signal) => {
-                        const engine = { version, migrateFrom, answer: await setup.answers[version](migrateFrom, signal), build: version, terminate: jest.fn() };
+                        const engine = { version, migrateFrom, answer: await setup.answers[version](migrateFrom, signal), build: setup.engineOf?.[version] ?? version, terminate: jest.fn() };
                         engines.push(engine);
                         return engine;
                     },
