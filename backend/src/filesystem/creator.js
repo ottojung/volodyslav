@@ -26,10 +26,12 @@ class FileCreatorError extends Error {
     /**
      * @param {string} message
      * @param {string} filePath
+     * @param {unknown} [cause] - What the file system failed with, a browser's full storage for one.
      */
-    constructor(message, filePath) {
+    constructor(message, filePath, cause) {
         super(message);
         this.filePath = filePath;
+        if (cause !== undefined) this.cause = cause;
     }
 }
 
@@ -66,7 +68,8 @@ async function createFile(filePath) {
     } catch (err) {
         throw new FileCreatorError(
             `Failed to create file: ${filePath}`,
-            filePath
+            filePath,
+            err
         );
     }
 }
@@ -82,7 +85,8 @@ async function createDirectory(dirPath) {
     } catch (err) {
         throw new FileCreatorError(
             `Failed to create directory: ${dirPath}`,
-            dirPath
+            dirPath,
+            err
         );
     }
 }
@@ -108,7 +112,8 @@ async function createTemporaryDirectory(baseDir) {
     } catch (err) {
         throw new FileCreatorError(
             `Failed to create temporary directory`,
-            base
+            base,
+            err
         );
     }
 }

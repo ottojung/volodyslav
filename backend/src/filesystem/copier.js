@@ -24,12 +24,14 @@ class FileCopierError extends Error {
      * @param {string} message
      * @param {string} sourcePath
      * @param {string} destinationPath
+     * @param {unknown} [cause] - What the file system failed with, a browser's full storage for one.
      */
-    constructor(message, sourcePath, destinationPath) {
+    constructor(message, sourcePath, destinationPath, cause) {
         super(message);
         this.name = "FileCopierError";
         this.sourcePath = sourcePath;
         this.destinationPath = destinationPath;
+        if (cause !== undefined) this.cause = cause;
     }
 }
 
@@ -64,7 +66,8 @@ async function copyFile(existingFile, destinationPath) {
         throw new FileCopierError(
             `Failed to copy file from ${existingFile.path} to ${destinationPath}`,
             existingFile.path,
-            destinationPath
+            destinationPath,
+            err
         );
     }
 }

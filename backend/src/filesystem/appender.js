@@ -24,11 +24,13 @@ class FileAppenderError extends Error {
     /**
      * @param {string} message
      * @param {string} filePath
+     * @param {unknown} [cause] - What the file system failed with, a browser's full storage for one.
      */
-    constructor(message, filePath) {
+    constructor(message, filePath, cause) {
         super(message);
         this.name = "FileAppenderError";
         this.filePath = filePath;
+        if (cause !== undefined) this.cause = cause;
     }
 }
 
@@ -65,7 +67,8 @@ async function appendFile(file, content) {
     } catch (err) {
         throw new FileAppenderError(
             `Failed to append to file: ${file.path}`,
-            file.path
+            file.path,
+            err
         );
     }
 }

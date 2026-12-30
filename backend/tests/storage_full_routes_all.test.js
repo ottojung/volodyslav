@@ -29,6 +29,10 @@ const configRoutes = require("../src/routes/config");
 const ontologyRoutes = require("../src/routes/ontology");
 const diarySummaryRoutes = require("../src/routes/diary_summary");
 const writer = require("../src/filesystem/writer");
+const creator = require("../src/filesystem/creator");
+const copier = require("../src/filesystem/copier");
+const appender = require("../src/filesystem/appender");
+const mover = require("../src/filesystem/mover");
 
 /** What IndexedDB fails a write with when the storage is full, with no message. */
 function quotaExceeded() {
@@ -99,6 +103,24 @@ describe("a full storage's refusal", () => {
             expect(isStorageFullError(failed)).toBe(true);
         } finally {
             spy.mockRestore();
+        }
+    });
+
+    test("is kept as the cause of a file create, copy, append or move that failed", async () => {
+        const realFs = jest.requireActual("fs").promises;
+        const spies = ["mkdir", "copyFile", "appendFile", "rename", "writeFile"].map((method) => jest.spyOn(realFs, method).mockRejectedValue(firefoxNoDeviceSpace()));
+        try {
+            const failures = await Promise.all([
+                creator.make().createFile("/nowhere/file").catch((error) => error),
+                creator.make().createDirectory("/nowhere/dir").catch((error) => error),
+                copier.make().copyFile({ path: "/nowhere/a" }, "/nowhere/b").catch((error) => error),
+                appender.make().appendFile({ path: "/nowhere/file" }, "text").catch((error) => error),
+                mover.make().moveFile({ path: "/nowhere/a" }, "/nowhere/b").catch((error) => error),
+                mover.make().moveDirectory("/nowhere/a", "/nowhere/b").catch((error) => error),
+            ]);
+            expect(failures.map((failure) => failure instanceof Error && isStorageFullError(failure))).toEqual([true, true, true, true, true, true]);
+        } finally {
+            for (const spy of spies) spy.mockRestore();
         }
     });
 });
