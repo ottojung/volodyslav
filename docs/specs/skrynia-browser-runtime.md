@@ -302,7 +302,15 @@ version the data is at, so the data never moves to an older build, with
 the registry or without it.
 Only when the data's build is neither here nor on vau.place does nothing
 open, and the page says so. Nothing saved is ever lost on any of these
-paths.
+paths. The same holds for data that arrives after a build opened, as a
+restore link's does: it is kept as it is, and the starter opens its build
+or runs the update ("A join or a restore link", below).
+The switch comes before the new build has shown that it can open its
+screens: its engine migrates and opens, and only then are its screens
+loaded. If a release's screens fail after its switch, the data stays at the
+new version, as no build may move it back, and the user sees the plain page
+that the screens of this version did not load, with "Try again", until a
+fixed release arrives (step 5); no data is lost.
 
 | Registry | Builds here | Stored version | Storage, network | What opens |
 |---|---|---|---|---|
@@ -316,8 +324,9 @@ paths.
 | present | any | a version no slot names | any | that version's build, fetched if not here |
 | absent | some whole builds | any | any | the newest whole build if it is the data's; if its name proves it newer, it is tried at once as the update from the data's version, and on a failure the data's build opens; if it is older, or of no known order, the data's build opens; if it crashes, each other whole build in turn |
 | absent | none whole (lost with the registry) | older than the newest release | online | the newest release, tried at once as the update from the data's version; on a failure, the data's build, fetched |
-| absent | none whole, the caches' names kept (WebKit's automation sessions) | any | online, the newest release crashes | each build a cache here names, its files fetched from vau.place, until the data's own opens |
-| absent | none, not even a cache's name | any | online, the newest release crashes | nothing: no engine could say the stored version and nothing here names it; plain words with "Try again", never offering the broken release as the fix; the next release that starts opens the data's build |
+| absent | none whole | any | online, the newest release crashes | nothing: no engine could say the stored version and no whole build here could; plain words with "Try again", never offering the broken release as the fix; the next release that starts opens the data's build |
+| any | any | none, then a restore link brings data at another version | online | after a restart, the update if the build's name proves it newer than that version, else that version's build; nothing runs on the data before |
+| present | next whole, a file of it changed since (bytes not its hash's) | live | any | the file is fetched again before next is tried; if it can't be, live |
 | names a build deleted here | others whole | that build's | online | that build, fetched from vau.place |
 | names a build deleted here | others whole | that build's | offline | another whole build here if it is the data's own; else plain words, nothing opens |
 | any | live partly here | live | online / offline | live, its files filled in / as above, as missing |
@@ -343,7 +352,21 @@ The details follow.
   build has its own cache, `vy-build-<version>`, filled past the HTTP
   cache; a file whose bytes don't match its hash is fetched once more, and
   if it still doesn't match the download fails, so a build served or
-  fetched wrong is never complete and never tried. A file is kept with its
+  fetched wrong is never complete and never tried. A `build.json` that
+  lacks the hash of any file it lists is no build this starter runs. Each
+  download checks the files already in the cache too, and fetches again
+  each whose bytes don't match, so a cache refilled from elsewhere (the
+  service worker serves a file missing from a build's cache from vau.place,
+  unchecked) never holds two builds under one name. An attempt that may
+  migrate the data (an update, `asUpdate` included) runs only from a whole,
+  checked cache: the starter puts the build through that download first,
+  and tries it only if it ends whole, as offline it does when every file is
+  here and checked; a plain open, which migrates nothing, may still take a
+  missing file from vau.place. The engine worker's name holds no hash, and
+  its built-in version decides what it migrates, so its boot entry tells it
+  the version the entry is of, and the worker refuses to open when its own
+  differs; the starter likewise refuses an engine whose build is not the
+  version it started (`readEngine` in `starter.js`). A file is kept with its
   content type alone of the server's headers, as what is kept is the
   decoded bytes: a gzipped answer's length and encoding would not describe
   them, and some browsers then serve the file cut short or refuse it. The
@@ -389,22 +412,21 @@ The details follow.
   answers the stored one, so offline the data's build still opens, and if
   that newest build is a broken one (a former update that failed), the
   other complete builds are tried (retries, below). With no complete build
-  either, the newest release on vau.place is tried; if it crashes, each
-  build whose cache is still named here, its files gone, is tried with its
-  files fetched from vau.place. A build tried with
+  either, the newest release on vau.place is tried. A build tried with
   nothing to migrate from that stays away from data at another version is
   tried at once as the update from that version, in the same start, where
   its name proves it newer than that version (step 5), the registry names
   no other `next`, and the retries below allow it (`asUpdate` in
   `choose.js`): so a browser whose registry is lost, or never
   lasts between starts, still updates, and is not left on the old version
-  for good. WebKitGTK's automation sessions, which keep a site's data in
-  memory, are such a browser: once no page or worker of the site is alive
-  they drop every Cache Storage entry of it, the registry's and every
-  build's files, keeping only the caches' names, while IndexedDB stays (the
-  u9t round of Dec 30, and a probe the same day: three entries put, the tab
-  closed, none left three seconds later). The camera hop's page tries no
-  such update either. A build counts as
+  for good. The camera hop's page tries no such update either. (WebKitGTK's
+  automation sessions drop every Cache Storage entry of a site once no page
+  of it is alive, keeping only the caches' names, while IndexedDB stays; an
+  earlier starter also tried the builds those bare names gave, their files
+  fetched from vau.place. That was dropped in the review of Dec 30: no real
+  browser keeps a cache's name without its files, and a name alone is no
+  whole, checked build. Such a session opens the newest release, which
+  opens or answers the stored version, and that build is fetched.) A build counts as
   downloaded once its `build.json` is in its cache, put after every file it
   lists.
   1. It takes the Web Lock `volodyslav-engine` before any engine starts and
@@ -524,10 +546,8 @@ The details follow.
   the version the data is at (and, where no other `next` is named, a build
   that stayed away and whose name proves it newer, as the update from that version); whenever that gives up (an engine that
   crashes or does not load, an answer naming a build already tried, the
-  data's build missing), it tries each other build here once: those whose
-  files are whole first, then those whose cache is only partly here or
-  still named with its files gone, their files fetched from vau.place, each
-  part newest first (`buildsHere` in `registry.js`, `orAnotherBuild` in
+  data's build missing), it tries each other whole build here once, newest
+  first (`completeBuilds` in `registry.js`, `orAnotherBuild` in
   `choose.js`, which gets that list, so every choice is in that one
   module). Only the build the registry names as `live` is ever said to be
   missing; a guess whose files are gone is one more build that did not
@@ -617,20 +637,46 @@ The details follow.
   has not reached vau.place yet. It never opens the data with another
   build. The first visit offline and every other page that says nothing
   could start have "Try again" too.
-- **For the release step**: vau.place must keep every earlier release's
-  `b/<version>/` folder published, a published `b/<version>/` never
-  changes, and a release never goes back to an older version. (Chosen over
-  checking the hashes of cached files at each download: a browser keeps a
-  build's files once they matched their `build.json`, so a folder changed in
-  place would leave two builds under one version, and the release step
-  refuses to publish over an existing folder instead.) The starter takes as
-  an update only a version whose name proves it newer than the data's
-  (step 5), so no browser migrates its data to a release that goes back,
-  whether or not it ran the newer one and whether or not its registry
-  lasted; a release whose name it can't order against the data's (a tag
-  that is not numbers, a name that is no `git describe` version) is never
-  taken as an update either, and browsers stay on the version they have.
-  To undo a release, make a new one.
+- **A join or a restore link.** A browser with no database opens the newest
+  build (step 6), whose screens show the page for a link. The engine answers
+  the join only once it loaded what the link brings, the diary a restore
+  link continues or a fresh one (`join` in `frontend/src/engine/worker.js`).
+  A restore link's data is the old device's, at the version it last
+  published, which may not be the build's. In a browser the start never
+  migrates data the open decision did not ask it to
+  (`backend/src/generators/interface/version_gate.js`): the data is
+  restored as it is, the build's code runs nothing on it, and the engine
+  answers `restart`, serves nothing more, and the page starts again. The
+  starter then decides as at any start: the build stays away from data at
+  another version, is tried as the update from it if its name proves it
+  newer (`asUpdate`), and otherwise the data's own build opens, fetched from
+  vau.place. A restore that could not finish at the join (vau.place out of
+  reach) runs at a later synchronization or request under the same rule;
+  the engine then tells the page to start again
+  (`leaveIfOtherVersion`). A Node installation migrates at start, as before.
+- **For the release step** (it is not in this repository): release names
+  are `git describe` of a commit on the main line whose tag is a numeric
+  v-tag (`v0.3.0`, never `v0.3.1-rc2` or `journal-production-ready`), and a
+  browser build of a tree with changes not committed is named with
+  `--dirty`, so it never takes a clean release's name. The release step
+  publishes only a commit that descends from the current release and whose
+  name `isOlder` orders after it; vau.place keeps every earlier release's
+  `b/<version>/` folder published, and a published `b/<version>/` never
+  changes (the release step refuses to publish over an existing folder; a
+  browser checks the files it keeps against their hashes at each download
+  too, above). The starter takes as an update only a version whose name
+  proves it newer than the data's (step 5), so no browser migrates its data
+  to a release that goes back, whether or not it ran the newer one and
+  whether or not its registry lasted; a release whose name it can't order
+  against the data's (a tag that is not numbers, a name that is no `git
+  describe` version) is never taken as an update either, and such a browser
+  stays on the version it has. As devices sync only within one version, it
+  then no longer syncs with devices that updated; Settings says so plainly,
+  with what to do (`refusedWords` in
+  `frontend/src/ConfigPage/UpdateCard.jsx`): sync, check that its entries
+  are on a device at the new release, then join this browser afresh with an
+  invitation link. A restore link would bring back its data at the old
+  version, which this rule keeps there. To undo a release, make a new one.
 - **Rules every release keeps**:
   1. A browser migration cuts over once: one cutover per update, even across
      a chain of versions. Every chain today is one edge;
@@ -687,6 +733,10 @@ The details follow.
   no write, lists every entry, refuses a save in plain words, saves once
   there is space; a build that stays away writes nothing on a full storage),
   `browser_update_cuts_over_once.test.js`,
+  `browser_restore_other_version.test.js` (a restore link's data at another
+  version is restored as it is and refused by the build that joined, then
+  migrated only by the open decision, every entry kept),
+  `sync_error_words.test.js` (devices at another version in plain words),
   and in the frontend `starter_choose`, `starter_registry`, `starter_sw`,
   `starter_page`, `starter_page_storage`, `UpdateCard` and `ScreenGuard`.
   The two-build headless-browser scenarios run outside the repository
