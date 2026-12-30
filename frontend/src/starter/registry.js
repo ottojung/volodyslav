@@ -280,9 +280,10 @@ export async function fetchManifest(fetcher, url) {
  * be one (`mayBeNext`). A live build that cannot be made whole does not hold back a
  * newer release. With `prune`, once the registry here names the data's build live,
  * delete every build's cache that is neither `live` nor `next`, as the registry names
- * them before and after this look, whether or not the download works: a download that
- * fails for a full storage, offline or halfway, holds back no space the old builds take.
- * A half download goes too; the next look fetches it again.
+ * them before and after this look, nor the release this look downloads, whether or not
+ * the download works: a download that fails for a full storage, offline or halfway,
+ * holds back no space the old builds take, and the next look goes on with the files of
+ * the newest release it already has.
  * @param {CacheStorage} caches
  * @param {typeof fetch} fetcher
  * @param {URL} root
@@ -291,6 +292,8 @@ export async function fetchManifest(fetcher, url) {
  */
 export async function lookForUpdates(caches, fetcher, root, state, options) {
     const before = state.registry;
+    /** @type {string | undefined} */
+    let downloading = undefined;
     try {
         if (before.live !== undefined && !(await isComplete(caches, root, before.live))) {
             const own = await fetchManifest(fetcher, buildFileUrl(root, before.live, "build.json"));
@@ -300,12 +303,13 @@ export async function lookForUpdates(caches, fetcher, root, state, options) {
         if (newest !== undefined && mayBeNext(state.registry, newest.version)) {
             const waiting = newest.version === state.registry.next && await isComplete(caches, root, newest.version);
             if (!waiting) {
+                downloading = newest.version;
                 await download(caches, fetcher, root, newest);
                 state.registry = { ...state.registry, next: newest.version };
                 await writeRegistry(caches, root, state.registry);
             }
         }
     } finally {
-        if (options.prune) await prune(caches, [before.live, before.next, state.registry.live, state.registry.next]);
+        if (options.prune) await prune(caches, [before.live, before.next, state.registry.live, state.registry.next, downloading]);
     }
 }

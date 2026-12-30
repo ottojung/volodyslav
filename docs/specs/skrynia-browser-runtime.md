@@ -403,8 +403,9 @@ The details follow.
      registry still names. Each look for updates (step 5) deletes them
      likewise whether or not its download works (`lookForUpdates` in
      `registry.js`), so a download that fails for a full storage, offline or
-     halfway holds back no space the old builds take; a half download goes
-     too, and the next look fetches it again.
+     halfway holds back no space the old builds take. The newest release's
+     half download stays, so the next look goes on with the files it
+     already has; an older one's goes.
   5. While the app is open it reads the root `build.json` at the start and
      hourly, downloads a new build into its own cache, and records it as
      `next`. A newer download takes the place of an older `next`. So with
@@ -457,8 +458,9 @@ The details follow.
   Dec 30: the test round's saves and lists that answered 500 after an
   update under a near-full limit were these); that counts as the same
   refusal. The engine knows each also as the cause of another error, a
-  failed file write's included (`backend/src/storage_full.js`,
-  `filesystem/writer.js`).
+  failed file write, create, copy, append or move included, as each keeps
+  what the file system failed with as its cause
+  (`backend/src/storage_full.js`, `backend/src/filesystem/`).
   A request that needed such a write, an entry save, delete or restore,
   saving the config or the ontology, or a read that may keep what it worked
   out (the entry list, an entry, its photos, the diary summary), is answered

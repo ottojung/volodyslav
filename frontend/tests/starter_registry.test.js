@@ -232,8 +232,30 @@ describe("a look for updates", () => {
         await expect(lookForUpdates(caches, fetcher, ROOT, state, { prune: true })).rejects.toThrow();
         expect(state.registry.next).toBe("v0.1.0-7-gaaaaaaa");
         expect(await completeBuilds(caches, ROOT)).toEqual(["v0.1.0-7-gaaaaaaa", "v0.1.0-5-gaaaaaaa"]);
+        // The newest release's half download stays, so the next look goes on with it.
         expect([...caches.stores.keys()].filter((name) => name.startsWith("vy-build-")).sort())
-            .toEqual([buildCacheName("v0.1.0-5-gaaaaaaa"), buildCacheName("v0.1.0-7-gaaaaaaa")]);
+            .toEqual([buildCacheName("v0.1.0-5-gaaaaaaa"), buildCacheName("v0.1.0-7-gaaaaaaa"), buildCacheName("v0.1.0-9-gbbbbbbb")]);
+    });
+
+    test("a half download of an older release goes, and the newest one's files fetched already are not fetched again", async () => {
+        const caches = fakeCaches();
+        for (const version of ["v0.1.0-5-gaaaaaaa"]) await download(caches, server({}), ROOT, { ...MANIFEST, version, files: [] });
+        const older = { ...MANIFEST, version: "v0.1.0-7-gaaaaaaa", files: ["boot-1.js", "main-1.js"] };
+        await download(caches, server({ [buildFileUrl(ROOT, older.version, "boot-1.js")]: "code" }), ROOT, older).catch(() => undefined);
+        const newest = { ...MANIFEST, version: "v0.1.0-9-gbbbbbbb", files: ["boot-1.js", "main-1.js"] };
+        const firstHalf = server({ [new URL("build.json", ROOT).href]: JSON.stringify(newest), [buildFileUrl(ROOT, newest.version, "boot-1.js")]: "code" });
+        const state = { registry: { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaa", wasLive: ["v0.1.0-5-gaaaaaaa"] } };
+        await expect(lookForUpdates(caches, firstHalf, ROOT, state, { prune: true })).rejects.toThrow();
+        expect(caches.stores.has(buildCacheName(older.version))).toBe(false);
+        const fetched = [];
+        const secondHalf = async (/** @type {string} */ url) => {
+            fetched.push(url);
+            return await server({ [new URL("build.json", ROOT).href]: JSON.stringify(newest), [buildFileUrl(ROOT, newest.version, "main-1.js")]: "code" })(url);
+        };
+        await lookForUpdates(caches, secondHalf, ROOT, state, { prune: true });
+        expect(state.registry.next).toBe(newest.version);
+        expect(fetched).not.toContain(buildFileUrl(ROOT, newest.version, "boot-1.js"));
+        expect(await completeBuilds(caches, ROOT)).toEqual([newest.version, "v0.1.0-5-gaaaaaaa"]);
     });
 
     test("without the registry naming the data's build, nothing is pruned when the download fails", async () => {
