@@ -43,7 +43,8 @@ function isOtherVersionError(object) {
  * @param {ReadonlyArray<string> | undefined} migrateFrom
  */
 async function refuseUnaskedBrowserMigration(capabilities, database, migrateFrom) {
-    if (capabilities.levelDatabase.databaseKind !== "browser") return;
+    // A Node installation, or a test's host that names no database kind, migrates as before.
+    if (capabilities.levelDatabase?.databaseKind !== "browser") return;
     const storedVersion = await database.getGlobalVersion();
     if (storedVersion === undefined) return;
     const stored = versionToString(storedVersion);
