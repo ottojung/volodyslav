@@ -82,7 +82,7 @@ export const UNSENT_UNKNOWN_TEXT = "Volodyslav could not tell whether everything
  * @returns {string}
  */
 export function unsentLostText(unsentBytes) {
-    return sizeText(unsentBytes) + " that this browser saved is not on vau.place yet, and exists only here. " +
+    return sizeTextAtStart(unsentBytes) + " that this browser saved is not on vau.place yet, and exists only here. " +
         "Keep this browser open and online until a sync sends it, and do not clear this site's data before then.";
 }
 
@@ -101,14 +101,26 @@ export const RESET_WARNING = "Anything saved in this browser after the restore l
     "on the Devices page, and make the link there.";
 
 /**
- * A size in plain words: "850 KB", "4.2 MB", "180 MB".
+ * A size in plain words: "850 KB", "4.2 MB", "180 MB"; a size that is not zero never
+ * reads as "0 KB", but "under 1 KB".
  * @param {number} bytes
  * @returns {string}
  */
 export function sizeText(bytes) {
+    if (bytes > 0 && bytes < 500) return "under 1 KB";
     if (bytes < MEGABYTE) return String(Math.max(0, Math.round(bytes / 1000))) + " KB";
     const megabytes = bytes / MEGABYTE;
     return (megabytes < 10 ? megabytes.toFixed(1) : String(Math.round(megabytes))) + " MB";
+}
+
+/**
+ * `sizeText` at the start of a sentence: "Under 1 KB", "850 KB".
+ * @param {number} bytes
+ * @returns {string}
+ */
+export function sizeTextAtStart(bytes) {
+    const text = sizeText(bytes);
+    return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /**

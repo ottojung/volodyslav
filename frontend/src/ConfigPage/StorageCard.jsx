@@ -8,7 +8,7 @@ import { fetchMemory, fetchStorage, mendDamagedRows, saveMemoryCap, saveStorageL
 import {
     ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, UNCOMPRESSED_TEXT, UNSENT_UNKNOWN_TEXT,
     damagedRowsText, lastPassText, lostCountText, megabytesOf, mendResultText, needsResetText, overReasonText, parseMegabytes,
-    sizeText, unsentLostText,
+    sizeText, sizeTextAtStart, unsentLostText,
 } from "./storage_words.js";
 
 /** @typedef {import('./storage_api.js').StorageReport} StorageReport */
@@ -67,8 +67,8 @@ function Counts({ report }) {
                         and {sizeText(counted.fileBytes)} of photos, recordings and other files.
                     </Text>
                     <Text>Of this, {sizeText(counted.floorBytes)} must stay on this device whatever the limit.</Text>
-                    <Text>{sizeText(counted.droppableBytes)} can be moved to vau.place now.</Text>
-                    {counted.unsentBytes > 0 && <Text>{sizeText(counted.unsentBytes)} is not on vau.place yet.</Text>}
+                    <Text>{sizeTextAtStart(counted.droppableBytes)} can be moved to vau.place now.</Text>
+                    {counted.unsentBytes > 0 && <Text>{sizeTextAtStart(counted.unsentBytes)} is not on vau.place yet.</Text>}
                     {!counted.unsentKnown && <Text>{UNSENT_UNKNOWN_TEXT}</Text>}
                 </>
             )}

@@ -19,7 +19,7 @@ import {
 } from "../src/ConfigPage/storage_api.js";
 import {
     ALL_SENT_TEXT, LOST_TEXT, MEMORY_TEXT, RESET_STEPS, RESET_WARNING, UNSENT_UNKNOWN_TEXT, damagedRowsText, mendResultText,
-    needsResetText, overReasonText, unsentLostText,
+    needsResetText, overReasonText, sizeText, sizeTextAtStart, unsentLostText,
 } from "../src/ConfigPage/storage_words.js";
 
 const MB = 1000 * 1000;
@@ -228,5 +228,17 @@ describe("Settings' storage section", () => {
     it("refuses an answer that is not a storage report", () => {
         expect(() => parseStorageReport({ counted: null })).toThrow("unexpected storage report");
         expect(parseStorageReport(workerReport({ counted: null })).counted).toBeUndefined();
+    });
+
+    it("never says 0 KB of a size that is not zero", () => {
+        expect(sizeText(0)).toBe("0 KB");
+        expect(sizeText(1)).toBe("under 1 KB");
+        expect(sizeText(499)).toBe("under 1 KB");
+        expect(sizeText(500)).toBe("1 KB");
+        expect(sizeText(850 * 1000)).toBe("850 KB");
+        expect(sizeText(4.2 * MB)).toBe("4.2 MB");
+        expect(sizeTextAtStart(120)).toBe("Under 1 KB");
+        expect(sizeTextAtStart(850 * 1000)).toBe("850 KB");
+        expect(unsentLostText(120)).toMatch(/^Under 1 KB that this browser saved is not on vau\.place yet/);
     });
 });
