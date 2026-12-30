@@ -2148,7 +2148,15 @@ What is built (`frontend/src/engine/keep_data.js`, `keep_words.js`,
   owner device. A field takes the link. The app cannot tell a wiped site
   from one never joined: the browser deletes every mark the app could keep,
   the starter's registry and the cache folder's grant included, so the
-  words cover both.
+  words cover both. Nor can it tell either from a page that can't see a
+  diary this device still holds elsewhere: Safari's Home Screen app, which
+  the table above recommends, keeps its data apart from the Safari page,
+  and so does another profile or browser. So the words never say that the
+  data is gone, only that the browser may have deleted it, and they say
+  plainly that if Volodyslav still holds the diary elsewhere on this
+  device, a new invitation link is opened here and no restore link is made
+  for that copy: the copy a restore link continues stops, and loses what
+  it had not sent to vau.place (review of Dec 30).
 
 Tests: `frontend/tests/keep_data.test.jsx`, and the Firefox and Chromium
 quota drives with the permission denied, prompted and allowed.

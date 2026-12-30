@@ -3,15 +3,19 @@ import React, { useState } from "react";
 /**
  * What a browser build shows where this browser holds no diary
  * (`docs/specs/skrynia-local-storage-limit.md`, "A browser may delete it all"): a
- * browser that was never joined, or one that deleted the site's data. The app cannot
- * tell the two apart, as such a browser deletes every mark it could have kept, so the
- * words cover both, with the steps and a field for the link.
+ * browser that was never joined, one that deleted the site's data, or a page that
+ * can't see a diary this device still holds elsewhere (an app on the Home Screen keeps
+ * its data apart from Safari's page, as do other profiles and browsers). The app cannot
+ * tell these apart, so the words cover each, and never say the data is gone for sure:
+ * a restore link made for a copy still in use would stop it and lose its unsent
+ * entries. With the steps and a field for the link.
  */
 
 export const NO_DIARY_WORDS = [
     "This browser holds no Volodyslav diary.",
-    "If you used Volodyslav in this browser before, the browser has deleted what Volodyslav kept here. Browsers may do that to free space when a site is not allowed to keep its data. Every entry that had reached vau.place is still there; one that had not is gone.",
-    "To start here, open the invitation link for this device. To load your diary into this browser again: on another of your owner devices, open the Devices page, and under “Add a device” name this browser and choose under “Continues” this browser, whose data was lost. Press “Make restore link”, then open that link here, or paste it below.",
+    "If you used Volodyslav in this browser before, the browser may have deleted what Volodyslav kept here. Browsers may do that to free space when a site is not allowed to keep its data. Every entry that had reached vau.place is still there; one that had not is gone.",
+    "Or your diary is still here on this device, kept where this page can't see it: an app on the Home Screen or the Dock keeps its data apart from the browser's page, and so does another profile or another browser. If Volodyslav still holds your diary there, keep using it there, and to use Volodyslav here as well, open a new invitation link here. Don't make a restore link for that copy: the copy a restore link continues stops working, and what it had not sent to vau.place is lost.",
+    "To start here, open the invitation link for this device. To load your diary into this browser again when its data was deleted: on another of your owner devices, open the Devices page, and under “Add a device” name this browser and choose under “Continues” this browser, whose data was lost. Press “Make restore link”, then open that link here, or paste it below.",
 ];
 
 /**

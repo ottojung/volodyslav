@@ -128,6 +128,15 @@ describe("a browser with no diary", () => {
         expect(join).toHaveBeenCalledWith("https://vau.place/a/volodyslav/#k=abc");
     });
 
+    test("never says the diary is gone for sure, and warns off a restore link for a copy still in use", () => {
+        const words = NO_DIARY_WORDS.join(" ");
+        expect(words).not.toMatch(/has deleted/);
+        expect(words).toMatch(/may have deleted/);
+        expect(words).toMatch(/Home Screen/);
+        expect(words).toMatch(/another profile or another browser/);
+        expect(words).toMatch(/open a new invitation link here\. Don't make a restore link for that copy/);
+    });
+
     test("a link that does not join says why", async () => {
         const join = jest.fn(async () => { throw new Error("the link has expired"); });
         const joined = jest.fn();
