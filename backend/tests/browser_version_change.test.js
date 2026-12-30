@@ -160,6 +160,10 @@ async function syncWithPeerAtOldRelease(engine) {
     const failed = await sync(engine).then(() => undefined, (error) => error);
     expect(isSyncMergeAggregateError(failed)).toBe(true);
     expect(String(failed.message)).toMatch(/declares a different database version than the receiver/);
+    // The page says it in plain words; the technical text stays in the details.
+    expect(failed.failures.map((/** @type {*} */ failure) => failure.plain)).toEqual([
+        expect.stringMatching(/^This device and .+ run different versions of Volodyslav; they sync again once both have updated\.$/),
+    ]);
 }
 
 /** Every entry the entry list shows. @param {*} engine */

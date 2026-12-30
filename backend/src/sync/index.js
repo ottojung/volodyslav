@@ -123,6 +123,39 @@ function describeErrorCauses(error) {
 }
 
 /**
+ * The failures of every merge aggregate in `error`'s causes, each with its plain words
+ * if it has them (`SyncMergeAggregateError`, a peer at another version).
+ * @param {unknown} error
+ * @returns {Array<string | undefined>}
+ */
+function mergeFailuresIn(error) {
+    if (error === null || typeof error !== "object") return [];
+    const failures = "name" in error && error.name === "SyncMergeAggregateError" && "failures" in error && Array.isArray(error.failures)
+        ? error.failures.map((/** @type {unknown} */ failure) => (failure !== null && typeof failure === "object" && "plain" in failure && typeof failure.plain === "string" ? failure.plain : undefined))
+        : [];
+    const inner = ["cause", "synchronizeCause", "reopenCause"].map((name) => (name in error ? Reflect.get(error, name) : undefined));
+    const errors = "errors" in error && Array.isArray(error.errors) ? error.errors : [];
+    return [...failures, ...[...inner, ...errors].flatMap(mergeFailuresIn)];
+}
+
+/**
+ * The words the page shows first: in plain words where every failure has them, such as
+ * devices at another version, and otherwise the technical text, which the details keep
+ * in either case.
+ * @param {unknown} error
+ * @param {string} technical
+ * @returns {string}
+ */
+function headline(error, technical) {
+    const failures = mergeFailuresIn(error);
+    const plain = failures.flatMap((words) => (words === undefined ? [] : [words]));
+    if (plain.length === 0) return technical;
+    const others = failures.length > plain.length || (isSynchronizeAllError(error) && error.errors.length > 1)
+        ? ["Something else failed too; see the details."] : [];
+    return [...new Set(plain), ...others].join("\n");
+}
+
+/**
  * @param {unknown} error
  * @returns {SyncErrorResponse}
  */
@@ -134,14 +167,14 @@ function makeSyncErrorResponse(error) {
             causes: describeErrorCauses(entry.cause),
         }));
         return {
-            message: `Sync failed: ${details.map((entry) => entry.message).join("; ")}`,
+            message: headline(error, `Sync failed: ${details.map((entry) => entry.message).join("; ")}`),
             details,
         };
     }
 
     const message = error instanceof Error ? error.message : String(error);
     return {
-        message: `Sync failed: ${message}`,
+        message: headline(error, `Sync failed: ${message}`),
         details: [
             {
                 name: error instanceof Error ? error.name : "Error",
@@ -322,6 +355,7 @@ async function _synchronizeAllUnlocked(capabilities, options, onStepComplete) {
 }
 
 module.exports = {
+    makeSyncErrorResponse,
     synchronizeAll,
     synchronizeAllExclusiveProcess,
     isSynchronizeAllError,

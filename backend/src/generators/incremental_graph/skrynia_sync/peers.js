@@ -134,7 +134,26 @@ async function pinPeer(client, settings, store, device) {
     return { device, state, sha };
 }
 
+/**
+ * The name a device's registration gives it, as the Devices page shows it, or its
+ * folder's name when the registration can't be read or names none.
+ * @param {GrantClient} client
+ * @param {TransportSettings} settings
+ * @param {DeviceName} device
+ * @returns {Promise<string>}
+ */
+async function labelOf(client, settings, device) {
+    try {
+        const { value } = await client.get(skrynia.registrationKey(settings.root, device));
+        const label = fields(JSON.parse(skrynia.fromUtf8(value)))['label'];
+        return typeof label === 'string' && label !== '' ? label : device.name;
+    } catch {
+        return device.name;
+    }
+}
+
 module.exports = {
+    labelOf,
     listPeers,
     pinPeer,
     registeredWriter,

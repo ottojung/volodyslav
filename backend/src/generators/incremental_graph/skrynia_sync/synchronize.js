@@ -28,7 +28,8 @@ const {
     SyncMergeAggregateError,
 } = require('../database');
 const { publishLocalJournal } = require('./publish');
-const { listPeers, pinPeer } = require('./peers');
+const { labelOf, listPeers, pinPeer } = require('./peers');
+const { isJournalVersionCompatibilityError } = require('../journal');
 const { makePeerReader, isSegmentMissingError } = require('./peer_reader');
 const { openJoinedTransport } = require('./transport');
 const { claimRegistration } = require('./registration');
@@ -143,6 +144,23 @@ async function synchronizeSkryniaNoLock(capabilities, options) {
 }
 
 /**
+ * What a browser's page says, in plain words, of a peer it could not import because it
+ * runs another version; `undefined` for any other failure, and on a Node install, whose
+ * words stay as they were. The technical text stays in the failure's message.
+ * @param {SkryniaCapabilities} capabilities
+ * @param {import('../../../skrynia').GrantClient} client
+ * @param {import('../../../skrynia').TransportSettings} settings
+ * @param {import('../../../skrynia').DeviceName} device
+ * @param {unknown} error
+ * @returns {Promise<string | undefined>}
+ */
+async function plainWordsOf(capabilities, client, settings, device, error) {
+    if (capabilities.levelDatabase.databaseKind !== 'browser' || !isJournalVersionCompatibilityError(error)) return undefined;
+    const label = await labelOf(client, settings, device);
+    return `This device and ${label} run different versions of Volodyslav; they sync again once both have updated.`;
+}
+
+/**
  * @param {SkryniaCapabilities} capabilities
  * @param {SkryniaSyncOptions} options
  * @param {Awaited<ReturnType<typeof openJoinedTransport>>} transport - Closed when the pass ends.
@@ -152,7 +170,7 @@ async function synchronizeInPass(capabilities, options, transport) {
     const { store, settings, client } = transport;
     /** @type {{ rootDatabase: RootDatabase }} */
     const state = { rootDatabase: await getRootDatabase(capabilities) };
-    /** @type {Array<{ hostname: string, message: string }>} */
+    /** @type {Array<{ hostname: string, message: string, plain?: string | undefined }>} */
     const failures = [];
     try {
         if (!await carriesJournal(state.rootDatabase)) {
@@ -190,7 +208,11 @@ async function synchronizeInPass(capabilities, options, transport) {
                     break;
                 }
             } catch (error) {
-                failures.push({ hostname: device.name, message: error instanceof Error ? error.message : String(error) });
+                failures.push({
+                    hostname: device.name,
+                    message: error instanceof Error ? error.message : String(error),
+                    plain: await plainWordsOf(capabilities, client, settings, device, error),
+                });
                 capabilities.logger.logInfo({ device: device.name, error }, 'Failed to import peer; continuing with the others');
             }
         }

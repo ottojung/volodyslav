@@ -239,10 +239,12 @@ async function assertNoJournalState(hostname, storage, role) {
 /**
  * Thrown when one or more per-host merges fail. Contains per-host failure
  * records so callers can report exactly which hosts failed and which succeeded.
+ * A failure may carry `plain`, what the page says of it in plain words, such as a
+ * peer at another version (`skrynia_sync/synchronize.js`).
  */
 class SyncMergeAggregateError extends Error {
     /**
-     * @param {Array<{ hostname: string, message: string }>} failures
+     * @param {Array<{ hostname: string, message: string, plain?: string | undefined }>} failures
      */
     constructor(failures) {
         const lines = failures.map(f => `- ${f.hostname}: ${f.message}`).join('\n');
