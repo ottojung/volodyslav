@@ -236,8 +236,16 @@ a browser.
   (`clearReplicaLeftByFailedMigration` in `migration_checkpoint.js`): on a
   full storage that half-built copy is the very space the browser lacks,
   and the next try builds it afresh anyway. The clear is best-effort; one
-  the storage refuses is left for the next open, which clears a leftover
-  at another version than the active one, and opens as it is either way.
+  the storage refuses, or one a kill stopped (the tab closed), is left for
+  the next open by the data's build, which clears an inactive replica
+  that holds rows and is no faithful mirror (`replica_mirror.js`), at
+  whichever version: the half-built copy of a migration killed in its
+  first phase is still at the old version, as the new version is written
+  late, but its writes dropped the marker
+  (`browser_engine_open_leftover.test.js`). That loses nothing, as the
+  active replica holds every write and a staged synchronization makes a
+  replica that is no faithful mirror a whole copy anyway. The data's build
+  opens as it is either way.
   After the switch a
   browser clears the old version's replica (`cutOverMigration`, and at the
   next start

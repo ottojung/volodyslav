@@ -1559,12 +1559,14 @@ not on vau.place yet, so it is only as right as those two:
   which replaced it only when a peer had new records. So the next start of
   the engine finishes the cut-over: under the exclusive lock, a browser
   database at the running version clears an inactive replica that holds
-  rows, is no faithful mirror (`replica_mirror.js`) and is at another
-  version than the active one (`clearReplicaLeftByCutOver`,
-  `migration_checkpoint.js`). Nothing is lost, since a staged
-  synchronization makes such a replica a whole copy anyway. Test:
+  rows and is no faithful mirror (`replica_mirror.js`), at whichever
+  version (`clearReplicaLeftByCutOver`, `migration_checkpoint.js`): also
+  the half-built copy of a migration killed before its switch, which in
+  its first phase is still at the old version. Nothing is lost, since a
+  staged synchronization makes such a replica a whole copy anyway. Tests:
   `storage_limit_migration_cutover_crash.test.js` (a crash at each write
-  after the pointer moved).
+  after the pointer moved), `browser_engine_open_leftover.test.js` (a
+  kill before it).
 
 When the floor is above 90% of the limit, Settings says in plain words what
 must stay (the newest part of the history, the bookkeeping, what the app

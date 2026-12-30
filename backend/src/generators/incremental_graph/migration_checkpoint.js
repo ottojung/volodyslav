@@ -51,8 +51,7 @@ async function checkpointMigrationWhereKept(capabilities, rootDatabase, preMessa
  * key of it). It is no faithful mirror either, as the migration's writes dropped the
  * `mirror` marker, so a staged synchronization would replace it whole anyway
  * (`replica_catch_up.js`). A clear the storage refuses too is logged and left: the next
- * open clears the replica when it is at another version (`clearReplicaLeftByCutOver`),
- * and a staged synchronization replaces it otherwise.
+ * open clears it, as it is no faithful mirror (`clearReplicaLeftByCutOver`).
  * @param {CheckpointCapabilities} capabilities
  * @param {RootDatabase} rootDatabase
  * @param {import('./database/root_database').ReplicaName} activeBefore - The active replica when the migration began.
@@ -110,17 +109,19 @@ async function replicaHoldsRows(rootDatabase, name) {
 }
 
 /**
- * Clear the replica a browser migration's cutover left behind, when the cutover stopped
- * after the pointer moved and before that replica was cleared (`cutOverMigration`). Such
- * a replica holds rows, is not the faithful mirror of anything (the pointer move dropped
- * its marker), and is at another version than the active replica. Until it is cleared it
- * holds a second copy of the data, and its rows, at a version no published state names,
- * keep every value they name from being dropped (`value_cache/synced.js`). Clearing it
- * loses nothing: a staged synchronization makes a replica that is no faithful mirror a
- * whole copy of the active one anyway (`replica_catch_up.js`). The caller holds the
- * exclusive lock, as an engine's start does. The same holds for the half-built target of a
- * migration that a crash stopped before its switch, once it holds another version than
- * the active replica. A Node database keeps its inactive replica.
+ * Clear the inactive replica of a browser database when it holds rows and is no faithful
+ * mirror (`replica_mirror.js`): what a migration's cutover left behind when it stopped
+ * after the pointer moved and before that replica was cleared (`cutOverMigration`; the
+ * pointer move dropped its marker), and the half-built target of a migration that a
+ * crash stopped before its switch, at whichever version its first phase had written
+ * (the migration's writes dropped the marker). Until it is cleared it holds a second
+ * copy of the data, or part of one, and its rows keep every value they name from being
+ * dropped (`value_cache/synced.js`). Clearing it loses nothing: the active replica
+ * holds every write, and a staged synchronization makes a replica that is no faithful
+ * mirror a whole copy of the active one anyway (`replica_catch_up.js`), so the only
+ * inactive replica whose rows are ever used again, the faithful mirror the pointer last
+ * left, is kept. The caller holds the exclusive lock, as an engine's start does. A Node
+ * database keeps its inactive replica.
  *
  * The clear is best-effort: a browser whose storage is full may refuse it, and the data's
  * own build then opens as it is, with the replica left for the next open to clear, as
@@ -134,9 +135,6 @@ async function clearReplicaLeftByCutOver(capabilities, rootDatabase) {
     if (capabilities.levelDatabase.databaseKind !== 'browser') return false;
     if (await rootDatabase.inactiveReplicaIsFaithful()) return false;
     const inactive = rootDatabase.otherReplicaName();
-    const inactiveVersion = await rootDatabase.schemaStorageForReplica(inactive).global.get('version');
-    const activeVersion = await rootDatabase.getSchemaStorage().global.get('version');
-    if (inactiveVersion === activeVersion) return false;
     if (!(await replicaHoldsRows(rootDatabase, inactive))) return false;
     try {
         await rootDatabase.clearReplicaStorage(inactive);
