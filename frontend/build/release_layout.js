@@ -37,6 +37,42 @@ function styleSheetsOf(bundle, fileName, seen) {
 }
 
 /**
+ * The code an entry runs, its own and that of the chunks it imports.
+ * @param {Record<string, import('rollup').OutputAsset | import('rollup').OutputChunk>} bundle
+ * @param {string} fileName
+ * @param {Set<string>} seen
+ * @returns {string}
+ */
+function codeOf(bundle, fileName, seen) {
+    const chunk = bundle[fileName];
+    if (seen.has(fileName) || chunk === undefined || chunk.type !== "chunk") return "";
+    seen.add(fileName);
+    return [chunk.code, ...chunk.imports.map((imported) => codeOf(bundle, imported, seen))].join("\n");
+}
+
+/**
+ * Why the build's constant `globalThis.VOLODYSLAV_BUILD` was not substituted where it
+ * is needed, or `undefined` when it was: every chunk, the engine worker's included, must
+ * have it replaced by its value, and each entry's code must hold the build's version,
+ * as an engine that read no version would answer the wrong one
+ * (`docs/specs/skrynia-browser-runtime.md`, "Builds side by side").
+ * @param {Record<string, import('rollup').OutputAsset | import('rollup').OutputChunk>} bundle
+ * @param {string} version
+ * @param {Array<string>} entries - The file names of the entries.
+ * @returns {string | undefined}
+ */
+export function unsubstitutedBuildConstant(bundle, version, entries) {
+    if (version === "") return "the browser build has no version";
+    for (const file of Object.values(bundle)) {
+        if (file.type === "chunk" && file.code.includes("VOLODYSLAV_BUILD")) return `${file.fileName} still reads VOLODYSLAV_BUILD`;
+    }
+    for (const fileName of entries) {
+        if (!codeOf(bundle, fileName, new Set()).includes(version)) return `${fileName} does not hold the build's version ${version}`;
+    }
+    return undefined;
+}
+
+/**
  * @param {{ version: string, appRoot: string, outRoot: string, starterDir: string, publicDir: string, manifest: object }} options
  * @returns {import('vite').Plugin}
  */
@@ -55,7 +91,10 @@ export function releaseLayout(options) {
             const entry = (name) => Object.values(bundle).find((file) => file.type === "chunk" && file.isEntry && file.name === name);
             const boot = entry("boot");
             const main = entry("main");
-            if (boot === undefined || main === undefined) this.error("the browser build needs its boot and main entries");
+            const engine = entry("engine");
+            if (boot === undefined || main === undefined || engine === undefined) this.error("the browser build needs its boot, main and engine entries");
+            const unsubstituted = unsubstitutedBuildConstant(bundle, options.version, [boot.fileName, main.fileName, engine.fileName]);
+            if (unsubstituted !== undefined) this.error(unsubstituted);
             described = {
                 contract: 1,
                 version: options.version,

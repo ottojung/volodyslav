@@ -337,6 +337,11 @@ The details follow.
   A new build is downloaded beside the old one; nothing is replaced. The
   release tree (`frontend/build/release_layout.js`): the starter at the app
   root, a root `build.json` naming the newest build, and the `b/` folders.
+  The build fails when any chunk, the engine worker's included, still
+  reads `globalThis.VOLODYSLAV_BUILD`, or when an entry (`boot`, `main`,
+  the engine worker) holds no version, so a build whose constant was not
+  substituted, whose engine would answer no version, is never released
+  (`unsubstitutedBuildConstant` in `release_layout.js`).
 - **The starter** belongs to no build and never touches the data: the page
   `index.html` with `starter.js`, `choose.js` (its choices, with no input or
   output of their own), `registry.js` (Cache Storage), `mount.js` (the
@@ -473,7 +478,13 @@ The details follow.
   mutations.", and takes writes again after it (a probe on Firefox ESR 128,
   Dec 30: the test round's saves and lists that answered 500 after an
   update under a near-full limit were these); that counts as the same
-  refusal. The engine knows each also as the cause of another error, a
+  refusal. Firefox refuses so also where it lets the site read its
+  storage but not write it at all (storage blocked, not full), as at a
+  database's open. The engine does not tell the two apart, as that would
+  need a second look at the storage's usage at every refusal, so the page
+  then says that the storage is full: the wrong cause, but no wrong step,
+  as nothing saved is lost either way and freeing space harms nothing
+  (review of Dec 30). The engine knows each also as the cause of another error, a
   failed file write, create, copy, append or move included, as each keeps
   what the file system failed with as its cause
   (`backend/src/storage_full.js`, `backend/src/filesystem/`).
