@@ -2,8 +2,8 @@
  * A new release of the browser app starting on a database of the old one
  * (`docs/specs/skrynia-browser-runtime.md`, "Installing and updating the app").
  *
- * The browser build writes its release into the `VERSION` file the engine reads, so a
- * new build is a new version, and its first start runs the version migration. A browser
+ * A browser build carries its release as a constant the engine reads (`version.js`), so
+ * a new build is a new version, and its first start runs the version migration. A browser
  * has no Git: here every program call fails as the browser's `child_process` shim makes
  * it fail, so the migration runs exactly as in a browser. Two browsers save entries and
  * synchronize; each one then restarts with a new release, and every entry, value and
@@ -32,9 +32,6 @@ const { fromMinutes } = require("../src/datetime/duration");
 const { joinHost, makeSkryniaWorld } = require("./skrynia_helpers");
 
 jest.setTimeout(600000);
-
-/** Where the engine reads its release (`version.js`), inside the virtual file system. */
-const VERSION_FILE = realPath.resolve(__dirname, "..", "..", "VERSION");
 
 /** What the browser's `child_process` shim does to every program call. */
 const NO_PROGRAMS = unavailable.execFile;
@@ -87,10 +84,8 @@ async function start(world, browser, version) {
     stubLogger(capabilities);
     stubDatetime(capabilities);
     if (browser.now !== undefined) capabilities.datetime.setDateTime(browser.now);
-    const engine = { browser, capabilities, vfs, app: express() };
+    const engine = { browser, capabilities, vfs, app: express(), version };
     switchTo(engine);
-    await vfs.promises.mkdir(realPath.dirname(VERSION_FILE), { recursive: true });
-    await vfs.promises.writeFile(VERSION_FILE, version);
     if (browser.joined === true) {
         capabilities.grantTransport = world.store.transport;
     } else {
@@ -104,9 +99,14 @@ async function start(world, browser, version) {
     return engine;
 }
 
-/** @param {*} engine */
+/**
+ * Make `engine` the running one: its virtual file system is `fs`, and its release is the
+ * build's constant `version.js` reads.
+ * @param {*} engine
+ */
 function switchTo(engine) {
     fsShim.holder.current = engine.vfs;
+    globalThis.VOLODYSLAV_BUILD = { browserOnly: true, version: engine.version };
     return engine;
 }
 

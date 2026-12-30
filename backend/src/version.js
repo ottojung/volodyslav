@@ -32,10 +32,28 @@ async function getVersionFromPackageJson(capabilities) {
 }
 
 /**
+ * The release of a browser-only build: a constant the build carries
+ * (`frontend/vite.config.js`), so the running build's version is its own and never read
+ * from the virtual file system all browser builds share
+ * (`docs/specs/skrynia-browser-runtime.md`, "An update is one switch"). A Node
+ * installation has no such constant, and reads its VERSION file or `git describe`.
+ * @returns {string | undefined}
+ */
+function browserBuildVersion() {
+    const build = globalThis.VOLODYSLAV_BUILD;
+    return build !== undefined && build.browserOnly ? build.version : undefined;
+}
+
+/**
  * @param {Capabilities} capabilities
  * @returns {Promise<string>}
  */
 async function getVersion(capabilities) {
+    const browserVersion = browserBuildVersion();
+    if (browserVersion !== undefined) {
+        return browserVersion;
+    }
+
     // First, try to read version from VERSION file (for installed versions)
     const versionFilePath = path.join(__dirname, '..', '..', 'VERSION');
     try {

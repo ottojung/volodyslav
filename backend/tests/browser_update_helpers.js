@@ -3,7 +3,8 @@
  * (`docs/specs/skrynia-browser-runtime.md`, "Installing and updating the app").
  *
  * A browser's stored state (its virtual file system and its Level databases) outlives
- * every start of its engine; each start is a worker of one release, with its `VERSION`.
+ * every start of its engine; each start is a worker of one release, whose version is a
+ * constant of that build (`version.js`), set here as the build sets it.
  * As in `browser_version_change.test.js`, every program call fails as the browser's
  * `child_process` shim makes it fail. A test file mocks `fs`, `express` and `multer`
  * with the browser shims before it requires this file.
@@ -13,7 +14,7 @@ const realFs = jest.requireActual("fs");
 const realPath = require("path");
 const os = require("os");
 const express = require("express");
-const { openHost, writeRelease } = require("../src/browser/host");
+const { openHost } = require("../src/browser/host");
 const { fs: fsShim, unavailable } = require("../src/browser/shims");
 const { GrantTransportError } = require("../src/skrynia/errors");
 const { getMockedRootCapabilities } = require("./spies");
@@ -25,9 +26,6 @@ const { defaultGraphMergeOf } = require("../src/generators/interface");
 const { ENTRY_SAVE_READS } = require("../src/entry");
 const { fromDays, fromMinutes } = require("../src/datetime/duration");
 const { joinHost } = require("./skrynia_helpers");
-
-/** Where the engine reads its release (`version.js`), inside the virtual file system. */
-const VERSION_FILE = realPath.resolve(__dirname, "..", "..", "VERSION");
 
 /** What the browser's `child_process` shim does to every program call. */
 const NO_PROGRAMS = unavailable.execFile;
@@ -45,17 +43,44 @@ function quotaExceeded() {
 
 /**
  * A browser's stored state; with `full` set, its storage refuses every write, as a
- * browser's whose quota is used up does.
+ * browser's whose quota is used up does; with `full` at `{ addingMoreThan: bytes }`,
+ * as a browser's that is nearly full, it refuses every write whose puts add more than
+ * that many bytes, and lets smaller ones and deletes through.
  * @param {string} label
  */
 function makeBrowserStorage(label) {
     return { label, levels: realFs.mkdtempSync(realPath.join(os.tmpdir(), "vy-atomic-")), fsStore: new Map(), now: undefined, joined: false, full: false };
 }
 
-/** @param {*} engine */
+/**
+ * Make `engine` the running one: its virtual file system is `fs`, and its release is the
+ * build's constant `version.js` reads.
+ * @param {*} engine
+ */
 function switchTo(engine) {
     fsShim.holder.current = engine.vfs;
+    globalThis.VOLODYSLAV_BUILD = { browserOnly: true, version: engine.version };
     return engine;
+}
+
+/** @param {unknown} value */
+function sizeOf(value) {
+    if (value instanceof Uint8Array) return value.byteLength;
+    return typeof value === "string" ? value.length : JSON.stringify(value ?? null).length;
+}
+
+/**
+ * Whether `browser` refuses the write `method` with `args`.
+ * @param {*} browser
+ * @param {string} method
+ * @param {Array<*>} args
+ */
+function refuses(browser, method, args) {
+    const full = browser.full;
+    if (full === null || typeof full !== "object") return full === true;
+    const puts = method === "put" ? [{ key: args[0], value: args[1] }]
+        : method === "batch" && Array.isArray(args[0]) ? args[0].filter((op) => op.type === "put") : [];
+    return puts.reduce((bytes, op) => bytes + sizeOf(op.key) + sizeOf(op.value), 0) > full.addingMoreThan;
 }
 
 /**
@@ -69,7 +94,7 @@ function refuseWritesWhenFull(capabilities, browser) {
         const level = initialize(databasePath);
         for (const method of ["batch", "put", "del", "clear"]) {
             const original = level[method].bind(level);
-            level[method] = (/** @type {Array<*>} */ ...args) => (browser.full ? Promise.reject(quotaExceeded()) : original(...args));
+            level[method] = (/** @type {Array<*>} */ ...args) => (refuses(browser, method, args) ? Promise.reject(quotaExceeded()) : original(...args));
         }
         return level;
     };
@@ -90,7 +115,7 @@ async function start(world, browser, version) {
             open: async () => {},
             get: async (key) => fsStore.get(key),
             batch: async (operations) => {
-                if (browser.full) throw quotaExceeded();
+                if (refuses(browser, "batch", [operations])) throw quotaExceeded();
                 for (const op of operations) {
                     if (op.type === "put") fsStore.set(op.key, op.value);
                     else fsStore.delete(op.key);
@@ -119,15 +144,11 @@ async function start(world, browser, version) {
     stubDatetime(capabilities);
     if (browser.now !== undefined) capabilities.datetime.setDateTime(browser.now);
     accessTimes.accessTimesOf(capabilities);
-    // As the worker does (`frontend/src/engine/worker.js`), the release is written only
-    // once the open decision is to open or migrate, and only when it names another one:
-    // pass `engine.prepare` as `beforeOpen`.
+    // As the worker does (`frontend/src/engine/worker.js`), what the engine keeps outside
+    // the database is set up only once the open decision is to open or migrate: pass
+    // `engine.prepare` as `beforeOpen`. Its release needs no write.
     const prepare = async () => {
         switchTo(engine);
-        if (!(await vfs.promises.stat(realPath.dirname(VERSION_FILE)).then(() => true, () => false))) {
-            await vfs.promises.mkdir(realPath.dirname(VERSION_FILE), { recursive: true });
-        }
-        await writeRelease(vfs, VERSION_FILE, version);
     };
     const engine = { browser, capabilities, vfs, app: express(), version, prepare };
     switchTo(engine);

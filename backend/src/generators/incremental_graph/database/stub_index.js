@@ -7,7 +7,7 @@
  * The index is part of the count's own bookkeeping, in the uncounted `storage`
  * sublevel: `storage/stub|<key>` holds the hash that the stub row at raw key `<key>`
  * names, written in the same batch as the row, and `storage/stubs-indexed` holds the
- * app version that last checked the index against the rows. In memory it is shared,
+ * app version that last mended the index after checking it against the rows. In memory it is shared,
  * like the count, by every open root database of one location
  * (`StoredBytesState.stubs`), together with how many rows name each hash
  * (`StoredBytesState.blobRefs`). A blob that a stub names is referenced whether its
@@ -268,15 +268,21 @@ async function rebuildStubIndex(db, rawBatch, state, version) {
             operations.push({ type: 'put', key: stubIndexKeyFor(rawKey), value: sha256, keyEncoding: 'utf8', valueEncoding: 'utf8' });
         }
     }
-    for (let start = 0; start < operations.length; start += INDEX_BATCH_SIZE) {
-        await rawBatch(operations.slice(start, start + INDEX_BATCH_SIZE));
-    }
-    let marked = false;
-    for await (const [key, value] of rawRows(db, { gte: STUBS_INDEXED_KEY, lte: STUBS_INDEXED_KEY })) {
-        if (key === STUBS_INDEXED_KEY && storedText(value) === version) marked = true;
-    }
-    if (!marked) {
-        await rawBatch([{ type: 'put', key: STUBS_INDEXED_KEY, value: version, keyEncoding: 'utf8', valueEncoding: 'utf8' }]);
+    // An index that matches the rows is left as it is, mark included: opening a database
+    // writes nothing then, so the build of the data's version opens also when the
+    // browser's storage is full, whichever build opened it last
+    // (`docs/specs/skrynia-browser-runtime.md`, "An update is one switch").
+    if (operations.length > 0) {
+        for (let start = 0; start < operations.length; start += INDEX_BATCH_SIZE) {
+            await rawBatch(operations.slice(start, start + INDEX_BATCH_SIZE));
+        }
+        let marked = false;
+        for await (const [key, value] of rawRows(db, { gte: STUBS_INDEXED_KEY, lte: STUBS_INDEXED_KEY })) {
+            if (key === STUBS_INDEXED_KEY && storedText(value) === version) marked = true;
+        }
+        if (!marked) {
+            await rawBatch([{ type: 'put', key: STUBS_INDEXED_KEY, value: version, keyEncoding: 'utf8', valueEncoding: 'utf8' }]);
+        }
     }
     state.stubs.clear();
     state.blobRefs.clear();

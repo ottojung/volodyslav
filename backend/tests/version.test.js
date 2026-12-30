@@ -88,4 +88,36 @@ describe("GET /api/version", () => {
         expect(res.body).toEqual({ version: "0.1.0" });
         expect(capabilities.git.call).toHaveBeenCalled();
     });
+
+    describe("in a browser-only build", () => {
+        afterEach(() => { delete globalThis.VOLODYSLAV_BUILD; });
+
+        it("answers the build's own constant, reading no file and running no program", async () => {
+            const capabilities = getTestCapabilities();
+            capabilities.git.call = jest.fn();
+            capabilities.checker.instantiate = jest.fn().mockResolvedValue({ path: "/tmp/VERSION" });
+            capabilities.reader.readFileAsText = jest.fn().mockResolvedValue("another-release\n");
+            globalThis.VOLODYSLAV_BUILD = { browserOnly: true, version: "v0.1.0-7-gabcdef1" };
+
+            const app = await makeApp(capabilities);
+            const res = await request(app).get("/api/version");
+
+            expect(res.body).toEqual({ version: "v0.1.0-7-gabcdef1" });
+            expect(capabilities.reader.readFileAsText).not.toHaveBeenCalledWith("/tmp/VERSION");
+            expect(capabilities.git.call).not.toHaveBeenCalled();
+        });
+
+        it("reads the VERSION file as before when the constant is not a browser-only build's", async () => {
+            const capabilities = getTestCapabilities();
+            capabilities.git.call = jest.fn();
+            capabilities.checker.instantiate = jest.fn().mockResolvedValue({ path: "/tmp/VERSION" });
+            capabilities.reader.readFileAsText = jest.fn().mockResolvedValue("1.2.3\n");
+            globalThis.VOLODYSLAV_BUILD = { browserOnly: false, version: "" };
+
+            const app = await makeApp(capabilities);
+            const res = await request(app).get("/api/version");
+
+            expect(res.body).toEqual({ version: "1.2.3" });
+        });
+    });
 });

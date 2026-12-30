@@ -12,9 +12,10 @@
  *   active one, untouched, and it answers `stayed` with the reason;
  * - any other version: it answers `stayed` and writes nothing.
  * After `stayed` the starter starts the build of the stored version instead. Only once
- * it is to open or migrate does it call `beforeOpen`, which writes what the engine
- * keeps outside the database (its `VERSION` file, its log), so an engine that stays
- * away writes nothing anywhere.
+ * it is to open or migrate does it call `beforeOpen`, which sets up what the engine
+ * keeps outside the database (its log), so an engine that stays away writes nothing
+ * anywhere. Its own version is a constant of its build (`version.js`), so opening the
+ * data's build needs no write of its own.
  */
 
 const generators = require("../generators");
@@ -107,8 +108,8 @@ async function openOrStay(capabilities, options) {
         return { status: "stayed", storedVersion: stored.version, reason: "needs-vau-place", detail: "vau.place cannot be reached" };
     }
     try {
-        // Writing what the engine keeps outside the database may fail too, a full
-        // storage's refusal for one: the database is then untouched.
+        // Setting up what the engine keeps outside the database may fail too: the
+        // database is then untouched.
         await options.beforeOpen();
         await capabilities.interface.ensureInitialized();
         return { status: "open" };

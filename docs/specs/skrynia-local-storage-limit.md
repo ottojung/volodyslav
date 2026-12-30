@@ -601,7 +601,7 @@ puts the blob back, because the hook always adds it.
 **Which blob each row names (built after the test round of Dec 27,
 `database/stub_index.js`).** The hook also keeps an index of which hash each
 stub row names: `storage/stub|<row key>` holds the hash, written in the batch
-that writes the row, and `storage/stubs-indexed` says it was checked (below).
+that writes the row, and `storage/stubs-indexed` says it was mended (below).
 In memory it is shared like the count, with the number of rows naming each
 hash. A put or delete of a `values` row moves the row's name; a stub copied
 as a row (the replica catch-up, a migration's carry) is a name too. When a
@@ -616,8 +616,11 @@ names. The index rows are bookkeeping in `storage` and not counted, about
 the recorded sizes do per large row. The index rows are never trusted on
 their own: every open that loads the count (the first open of the database
 in a process) checks them against one scan of the `values` rows and mends
-what differs, and `storage/stubs-indexed` holds the app version that checked
-them last. A wrong index deletes a blob a row still names: the test round
+what differs, and `storage/stubs-indexed` holds the app version that mended
+them last. An index that matches is left as it is, so an open writes
+nothing then, and the data's own build opens on a full storage
+([skrynia-browser-runtime.md](skrynia-browser-runtime.md), "An update is
+one switch"). A wrong index deletes a blob a row still names: the test round
 of Dec 27 lost a value that way, on test data, after an index row went
 missing and after a stub row was written without one, as an older version
 would (a rollback, or the older version's migration); a crash between a range clear and the batch after it

@@ -34,9 +34,10 @@ const STORAGE_TICK_MS = 60 * 1000;
 /** @typedef {ReturnType<typeof generators.makeDefaultStorageLimitSchedule>} StorageLimitSchedule */
 
 /**
- * `prepare` writes what the engine keeps outside the database, its `VERSION` file and
- * its log, in the virtual file system all builds share; it runs only once the open
- * decision is to open or migrate (`engine_open.js`).
+ * `prepare` sets up what the engine keeps outside the database, its log, in the virtual
+ * file system all builds share; it runs only once the open decision is to open or migrate
+ * (`engine_open.js`). The engine's release is this build's constant (`version.js`), never
+ * a file there, so no build's start writes what another build reads to know its version.
  * @typedef {{ app: App, capabilities: Capabilities, schedule: StorageLimitSchedule, prepare: () => Promise<void> }} Engine
  */
 
@@ -49,7 +50,7 @@ let opened;
  * @param {Record<string, string>} environment
  */
 async function open(environment) {
-    const { capabilities, vfs } = await host.openHost({
+    const { capabilities } = await host.openHost({
         openFsLevel: (name) => new BrowserLevel(name, { valueEncoding: "view" }),
         engineLevelLocation: (name) => name,
         dropLevel: (name) => BrowserLevel.destroy(name),
@@ -58,8 +59,6 @@ async function open(environment) {
         nowMillis: () => performance.timeOrigin + performance.now(),
     });
     const prepare = async () => {
-        // The engine reads its release from a VERSION file next to its sources.
-        await host.writeRelease(vfs, "/VERSION", globalThis.VOLODYSLAV_BUILD?.version ?? "");
         // The log is best-effort: a log that cannot be set up opens nothing less.
         await capabilities.logger.setup().catch(() => undefined);
     };

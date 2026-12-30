@@ -190,8 +190,10 @@ build. The Node server build is unchanged.
   answers element requests (photos, recordings) through the same tab.
 - **Joining**: opening an invitation link (`#k=...`) joins this browser,
   and the fragment is removed from the address bar.
-- **Version**: the build writes `VERSION` into the virtual file system from
-  `git describe` at build time, and lives in its own folder `b/<version>/`.
+- **Version**: the build carries its version, from `git describe` at build
+  time, as a constant (`VOLODYSLAV_BUILD`, which `backend/src/version.js`
+  reads in a browser build), and lives in its own folder `b/<version>/`.
+  No build keeps its version in the virtual file system all builds share.
 
 Known gaps on this branch: the AI keys are read from `localStorage`
 (`volodyslav-openai-key`, `volodyslav-gemini-key`) with no settings
@@ -224,7 +226,14 @@ a browser.
   migration itself: it builds the new version in the inactive replica and
   switches the replica pointer only once that replica is verified, so a
   failed or interrupted update leaves the old replica in use, and the old
-  build runs on it ("An update is one switch", below). After the switch a
+  build runs on it ("An update is one switch", below). One that fails
+  before its switch clears what it built in the inactive replica
+  (`clearReplicaLeftByFailedMigration` in `migration_checkpoint.js`): on a
+  full storage that half-built copy is the very space the browser lacks,
+  and the next try builds it afresh anyway. The clear is best-effort; one
+  the storage refuses is left for the next open, which clears a leftover
+  at another version than the active one, and opens as it is either way.
+  After the switch a
   browser clears the old version's replica (`cutOverMigration`, and at the
   next start
   `clearReplicaLeftByCutOver` when a crash stopped the cut-over before the
@@ -333,11 +342,10 @@ swapped if the update failed.
      the stored version (`backend/src/browser/engine_open.js`). Before it
      opened, the worker refuses every request, synchronization and timer, so
      nothing starts a migration by itself (`frontend/src/engine/worker.js`),
-     and only once it is to open or migrate does it write its `VERSION` file
-     and set up its log in the virtual file system all builds share. It
-     writes the `VERSION` file only when it names another release, so
-     opening the data's own build again writes nothing, and a log that can't
-     be set up stops nothing.
+     and only once it is to open or migrate does it set up its log in the
+     virtual file system all builds share; a log that can't be set up stops
+     nothing. Its own version is a constant of its build, so opening the
+     data's own build writes nothing, whatever an update tried before wrote.
   3. If the engine stays away, its worker dies, or the build's files are
      missing, the starter ends that worker and opens the build of the stored
      version, with nothing to migrate from. A build whose `build.json` is
@@ -400,9 +408,8 @@ swapped if the update failed.
   and don't clear this site's data to make room, as that deletes every
   entry not yet on vau.place. An engine that could not open for it answers
   so (`frontend/src/engine/boot.js`): when the data's own build could not
-  open, as opening it needed a write (its `VERSION` file named another
-  release, or the root database had to mend a mark after a migration that
-  stopped on the full storage), the page says that this browser's storage
+  open, as opening it needed a write (the root database had to mend a mark
+  after a migration that stopped on the full storage), the page says that this browser's storage
   is full and that nothing was lost, what to do, and "Try again". An
   update tried then fails before its switch (the old replica stays active), or goes through;
   either way the build that opens matches the stored version. An update is
@@ -469,9 +476,11 @@ swapped if the update failed.
   service worker, which replaced the build in place.
 - **The Node build is unchanged**: `frontend/src/sw.js` (workbox), the
   `VitePWA` setup and `registerSW` stay for it, and the engine's
-  `lifecycle.js`, `migration_runner.js` and `migration_checkpoint.js` are
-  untouched, so a Node install migrates at start with its Git checkpoint as
-  before.
+  `lifecycle.js`, `migration_runner.js` and the Node branches of
+  `migration_checkpoint.js` are untouched, so a Node install migrates at
+  start with its Git checkpoint as before. `version.js` reads a browser
+  build's constant only where one is set, which no Node install does, and
+  the stub index (`stub_index.js`) exists only in browser databases.
 - **Tests**: `browser_engine_open.test.js` (offline, and vau.place not
   answering: the new build stays and writes nothing, the old one opens and
   saves entries, also after reopening; online the update keeps every entry;
@@ -482,7 +491,12 @@ swapped if the update failed.
   away and changes nothing, and every entry is there once there is space),
   `browser_engine_open_crash.test.js` (a crash at every write of an update:
   the next start opens the stored version's build, every entry kept, and the
-  update goes through on its next try), `browser_update_cuts_over_once.test.js`,
+  update goes through on its next try),
+  `browser_update_failed_full.test.js` (the storage fills up halfway through
+  an update's migration: what it built is cleared, the old build opens with
+  no write, lists every entry, refuses a save in plain words, saves once
+  there is space; a build that stays away writes nothing on a full storage),
+  `browser_update_cuts_over_once.test.js`,
   and in the frontend `starter_choose`, `starter_registry`, `starter_sw`,
   `starter_page`, `starter_page_storage`, `UpdateCard` and `ScreenGuard`.
   The two-build headless-browser scenarios run outside the repository

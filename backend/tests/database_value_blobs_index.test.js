@@ -108,11 +108,11 @@ describe("the stub index of a browser database", () => {
         await first.db.batch([first.getSchemaStorage().values.putOp(ID, value)]);
         const location = first.db.location;
         const stub = (await rawRows(first)).get("!x!!values!" + ID);
-        const marker = (await rawRows(first)).get("!storage!stubs-indexed");
-        expect(marker).toBe(String(first.getVersion()));
+        // An index that matched the rows when it opened was left as it was, unmarked.
+        expect((await rawRows(first)).has("!storage!stubs-indexed")).toBe(false);
         await first.close();
-        // An older build knows no index: it writes the stub row as it is, and leaves the
-        // marker this version wrote. The Level capability opens the store with no hook.
+        // An older build knows no index: it writes the stub row as it is. The Level
+        // capability opens the store with no hook.
         const older = capabilities.levelDatabase.initialize(location);
         await older.open();
         await older.put("!y!!values!" + ID, stub, { keyEncoding: "utf8", valueEncoding: "utf8" });
