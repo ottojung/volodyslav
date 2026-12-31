@@ -188,7 +188,7 @@ describe("the starter's service worker", () => {
         expect(scope.clients.claim).toHaveBeenCalled();
     });
 
-    test("an element's request under api/ is answered by the tab that holds the engine's lock, not the first tab", async () => {
+    test("an element's request under api/ is asked of every tab, and answered by the one that runs the engine, not the first tab", async () => {
         const { scope, handlers } = sandbox();
         const asked = [];
         /** @param {string} id @param {boolean} runsEngine */
@@ -201,16 +201,16 @@ describe("the starter's service worker", () => {
         });
         /** @type {Record<string, *>} */
         const tabs = { "tab-elsewhere": tab("tab-elsewhere", false), "tab-engine": tab("tab-engine", true) };
-        scope.clients.get = async (/** @type {string} */ id) => tabs[id];
+        // Browsers give the clients of their lists of locks in ids no client matches.
+        scope.clients.get = async () => undefined;
         scope.clients.matchAll = async () => [tabs["tab-elsewhere"], tabs["tab-engine"]];
-        scope.navigator = { locks: { query: async () => ({ held: [{ name: "volodyslav-engine", mode: "exclusive", clientId: "tab-engine" }], pending: [] }) } };
         const answer = await fetchEvent(handlers.fetch, { url: SCOPE + "api/assets/x.jpg" });
-        expect(asked).toEqual(["tab-engine"]);
+        expect(asked).toEqual(["tab-elsewhere", "tab-engine"]);
         expect(answer.status).toBe(200);
         expect(answer.headers.get("content-type")).toBe("image/jpeg");
     });
 
-    test("with no tab running the engine, an element's request under api/ goes to the network", async () => {
+    test("with no tab of the app open, an element's request under api/ goes to the network", async () => {
         const { handlers } = sandbox();
         expect(textOf(await fetchEvent(handlers.fetch, { url: SCOPE + "api/assets/x.jpg" }))).toBe("network " + SCOPE + "api/assets/x.jpg");
     });

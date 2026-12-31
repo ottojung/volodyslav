@@ -209,10 +209,13 @@ build. The Node server build is unchanged.
   `fetch` so calls under `/api/` go to the worker
   (`frontend/src/engine/bridge.js`). A second tab is told the engine runs in
   another tab. The starter's service worker (`frontend/src/starter/sw.js`)
-  answers element requests (photos, recordings) through the tab that holds
-  the Web Lock `volodyslav-engine`, as the browser's list of locks
-  (`navigator.locks.query()`) names it; only where the browser names none,
-  through the tab the request came from, else the first tab.
+  answers element requests (photos, recordings) through the tab that runs
+  the engine: it asks every tab of the app, and only the tab that holds the
+  Web Lock `volodyslav-engine` and runs the engine answers
+  (`answerServiceWorker` in `bridge.js`), so a request from a second tab,
+  or a photo opened in a tab of its own, reaches it. (Chosen over the
+  browser's list of locks, `navigator.locks.query()`, whose client ids
+  Chromium gives in a form no client of `clients.matchAll()` has.)
 - **Joining**: opening an invitation link (`#k=...`) joins this browser,
   and the fragment is removed from the address bar once the link has
   opened. A join writes nothing until it has read and checked the

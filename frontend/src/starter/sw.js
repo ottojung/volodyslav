@@ -24,8 +24,6 @@
     const ENGINE_ANSWER_MILLIS = 30000;
     /** A build's file asked with this in its query goes to vau.place, past the build's cache. */
     const PAST_CACHE = "vy-past-cache";
-    /** The Web Lock the tab that runs the engine holds (`lock.js`). */
-    const ENGINE_LOCK = "volodyslav-engine";
 
     /** @param {ArrayBuffer} bytes @returns {Promise<string>} */
     const sha256Hex = async (bytes) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -55,42 +53,28 @@
     const isServiceWorker = (scope) => typeof scope === "object" && scope !== null && "registration" in scope && "skipWaiting" in scope;
 
     /**
-     * The tab that runs the engine: the one that holds the engine's Web Lock (`lock.js`),
-     * whichever tab or frame the request came from; only where the browser does not say
-     * who holds it, the tab the request came from, else the first tab.
-     * @param {ServiceWorkerGlobalScope} worker
-     * @param {string} clientId
-     * @returns {Promise<Client | undefined>}
-     */
-    const engineClient = async (worker, clientId) => {
-        const locks = await worker.navigator?.locks?.query?.().catch(() => undefined);
-        const holder = locks?.held?.find((lock) => lock.name === ENGINE_LOCK)?.clientId;
-        for (const id of [holder, clientId]) {
-            const client = id === undefined || id === "" ? undefined : await worker.clients.get(id);
-            if (client !== undefined) return client;
-        }
-        const windows = await worker.clients.matchAll({ type: "window" });
-        return windows[0];
-    };
-
-    /**
+     * Ask every tab of the app for an element's request: only the one that runs the
+     * engine answers (`frontend/src/engine/bridge.js`), as the engine runs in one tab at
+     * a time (the Web Lock, `lock.js`), so the request reaches it whichever tab or frame
+     * it came from, with no client id to match, which browsers do not give alike.
      * @param {ServiceWorkerGlobalScope} worker
      * @param {Request} request
-     * @param {string} clientId
      * @returns {Promise<Response>}
      */
-    const askEngine = async (worker, request, clientId) => {
-        const client = await engineClient(worker, clientId);
-        if (client === undefined) return fetch(request);
+    const askEngine = async (worker, request) => {
+        const windows = await worker.clients.matchAll({ type: "window", includeUncontrolled: true });
+        if (windows.length === 0) return fetch(request);
         /** @type {unknown} */
         const answer = await new Promise((resolve) => {
-            const channel = new MessageChannel();
             const timer = setTimeout(() => resolve(undefined), ENGINE_ANSWER_MILLIS);
-            channel.port1.onmessage = (event) => {
-                clearTimeout(timer);
-                resolve(event.data);
-            };
-            client.postMessage({ type: "volodyslav-engine-request", url: request.url }, [channel.port2]);
+            for (const client of windows) {
+                const channel = new MessageChannel();
+                channel.port1.onmessage = (event) => {
+                    clearTimeout(timer);
+                    resolve(event.data);
+                };
+                client.postMessage({ type: "volodyslav-engine-request", url: request.url }, [channel.port2]);
+            }
         });
         if (answer === null || typeof answer !== "object" || !("ok" in answer) || answer.ok !== true) {
             return new Response("The engine did not answer.", { status: 504 });
@@ -145,7 +129,7 @@
                 const version = decodeURIComponent(rest.split("/")[1] ?? "");
                 event.respondWith(cachedOrFetched("vy-build-" + version, url.origin + url.pathname, request));
             } else if (rest.startsWith("api/")) {
-                event.respondWith(askEngine(worker, request, event.clientId || event.resultingClientId));
+                event.respondWith(askEngine(worker, request));
             } else if (request.mode === "navigate") {
                 event.respondWith(cachedOrFetched(STARTER_CACHE, new URL("index.html", root).href, request));
             } else if (Object.prototype.hasOwnProperty.call(STARTER_FILES, rest)) {
