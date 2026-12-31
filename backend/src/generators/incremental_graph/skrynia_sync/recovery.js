@@ -13,6 +13,10 @@
  * Continuation safety holds because the old folder's tokens were revoked before the
  * restore link was made, so the old state is frozen and never moved backwards, and the
  * writer continues in exactly one new folder.
+ *
+ * The version the old folder's data is at is read first (`restoreLinkVersion`), so a
+ * browser build of another version leaves the restore to that version's build, which
+ * computes the restored database with its own code (`version_gate.js`).
  */
 
 const skrynia = require('../../../skrynia');
@@ -20,7 +24,7 @@ const { makeInstallationRecoverySource } = require('../journal_recovery_source')
 const { snapshotFromHeldRecords } = require('../journal_git_recovery');
 const { makePeerReader } = require('./peer_reader');
 const { readAllRecords } = require('./records');
-const { openJoinedTransport } = require('./transport');
+const { isSkryniaTransportSelected, openJoinedTransport } = require('./transport');
 const { claimRegistration } = require('./registration');
 
 /** @typedef {import('./synchronize').SkryniaCapabilities} SkryniaCapabilities */
@@ -64,6 +68,33 @@ function skryniaInstallationRecoverySource(capabilities, mergeOf) {
     });
 }
 
+/**
+ * The version of the data a restore link brings: the database version of the folder
+ * this installation continues, read from vau.place; `undefined` for an installation
+ * that has not joined, or whose invitation continues no folder, or whose old folder has
+ * no state. Only an installation whose database was not yet restored asks, as the
+ * folder it continues stays named in its settings.
+ * @param {SkryniaCapabilities} capabilities
+ * @returns {Promise<string | undefined>}
+ */
+async function restoreLinkVersion(capabilities) {
+    if (!(await isSkryniaTransportSelected(capabilities))) return undefined;
+    const { store, settings, client } = await openJoinedTransport(capabilities);
+    try {
+        if (settings.restoreFrom === undefined) return undefined;
+        try {
+            const { value } = await client.get(skrynia.stateKey(settings.root, settings.restoreFrom));
+            return skrynia.parseDeviceState(value).databaseVersion;
+        } catch (error) {
+            if (skrynia.isRefusal(error, 'object_not_found')) return undefined;
+            throw error;
+        }
+    } finally {
+        await store.close();
+    }
+}
+
 module.exports = {
+    restoreLinkVersion,
     skryniaInstallationRecoverySource,
 };

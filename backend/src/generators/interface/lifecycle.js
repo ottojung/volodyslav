@@ -33,7 +33,6 @@ const {
     isDatabaseBehindCheckpointError,
     liveDatabaseIsEmpty,
     moveDirectoryAside,
-    gitInstallationRecoverySource,
     gitCanonicalBootstrapSource,
     queryInstallationRecovery,
     restoreAbsentFrom,
@@ -45,7 +44,7 @@ const {
     skryniaSync,
     valueCache,
 } = require("../incremental_graph");
-const { synchronizeThroughSelectedTransport } = require('./transport_selection');
+const { selectedInstallationRecoverySource, synchronizeThroughSelectedTransport } = require('./transport_selection');
 const { createDefaultGraphDefinition, defaultGraphMergeOf } = require("./default_graph");
 const { makeSynchronizeDatabaseError, makeUnresolvedCanonicalBootstrapError } = require("./errors");
 const { config, diarySummary, ontology } = require("../individual");
@@ -154,9 +153,7 @@ async function internalEnsureInitializedNoLock(interfaceInstance, options) {
  */
 async function internalBootstrap(capabilities, liveDbPath) {
     const mergeOf = defaultGraphMergeOf(capabilities);
-    const source = await skryniaSync.isSkryniaTransportSelected(capabilities)
-        ? skryniaSync.skryniaInstallationRecoverySource(capabilities, mergeOf)
-        : gitInstallationRecoverySource(capabilities, mergeOf);
+    const source = await selectedInstallationRecoverySource(capabilities, mergeOf);
     if (source instanceof Error) {
         throw source;
     }

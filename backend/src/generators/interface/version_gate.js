@@ -6,9 +6,14 @@
  * after it opened, as a restore link's data does, is left as it is, and the starter
  * then opens the data's own build or runs the update. A Node installation migrates at
  * start, as before.
+ *
+ * Data a restore link brings at another version is not even restored by this build:
+ * restoring computes the database with the build's own merge rules and storage code, so
+ * only the build of that version restores it, and this build then updates it if it may.
  */
 
-const { versionToString } = require("../incremental_graph");
+const { skryniaSync, versionToString } = require("../incremental_graph");
+const { getVersion } = require("../../version");
 
 /** @typedef {import('./types').GeneratorsCapabilities} GeneratorsCapabilities */
 /** @typedef {import('../incremental_graph/database/root_database').RootDatabase} RootDatabase */
@@ -53,7 +58,22 @@ async function refuseUnaskedBrowserMigration(capabilities, database, migrateFrom
     throw new OtherVersionError(stored, own);
 }
 
+/**
+ * Refuse, in a browser, to restore a restore link's data at another version than this
+ * build's, before anything is written: the starter then opens the build of that version
+ * (`backend/src/browser/engine_open.js`). A Node installation reads nothing here.
+ * @param {GeneratorsCapabilities} capabilities
+ */
+async function refuseBrowserRestoreAtOtherVersion(capabilities) {
+    if (capabilities.levelDatabase?.databaseKind !== "browser") return;
+    const stored = await skryniaSync.restoreLinkVersion(capabilities);
+    if (stored === undefined) return;
+    const own = await getVersion(capabilities);
+    if (stored !== own) throw new OtherVersionError(stored, own);
+}
+
 module.exports = {
     isOtherVersionError,
+    refuseBrowserRestoreAtOtherVersion,
     refuseUnaskedBrowserMigration,
 };

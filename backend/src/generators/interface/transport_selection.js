@@ -5,6 +5,7 @@
 /** @typedef {import('./types').GeneratorsCapabilities} GeneratorsCapabilities */
 
 const {
+    gitInstallationRecoverySource,
     synchronizeNoLock,
     syncJournalReceiverFromHeld,
     syncJournalReceiverToSource,
@@ -12,6 +13,7 @@ const {
     resetJournalReceiverToSnapshot,
     skryniaSync,
 } = require("../incremental_graph");
+const { refuseBrowserRestoreAtOtherVersion } = require("./version_gate");
 
 /**
  * The Journal front an operation is performed with.
@@ -68,4 +70,20 @@ async function synchronizeThroughSelectedTransport(capabilities, options, mergeO
     await skryniaSync.synchronizeSkryniaNoLock(capabilities, { journalSyncFromHeld, journalSourceIncorporated });
 }
 
-module.exports = { synchronizeThroughSelectedTransport };
+/**
+ * The installation recovery source of the transport this installation selected, for
+ * the absent-state decision (`database-lifecycle.md` §4). A browser's restore link that
+ * brings data at another version is refused before anything is read or written: that
+ * version's build restores it (`version_gate.js`).
+ * @param {GeneratorsCapabilities} capabilities
+ * @param {import('../incremental_graph').MergeOf} mergeOf - The running release's merge rule per node.
+ */
+async function selectedInstallationRecoverySource(capabilities, mergeOf) {
+    if (!await skryniaSync.isSkryniaTransportSelected(capabilities)) {
+        return gitInstallationRecoverySource(capabilities, mergeOf);
+    }
+    await refuseBrowserRestoreAtOtherVersion(capabilities);
+    return skryniaSync.skryniaInstallationRecoverySource(capabilities, mergeOf);
+}
+
+module.exports = { selectedInstallationRecoverySource, synchronizeThroughSelectedTransport };

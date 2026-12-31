@@ -9,7 +9,7 @@
 
 const { synchronizeSkryniaNoLock } = require('./synchronize');
 const { listResetTargets, resetSkryniaNoLock, isResetTargetNotFoundError } = require('./reset');
-const { skryniaInstallationRecoverySource } = require('./recovery');
+const { restoreLinkVersion, skryniaInstallationRecoverySource } = require('./recovery');
 const { skryniaCanonicalBootstrapSource } = require('./bootstrap');
 const { joinWithInvitationLink, isJoinError } = require('./join');
 const { cleanUpInvitations, rememberInvitation } = require('./invitations');
@@ -72,6 +72,7 @@ module.exports = {
     openTransportStore,
     rememberInvitation,
     resetSkryniaNoLock,
+    restoreLinkVersion,
     runUnderLease,
     hourPeriod,
     skryniaCanonicalBootstrapSource,

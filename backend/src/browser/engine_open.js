@@ -11,6 +11,9 @@
  *   replica is verified. If that works, it opens; if not, the old replica is still the
  *   active one, untouched, and it answers `stayed` with the reason;
  * - any other version: it answers `stayed` and writes nothing.
+ * A browser that joined with a restore link and has no database yet counts as at the
+ * version of the data the link brings, when vau.place says it: that data is restored
+ * only by its own version's build (`version_gate.js`).
  * After `stayed` the starter starts the build of the stored version instead. Only once
  * it is to open or migrate does it call `beforeOpen`, which sets up what the engine
  * keeps outside the database (its log), so an engine that stays away writes nothing
@@ -84,6 +87,21 @@ async function vauPlaceAnswers(capabilities, wait) {
 }
 
 /**
+ * The version of the data a restore link brings to this browser, which has no database
+ * yet, as vau.place says it within `REACHABLE_MILLIS`; `undefined` when it does not, or
+ * the browser was not joined with a restore link. Out of reach, the start goes on, and
+ * the restore itself is refused at another version (`version_gate.js`).
+ * @param {Capabilities} capabilities
+ * @param {(millis: number) => Promise<void>} wait
+ * @returns {Promise<string | undefined>}
+ */
+async function restoreLinkVersion(capabilities, wait) {
+    if (capabilities.grantTransport.reachable?.() === false) return undefined;
+    const read = generators.skryniaSync.restoreLinkVersion(capabilities).catch(() => undefined);
+    return await Promise.race([read, wait(REACHABLE_MILLIS).then(() => undefined)]);
+}
+
+/**
  * Open the database for the build at `own`, migrating it only from a version in
  * `migrateFrom`, or stay away from it.
  * @param {Capabilities} capabilities
@@ -92,6 +110,14 @@ async function vauPlaceAnswers(capabilities, wait) {
  */
 async function openOrStay(capabilities, options) {
     const stored = await generators.readStoredVersion(capabilities);
+    if (stored.version === undefined) {
+        // Nothing is stored yet, so nothing is migrated: the data a restore link brings
+        // at another version is opened, and restored, by its own build.
+        const brought = await restoreLinkVersion(capabilities, options.wait);
+        if (brought !== undefined && brought !== options.own) {
+            return { status: "stayed", storedVersion: brought, reason: "other-version", detail: "" };
+        }
+    }
     const decision = openDecision(stored.version, options.own, options.migrateFrom);
     if (decision === "stay") {
         return { status: "stayed", storedVersion: stored.version, reason: "other-version", detail: "" };

@@ -118,12 +118,16 @@ async function storageTick(capabilities, schedule) {
 /**
  * Whether the data is now at another version than this build's: only a database this
  * engine has not opened may be, as one brought by a restore link (`version_gate.js`).
+ * A browser that holds no database yet is at the version of the data its restore link
+ * brings, which only that version's build restores.
  * @param {Capabilities} capabilities
  */
 async function atOtherVersion(capabilities) {
     if (capabilities.interface.isInitialized()) return false;
     const stored = await generators.readStoredVersion(capabilities).catch(() => undefined);
-    return stored?.version !== undefined && stored.version !== OWN;
+    const version = stored === undefined ? undefined
+        : stored.version ?? await generators.skryniaSync.restoreLinkVersion(capabilities).catch(() => undefined);
+    return version !== undefined && version !== OWN;
 }
 
 /**
@@ -141,8 +145,9 @@ async function leaveIfOtherVersion(capabilities) {
 /**
  * Join this browser with `link`, and load what the link brings: the diary a restore
  * link continues, or a fresh one. It answers only once the data is at this build's
- * version, or answers `restart` when the data the link brought is at another one, so
- * the page never shows this build's screens on it.
+ * version, or answers `restart` when the data the link brings is at another one, which
+ * this build does not restore, so the starter opens the build of that version and it
+ * restores it (`engine_open.js`), and the page never shows this build's screens on it.
  * @param {Engine} engine
  * @param {string} link
  */
