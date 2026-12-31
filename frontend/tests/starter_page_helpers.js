@@ -80,9 +80,10 @@ export function manifestOf(version) {
  * The files of `slow.version` arrive only once `slow.until` resolves; `quota` is the
  * storage's, which an engine may fill.
  * The builds of `wrongBytes` are cached with other bytes than their `build.json` gives;
- * no file of the builds `unfetchable` can be fetched.
+ * no file of the builds `unfetchable` can be fetched; the builds of `brokenManifest`
+ * are cached with a damaged `build.json`, which can't be fetched again.
  * An engine answers as the build `engineOf` names for its version, or its own.
- * @param {{ wrongBytes?: Array<string>, unfetchable?: Array<string>, engineOf?: Record<string, string>, registry?: *, answers: Record<string, (migrateFrom: Array<string>, signal: AbortSignal) => *>, newest: string | undefined, served: Array<string>, cached?: Array<string>, named?: Array<string>, mountFails?: Array<string>, bootFails?: Array<string>, full?: boolean, refuseReads?: boolean, lock?: boolean, locks?: boolean, delays?: (ms: number) => number, slow?: { version: string, until: Promise<unknown> }, quota?: { full: boolean, refuseReads?: boolean } }} setup
+ * @param {{ wrongBytes?: Array<string>, unfetchable?: Array<string>, brokenManifest?: Array<string>, engineOf?: Record<string, string>, registry?: *, answers: Record<string, (migrateFrom: Array<string>, signal: AbortSignal) => *>, newest: string | undefined, served: Array<string>, cached?: Array<string>, named?: Array<string>, mountFails?: Array<string>, bootFails?: Array<string>, full?: boolean, refuseReads?: boolean, lock?: boolean, locks?: boolean, delays?: (ms: number) => number, slow?: { version: string, until: Promise<unknown> }, quota?: { full: boolean, refuseReads?: boolean } }} setup
  */
 export async function startPage(setup) {
     const quota = setup.quota ?? { full: false };
@@ -94,7 +95,8 @@ export async function startPage(setup) {
     for (const version of setup.cached ?? []) {
         const store = await caches.open("vy-build-" + version);
         for (const file of manifestOf(version).files) await store.put(buildFileUrl(ROOT, version, file), new FakeResponse((setup.wrongBytes ?? []).includes(version) ? "other bytes" : "code"));
-        await store.put(buildFileUrl(ROOT, version, "build.json"), new FakeResponse(JSON.stringify(manifestOf(version))));
+        const broken = (setup.brokenManifest ?? []).includes(version);
+        await store.put(buildFileUrl(ROOT, version, "build.json"), new FakeResponse(broken ? "{ damaged" : JSON.stringify(manifestOf(version))));
     }
     for (const version of setup.named ?? []) await caches.open("vy-build-" + version);
     quota.full = setup.full === true;
@@ -110,6 +112,11 @@ export async function startPage(setup) {
             return new FakeResponse(JSON.stringify(manifestOf(setup.newest)));
         }
         const version = setup.served.find((v) => url.startsWith(buildFileUrl(ROOT, v, ""))) ?? cachedVersion(url);
+        // A damaged build.json comes from its cache as it is, and past it from no vau.place.
+        if (version !== undefined && (setup.brokenManifest ?? []).includes(version) && url.endsWith("build.json")) {
+            if (asked !== url) throw new Error("offline");
+            return new FakeResponse("{ damaged");
+        }
         if (version === undefined || (setup.unfetchable ?? []).includes(version)) return new FakeResponse("not found", { status: 404 });
         if (setup.slow !== undefined && version === setup.slow.version && !url.endsWith("build.json")) await setup.slow.until;
         return new FakeResponse(url.endsWith("build.json") ? JSON.stringify(manifestOf(version)) : "code");

@@ -552,7 +552,12 @@ The details follow.
      build says it could not start, with "Try again"), never as files
      missing. An engine worker that stops as it starts, as a damaged file
      of it does, is said in plain words with the browser's own text only in
-     brackets (`openEngine` in `boot.js`), as an entry that did not load is.
+     brackets (`openEngine` in `boot.js`); an entry that did not load is
+     said in plain words alone, as the browser's own text there is the
+     file's whole address. Both say that nothing saved is lost, and, as
+     every page that says nothing could start does, that a fixed version is
+     looked for on vau.place and tried when "Try again" is pressed
+     (`startFailedWords` in `page.js`).
      A join whose link's data is at another version says, while the page
      starts again, that Volodyslav starts again to open the link's diary with
      the version it is at, never that the diary is loaded, as that build may
@@ -765,7 +770,10 @@ The details follow.
   it is here under another name than the registry gives (a registry write
   that failed on a full storage can leave the registry naming a build
   already deleted). Only if none is the data's, it says so plainly and
-  opens nothing, with "Try again" first. That page looks for updates as
+  opens nothing, with "Try again" first; where the build's `build.json` is
+  here but can't be read, and could not be fetched again, it says instead
+  that the files are here and this browser's copy needs checking against
+  vau.place once online (`uncheckedWords` in `page.js`). That page looks for updates as
   every page that says nothing could start does (step 5), checking the
   live build's files again, so the data's build is fetched as soon as
   vau.place has it and a newer release is downloaded meanwhile; its "Try

@@ -22,6 +22,7 @@ export const WORDS = {
     skip: "Skip for now",
     tryAgain: "Try again",
     looking: "Volodyslav is looking for a new version on vau.place, and starts again as soon as that is done.",
+    lookingForFix: "Volodyslav looks for a fixed version on vau.place, and tries it when you press Try again.",
     storageFull: "This browser's storage for Volodyslav is full. Volodyslav opens as it is, but it may fail to save new entries, and it cannot download a new version. Free some space on this device, or set a lower storage limit in Settings. " + KEEP_SITE_DATA,
     storageFullStart: [
         "Volodyslav could not start: this browser's storage is full, and opening Volodyslav needed to write to it. Nothing was changed or lost.",
@@ -44,8 +45,35 @@ export const WORDS = {
 export function screensFailedWords(version, error) {
     return [
         `Volodyslav could not start: the screens of this version (${version}) did not load. Nothing saved is lost.`,
-        "Volodyslav looks for a fixed version on vau.place, and tries it when you press Try again.",
+        WORDS.lookingForFix,
         `Details: ${String(error)}`,
+    ];
+}
+
+/**
+ * What the page says when nothing could start, for a reason given in `detail`.
+ * @param {string} detail
+ * @returns {Array<string>}
+ */
+export function startFailedWords(detail) {
+    return ["Volodyslav could not start: " + detail, WORDS.lookingForFix];
+}
+
+/** The last way on when vau.place no longer has the files of the data's version. */
+const RESTORE_LINK_WAY = "Only if vau.place no longer has them: the data can be loaded into this browser again from another owner device, with a restore link, after clearing this site's data here. Clearing this site's data deletes every entry saved in this browser that has not reached vau.place yet, so do it only when the restore link is ready.";
+
+/**
+ * What the page says when the build of the version the data is at is in this browser,
+ * but its list of files can't be read here and could not be fetched again from
+ * vau.place to check them: the files are here, only not checked.
+ * @param {string} version
+ * @returns {Array<string>}
+ */
+export function uncheckedWords(version) {
+    return [
+        `This browser's data was last opened by Volodyslav ${version}. The app's files of that version are in this browser, but this browser's copy of them needs checking against vau.place, which could not be done.`,
+        "Nothing is opened or changed until then, and nothing saved is lost. Press Try again once this browser is online.",
+        RESTORE_LINK_WAY,
     ];
 }
 
@@ -54,7 +82,7 @@ export function missingWords(version) {
     return [
         `This browser's data was last opened by Volodyslav ${version}, and the app's files of that version are neither in this browser nor could be fetched from vau.place.`,
         "Nothing is opened or changed until they are here. Press Try again once this browser is online, and they are fetched from vau.place.",
-        "Only if vau.place no longer has them: the data can be loaded into this browser again from another owner device, with a restore link, after clearing this site's data here. Clearing this site's data deletes every entry saved in this browser that has not reached vau.place yet, so do it only when the restore link is ready.",
+        RESTORE_LINK_WAY,
     ];
 }
 

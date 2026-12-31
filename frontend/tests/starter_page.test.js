@@ -180,8 +180,28 @@ describe("the starter page", () => {
 
     test("the data's build whose entry does not load: it says it could not start, with Try again, and never that files are missing", async () => {
         const page = await startPage({ registry: { ...emptyRegistry(), live: A }, answers: {}, newest: A, served: [A], bootFails: [A] });
-        expect(page.text()).toContain(`Volodyslav could not start: The app's files of ${A} did not load`);
+        expect(page.text()).toContain(`Volodyslav could not start: The app's files of ${A} did not load. Nothing saved is lost.`);
+        expect(page.text()).toContain("looks for a fixed version on vau.place");
+        // No file's address: the browser's own text says nothing more.
+        expect(page.text()).not.toContain("http");
         expect(page.text()).not.toContain("clearing");
+        expect([...document.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Try again"]);
+    });
+
+    test("the data's build whose engine worker stops as it starts: it says so, that nothing saved is lost and that a fix is looked for", async () => {
+        const stops = () => ({ status: "crashed", detail: `The engine of Volodyslav ${A} stopped as it started (Uncaught Error: damaged). Nothing saved is lost.` });
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A }, answers: { [A]: stops }, newest: A, served: [A] });
+        expect(page.mounted).toEqual([]);
+        expect(page.text()).toContain(`Volodyslav could not start: The engine of Volodyslav ${A} stopped as it started (Uncaught Error: damaged). Nothing saved is lost.`);
+        expect(page.text()).toContain("looks for a fixed version on vau.place, and tries it when you press Try again");
+        expect([...document.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Try again"]);
+    });
+
+    test("the data's build here with its build.json damaged, offline: its files are said to be here, to be checked once online", async () => {
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A }, answers: { [A]: OPEN }, newest: undefined, served: [], cached: [A], brokenManifest: [A] });
+        expect(page.engines).toEqual([]);
+        expect(page.text()).toContain(`The app's files of that version are in this browser, but this browser's copy of them needs checking against vau.place`);
+        expect(page.text()).not.toContain("neither in this browser");
         expect([...document.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Try again"]);
     });
 

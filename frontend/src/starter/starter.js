@@ -19,11 +19,11 @@
  */
 
 import { afterOutcome, beforeAttempt, firstAttempt, recheckDue } from "./choose.js";
-import { buildFileUrl, completeBuilds, download, downloadNewest, fetchBuildManifest, fetchManifest, lookForUpdates, readRegistry, registryFromBuilds, writeRegistry } from "./registry.js";
+import { buildFileUrl, completeBuilds, download, downloadNewest, fetchBuildManifest, fetchManifest, isComplete, lookForUpdates, readRegistry, registryFromBuilds, writeRegistry } from "./registry.js";
 import { loadEntry } from "./contract.js";
 import { mountBuild, retryUpdate, starterHandle } from "./mount.js";
 import { takeTabLock } from "./lock.js";
-import { WORDS, isQuotaError, linkMissingWords, missingWords, noteStorage, screensFailedWords, show } from "./page.js";
+import { WORDS, isQuotaError, linkMissingWords, missingWords, noteStorage, screensFailedWords, show, startFailedWords, uncheckedWords } from "./page.js";
 
 /** @typedef {import('./choose.js').Attempt} Attempt */
 /** @typedef {import('./choose.js').Outcome} Outcome */
@@ -161,10 +161,11 @@ async function tryBuild(root, attempt, signal) {
     let openEngine;
     try {
         openEngine = (await loadEntry(document, buildFileUrl(root, version, manifest.boot), "boot", version))["openEngine"];
-    } catch (error) {
-        return { engine: undefined, manifest, outcome: { kind: "crashed", detail: `The app's files of ${version} did not load (${String(error)}).` } };
+    } catch {
+        // The browser's own text names the file's whole address, which says nothing more.
+        return { engine: undefined, manifest, outcome: { kind: "crashed", detail: `The app's files of ${version} did not load. Nothing saved is lost.` } };
     }
-    if (typeof openEngine !== "function") return { engine: undefined, manifest, outcome: { kind: "crashed", detail: `The app's files of ${version} start no engine.` } };
+    if (typeof openEngine !== "function") return { engine: undefined, manifest, outcome: { kind: "crashed", detail: `The app's files of ${version} start no engine. Nothing saved is lost.` } };
     /** @type {unknown} */
     const engine = await Promise.resolve(openEngine(attempt.migrateFrom, signal)).catch((error) => ({ answer: { status: "crashed", detail: String(error) }, terminate: undefined }));
     return { ...readEngine(engine, version), manifest };
@@ -358,8 +359,11 @@ async function start() {
         // The page that says the data's build is missing looks for updates too, as every
         // page that says nothing could start does, so the build, or a newer release, is
         // fetched once vau.place has it, and its "Try again" tries the update.
-        const failure = missing !== undefined ? missingWords(missing)
-            : full ? WORDS.storageFullStart : ["Volodyslav could not start: " + (step.kind === "fail" ? step.detail : "the app's files did not load.")];
+        // A build whose `build.json` is here, but could not be read and fetched again, has
+        // its files here, unchecked.
+        const unchecked = missing !== undefined && await isComplete(caches, root, missing).catch(() => false);
+        const failure = missing !== undefined ? (unchecked ? uncheckedWords(missing) : missingWords(missing))
+            : full ? WORDS.storageFullStart : startFailedWords(step.kind === "fail" ? step.detail : "the app's files did not load.");
         keepLooking(element, root, state, { failure, prune: false, tried: attempts.map((other) => other.version), early });
         return;
     }

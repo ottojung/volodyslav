@@ -35,9 +35,10 @@ async function openEngine(migrateFrom, signal) {
     const crashed = new Promise((resolve) => {
         worker.addEventListener("error", (event) => {
             const message = typeof event.message === "string" ? event.message : "";
-            // Plain words, with the browser's own text only in brackets, as for the other
-            // files of a build that did not load (`starter.js`).
-            const detail = `The engine of Volodyslav ${VERSION} stopped as it started` + (message === "" ? "." : ` (${message}).`);
+            // Plain words, with the browser's own text only in brackets. A worker that
+            // stops before it answers leaves the data as it was, or switched whole
+            // (`engine_open.js`), so nothing saved is lost.
+            const detail = `The engine of Volodyslav ${VERSION} stopped as it started` + (message === "" ? "." : ` (${message}).`) + " Nothing saved is lost.";
             resolve(STORAGE_FULL_WORDS.test(message) ? STORAGE_FULL_ANSWER : { status: "crashed", detail });
         });
     });
