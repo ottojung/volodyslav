@@ -241,11 +241,22 @@ build. The Node server build is unchanged.
   that name the missing key and say to add it there
   (`backend/src/browser/device_keys.js`), never with an environment
   variable's name.
+- **AI libraries** (`backend/src/ai/browser_build.js`): the worker runs the
+  browser builds of the OpenAI and Gemini libraries. The OpenAI client is
+  made with `dangerouslyAllowBrowser: true`. A recording goes to Gemini's
+  upload as a `Blob` and to OpenAI's transcription as a `File` with the
+  recording's own name, both typed by its extension (`.webm` is
+  `audio/webm`, `.m4a` is `audio/mp4`, `.wav` is `audio/wav`), the type a
+  Node installation sends for the same file. The virtual file system's
+  read streams say "open" or "error" as Node's do, which live-diary
+  transcription waits for.
 
-Known gaps on this branch: a recording's transcription hands the Gemini
-client the audio file's path, which the client's browser build cannot
-upload, so with a Gemini key it fails with "Failed to upload audio file
-for transcription"; audio recording sessions were not tried in a browser.
+Known gaps on this branch: the AI calls were tried in headless Chromium
+against local stand-ins for Gemini and OpenAI only, never against the
+services themselves, so whether they answer requests from a browser
+(their CORS headers, and the headers of Gemini's resumable upload) and
+how well they transcribe each browser's recordings is untried; Firefox and
+Safari were not tried.
 
 ## Installing and updating the app
 
