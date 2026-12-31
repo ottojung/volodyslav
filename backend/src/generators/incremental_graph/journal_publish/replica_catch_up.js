@@ -14,7 +14,10 @@
  * Journal records between them reach (`journal_suffix_keys.js`). This module copies
  * exactly those keys from the active replica, byte for byte, reading the records between
  * the two frontiers and nothing before them. A copy of a key the two replicas already
- * agree on writes the same bytes, so a superset is safe.
+ * agree on writes the same bytes, so a superset is safe. A record the active replica
+ * holds only as a dropped row carries the range stub that stands for it, and a copied
+ * node shard carries its head's header stub where the inactive replica lacks it
+ * (`catch_up_stubs.js`).
  *
  * When the inactive replica cannot be vouched for as the projection of a prefix of the
  * active Journal — the pointer moved before this build recorded the marker, something
@@ -27,6 +30,7 @@ const { IDENTIFIERS_KEY, makeIdentifierLookup } = require('../database');
 const { isJournalError } = require('../journal');
 const { readCommittedWriterState } = require('../journal_store');
 const { keysChangedSince } = require('./journal_suffix_keys');
+const { withCopiedHeadHeaders, withCoveringRangeStubs } = require('./catch_up_stubs');
 
 /** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
 /** @typedef {import('../database/root_database').ReplicaName} ReplicaName */
@@ -111,7 +115,12 @@ async function bringInactiveReplicaUpToActive(request) {
     if (changed === undefined) {
         return await copyWhole(database);
     }
-    const copiedKeys = await database.copyReplicaKeys(active, inactive, changed.keys);
+    const withHeads = await withCopiedHeadHeaders(database, active, inactive, changed.keys);
+    const keys = await withCoveringRangeStubs(database, active, inactive, withHeads);
+    if (keys === undefined) {
+        return await copyWhole(database);
+    }
+    const copiedKeys = await database.copyReplicaKeys(active, inactive, keys);
     return { whole: false, records: changed.records, nodes: changed.nodes, copiedKeys };
 }
 

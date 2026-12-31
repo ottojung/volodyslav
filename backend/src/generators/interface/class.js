@@ -112,9 +112,12 @@ class InterfaceClass {
         return internalRequireInitializedGraph(this);
     }
 
-    /** @returns {Promise<IncrementalGraph>} */
-    async ensureInitialized() {
-        return await internalEnsureInitialized(this);
+    /**
+     * @param {import('./lifecycle').StartOptions} [options]
+     * @returns {Promise<IncrementalGraph>}
+     */
+    async ensureInitialized(options) {
+        return await internalEnsureInitialized(this, options);
     }
 
     /** @param {{ resetToHostname?: string }} [options] */

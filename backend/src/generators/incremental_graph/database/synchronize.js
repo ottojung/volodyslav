@@ -422,5 +422,6 @@ module.exports = {
     JournalResetFrontMissingError,
     synchronizeNoLock,
     isJournalResetFrontMissingError,
+    SyncMergeAggregateError,
     isSyncMergeAggregateError,
 };

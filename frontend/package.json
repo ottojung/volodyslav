@@ -4,6 +4,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:vau-place": "VOLODYSLAV_BROWSER_ONLY=1 VOLODYSLAV_BASEURL=/a/volodyslav/ vite build",
     "serve": "vite preview",
     "test": "tsc --noEmit && eslint . && jest"
   },

@@ -21,7 +21,11 @@
  * Source type: the source may be any ReadableSchemaStorage — a real
  * SchemaStorage (LevelDB-backed) or a lazy source such as the migration source
  * built in migration_runner.js.  Only the per-sublevel get() and keys()
- * methods are required from the source side.
+ * methods are required from the source side.  A source's value may be a value
+ * stub (`value_blobs.js`), which is written to the target as it is.
+ *
+ * Value rows are compared as stored: the target's row is read without reading the
+ * blob a stub names, and a stub equals a row whose stored text hashes to its hash.
  *
  * In-memory capture: makeInMemorySchemaStorage() provides an in-memory store
  * that supports get/put/keys and its own batch() that accepts InMemoryBatchOp
@@ -33,6 +37,33 @@
 /** @typedef {import('../types').NodeIdentifier} NodeIdentifier */
 
 const { stringToNodeIdentifier } = require('../types');
+const { isValueStub } = require('../value_blobs');
+const { storedValueHash } = require('../value_blob_rows');
+
+/**
+ * Whether two rows read by `readSource` and `readTarget` store the same text. A value
+ * row may be a stub, which names its stored text by hash: two rows are equal when their
+ * hashes are, so neither side's dropped bytes are read
+ * (`docs/specs/skrynia-local-storage-limit.md`, "Maintenance passes fetch inside the pass").
+ * @param {unknown} sourceRow
+ * @param {unknown} targetRow
+ * @returns {boolean}
+ */
+function storeSameText(sourceRow, targetRow) {
+    if (isValueStub(sourceRow) || isValueStub(targetRow)) {
+        return storedHashOf(sourceRow) === storedHashOf(targetRow);
+    }
+    return JSON.stringify(sourceRow) === JSON.stringify(targetRow);
+}
+
+/**
+ * @param {unknown} row
+ * @returns {string | undefined}
+ */
+function storedHashOf(row) {
+    if (row === undefined) return undefined;
+    return isValueStub(row) ? row.sha256 : storedValueHash(row);
+}
 
 /**
  * Narrow unknown to the typed value expected by the target sublevel.
@@ -202,7 +233,8 @@ function makeDbToDbAdapter(source, target, options = {}) {
             const { sublevel, nodeKey } = parseCompositeKey(compositeKey);
             if (sublevel === 'global') return await target.global.get(nodeKey);
             switch (sublevel) {
-                case 'values': return await target.values.get(stringToNodeIdentifier(nodeKey));
+                // The target's value is only compared, so its row is read as stored.
+                case 'values': return await target.values.getRow(stringToNodeIdentifier(nodeKey));
                 case 'freshness': return await target.freshness.get(stringToNodeIdentifier(nodeKey));
                 case 'valid': return await target.valid.get(stringToNodeIdentifier(nodeKey));
                 case 'timestamps': return await target.timestamps.get(stringToNodeIdentifier(nodeKey));
@@ -211,7 +243,7 @@ function makeDbToDbAdapter(source, target, options = {}) {
         },
 
         equals(sv, tv) {
-            return JSON.stringify(sv) === JSON.stringify(tv);
+            return storeSameText(sv, tv);
         },
 
         async putTarget(compositeKey, value) {
@@ -221,7 +253,12 @@ function makeDbToDbAdapter(source, target, options = {}) {
                 return;
             }
             switch (sublevel) {
-                case 'values': await target.values.noFlushPut(stringToNodeIdentifier(nodeKey), convertUnknownToStoredValue(value)); return;
+                case 'values':
+                    // A source that carries a stub (a migration under a codec that keeps
+                    // every value's text) writes it as it is.
+                    if (isValueStub(value)) await target.values.noFlushPutStub(stringToNodeIdentifier(nodeKey), value);
+                    else await target.values.noFlushPut(stringToNodeIdentifier(nodeKey), convertUnknownToStoredValue(value));
+                    return;
                 case 'freshness': await target.freshness.noFlushPut(stringToNodeIdentifier(nodeKey), convertUnknownToStoredValue(value)); return;
                 case 'valid': await target.valid.noFlushPut(stringToNodeIdentifier(nodeKey), convertUnknownToStoredValue(value)); return;
                 case 'timestamps': await target.timestamps.noFlushPut(stringToNodeIdentifier(nodeKey), convertUnknownToStoredValue(value)); return;

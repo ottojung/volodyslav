@@ -46,6 +46,7 @@ const { makeTransactionJournal } = require('./journal_staging');
 const { appendValidMutationOps, applyValidMutations } = require('./validity_mutations');
 const { propagatePotentiallyOutdated } = require('./propagation');
 const { stageValueInvalidations } = require('./emit');
+const { makeSublevelBatch, makeValuesBatch } = require('./graph_batch_ops');
 
 /** @typedef {import('./validity_mutations').WithdrawnProof} WithdrawnProof */
 
@@ -57,6 +58,7 @@ const { stageValueInvalidations } = require('./emit');
 /** @typedef {import('./database/root_database').TimestampsDatabase} TimestampsDatabase */
 /** @typedef {import('./database/root_database').JournalDatabase} JournalDatabase */
 /** @typedef {import('./database/types').ComputedValue} ComputedValue */
+/** @typedef {import('./database/value_blobs').ValueStub} ValueStub */
 /** @typedef {import('./database/types').Freshness} Freshness */
 /** @typedef {import('./database/types').TimestampRecord} TimestampRecord */
 /** @typedef {import('./database/types').NodeIdentifier} NodeIdentifier */
@@ -89,6 +91,7 @@ const { stageValueInvalidations } = require('./emit');
  * @property {(key: NodeIdentifier, value: TValue) => void} put - Queue a put operation in the current batch.
  * @property {(key: NodeIdentifier) => void} del - Queue a delete operation in the current batch.
  * @property {(key: NodeIdentifier) => Promise<TValue | undefined>} get - Read with read-your-writes batch consistency.
+ * @property {(key: NodeIdentifier) => boolean} isPending - Whether this batch has queued a put or a delete of the key.
  */
 
 /**
@@ -102,8 +105,15 @@ const { stageValueInvalidations } = require('./emit');
  */
 
 /**
+ * The value rows of a batch. `droppedStub` answers the stub a committed row is when the
+ * bytes it names are not stored locally, and `undefined` for a row this batch has
+ * written or deleted, an inline row, or a stub whose blob is stored.
+ * @typedef {BatchDatabaseOps<ComputedValue> & { droppedStub: (key: NodeIdentifier) => Promise<ValueStub | undefined> }} ValuesBatchOps
+ */
+
+/**
  * @typedef {object} BatchBuilder
- * @property {BatchDatabaseOps<ComputedValue>} values - Node value storage.
+ * @property {ValuesBatchOps} values - Node value storage.
  * @property {BatchDatabaseOps<Freshness>} freshness - Freshness storage.
  * @property {ValidBatchOps} valid - Validity flags with mutation tracking for concurrent safety.
  * @property {BatchDatabaseOps<TimestampRecord>} timestamps - Creation/modification timestamps.
@@ -181,50 +191,6 @@ const { stageValueInvalidations } = require('./emit');
  */
 
 /**
- * Create a read-your-writes batch wrapper for a single typed sublevel.
- * Writes are queued as LevelDB batch operations (opaque objects); reads check the pending overlay
- * first and fall through to the underlying database on a miss.
- *
- * @template TValue
- * @param {{ get: (key: NodeIdentifier) => Promise<TValue | undefined>, putOp: (key: NodeIdentifier, value: TValue) => object, delOp: (key: NodeIdentifier) => object }} db
- * @param {Array<object>} operations - Shared operations array all sublevels append to.
- * @returns {BatchDatabaseOps<TValue>}
- */
-function makeSublevelBatch(db, operations) {
-    /** @type {Map<string, TValue>} */
-    const puts = new Map();
-    /** @type {Set<string>} */
-    const dels = new Set();
-    return {
-        put(key, value) {
-            const k = nodeIdentifierToString(key);
-            puts.set(k, value);
-            dels.delete(k);
-            operations.push(db.putOp(key, value));
-        },
-        del(key) {
-            const k = nodeIdentifierToString(key);
-            dels.add(k);
-            puts.delete(k);
-            operations.push(db.delOp(key));
-        },
-        async get(key) {
-            const k = nodeIdentifierToString(key);
-            if (dels.has(k)) {
-                return undefined;
-            }
-            const pending = puts.get(k);
-            if (pending !== undefined) {
-                // Note: the whole database has this invariant that `undefined` is not permitted as a value,
-                // so seeing `pending === undefined` guarantees `puts.has(k) === false`.
-                return pending;
-            }
-            return await db.get(key);
-        },
-    };
-}
-
-/**
  * Create transaction-local validity batch operations that record mutations
  * instead of doing read-modify-write on whole arrays.  Mutations are resolved
  * against the latest committed state under the darkroom lock at commit time
@@ -294,7 +260,7 @@ function createBatch(schemaStorage) {
     const validMutations = new Map();
     /** @type {BatchBuilder} */
     const batch = {
-        values: makeSublevelBatch(schemaStorage.values, operations),
+        values: makeValuesBatch(schemaStorage.values, operations),
         freshness: makeSublevelBatch(schemaStorage.freshness, operations),
         valid: makeValidBatchOps(schemaStorage.valid, validMutations),
         timestamps: makeSublevelBatch(schemaStorage.timestamps, operations),

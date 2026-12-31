@@ -85,6 +85,7 @@
  * @property {NodeIdentifier} outputIdentifier - Persisted identifier of the output node.
  * @property {ConcreteNodeComputor} computor - Function that computes the output from inputs and old value.
  * @property {boolean} alreadyMaterialized - True when the output identifier existed before the pull transaction.
+ * @property {'compared' | 'ignored' | undefined} oldValueUse - How the computor uses its old value (`NodeDef.oldValueUse`).
  */
 
 /**
@@ -120,6 +121,15 @@
  * @property {NodeDefComputor} computor - Function that computes the output from inputs, old value, and typed bindings
  * @property {boolean} isDeterministic - Whether the computor is deterministic (same inputs always produce same output)
  * @property {boolean} hasSideEffects - Whether the computor has side effects (performs actions beyond computing the return value)
+ * @property {Array<string>} [hiddenReads] - The nodes the computor reads besides its inputs, each a node of
+ *   the schema that takes no arguments (calories reads the ontology). A pull fetches their dropped
+ *   values before it takes the graph lock (`docs/specs/skrynia-local-storage-limit.md`, "Fetching
+ *   without holding the graph lock").
+ * @property {'compared' | 'ignored'} [oldValueUse] - How the computor uses its old value: `compared`
+ *   when only to return Unchanged exactly when its new value would be stored as the same text,
+ *   `ignored` when not at all. An `ignored` computor is always given no old value, and a `compared`
+ *   one none whose bytes are dropped: the pull then compares hashes instead of fetching. Absent, the
+ *   computor may use the old value in any way, and it is fetched when dropped.
  * @property {import('./journal/merge_contract').NodeMerge<ComputedValue>} [merge] - The node's merge rule, for a
  *   node that is written as changes (`IncrementalGraph.merge`) rather than whole values. Its value is
  *   what the rule makes of every change it has received (`journal/merge_contract.js`).

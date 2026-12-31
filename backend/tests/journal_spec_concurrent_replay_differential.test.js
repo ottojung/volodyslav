@@ -55,6 +55,7 @@ const {
 const {
     projectLocalRetainedReplay,
     projectRetainedReplay,
+    selectedHeadsOf,
     stageRetainedRecords,
 } = require("../src/generators/incremental_graph/journal_retained");
 const { declarativeProject } = require("./oracle_declarative_reference");
@@ -443,8 +444,12 @@ describe("Journal spec: replay under genuine concurrency", () => {
                 failures.push({ seed, error: failure.message });
                 continue;
             }
+            // The state started empty, so it holds every head record and has the
+            // oracle's head view.
+            const selections = selectedHeadsOf(state);
+            if (selections instanceof Error) throw selections;
             const fresh = deriveFreshness({
-                selections: state.heads,
+                selections,
                 certificates: state.certificates,
                 nodeKeyStrings: [...state.heads.keys()].sort(),
                 currentInputKeysOfNode: schema,

@@ -6,6 +6,8 @@
 const { createIncrementalGraph, isIncrementalGraph } = require('./class');
 const { makeUnchanged, isUnchanged } = require('./unchanged');
 const { isNotAMergeNodeError } = require('./merge');
+const { isMissingDataRestartsError, isNeedsVauPlaceError } = require('./missing_data');
+const { isMissingDataError } = require('./database');
 const { 
     makeInvalidNodeError, 
     isInvalidNode,
@@ -41,6 +43,7 @@ const {
     isDatabaseBehindCheckpointError,
     liveDatabaseIsEmpty,
     moveDirectoryAside,
+    versionToString,
 } = require('./database');
 const { makeMigrationStorage, isMigrationStorage } = require('./migration_storage');
 const { runMigration, runMigrationUnsafe } = require('./migration_runner');
@@ -68,6 +71,13 @@ const { prepareIncrementalGraphStorage } = require('./prepare_graph_storage');
 const { runCanonicalBootstrapGate } = require('./journal_bootstrap_gate');
 const { gitInstallationRecoverySource } = require('./journal_git_recovery');
 const { gitCanonicalBootstrapSource } = require('./journal_git_bootstrap');
+const skryniaSync = require('./skrynia_sync');
+const { holdsDroppedValue, readStoredVersion } = require('./stored_version');
+const browserStorage = require('./browser_storage');
+const valueCache = require('./value_cache');
+const storageLimit = require('./storage_limit');
+const memoryCaps = require('./memory_caps');
+const journalCache = require('./journal_cache');
 const {
     compareMergeStamps,
     isCohortBootstrapSource,
@@ -114,11 +124,15 @@ const {
 /** @typedef {import('./journal').StampedChange} StampedChange */
 
 module.exports = {
+    versionToString,
     compareMergeStamps,
     computedValueViolation,
     mergeOfNodeDefs,
     readMergeStamp,
     isNotAMergeNodeError,
+    isMissingDataError,
+    isMissingDataRestartsError,
+    isNeedsVauPlaceError,
     isCohortBootstrapSource,
     isJournalVersionCompatibilityError,
     makeJournalPublicationError,
@@ -191,6 +205,12 @@ module.exports = {
     runCanonicalBootstrapGate,
     gitInstallationRecoverySource,
     gitCanonicalBootstrapSource,
+    skryniaSync,
+    browserStorage,
+    valueCache,
+    storageLimit,
+    memoryCaps,
+    journalCache,
     makeCanonicalMigrationChain,
     canonicalNextJournalVersion,
     resolveCanonicalMigrationChain,
@@ -202,5 +222,7 @@ module.exports = {
     makeContinuationSafeSnapshot,
     makeInstallationRecoverySource,
     queryInstallationRecovery,
+    holdsDroppedValue,
+    readStoredVersion,
     restoreAbsentFrom,
 };

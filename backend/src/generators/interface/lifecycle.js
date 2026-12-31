@@ -21,7 +21,6 @@ const path = require('path');
 const {
     getRootDatabase,
     runMigrationUnsafe,
-    synchronizeNoLock,
     holidayActivity,
     migrationCallback,
     createIncrementalGraph,
@@ -29,16 +28,11 @@ const {
     makeIdentityJournalFormatCodec,
     isJournalVersionCompatibilityError,
     LIVE_DATABASE_WORKING_PATH,
-    syncJournalReceiverFromHeld,
-    syncJournalReceiverToSource,
-    isSourceSnapshotIncorporated,
-    resetJournalReceiverToSnapshot,
     runCanonicalBootstrapGate,
     refusePreJournalDatabaseBehindCheckpoint,
     isDatabaseBehindCheckpointError,
     liveDatabaseIsEmpty,
     moveDirectoryAside,
-    gitInstallationRecoverySource,
     gitCanonicalBootstrapSource,
     queryInstallationRecovery,
     restoreAbsentFrom,
@@ -47,37 +41,22 @@ const {
     isRecoveryIndeterminate,
     makeJournalPublicationError,
     mergeOfNodeDefs,
+    skryniaSync,
+    valueCache,
 } = require("../incremental_graph");
+const { selectedInstallationRecoverySource, synchronizeThroughSelectedTransport } = require('./transport_selection');
 const { createDefaultGraphDefinition, defaultGraphMergeOf } = require("./default_graph");
 const { makeSynchronizeDatabaseError, makeUnresolvedCanonicalBootstrapError } = require("./errors");
 const { config, diarySummary, ontology } = require("../individual");
 const { whileReplacingGraph } = require("./graph_access");
+const { withUpdateWording } = require("./update_wording");
+const { refuseUnaskedBrowserMigration } = require("./version_gate");
 
 /**
- * The Journal front an operation is performed with.
- *
- * A synchronization of a receiver which retains Journal records is performed by the
- * Journal synchronization rather than by a fieldwise merge, and a reset of such a
- * receiver is performed by the Journal reset rather than by adopting the snapshot's
- * rows. The operation is given the front its mode names, so a reset which reaches a
- * Journal receiver resets it through the Journal instead of stopping at the missing
- * front. Each front runs with the running release's merge rules.
- *
- * @param {{ resetToHostname?: string } | undefined} options
- * @param {import('../incremental_graph').MergeOf} mergeOf
- * @returns {{ resetToHostname?: string, journalReset?: import('../incremental_graph/journal_publish').ResetReceiverToSnapshot, journalSync?: import('../incremental_graph/journal_publish').SyncReceiverToSource, journalSyncFromHeld?: import('../incremental_graph/journal_publish').SyncReceiverFromHeld, journalSourceIncorporated?: import('../incremental_graph/journal_publish').SourceIncorporatedCheck } | undefined}
+ * What a start may do: in a browser, migrate only from a version in `migrateFrom`,
+ * which only the open decision gives (`version_gate.js`).
+ * @typedef {{ migrateFrom?: ReadonlyArray<string> }} StartOptions
  */
-function withJournalSync(options, mergeOf) {
-    if (options?.resetToHostname !== undefined) {
-        return { ...options, journalReset: (request) => resetJournalReceiverToSnapshot({ ...request, mergeOf }) };
-    }
-    return {
-        ...options,
-        journalSync: (request) => syncJournalReceiverToSource({ ...request, mergeOf }),
-        journalSyncFromHeld: (request) => syncJournalReceiverFromHeld({ ...request, mergeOf }),
-        journalSourceIncorporated: isSourceSnapshotIncorporated,
-    };
-}
 
 /** @param {InterfaceLifecycleAccess} interfaceInstance */
 function internalIsInitialized(interfaceInstance) {
@@ -97,15 +76,19 @@ function internalRequireInitializedGraph(interfaceInstance) {
 
 /**
  * @param {InterfaceLifecycleAccess} interfaceInstance
+ * @param {StartOptions} [options]
  * @returns {Promise<IncrementalGraph>}
  */
-async function internalEnsureInitialized(interfaceInstance) {
+async function internalEnsureInitialized(interfaceInstance, options) {
     if (interfaceInstance._incrementalGraph !== null) {
         return interfaceInstance._incrementalGraph;
     }
     const capabilities = interfaceInstance._getCapabilities();
+    // The engine's start is a maintenance pass: a migration, or a cold read of a head
+    // whose row is dropped, may fetch from this browser's cache folder.
     return await holidayActivity(capabilities.sleeper, async () => {
-        return await internalEnsureInitializedNoLock(interfaceInstance);
+        return await skryniaSync.withMaintenanceFetching(capabilities,
+            async () => await internalEnsureInitializedNoLock(interfaceInstance, options));
     });
 }
 
@@ -115,9 +98,10 @@ async function internalEnsureInitialized(interfaceInstance) {
  * source decides between restoring this installation's own history and fresh creation
  * (`database-lifecycle.md` §4), before any fingerprint is generated.
  * @param {InterfaceLifecycleAccess} interfaceInstance
+ * @param {StartOptions} [options]
  * @returns {Promise<IncrementalGraph>}
  */
-async function internalEnsureInitializedNoLock(interfaceInstance) {
+async function internalEnsureInitializedNoLock(interfaceInstance, options) {
     if (interfaceInstance._incrementalGraph !== null) {
         return interfaceInstance._incrementalGraph;
     }
@@ -139,7 +123,7 @@ async function internalEnsureInitializedNoLock(interfaceInstance) {
         await internalBootstrap(capabilities, liveDbPath);
     }
 
-    const ret = await internalEnsureInitializedWithMigration(interfaceInstance, runMigrationUnsafe);
+    const ret = await internalEnsureInitializedWithMigration(interfaceInstance, runMigrationUnsafe, options);
 
     capabilities.logger.logInfo(
         {},
@@ -169,7 +153,7 @@ async function internalEnsureInitializedNoLock(interfaceInstance) {
  */
 async function internalBootstrap(capabilities, liveDbPath) {
     const mergeOf = defaultGraphMergeOf(capabilities);
-    const source = gitInstallationRecoverySource(capabilities, mergeOf);
+    const source = await selectedInstallationRecoverySource(capabilities, mergeOf);
     if (source instanceof Error) {
         throw source;
     }
@@ -223,11 +207,13 @@ async function internalBootstrap(capabilities, liveDbPath) {
 /**
  * @param {InterfaceLifecycleAccess} interfaceInstance
  * @param {(capabilities: GeneratorsCapabilities, database: RootDatabase, nodeDefs: Array<NodeDef>, callback: (storage: MigrationStorage) => Promise<void>, codec?: import('../incremental_graph/migration_codec').JournalFormatCodec, chain?: import('../incremental_graph/journal_migration_chain').CanonicalMigrationChain) => Promise<RootDatabase>} runMigrationProcedure
+ * @param {StartOptions} [options]
  * @returns {Promise<IncrementalGraph>}
  */
 async function internalEnsureInitializedWithMigration(
     interfaceInstance,
-    runMigrationProcedure
+    runMigrationProcedure,
+    options
 ) {
     if (interfaceInstance._incrementalGraph !== null) {
         return interfaceInstance._incrementalGraph;
@@ -246,6 +232,9 @@ async function internalEnsureInitializedWithMigration(
         ontologyBox
     );
     try {
+        // A browser's data at another version, such as a restore link's, is left as it
+        // is, before any gate writes, for the starter to open its build or run the update.
+        await refuseUnaskedBrowserMigration(capabilities, database, options?.migrateFrom);
         // A supported pre-Journal replica must establish its shared canonical
         // Journal identity before any ordinary migration can author Journal
         // records. Otherwise an older global/version takes the migration
@@ -281,19 +270,23 @@ async function internalEnsureInitializedWithMigration(
         if (isJournalVersionCompatibilityError(canonicalChain)) {
             throw canonicalChain;
         }
-        database = await runMigrationProcedure(
+        // A value the migration needs whole whose bytes are dropped is fetched inside
+        // this pass (`skrynia-local-storage-limit.md`, "Migrations, rebuild and reset").
+        const migrating = database;
+        database = await withUpdateWording(() => valueCache.withMaintenanceValueFetching(capabilities, migrating, async () => await runMigrationProcedure(
             capabilities,
-            database,
+            migrating,
             nodeDefs,
             migrationCallback(capabilities, mergeOfNodeDefs(nodeDefs)),
             undefined,
             canonicalChain,
-        );
+        )));
         capabilities.logger.logDebug({}, 'Initialization: migration gate completed, constructing incremental graph');
         const incrementalGraph = await createIncrementalGraph(
             capabilities,
             database,
-            nodeDefs
+            nodeDefs,
+            valueCache.makeMissingDataSource(capabilities, database)
         );
         interfaceInstance._database = database;
         interfaceInstance._incrementalGraph = incrementalGraph;
@@ -334,7 +327,9 @@ async function internalEnsureInitializedWithMigration(
  * @returns {Promise<void>}
  */
 async function internalCanonicalBootstrapGate(capabilities, database, nodeDefs) {
-    const source = gitCanonicalBootstrapSource(capabilities);
+    const source = await skryniaSync.isSkryniaTransportSelected(capabilities)
+        ? skryniaSync.skryniaCanonicalBootstrapSource()
+        : gitCanonicalBootstrapSource(capabilities);
     if (source instanceof Error) {
         throw source;
     }
@@ -364,8 +359,10 @@ async function internalCanonicalBootstrapGate(capabilities, database, nodeDefs) 
  */
 async function internalSynchronizeDatabase(interfaceInstance, options) {
     await whileReplacingGraph(interfaceInstance, async () => {
-        await holidayActivity(interfaceInstance._getCapabilities().sleeper, async () => {
-            await internalSynchronizeDatabaseNoLock(interfaceInstance, options);
+        const capabilities = interfaceInstance._getCapabilities();
+        await holidayActivity(capabilities.sleeper, async () => {
+            await skryniaSync.withMaintenanceFetching(capabilities,
+                async () => await internalSynchronizeDatabaseNoLock(interfaceInstance, options));
         });
     });
 }
@@ -419,8 +416,8 @@ async function internalSynchronizeDatabaseNoLock(interfaceInstance, options) {
     let synchronizeFailure = null;
 
     try {
-        capabilities.logger.logDebug({ options }, 'Synchronize: running synchronizeNoLock');
-        await synchronizeNoLock(capabilities, withJournalSync(options, defaultGraphMergeOf(capabilities)));
+        capabilities.logger.logDebug({ options }, 'Synchronize: running synchronization through the selected transport');
+        await synchronizeThroughSelectedTransport(capabilities, options, defaultGraphMergeOf(capabilities));
     } catch (error) {
         synchronizeFailure = error;
     }

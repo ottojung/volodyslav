@@ -4,8 +4,11 @@ const { UNFINISHED_DIRECTORY } = require("../event").asset;
 /** @typedef {import('../environment').Environment} Environment */
 /** @typedef {import('../logger').Logger} Logger */
 
+const { skryniaSync } = require("../generators");
+
 /**
  * @typedef {object} Capabilities
+ * @property {import('../filesystem/checker').FileChecker} checker - A file checker instance.
  * @property {Command} rsync - A command instance for rsync operations.
  * @property {Environment} environment - An environment instance.
  * @property {Logger} logger - A logger instance.
@@ -41,7 +44,8 @@ function withTrailingSlash(p) {
 }
 
 /**
- * Synchronizes the assets directory with the remote repository using rsync.
+ * Synchronizes the assets directory with the remote repository using rsync. Does
+ * nothing on the Skrynia transport.
  * Performs a pull (remote → local) followed by a push (local → remote).
  *
  * An asset never changes once it is written, so a file which exists on both sides is
@@ -53,6 +57,10 @@ function withTrailingSlash(p) {
  * @returns {Promise<void>}
  */
 async function synchronize(capabilities) {
+    if (await skryniaSync.isSkryniaTransportSelected(capabilities)) {
+        // On vau.place every publish uploads the media (docs/specs/skrynia-media.md).
+        return;
+    }
     const local = withTrailingSlash(
         capabilities.environment.eventLogAssetsDirectory(),
     );

@@ -79,6 +79,7 @@ const {
     forkRetainedReplayState,
     invalidationSummaryOf,
     isRetainedReplayState,
+    loadRetainedHeadRecords,
     projectRetainedReplay,
     refuseStaleRetainedState,
     selectedHeadsOf,
@@ -234,6 +235,15 @@ async function resetToSource(request) {
     // (`incremental-graph-journal-reset.md` §Atomicity).
     const staged = forkRetainedReplayState(retainedState);
 
+    // The retained state holds head headers only. This operation projects the whole
+    // graph and reads payloads, so the fork holds every current head record, read
+    // back from the receiver and checked against its header, for the operation's
+    // duration; the commit below drops them again.
+    const headRecordsFailure = await loadRetainedHeadRecords(staged, receiver);
+    if (headRecordsFailure !== undefined) {
+        return { error: headRecordsFailure };
+    }
+
     // J0 = union(JR, S). The own-writer rollback boundary is the shared one: a
     // source ahead of the receiver for the receiver's own writer is refused here,
     // before any record is admitted and before any authorship is allocated.
@@ -273,6 +283,9 @@ async function resetToSource(request) {
     // retained one with the imported records folded in, so no retained Value/Delete
     // record is visited again.
     const rawHeads = selectedHeadsOf(staged);
+    if (rawHeads instanceof Error) {
+        return { error: rawHeads };
+    }
 
     const target = source.projection;
     const domain = iterateResetDomain({ selections: rawHeads, target });

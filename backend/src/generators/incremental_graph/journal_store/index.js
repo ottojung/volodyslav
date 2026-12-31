@@ -48,10 +48,12 @@ const {
 
 const { readRetainedJournalSource, readRetainedRecord } = require("./retained_source");
 
-const { decodeRecordCoordinate } = require("./record_coordinate_key");
+const { decodeRecordCoordinate, encodeRecordCoordinate } = require("./record_coordinate_key");
 
 const { makeJournalOccurrenceKeyOfCanonical } = require("./occurrence_index");
-const { shardKeyText: retainedShardKeyText } = require("./retained_shard_codec");
+const {
+    NODE_PREFIX: RETAINED_SHARD_KEY_PREFIX, shardHeadOfText: retainedShardHead, shardKeyText: retainedShardKeyText,
+} = require("./retained_shard_codec");
 
 const {
     keepRetainedState,
@@ -62,10 +64,55 @@ const {
 } = require("./retained_registry");
 
 const { retainedRecords } = require("./retained_records");
+const {
+    RANGE_STUB_KEY_PREFIX, headerStubOf, isHeaderStub, isRangeStub, journalStubText, looksLikeStub,
+    packJournalRows, packJournalRowsChecked, parseJournalStub, parseRangeStubKey, rangeStubKey, rangeStubOf, unpackJournalRows,
+} = require("./journal_stub");
+const {
+    coveringRange, fetchRangeRows, isDroppedRangeError, overlapsDroppedRange, rangesOfJournal, recordKeyText, recordRowAt,
+    resolvedRecordRows, resolvedRecordText, rowsOfPacked, sequenceOfRecordKey, storedRanges,
+} = require("./dropped_rows");
+const { currentJournalBugReport, currentJournalItemFetcher, withJournalItemFetcher } = require("./journal_item_fetcher");
 const { reconcileCommittedFrontier, reconcileRetainedWriterHead } = require("./writer_head");
 
 
+/** @typedef {import('./journal_item_fetcher').JournalItemFetcher} JournalItemFetcher */
+/** @typedef {import('./journal_item_fetcher').JournalBugReport} JournalBugReport */
+/** @typedef {import('./journal_item_fetcher').JournalItemRange} JournalItemRange */
+/** @typedef {import('./journal_stub').RangeStub} RangeStub */
+/** @typedef {import('./journal_stub').HeaderStub} HeaderStub */
+/** @typedef {import('./journal_stub').PackedRow} PackedRow */
+/** @typedef {import('./dropped_rows').StoredRange} StoredRange */
+
 module.exports = {
+    RANGE_STUB_KEY_PREFIX,
+    coveringRange,
+    currentJournalBugReport,
+    currentJournalItemFetcher,
+    fetchRangeRows,
+    headerStubOf,
+    isDroppedRangeError,
+    isHeaderStub,
+    isRangeStub,
+    journalStubText,
+    looksLikeStub,
+    overlapsDroppedRange,
+    packJournalRows,
+    packJournalRowsChecked,
+    parseJournalStub,
+    parseRangeStubKey,
+    rangeStubKey,
+    rangeStubOf,
+    rangesOfJournal,
+    recordKeyText,
+    recordRowAt,
+    resolvedRecordRows,
+    resolvedRecordText,
+    rowsOfPacked,
+    sequenceOfRecordKey,
+    storedRanges,
+    unpackJournalRows,
+    withJournalItemFetcher,
     KEYS_BESIDE_RECORDS,
     RECORD_KEYS,
     JOURNAL_RETAINED_STATE_KEY,
@@ -74,6 +121,7 @@ module.exports = {
     appendRetainedStateOp,
     coordinateTextOf,
     decodeRecordCoordinate,
+    encodeRecordCoordinate,
     deserializeWriterState,
     forEachRetainedRecord,
     journalRetainsRecords,
@@ -102,6 +150,8 @@ module.exports = {
     reconcileRetainedWriterHead,
     recordRangeOf,
     retainedLengthTexts,
+    RETAINED_SHARD_KEY_PREFIX,
+    retainedShardHead,
     retainedShardKeyText,
     serializeWriterState,
     takeRetainedState,

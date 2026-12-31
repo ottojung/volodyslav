@@ -35,6 +35,10 @@ const MODE_REPLACE = "replace";
 /**
  * Run one operation against the interface's open graph, opening it first if needed.
  * Any number of operations may use the graph at once.
+ *
+ * An operation that reads a dropped value outside a pull is run again once the value is
+ * fetched, with the graph's own locks let go and the graph kept open
+ * (`incremental_graph/missing_data.js`); offline it fails with `NeedsVauPlaceError`.
  * @template T
  * @param {GraphAccess} interfaceInstance
  * @param {(graph: IncrementalGraph) => Promise<T>} procedure
@@ -44,7 +48,10 @@ async function withGraph(interfaceInstance, procedure) {
     return await interfaceInstance._getCapabilities().sleeper.withModeMutex(
         GRAPH_ACCESS_KEY,
         MODE_USE,
-        async () => await procedure(await interfaceInstance.ensureInitialized())
+        async () => {
+            const graph = await interfaceInstance.ensureInitialized();
+            return await graph.withMissingData(() => procedure(graph));
+        }
     );
 }
 

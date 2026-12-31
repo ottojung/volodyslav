@@ -189,14 +189,57 @@ async function snapshotFromRenderedReplica(capabilities, replicaPath, mergeOf) {
         }
         streams.push([author, records]);
     }
+    return snapshotFromHeldRecords({
+        streams,
+        fingerprint: await readJson(capabilities, path.join(replicaPath, 'global', 'fingerprint')),
+        writerStateValue: await readJson(capabilities, path.join(journalDirectory, 'state')),
+        lastNodeIndex: await readJson(capabilities, path.join(replicaPath, 'global', 'last_node_index')),
+        graphSchemeString: await readJson(capabilities, path.join(replicaPath, 'global', 'graph_scheme')),
+        databaseVersion: await readJson(capabilities, path.join(replicaPath, 'global', 'version')),
+        mergeOf,
+    });
+}
+
+/**
+ * The parts of one held installation snapshot, however the transport read them.
+ *
+ * @typedef {object} HeldRecoveryParts
+ * @property {Array<[import('./journal').JournalAuthor, ReadonlyArray<import('./journal').JournalRecord>]>} streams
+ *   - Every retained record, per writer, in sequence order.
+ * @property {unknown} fingerprint - The snapshot's `global/fingerprint`.
+ * @property {unknown} writerStateValue - The snapshot's committed writer state, decoded from JSON.
+ * @property {unknown} lastNodeIndex - The snapshot's `global/last_node_index`.
+ * @property {unknown} graphSchemeString - The snapshot's `global/graph_scheme`.
+ * @property {unknown} databaseVersion - The snapshot's `global/version`.
+ * @property {import('./journal').MergeOf} mergeOf - The running release's merge rule per node.
+ */
+
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
+function requireVersionText(value) {
+    if (typeof value !== 'string') {
+        throw new Error('recovery checkpoint database version is not text');
+    }
+    return value;
+}
+
+/**
+ * Check one held snapshot against its own committed pair and project its records.
+ *
+ * @param {HeldRecoveryParts} parts
+ */
+async function snapshotFromHeldRecords(parts) {
+    const { streams, fingerprint, mergeOf } = parts;
     const replica = makeJournalReplica(streams);
     if (replica instanceof Error) {
         throw replica;
     }
-    const fingerprint = await readJson(capabilities, path.join(replicaPath, 'global', 'fingerprint'));
-    const writerState = deserializeWriterState(
-        await readJson(capabilities, path.join(journalDirectory, 'state')), fingerprint
-    );
+    if (typeof fingerprint !== 'string') {
+        throw new Error('recovery checkpoint fingerprint is not text');
+    }
+    const writerState = deserializeWriterState(parts.writerStateValue, fingerprint);
     if (writerState instanceof Error) {
         throw writerState;
     }
@@ -207,9 +250,10 @@ async function snapshotFromRenderedReplica(capabilities, replicaPath, mergeOf) {
     // The allocator watermark is duplicated in the current committed pair.
     // Do not restore an inconsistent claimed watermark: that could reallocate a
     // NodeIdentifier which still occurs in the retained snapshot.
-    const indexInCheckpoint = await readJson(
-        capabilities, path.join(replicaPath, 'global', 'last_node_index')
-    );
+    const indexInCheckpoint = parts.lastNodeIndex;
+    if (typeof indexInCheckpoint !== 'number') {
+        throw new Error('recovery checkpoint allocator watermark is not a number');
+    }
     if (!Number.isSafeInteger(indexInCheckpoint) || indexInCheckpoint < 0 ||
         indexInCheckpoint !== writerState.allocatorWatermark) {
         throw new Error('recovery checkpoint allocator watermark disagrees with global last_node_index');
@@ -247,7 +291,10 @@ async function snapshotFromRenderedReplica(capabilities, replicaPath, mergeOf) {
             }
         }
     }
-    const graphSchemeString = await readJson(capabilities, path.join(replicaPath, 'global', 'graph_scheme'));
+    const graphSchemeString = parts.graphSchemeString;
+    if (typeof graphSchemeString !== 'string') {
+        throw new Error('recovery checkpoint graph scheme is not text');
+    }
     const scheme = parseGraphScheme(graphSchemeString);
     const projection = await projectRetainedJournal({
         source: makeReplicaSource(replica),
@@ -273,7 +320,7 @@ async function snapshotFromRenderedReplica(capabilities, replicaPath, mergeOf) {
         records: [...replica.values()].flat(),
         projection,
         writerState,
-        databaseVersion: await readJson(capabilities, path.join(replicaPath, 'global', 'version')),
+        databaseVersion: requireVersionText(parts.databaseVersion),
         graphSchemeString,
     });
     if (snapshot instanceof Error) {
@@ -360,4 +407,4 @@ function gitInstallationRecoverySource(capabilities, mergeOf) {
     });
 }
 
-module.exports = { gitInstallationRecoverySource, snapshotFromRenderedReplica };
+module.exports = { gitInstallationRecoverySource, snapshotFromHeldRecords, snapshotFromRenderedReplica };

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="apple-mobile-web-app-title" content="Volodyslav" />
+  <meta name="volodyslav-root" content="__APP_ROOT__" />
+  <link rel="manifest" href="__APP_ROOT__manifest.json" />
+  <link rel="apple-touch-icon" href="__APP_ROOT__icon-192.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="__APP_ROOT__icon-192.png" />
+  <link rel="icon" type="image/png" sizes="512x512" href="__APP_ROOT__icon-512.png" />
+  <title>Volodyslav</title>
+</head>
+<body>
+  <div id="root"><p>Starting Volodyslav…</p></div>
+  <script>
+    // If the starter never runs (a file of it broken or missing), say so, with a way
+    // out: a new starter is asked for at once, and taken as soon as it is installed.
+    (function () {
+      var shown = false;
+      var sw = navigator.serviceWorker;
+      function running() { return document.documentElement.dataset.starter === "running"; }
+      function reload() { location.reload(); }
+      function update() {
+        return sw ? sw.getRegistration().then(function (r) { return r && r.update(); }) : Promise.resolve();
+      }
+      function fallback() {
+        if (shown || running()) return;
+        shown = true;
+        var root = document.getElementById("root");
+        var words = document.createElement("p");
+        words.textContent = "Volodyslav did not start: its starter page did not load. Your entries are not touched. Press Try again; a fixed version is fetched from vau.place when this browser is online.";
+        var button = document.createElement("button");
+        button.textContent = "Try again";
+        button.addEventListener("click", function () { update().then(reload, reload); });
+        root.replaceChildren(words, button);
+        if (sw) sw.addEventListener("controllerchange", function () { if (!running()) reload(); });
+        update().catch(function () {});
+      }
+      addEventListener("error", fallback);
+      setTimeout(fallback, 8000);
+    })();
+  </script>
+  <script type="module" src="__APP_ROOT__starter.js"></script>
+</body>
+</html>

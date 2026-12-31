@@ -28,7 +28,7 @@ const {
 } = require("../src/generators/incremental_graph/journal");
 const { readCommittedWriterState, readRetainedReplayState } = require("../src/generators/incremental_graph/journal_store");
 const { readRetainedJournal } = require("./retained_journal_helper");
-const { projectRetainedReplay } = require("../src/generators/incremental_graph/journal_retained");
+const { loadRetainedHeadRecords, projectRetainedReplay } = require("../src/generators/incremental_graph/journal_retained");
 const { syncJournalReceiverToSource } = require("../src/generators/incremental_graph/journal_publish");
 const { makeCurrentInputKeysOfNode, verifyTargetReplica } = require("../src/generators/incremental_graph/migration_verification");
 const { makeUnchanged } = require("../src/generators/incremental_graph");
@@ -161,6 +161,9 @@ describe("a merge node whose rule only the schema knows", () => {
                 localWriter, currentInputKeysOfNode, mergeOf: MERGE_OF,
             });
             if (retained === undefined || retained instanceof Error) throw new Error("no retained state");
+            // A cold read keeps head headers only; the payloads come from the journal.
+            const loaded = await loadRetainedHeadRecords(retained, makeReplicaSource(records));
+            if (loaded !== undefined) throw loaded;
             const projected = projectRetainedReplay(retained);
             if ("error" in projected) throw projected.error;
             expect(occurrencesOf(projected)).toEqual(occurrencesOf(replayed));

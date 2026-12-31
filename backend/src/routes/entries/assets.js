@@ -10,6 +10,9 @@ const path = require("path");
 const { getEntryById } = require("../../entry");
 const { isDirScannerError } = require("../../filesystem").dirscanner;
 const { targetDir } = require("../../event").asset;
+const { skryniaSync } = require("../../generators");
+const { answerNeedsVauPlace } = require("../needs_vau_place");
+const { answerStorageFull } = require("../../storage_full");
 
 /** @typedef {import('../../environment').Environment} Environment */
 /** @typedef {import('../../logger').Logger} Logger */
@@ -35,6 +38,8 @@ const { targetDir } = require("../../event").asset;
  * @property {import('../../filesystem/writer').FileWriter} writer - A file writer instance.
  * @property {import('../../sleeper').SleepCapability} sleeper - A sleeper instance.
  * @property {import('../../generators').Interface} interface - The incremental graph interface.
+ * @property {import('../../level_database').LevelDatabase} levelDatabase - The Level database capability.
+ * @property {import('../../grant_transport').GrantTransport} grantTransport - Calls to the grant store.
  */
 
 /**
@@ -82,6 +87,25 @@ function assetUrlPath(entry, filename) {
 }
 
 /**
+ * Files of the entry that only the store holds, on the Skrynia transport. They are
+ * downloaded when first opened (`docs/specs/skrynia-media.md`).
+ * @param {Capabilities} capabilities
+ * @param {import('../../event/structure').Event} entry
+ * @returns {Promise<Array<string>>}
+ */
+async function storedFilenames(capabilities, entry) {
+    if (!await skryniaSync.isSkryniaTransportSelected(capabilities)) return [];
+    const month = `${entry.date.year}-${entry.date.month.toString().padStart(2, "0")}`;
+    const day = entry.date.day.toString().padStart(2, "0");
+    try {
+        return await skryniaSync.storedEventMedia(capabilities, { month, day, eventId: entry.id.identifier });
+    } catch (error) {
+        capabilities.logger.logWarning({ entry_id: entry.id.identifier, error }, "Could not list the entry's files on vau.place");
+        return [];
+    }
+}
+
+/**
  * Handles the GET /entries/:id/assets logic.
  * @param {import('express').Request} req
  * @param {import('express').Response} res
@@ -109,12 +133,7 @@ async function handleEntryAssets(req, res, capabilities, reqId) {
 
         const dirProof = await capabilities.checker.directoryExists(dirPath);
 
-        if (dirProof === null) {
-            res.json({ assets: [] });
-            return;
-        }
-
-        const files = await capabilities.scanner.scanDirectory(dirPath);
+        const files = dirProof === null ? [] : await capabilities.scanner.scanDirectory(dirPath);
 
         /** @type {AssetInfo[]} */
         const assets = [];
@@ -134,10 +153,24 @@ async function handleEntryAssets(req, res, capabilities, reqId) {
             });
         }
 
+        for (const filename of await storedFilenames(capabilities, entry)) {
+            if (assets.some((a) => a.filename === filename)) continue;
+            assets.push({ filename, url: assetUrlPath(entry, filename), mediaType: mediaTypeFromFilename(filename) });
+        }
+
         res.json({ assets });
     } catch (error) {
         if (isDirScannerError(error)) {
             res.json({ assets: [] });
+            return;
+        }
+        // The entry itself may be a dropped value, read back from vau.place.
+        if (answerNeedsVauPlace(res, error)) {
+            return;
+        }
+        // Working out the entry may keep what it computed, which a browser's full
+        // storage refuses.
+        if (answerStorageFull(res, error)) {
             return;
         }
 

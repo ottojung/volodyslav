@@ -1,10 +1,12 @@
 /**
  * Resolve one local publication over its affected dependency closure only.
  * The previous cut was fully validated. Exact current head/identity indices
- * make the new publication's graph checks change-bounded as well.
+ * make the new publication's graph checks change-bounded as well. It reads head
+ * headers only (`head_header.js`), never a head record or its payload.
  */
-const { isValueEvent, makeJournalProjectionError } = require("../journal");
+const { makeJournalProjectionError } = require("../journal");
 const { nodeIdentifierToString } = require("../database");
+const { isValueHeadHeader } = require("./head_header");
 const { resolveCertificate, selectedValueIdOf } = require("./retained");
 
 /** @typedef {import('./retained').RetainedReplayState} RetainedReplayState */
@@ -44,7 +46,7 @@ function ensureIndex(state) {
     for (const [node, selection] of state.heads) {
         indexNode(state, node, indexed, dependents);
         const winner = selection.winner;
-        if (winner !== undefined && isValueEvent(winner)) {
+        if (isValueHeadHeader(winner)) {
             const id = nodeIdentifierToString(winner.nodeIdentifier);
             owners.set(id, node);
             byNode.set(node, id);
@@ -74,7 +76,7 @@ function projectLocalRetainedReplay(state) {
             state.proofs.selected.set(node, id);
         }
         const winner = state.heads.get(node)?.winner;
-        if (winner !== undefined && isValueEvent(winner)) {
+        if (isValueHeadHeader(winner)) {
             const identifier = nodeIdentifierToString(winner.nodeIdentifier);
             const incumbent = owners.get(identifier);
             if (incumbent !== undefined && incumbent !== node) {
@@ -101,10 +103,10 @@ function projectLocalRetainedReplay(state) {
     }
     for (const node of affected) {
         const winner = state.heads.get(node)?.winner;
-        if (winner !== undefined && isValueEvent(winner)) {
+        if (isValueHeadHeader(winner)) {
             for (const input of state.currentInputKeysOfNode(node)) {
                 const dependency = state.heads.get(input)?.winner;
-                if (dependency === undefined || !isValueEvent(dependency)) {
+                if (!isValueHeadHeader(dependency)) {
                     return makeJournalProjectionError(
                         "the selected head is present but its direct input is absent, so " +
                             "the selected head set is not dependency-closed", node

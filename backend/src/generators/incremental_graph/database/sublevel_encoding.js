@@ -86,6 +86,10 @@ const SUBLEVEL_VALUE_ENCODINGS = Object.freeze({
     valid: 'json',
     timestamps: 'json',
     global: 'json',
+    // A browser database only (`value_blobs.js`, `stored_bytes.js`): the stored JSON
+    // text of large value rows, and the stored-byte count's bookkeeping.
+    blobs: 'json',
+    storage: 'json',
     [SYNC_STAGING_SUBLEVEL_NAME]: ROOT_VALUE_ENCODING,
     [JOURNAL_SUBLEVEL_NAME]: TEXT_VALUE_ENCODING,
 });

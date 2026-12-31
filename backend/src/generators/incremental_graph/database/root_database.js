@@ -12,6 +12,7 @@ const {
     isReplicaRawKey,
 } = require('./render');
 const {
+    KEEPS_REPLICA_MEANING,
     MIRROR_KEY,
     makeMirrorWatch,
     mirrorMarkerValue,
@@ -50,6 +51,10 @@ const {
 } = require('./identifier_lookup');
 const { makeNodeIdentifier, nodeIdentifierFromString, nodeIdentifierToString } = require('./node_identifier');
 const { requireValidFingerprint } = require('./fingerprint');
+const { inlineValueRows, sharedBlobValueRows } = require('./value_blobs');
+const { installBrowserStorage } = require('./stored_bytes_open');
+const { accessTimesOfLevel } = require('./access_times');
+const { isStorageFullError } = require('../../../storage_full');
 
 const {
     clearSyncStaging: clearSyncStagingHelper,
@@ -163,7 +168,16 @@ function assertNeverReplicaName(name) {
  * Database for storing node output values.
  * Key: persisted node identifier (e.g., "1-abcdefghi")
  * Value: the computed value (object with type field)
- * @typedef {GenericDatabase<ComputedValue, NodeIdentifier>} ValuesDatabase
+ * `droppedStub` answers the stub a row is when the blob it names is not stored locally
+ * (`value_blobs.js`), without reading the value, and `undefined` for any other row.
+ * `getRow` reads a row as it is stored: an inline value, or the stub of a large row,
+ * whose blob is not read. `noFlushPutStub` writes a stub row as it is (a browser
+ * database only), for a migration that carries a stub.
+ * @typedef {GenericDatabase<ComputedValue, NodeIdentifier> & {
+ *   droppedStub: (key: NodeIdentifier) => Promise<import('./value_blobs').ValueStub | undefined>,
+ *   getRow: (key: NodeIdentifier) => Promise<ComputedValue | import('./value_blobs').ValueStub | undefined>,
+ *   noFlushPutStub: (key: NodeIdentifier, stub: import('./value_blobs').ValueStub) => Promise<void>,
+ * }} ValuesDatabase
  */
 
 /**
@@ -199,7 +213,9 @@ function assertNeverReplicaName(name) {
  * Database for storing Journal records and Journal committed-pair metadata.
  * Key: an opaque Journal storage key (see `journal_store/journal_database.js`)
  * Value: canonical current-format record text, or the JSON committed-pair metadata
- * @typedef {GenericDatabase<import('./types').JournalText, import('./types').JournalKey>} JournalDatabase
+ * `keepsEveryRow` is set on the Journal of a database none of whose rows is ever
+ * dropped (`ValueRows`).
+ * @typedef {GenericDatabase<import('./types').JournalText, import('./types').JournalKey> & { keepsEveryRow?: boolean }} JournalDatabase
  */
 
 /**
@@ -260,9 +276,10 @@ async function loadIdentifierLookupFromGlobal(globalSublevel, context) {
  * @param {SchemaSublevelType} namespaceSublevel - The replica's top-level sublevel.
  * @param {GlobalSublevelType} globalSublevel - The replica's global sublevel (`<ns>/global`).
  * @param {Version} version - The current application version.
+ * @param {import('./value_blobs').ValueRows} valueRows - How the database stores its value rows.
  * @returns {ReplicaStorage}
  */
-function buildSchemaStorage(namespaceSublevel, globalSublevel, version) {
+function buildSchemaStorage(namespaceSublevel, globalSublevel, version, valueRows) {
     /** @type {SimpleSublevel<ComputedValue, NodeIdentifier>} */
     const valuesSublevel = namespaceSublevel.sublevel('values', { valueEncoding: declaredValueEncodingForSublevelName('values') });
     /** @type {SimpleSublevel<Freshness, NodeIdentifier>} */
@@ -301,14 +318,24 @@ function buildSchemaStorage(namespaceSublevel, globalSublevel, version) {
     return {
         batch: (operations) => writeBatch(operations, { sync: false }),
         syncedBatch: (operations) => writeBatch(operations, { sync: true }),
-        values: makeTypedDatabase(valuesSublevel),
+        values: valueRows.makeValuesDatabase(valuesSublevel),
         freshness: makeTypedDatabase(freshnessSublevel),
         valid: makeTypedDatabase(validSublevel),
         timestamps: makeTypedDatabase(timestampsSublevel),
         global: makeTypedDatabase(globalSublevel),
-        journal: makeTypedDatabase(journalSublevel),
+        journal: valueRows.keepsEveryRow
+            ? Object.assign(makeTypedDatabase(journalSublevel), { keepsEveryRow: true })
+            : makeTypedDatabase(journalSublevel),
     };
 }
+
+/**
+ * How a root database stores what it holds. A Node database keeps every value row
+ * inline and counts nothing; a browser database keeps large value rows in the shared
+ * `blobs` table and counts its stored bytes (`docs/specs/skrynia-local-storage-limit.md`).
+ *
+ * @typedef {{ kind: 'node', valueRows: import('./value_blobs').ValueRows } | { kind: 'browser', valueRows: import('./value_blobs').ValueRows, storage: import('./stored_bytes_open').BrowserStorage }} DatabaseLayout
+ */
 
 /**
  * Root database class with replica-pointer awareness.
@@ -354,10 +381,24 @@ class RootDatabaseClass {
     _mirrorWatch;
 
     /**
+     * Whether the `mirror` marker on disk no longer describes the inactive replica, but
+     * a full storage refused its delete when this database opened: it is not trusted.
+     * @type {boolean}
+     */
+    _staleMirrorMarker = false;
+
+    /**
       * @private
       * @type {import('../../../random/seed').NonDeterministicSeed}
       */
     _seed;
+
+    /**
+      * How this database stores its rows.
+      * @private
+      * @type {DatabaseLayout}
+      */
+    _layout;
 
     /**
       * Active-replica state that is an injection from the durable database.
@@ -427,14 +468,16 @@ class RootDatabaseClass {
      * @param {Version} version - The current application version
      * @param {ReplicaName} currentReplicaName - The initially active replica ("x" or "y")
      * @param {import('../../../random/seed').NonDeterministicSeed} seed - Random seed for fingerprint generation.
-     * @param {import('./replica_mirror').MirrorWatch} [mirrorWatch] - Shared with the
+     * @param {import('./replica_mirror').MirrorWatch} mirrorWatch - Shared with the
      *   prewrite hook, which deletes the `mirror` marker on a write of the replica it names.
+     * @param {DatabaseLayout} layout - How this database stores its rows.
      */
-    constructor(db, version, currentReplicaName, seed, mirrorWatch = makeMirrorWatch()) {
+    constructor(db, version, currentReplicaName, seed, mirrorWatch, layout) {
         this.db = db;
         this.version = version;
         this._seed = seed;
         this._mirrorWatch = mirrorWatch;
+        this._layout = layout;
 
         // Root-level _meta sublevel for the replica pointer.
         this._rootMetaSublevel = db.sublevel('_meta', { valueEncoding: declaredValueEncodingForSublevelName('_meta') });
@@ -445,7 +488,7 @@ class RootDatabaseClass {
             replicaName: currentReplicaName,
             namespaceSublevel,
             globalSublevel,
-            schemaStorage: buildSchemaStorage(namespaceSublevel, globalSublevel, version),
+            schemaStorage: buildSchemaStorage(namespaceSublevel, globalSublevel, version, layout.valueRows),
             identifierLookup: makeEmptyIdentifierLookup(),
             lastNodeIndex: 0,
             fingerprint: '',
@@ -823,7 +866,7 @@ class RootDatabaseClass {
             await this._deleteRenderBase();
             const namespaceSublevel = this.replicaNamespaceSublevel(name);
             const globalSublevel = this.replicaGlobalSublevel(name);
-            const schemaStorage = buildSchemaStorage(namespaceSublevel, globalSublevel, this.version);
+            const schemaStorage = buildSchemaStorage(namespaceSublevel, globalSublevel, this.version, this._layout.valueRows);
             const hasVersion = await globalSublevel.get('version');
             let identifierLookup;
             let lastNodeIndex;
@@ -883,6 +926,8 @@ class RootDatabaseClass {
                 });
             }
             await this.db.batch(pointerOperations);
+            // That batch wrote or deleted the marker, so a stale one is gone.
+            this._staleMirrorMarker = false;
             // The watch starts only once the pointer batch is written, so a write of the
             // replica being left that raced this batch would keep the marker. This relies on
             // the pointer moving while no other write is in flight, as under the
@@ -927,7 +972,8 @@ class RootDatabaseClass {
         return buildSchemaStorage(
             this.replicaNamespaceSublevel(name),
             this.replicaGlobalSublevel(name),
-            this.version
+            this.version,
+            this._layout.valueRows
         );
     }
 
@@ -972,7 +1018,7 @@ class RootDatabaseClass {
                 replicaName: name,
                 namespaceSublevel,
                 globalSublevel,
-                schemaStorage: buildSchemaStorage(namespaceSublevel, globalSublevel, this.version),
+                schemaStorage: buildSchemaStorage(namespaceSublevel, globalSublevel, this.version, this._layout.valueRows),
                 identifierLookup: makeEmptyIdentifierLookup(),
                 lastNodeIndex: 0,
                 fingerprint: this._computed.fingerprint,
@@ -1006,12 +1052,16 @@ class RootDatabaseClass {
      * A reader which needs ordered range iteration over a writer's own record keys, such
      * as the streaming synchronization/reset source, reads this sublevel rather than the
      * typed `journal` wrapper: the wrapper exposes point reads and key iteration, and the
-     * range iterator lives on the sublevel the wrapper wraps.
+     * range iterator lives on the sublevel the wrapper wraps. On a Node database, none of
+     * whose rows is ever dropped, it says so (`keepsEveryRow`), so its readers make no
+     * seek for range stubs (`journal_store/dropped_rows.js`).
      * @param {ReplicaName} name
-     * @returns {JournalSublevelType}
+     * @returns {JournalSublevelType & { keepsEveryRow: boolean }}
      */
     replicaJournalSublevel(name) {
-        return this.replicaNamespaceSublevel(name).sublevel('journal', { valueEncoding: declaredValueEncodingForSublevelName('journal') });
+        /** @type {JournalSublevelType} */
+        const sublevel = this.replicaNamespaceSublevel(name).sublevel('journal', { valueEncoding: declaredValueEncodingForSublevelName('journal') });
+        return Object.assign(sublevel, { keepsEveryRow: this._layout.valueRows.keepsEveryRow });
     }
 
     /**
@@ -1025,7 +1075,7 @@ class RootDatabaseClass {
      * @returns {SchemaStorage}
      */
     syncStagingStorage() {
-        return syncStagingStorageHelper(this.db);
+        return syncStagingStorageHelper(this.db, this._layout.valueRows);
     }
 
     /**
@@ -1118,6 +1168,9 @@ class RootDatabaseClass {
      * @returns {Promise<boolean>}
      */
     async inactiveReplicaIsFaithful() {
+        if (this._staleMirrorMarker) {
+            return false;
+        }
         const marker = await this._mirrorMarker();
         const inactive = this.otherReplicaName();
         if (marker === undefined || marker.replica !== inactive) {
@@ -1142,7 +1195,12 @@ class RootDatabaseClass {
             this._mirrorWatch.replica = this.otherReplicaName();
             return;
         }
-        await this._rootMetaSublevel.del(MIRROR_KEY);
+        // A full storage may refuse the delete: the marker then stays on disk, but this
+        // process no longer trusts it, and the next open deletes it again.
+        await this._rootMetaSublevel.del(MIRROR_KEY).catch((error) => {
+            if (!isStorageFullError(error)) throw error;
+            this._staleMirrorMarker = true;
+        });
     }
 
     /**
@@ -1411,10 +1469,56 @@ class RootDatabaseClass {
     }
 
     /**
+     * What a browser database stores (`stored_bytes.js`), or `undefined` for a Node
+     * database, which counts nothing.
+     * @returns {import('./stored_bytes').StoredBytesUsage | undefined}
+     */
+    storedBytesUsage() {
+        return this._layout.kind === 'browser' ? this._layout.storage.usage() : undefined;
+    }
+
+    /**
+     * The blob rows of a browser database and the stubs that name them
+     * (`stored_bytes_open.js`), or `undefined` for a Node database, which has none.
+     * @returns {import('./stored_bytes_open').BrowserStorage | undefined}
+     */
+    browserStorage() {
+        return this._layout.kind === 'browser' ? this._layout.storage : undefined;
+    }
+
+    /**
+     * Delete the blobs no stub names (`stored_bytes_open.js`). A Node database has none.
+     * The caller holds the exclusive ("holiday") lock.
+     * @returns {Promise<import('./stored_bytes_open').CollectedBlobs>}
+     */
+    async collectUnusedBlobs() {
+        return this._layout.kind === 'browser'
+            ? await this._layout.storage.collectUnusedBlobs()
+            : { removedBlobs: 0, indexChanged: 0, damagedRows: [], deletesStopped: false };
+    }
+
+    /**
+     * Whether what this instance read when it opened still describes the database: the
+     * stored replica pointer names the replica it opened with, and that replica holds
+     * the fingerprint it read. Another instance's synchronization or reset can move the
+     * pointer or rebuild the replica, so a holder that keeps one instance open between
+     * steps of its own checks this under the exclusive lock before each step.
+     * @returns {Promise<boolean>}
+     */
+    async matchesStoredActiveReplica() {
+        const pointer = await this._rootMetaSublevel.get('current_replica');
+        if (pointer !== this._computed.replicaName) return false;
+        return (await this._computed.globalSublevel.get('fingerprint')) === this._computed.fingerprint;
+    }
+
+    /**
      * Close the database connection.
      * @returns {Promise<void>}
      */
     async close() {
+        if (this._layout.kind === 'browser') {
+            this._layout.storage.detach();
+        }
         await this.db.close();
     }
 }
@@ -1467,7 +1571,7 @@ class RootDatabaseClass {
 function installReplicaWriteHook(db, mirrorWatch) {
     const meta = db.sublevel('_meta', { valueEncoding: declaredValueEncodingForSublevelName('_meta') });
     db.hooks.prewrite.add((operation, batch) => {
-        if (mirrorWatch.replica === undefined) {
+        if (mirrorWatch.replica === undefined || Reflect.get(operation, KEEPS_REPLICA_MEANING) === true) {
             return;
         }
         const prefix = operation.sublevel === undefined || operation.sublevel === null ? '' : operation.sublevel.prefix;
@@ -1564,9 +1668,15 @@ function clearMayReach(options, replicas) {
  * (`database-lifecycle.md` §11), and the rebuild never reads them. The replica's
  * fingerprint must still be valid. No other caller passes it.
  *
+ * With `plainRead`, it opens only to read what the database holds: it loads no byte
+ * count, mends no index or marker, loads no identifier map and writes nothing, not
+ * even a missing pointer (the active replica is then `x`, as a first open would make
+ * it), so a browser whose storage is full can always read it. Only reading the stored
+ * version passes it (`stored_version.js`), and nothing may write through it.
+ *
  * @param {RootDatabaseCapabilities} capabilities - The capabilities required to create the database
  * @param {string} databasePath - Path to the database directory
- * @param {{forProjectionRebuild?: boolean}} [options]
+ * @param {{forProjectionRebuild?: boolean, plainRead?: boolean}} [options]
  * @returns {Promise<RootDatabaseClass>}
  */
 async function makeRootDatabase(capabilities, databasePath, options = {}) {
@@ -1577,6 +1687,14 @@ async function makeRootDatabase(capabilities, databasePath, options = {}) {
     // (`replica_mirror.js`). A checkpoint learns what changed from the Journal.
     const mirrorWatch = makeMirrorWatch();
     installReplicaWriteHook(db, mirrorWatch);
+    // The Level capability says which kind of database it opens; only a browser's
+    // stores large value rows as blobs and counts its bytes.
+    // Its reads record what they use, for the drop pass (`access_times.js`).
+    const accessTimes = accessTimesOfLevel(capabilities.levelDatabase);
+    /** @type {DatabaseLayout} */
+    const layout = capabilities.levelDatabase.databaseKind === 'browser'
+        ? { kind: 'browser', valueRows: sharedBlobValueRows(db, accessTimes), storage: installBrowserStorage(db, accessTimes, versionToString(version)) }
+        : { kind: 'node', valueRows: inlineValueRows() };
 
     // Try several times to open the database.
     for (const attempt of [1, 2, 3, 4, 5]) {
@@ -1599,11 +1717,46 @@ async function makeRootDatabase(capabilities, databasePath, options = {}) {
     // process (a retried startup, a restore or the projection rebuild) is not refused
     // by its lock. Closing an already closed handle is harmless.
     try {
-        return await initializeOpenedRootDatabase(capabilities, db, version, mirrorWatch, options);
+        if (options.plainRead === true) {
+            return await openForPlainRead(capabilities, db, version, mirrorWatch, layout);
+        }
+        if (layout.kind === 'browser') {
+            await layout.storage.attach();
+            const damaged = layout.storage.damagedStubRows();
+            if (damaged.length > 0) {
+                capabilities.logger.logError(
+                    { rows: damaged, deletesStopped: layout.storage.deletesStopped() },
+                    'Values rows look like stubs but are none; the blobs they may name are kept until they are mended in Settings (a bug)'
+                );
+            }
+        }
+        return await initializeOpenedRootDatabase(capabilities, db, version, mirrorWatch, layout, options);
     } catch (error) {
+        if (layout.kind === 'browser') {
+            layout.storage.detach();
+        }
         await db.close();
         throw error;
     }
+}
+
+/**
+ * The part of `makeRootDatabase` with `plainRead` after LevelDB has opened: the root
+ * database on the replica the pointer names, with nothing loaded or written.
+ * @param {RootDatabaseCapabilities} capabilities
+ * @param {RootLevelType} db
+ * @param {Version} version
+ * @param {ReturnType<typeof makeMirrorWatch>} mirrorWatch
+ * @param {DatabaseLayout} layout
+ * @returns {Promise<RootDatabaseClass>}
+ */
+async function openForPlainRead(capabilities, db, version, mirrorWatch, layout) {
+    const rootMetaSublevel = db.sublevel('_meta', { valueEncoding: declaredValueEncodingForSublevelName('_meta') });
+    const storedReplica = await rootMetaSublevel.get('current_replica');
+    if (storedReplica !== undefined && storedReplica !== 'x' && storedReplica !== 'y') {
+        throw new InvalidReplicaPointerError(storedReplica);
+    }
+    return new RootDatabaseClass(db, version, storedReplica ?? 'x', capabilities.seed, mirrorWatch, layout);
 }
 
 /**
@@ -1612,10 +1765,11 @@ async function makeRootDatabase(capabilities, databasePath, options = {}) {
  * @param {RootLevelType} db
  * @param {Version} version
  * @param {ReturnType<typeof makeMirrorWatch>} mirrorWatch
+ * @param {DatabaseLayout} layout
  * @param {{forProjectionRebuild?: boolean}} options
  * @returns {Promise<RootDatabaseClass>}
  */
-async function initializeOpenedRootDatabase(capabilities, db, version, mirrorWatch, options) {
+async function initializeOpenedRootDatabase(capabilities, db, version, mirrorWatch, layout, options) {
     const rootMetaSublevel = db.sublevel('_meta', { valueEncoding: declaredValueEncodingForSublevelName('_meta') });
     const storedReplica = await rootMetaSublevel.get('current_replica');
 
@@ -1623,7 +1777,7 @@ async function initializeOpenedRootDatabase(capabilities, db, version, mirrorWat
         const replicaName = 'x';
         // Construct the RootDatabase before writing anything so _computed
         // has the correct sublevel handles for the fresh replica.
-        const rootDatabase = new RootDatabaseClass(db, version, replicaName, capabilities.seed, mirrorWatch);
+        const rootDatabase = new RootDatabaseClass(db, version, replicaName, capabilities.seed, mirrorWatch, layout);
         const hasVersion = await rootDatabase.getGlobalVersion();
         if (hasVersion === undefined) {
             // Write all active-replica metadata first, then write the
@@ -1647,7 +1801,7 @@ async function initializeOpenedRootDatabase(capabilities, db, version, mirrorWat
         throw new InvalidReplicaPointerError(storedReplica);
     }
 
-    const rootDatabase = new RootDatabaseClass(db, version, storedReplica, capabilities.seed, mirrorWatch);
+    const rootDatabase = new RootDatabaseClass(db, version, storedReplica, capabilities.seed, mirrorWatch, layout);
     // Before this build writes anything, notice a write an older build made to the
     // inactive replica without the hook (`replica_mirror.js`).
     await rootDatabase._watchFaithfulInactiveReplica();

@@ -17,20 +17,18 @@
 /** @typedef {import('../journal/records').ValidateEvent} ValidateEvent */
 /** @typedef {import('../journal/types').JournalRecordId} JournalRecordId */
 /** @typedef {import('../journal/oracle/certificates').SelectedCertificate} SelectedCertificate */
-/** @typedef {import('../journal/oracle/heads').HeadSelection} HeadSelection */
+/** @typedef {import('./head_header').RetainedHead} RetainedHead */
 
 const {
-    HeadSelectionClass,
     SelectedCertificateClass,
     encodeJournalRecord,
-    isDeleteEvent,
     isValidateEvent,
-    isValueEvent,
     journalRecordIdToString,
     makeJournalSourceReadError,
     parseJournalRecordId,
     tryDecodeJournalRecord,
 } = require("../journal");
+const { decodeHeadHeader, encodeHeadHeader, makeRetainedHead } = require("./head_header");
 
 /**
  * The format tag every encoded state carries, so a value which is not a retained
@@ -162,38 +160,39 @@ function decodeSelected(value, what) {
 }
 
 /**
- * The head selection as `[nodeKeyString, encodedRecord]` pairs.
- * @param {Map<string, HeadSelection>} heads
- * @returns {Array<[string, string]>}
+ * The head selection as `[nodeKeyString, encodedHeader]` pairs: each head's header,
+ * never its payload (`head_header.js`).
+ * @param {Map<string, RetainedHead>} heads
+ * @returns {Array<[string, {record: string, hash: string}]>}
  */
 function encodeHeads(heads) {
-    /** @type {Array<[string, string]>} */
+    /** @type {Array<[string, {record: string, hash: string}]>} */
     const encoded = [];
     for (const [nodeKeyString, selection] of heads) {
-        if (selection.winner === undefined) {
-            continue;
-        }
-        encoded.push([nodeKeyString, encodeJournalRecord(selection.winner)]);
+        encoded.push([nodeKeyString, encodeHeadHeader(selection.winner)]);
     }
     return encoded;
 }
 
 /**
  * @param {unknown} value
- * @returns {Map<string, HeadSelection> | JournalError}
+ * @returns {Map<string, RetainedHead> | JournalError}
  */
 function decodeHeads(value) {
-    const records = decodeRecordMap(value, "heads");
-    if (records instanceof Error) {
-        return records;
+    if (!Array.isArray(value)) {
+        return malformed("heads");
     }
-    /** @type {Map<string, HeadSelection>} */
+    /** @type {Map<string, RetainedHead>} */
     const heads = new Map();
-    for (const [nodeKeyString, record] of records) {
-        if (!isValueEvent(record) && !isDeleteEvent(record)) {
-            return malformed("a head record which is not a value or delete event");
+    for (const entry of value) {
+        if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string") {
+            return malformed("heads entry");
         }
-        heads.set(nodeKeyString, new HeadSelectionClass(record.node, record));
+        const header = decodeHeadHeader(entry[1]);
+        if (header instanceof Error) {
+            return header;
+        }
+        heads.set(entry[0], makeRetainedHead(header.node, header));
     }
     return heads;
 }

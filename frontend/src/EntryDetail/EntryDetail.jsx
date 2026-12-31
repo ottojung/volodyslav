@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { useParams, useLocation, useNavigate, Link } from "react-router-dom";
 import { Container, VStack, Card, HStack, Text, Spinner, Box, Badge, Button } from "@chakra-ui/react";
-import { fetchEntryById, deleteEntryById, fetchAdditionalProperties, fetchEntryAssets } from "../Search/api.js";
+import { fetchEntryById, deleteEntryById, fetchAdditionalProperties, fetchEntryAssets, isNeedsVauPlace } from "../Search/api.js";
+import { useOnlineRetry } from "../online_retry.js";
 import { getEntryParsed } from "../DescriptionEntry/entry.js";
 import { formatRelativeDate } from "../DescriptionEntry/utils.js";
 import {
@@ -40,6 +41,9 @@ export default function EntryDetail() {
     const [entry, setEntry] = useState(stateEntry);
     const [isLoading, setIsLoading] = useState(stateEntry === null);
     const [notFound, setNotFound] = useState(false);
+    // What the page says while the entry waits for vau.place; "" when it does not wait.
+    const [waitText, setWaitText] = useState("");
+    const onlineAttempt = useOnlineRetry(waitText !== "");
     const [isDeleting, setIsDeleting] = useState(false);
     const [showDerivedFields, setShowDerivedFields] = useState(false);
 
@@ -60,9 +64,10 @@ export default function EntryDetail() {
         setIsLoading(true);
         fetchEntryById(id).then((fetched) => {
             if (!isActive) return;
+            setWaitText(isNeedsVauPlace(fetched) ? fetched.needsVauPlace : "");
             if (fetched === null) {
                 setNotFound(true);
-            } else {
+            } else if (!isNeedsVauPlace(fetched)) {
                 setEntry(fetched);
             }
             setIsLoading(false);
@@ -71,7 +76,7 @@ export default function EntryDetail() {
         return () => {
             isActive = false;
         };
-    }, [id, stateEntry]);
+    }, [id, stateEntry, onlineAttempt]);
 
     useEffect(() => {
         if (id === undefined) return undefined;
@@ -139,6 +144,18 @@ export default function EntryDetail() {
                 <Box textAlign="center" py={SPACING.xxl}>
                     <Spinner size="md" color="blue.400" aria-label="Loading entry" />
                 </Box>
+            </Container>
+        );
+    }
+
+    if (waitText !== "" && entry === null) {
+        return (
+            <Container maxW={SIZES.containerMaxW} px={4} py={SPACING.xxl}>
+                <Card.Root {...CARD_STYLES.secondary}>
+                    <Card.Body p={SPACING.lg}>
+                        <Text {...TEXT_STYLES.helper} textAlign="center">{waitText}</Text>
+                    </Card.Body>
+                </Card.Root>
             </Container>
         );
     }

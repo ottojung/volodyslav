@@ -53,15 +53,13 @@
 /** @typedef {import('../journal/records').JournalRecord} JournalRecord */
 /** @typedef {import('../journal/types').AuthorityTime} AuthorityTime */
 /** @typedef {import('../journal/types').JournalAuthor} JournalAuthor */
-/** @typedef {import('../journal/oracle/heads').HeadSelection} HeadSelection */
 /** @typedef {import('../journal/oracle/projection').Projection} Projection */
 /** @typedef {import('../journal/oracle/record_source').JournalSource} JournalSource */
 /** @typedef {import('../journal_retained').RetainedReplayState} RetainedReplayState */
 /** @typedef {import('./authoring').SyncDeleteRequest} SyncDeleteRequest */
 /** @typedef {import('./authoring').SyncInvalidateRequest} SyncInvalidateRequest */
-/** @typedef {import('./authoring').SyncPublication} SyncPublication */
+/** @typedef {import('./sync_outcome').SyncOutcome} SyncOutcome */
 /** @typedef {import('./compatibility').SnapshotIdentity} SnapshotIdentity */
-/** @typedef {import('./record_growth').RecordGrowth} RecordGrowth */
 
 const {
     makeJournalProjectionError,
@@ -72,80 +70,20 @@ const {
     commitRetainedReplayState,
     forkRetainedReplayState,
     isRetainedReplayState,
+    isValueHeadHeader,
+    loadRetainedHeadRecords,
+    mergeHeadNodesOf,
     projectRetainedReplay,
     refuseStaleRetainedState,
-    selectedHeadsOf,
+    selectedPresenceOf,
     stageRetainedRecords,
 } = require("../journal_retained");
 const { assertCompatibleIdentity } = require("./compatibility");
 const { finalizeSyncRecords, SyncPublicationClass } = require("./authoring");
+const { SyncOutcomeClass, isSyncOutcome } = require("./sync_outcome");
 const { planForeignSuffixImport } = require("./import_plan");
 const { planDependencyClosureRemoval, planStalePropagation } = require("./normalize");
 const { makeRecordGrowth } = require("./record_growth");
-
-/**
- * The properties that this class carries are:
- * - `recordGrowth` is the receiver's retained journal growth of this operation as a
- *   streaming source: every imported record unchanged, re-read from the held
- *   source on demand, followed by the authored normalization records;
- * - `projection` is exactly `project(Jfinal)`, so its occurrences, freshness and
- *   validity edges are the graph state the receiver must commit;
- * - `stateAdvancing` is true exactly when this operation imported a record the
- *   receiver did not already retain, or authored a normalization record; and
- * - `retainedState` is the retained replay state of `Jfinal`, which the
- *   persistence front stages with the records and cuts over with them, because
- *   `incremental-graph-journal-storage.md` §Change-bounded proof summary requires
- *   imported and sync-authored records to update a staged summary before cutover
- *   and §Derived indexes requires the same of a maintained candidate index.
- *
- * The proof of those properties is guaranteed by:
- * - `synchronizeRetainedJournal(...)`: it folds each imported record into the
- *   staged state as it reads it, stages only what `finalizeSyncRecords` allocated,
- *   takes `projection` from the retained state extended by exactly those records,
- *   builds `recordGrowth` from the import plan's re-readable suffixes and the
- *   authored records, and takes `stateAdvancing` from the imported count and the
- *   authored count directly, which is the predicate of `sync.md` §Host-count
- *   bounded settling schedule. `retainedState` is the caller's own state, into
- *   which the operation's fork has been committed, so it describes exactly
- *   `Jfinal`.
- *
- * @param {RecordGrowth} recordGrowth
- * @param {SyncPublication} publication
- * @param {Projection} projection
- * @param {boolean} stateAdvancing
- * @param {RetainedReplayState} retainedState
- */
-class SyncOutcomeClass {
-    /**
-     * @param {RecordGrowth} recordGrowth
-     * @param {SyncPublication} publication
-     * @param {Projection} projection
-     * @param {boolean} stateAdvancing
-     * @param {RetainedReplayState} retainedState
-     * @param {ReadonlySet<string>} [changedNodes] - Every node whose projection this
-     *   synchronization may have changed: the union of the affected closures each
-     *   projection cut resolved. A node outside it keeps its occurrence, freshness and
-     *   certificate, so a publication may leave its rows as they are.
-     */
-    constructor(recordGrowth, publication, projection, stateAdvancing, retainedState, changedNodes = new Set()) {
-        this.recordGrowth = recordGrowth;
-        this.publication = publication;
-        this.projection = projection;
-        this.stateAdvancing = stateAdvancing;
-        this.retainedState = retainedState;
-        this.changedNodes = changedNodes;
-    }
-}
-
-/** @typedef {SyncOutcomeClass} SyncOutcome */
-
-/**
- * @param {unknown} value
- * @returns {value is SyncOutcome}
- */
-function isSyncOutcome(value) {
-    return value instanceof SyncOutcomeClass;
-}
 
 /**
  * @typedef {object} SynchronizeRequest
@@ -172,6 +110,16 @@ function isSyncOutcome(value) {
  *   stale-summary case the same section reserves for explicit rebuild/maintenance.
  *   The state is read, not extended: a failed synchronization leaves it as it was
  *   found, and a successful one leaves it describing `Jfinal`.
+ * @property {"all" | "changed"} [payloads] - Which occurrences of the outcome's
+ *   projection have a payload to read. `"all"`, the default, is every occurrence,
+ *   for a publication which lowers the whole projection, and holds every current
+ *   head record for the operation. `"changed"` is the present nodes of
+ *   `changedNodes`, for a publication which writes only those
+ *   (`journal_publish/sync_staged.js`): the operation then reads the merge nodes'
+ *   head records before its cuts and the changed nodes' after them, and only those
+ *   it did not import, and reading any other occurrence's payload throws a
+ *   `HeadPayloadNotLoadedError`. Every other field of the outcome is the same for
+ *   both.
  */
 
 /**
@@ -192,6 +140,7 @@ async function synchronizeRetainedJournal(request) {
         receiverIdentity,
         sourceIdentity,
         retainedState,
+        payloads = "all",
     } = request;
 
     if (!isRetainedReplayState(retainedState)) {
@@ -239,6 +188,20 @@ async function synchronizeRetainedJournal(request) {
     // (`incremental-graph-journal-sync.md` §Atomic publication).
     const staged = forkRetainedReplayState(retainedState);
 
+    // The retained state holds head headers only. A cut reads payloads of merge nodes
+    // only, whose occurrence folds over the head's payload; every other occurrence's
+    // payload is read by the publication. So the fork holds, read back from the
+    // receiver and checked against its header, every current head record when the
+    // publication lowers the whole projection, and the merge nodes' when it writes
+    // the changed nodes only; the records imported or authored below join them as
+    // they are admitted. The commit below drops them again.
+    const headRecordsFailure = await loadRetainedHeadRecords(
+        staged, receiver, payloads === "changed" ? mergeHeadNodesOf(staged) : undefined
+    );
+    if (headRecordsFailure !== undefined) {
+        return { error: headRecordsFailure };
+    }
+
     const incompatible = assertCompatibleIdentity(receiverIdentity, sourceIdentity);
     if (incompatible !== undefined) {
         return { error: incompatible };
@@ -279,9 +242,8 @@ async function synchronizeRetainedJournal(request) {
     // union of two valid replicas can have cross-authority winners which are not
     // dependency-closed, and Phase 1 is what repairs that. The head view is the
     // retained one with the imported records folded in, so no retained Value/Delete
-    // record is visited again.
-    /** @type {Map<string, HeadSelection>} */
-    const rawHeads = selectedHeadsOf(staged);
+    // record is visited again. The closure plan reads presence alone, never a payload.
+    const rawHeads = selectedPresenceOf(staged);
     const closure = planDependencyClosureRemoval({
         selections: rawHeads,
         currentInputKeysOfNode,
@@ -388,6 +350,20 @@ async function synchronizeRetainedJournal(request) {
                     " self-proof-ready occurrence(s) stale without a persistent marker"
             ),
         };
+    }
+
+    // A publication of the changed nodes reads the payloads of those still present.
+    // A head this operation admitted is held already; the others are retained heads,
+    // read back now, before the commit, so a failure leaves the caller's state as it
+    // was found.
+    if (payloads === "changed") {
+        const published = [...changedNodes].filter(
+            (node) => isValueHeadHeader(staged.heads.get(node)?.winner)
+        );
+        const publishedFailure = await loadRetainedHeadRecords(staged, receiver, published);
+        if (publishedFailure !== undefined) {
+            return { error: publishedFailure };
+        }
     }
 
     const recordGrowth = makeRecordGrowth(plan.suffixes, authored);

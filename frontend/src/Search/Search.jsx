@@ -4,6 +4,7 @@ import { Container, VStack, Card, Input, Text, Box, Spinner, Button } from "@cha
 import { searchEntries, searchDeletedEntries, fetchAdditionalProperties, restoreEntryById, reloadDeletedPages } from "./api.js";
 import { logger } from "../DescriptionEntry/logger.js";
 import SearchResultRow from "./SearchResultRow.jsx";
+import { useOnlineRetry } from "../online_retry.js";
 import {
     SPACING,
     SIZES,
@@ -88,6 +89,8 @@ export default function Search() {
     const [page, setPage] = useState(restoredState?.page ?? 1);
     const [hasMore, setHasMore] = useState(restoredState?.hasMore ?? false);
     const [showDeleted, setShowDeleted] = useState(restoredState?.showDeleted ?? false);
+    const [waitsForVauPlace, setWaitsForVauPlace] = useState(false);
+    const onlineAttempt = useOnlineRetry(waitsForVauPlace);
     const [restoringId, setRestoringId] = useState(NOT_RESTORING);
     const [restoreError, setRestoreError] = useState(NO_ERROR);
     const [isCopying, setIsCopying] = useState(false);
@@ -124,17 +127,18 @@ export default function Search() {
         const sequence = ++searchSequenceRef.current;
 
         const timer = setTimeout(async () => {
-            const { results: found, hasMore: more, error: err } = await (showDeleted ? searchDeletedEntries : searchEntries)(pattern, 1);
+            const { results: found, hasMore: more, error: err, needsVauPlace } = await (showDeleted ? searchDeletedEntries : searchEntries)(pattern, 1);
             if (sequence !== searchSequenceRef.current) return;
             setResults(found);
             setPage(1);
             setHasMore(more);
             setError(err !== undefined ? err : null);
+            setWaitsForVauPlace(needsVauPlace === true);
             setIsLoading(false);
         }, 300);
 
         return () => clearTimeout(timer);
-    }, [pattern, showDeleted]);
+    }, [pattern, showDeleted, onlineAttempt]);
 
     /**
      * Saves current search state before navigating to an entry so the state

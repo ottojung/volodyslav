@@ -39,7 +39,7 @@ const { makeLazyMigrationSource } = require("./migration_source");
 const { canonicalJournalTimestamp, makeJournalAuthor, makeJournalVersionCompatibilityError } = require("./journal");
 const { readMergeTargets } = require("./migration_merge");
 const { readCurrentOccurrence } = require("./journal_store");
-const { checkpointMigration } = require("./database");
+const { checkpointMigrationWhereKept, clearReplicaLeftByCutOver, cutOverMigration } = require("./migration_checkpoint");
 const { unifyStores, makeDbToDbAdapter, deserializeNodeKey } = require("./database");
 const { fromISOString } = require("../../datetime");
 const {
@@ -242,7 +242,14 @@ async function runMigrationUnsafe(capabilities, rootDatabase, nodeDefs, callback
             { prevVersion, currentVersion, activeReplica },
             'Migration not required: stored version already matches current application version'
         );
-        // Already on the current version.
+        // Already on the current version. A browser cutover that stopped before it
+        // cleared the replica it left is finished here (`migration_checkpoint.js`).
+        if (await clearReplicaLeftByCutOver(capabilities, rootDatabase)) {
+            capabilities.logger.logInfo(
+                { activeReplica, clearedReplica: inactiveReplica },
+                'Cleared the replica an interrupted migration cutover left behind'
+            );
+        }
         return rootDatabase;
     }
 
@@ -275,7 +282,7 @@ async function runMigrationUnsafe(capabilities, rootDatabase, nodeDefs, callback
         prevVersion, currentVersion
     }, `Starting migration from ${String(prevVersion)} to ${String(currentVersion)}`);
 
-    await checkpointMigration(
+    await checkpointMigrationWhereKept(
         capabilities,
         rootDatabase,
         `pre-migration: ${String(prevVersion)} → ${String(currentVersion)}`,
@@ -573,10 +580,10 @@ async function runMigrationEdgeUnsafe(capabilities, rootDatabase, nodeDefs, edge
         mergeOfHeadIndex(newHeadIndex)
     );
 
-    await rootDatabase.setCurrentReplicaPointer(toReplica);
     // The pointer is on disk before the checkpoint of the migrated database is committed, so a
-    // power cut cannot leave a checkpoint which is ahead of the database.
-    await rootDatabase._rawSync();
+    // power cut cannot leave a checkpoint which is ahead of the database. A browser then
+    // clears the replica the cut leaves (`migration_checkpoint.js`).
+    await cutOverMigration(capabilities, rootDatabase, fromReplica, toReplica);
 }
 
 module.exports = {

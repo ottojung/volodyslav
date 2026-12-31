@@ -5,6 +5,7 @@
 const { serialize } = require("../../event");
 const { withGraph } = require("./graph_access");
 const { pullNode } = require("./domain_queries");
+const { isStorageFullError } = require("../../storage_full");
 
 /** @typedef {import('./types').GeneratorsCapabilities} GeneratorsCapabilities */
 /** @typedef {import('../incremental_graph').IncrementalGraph} IncrementalGraph */
@@ -24,18 +25,37 @@ const { pullNode } = require("./domain_queries");
  */
 
 /**
- * Give a node the value its box holds: the box is filled first, so whichever pull
- * recomputes the node after the invalidation writes that value.
+ * Give a node the value the user set, through its box: the box is filled first, so
+ * whichever pull recomputes the node after the invalidation writes that value.
+ *
+ * A save whose failure `isStorageFullError` recognises, a full storage's refusal, sets
+ * the box back to `neverSet` when it still holds this save's value, so the next pull
+ * computes the node from what is stored, the last value that committed, and never from
+ * a value that was never saved. A box another save filled meanwhile is left as that save
+ * made it. Any other failure leaves the value in the box, so a later pull may still write
+ * it; on Node, where no write is refused for want of space, that is every failure.
+ * @template T
  * @param {InterfaceGraphAccess} interfaceInstance
  * @param {string} name
- * @param {() => void} fillBox
+ * @param {() => { value: T } | null} boxOf - The node's box, which the graph's initialization makes.
+ * @param {T} value
+ * @param {T} neverSet - What the box holds before any save, for which the node's computor keeps the stored value.
  * @returns {Promise<void>}
  */
-async function writeBoxedNode(interfaceInstance, name, fillBox) {
+async function writeBoxedNode(interfaceInstance, name, boxOf, value, neverSet) {
     await withGraph(interfaceInstance, async (graph) => {
-        fillBox();
-        await graph.invalidate(name);
-        await graph.pullUserValue(name);
+        const box = boxOf();
+        if (box === null) {
+            throw new Error(`Impossible: expected the box of ${name} to be initialized`);
+        }
+        box.value = value;
+        try {
+            await graph.invalidate(name);
+            await graph.pullUserValue(name);
+        } catch (error) {
+            if (isStorageFullError(error) && box.value === value) box.value = neverSet;
+            throw error;
+        }
     });
 }
 
@@ -63,16 +83,7 @@ async function internalMergeEntries(interfaceInstance, entries) {
  * @returns {Promise<void>}
  */
 async function internalSetConfig(interfaceInstance, config) {
-    await writeBoxedNode(
-        interfaceInstance,
-        "config",
-        () => {
-            if (interfaceInstance._configBox === null) {
-                throw new Error("Impossible: expected config box to be initialized");
-            }
-            interfaceInstance._configBox.value = config;
-        }
-    );
+    await writeBoxedNode(interfaceInstance, "config", () => interfaceInstance._configBox, config, null);
 }
 
 /**
@@ -81,16 +92,7 @@ async function internalSetConfig(interfaceInstance, config) {
  * @returns {Promise<void>}
  */
 async function internalSetDiarySummary(interfaceInstance, value) {
-    await writeBoxedNode(
-        interfaceInstance,
-        "diary_most_important_info_summary",
-        () => {
-            if (interfaceInstance._diarySummaryBox === null) {
-                throw new Error("Impossible: expected diary summary box to be initialized");
-            }
-            interfaceInstance._diarySummaryBox.value = value;
-        }
-    );
+    await writeBoxedNode(interfaceInstance, "diary_most_important_info_summary", () => interfaceInstance._diarySummaryBox, value, "never-set");
 }
 
 /**
@@ -99,16 +101,7 @@ async function internalSetDiarySummary(interfaceInstance, value) {
  * @returns {Promise<void>}
  */
 async function internalSetOntology(interfaceInstance, ontology) {
-    await writeBoxedNode(
-        interfaceInstance,
-        "ontology",
-        () => {
-            if (interfaceInstance._ontologyBox === null) {
-                throw new Error("Impossible: expected ontology box to be initialized");
-            }
-            interfaceInstance._ontologyBox.value = ontology;
-        }
-    );
+    await writeBoxedNode(interfaceInstance, "ontology", () => interfaceInstance._ontologyBox, ontology, null);
 }
 
 /**

@@ -13,7 +13,7 @@
  * pull() always returns ComputedValue (not RecomputeResult).
  *
  * Async-boundary safety:
- * Every `await` in this module is protected by the dome nighttime activity lock
+ * Every `await` of a pull attempt in this module is protected by the dome nighttime activity lock
  * (acquired by nighttimeActivity + telescopeActivity).
  * This prevents any concurrent setCurrentReplicaPointer (which needs
  * with holidayActivity on the same key).  GraphStorage getters
@@ -48,6 +48,9 @@ const { checkArity, ensureNodeNameIsHead } = require("./shared");
 const { internalGetOrCreateConcreteNode } = require("./instantiation");
 const { internalMaybeRecalculate } = require("./recompute");
 const { lookupNodeIdentifier } = require("./graph_state");
+const { withMissingDataRestarts } = require("./missing_data");
+const { droppedValuesOfPull } = require("./pull_prefetch");
+const { isStorageFullError } = require("../../storage_full");
 
 /**
  * @typedef {object} IncrementalGraphPullAccess
@@ -57,6 +60,7 @@ const { lookupNodeIdentifier } = require("./graph_state");
  * @property {import('./database/root_database').RootDatabase} rootDatabase
  * @property {import('./lru_cache').ConcreteNodeCache} concreteInstantiations
  * @property {import('../../datetime').Datetime} datetime
+ * @property {import('./missing_data').MissingDataSource | undefined} missingData
  */
 
 /**
@@ -151,7 +155,8 @@ async function pullNodeWithTelescopeHeld(graph, nodeKeyStr, operation) {
     const outputKey = concreteNode.output;
     const inputKeys = concreteNode.inputs;
     const computor = concreteNode.computor;
-    const nodeDefinition = { outputKey, inputKeys, outputIdentifier: transactionOutputIdentifier, computor, alreadyMaterialized };
+    const oldValueUse = compiledNode.source.oldValueUse;
+    const nodeDefinition = { outputKey, inputKeys, outputIdentifier: transactionOutputIdentifier, computor, alreadyMaterialized, oldValueUse };
 
     // mayRecalculate delegates to internalMaybeRecalculate in recompute.js
     // which runs inside the transaction scope. All awaits inside are
@@ -188,11 +193,53 @@ async function internalPull(graph, nodeName, bindings = []) {
  * @returns {Promise<ComputedValue>}
  */
 async function internalPullUserValue(graph, nodeName, bindings = []) {
-    const { value } = await pullTopLevel(graph, nodeName, bindings, (nodeKeyStr, operation) => {
+    const { value } = await pullTopLevel(graph, nodeName, bindings, (operate) => graph.storage.withUserOperation(operate), (nodeKeyStr, operation) => {
         operation.transaction.syncOnCommit();
         return pullNodeWithTelescopeHeld(graph, nodeKeyStr, operation);
     });
     return value;
+}
+
+/**
+ * Top-level pull whose commit must land: a full storage's refusal fails it with that
+ * refusal, rather than answering a value kept nowhere. A merge needs its node
+ * materialized on disk before it changes it (`merge.js`).
+ * @param {IncrementalGraphPullAccess} graph
+ * @param {string} nodeName
+ * @param {Array<ConstValue>} [bindings=[]]
+ * @returns {Promise<ComputedValue>}
+ */
+async function internalPullCommitted(graph, nodeName, bindings = []) {
+    const { value } = await pullTopLevel(graph, nodeName, bindings, (operate) => graph.storage.withUserOperation(operate), (nodeKeyStr, operation) =>
+        pullNodeWithTelescopeHeld(graph, nodeKeyStr, operation)
+    );
+    return value;
+}
+
+/**
+ * Run a top-level pull's own operation, whose commit a full storage may refuse. A
+ * refused commit writes nothing, being one atomic batch, and the pull answers the value
+ * it computed all the same, kept nowhere, so a read such as the entry list never needs
+ * room (`docs/specs/skrynia-browser-runtime.md`, "Storage full"); the next pull computes
+ * it again. Only the top-level node's commit is let go so: no node written depends on
+ * its value, whereas a nested pull's value is what its parent's commit names, and a
+ * refusal there fails the pull. A failure before the commit passes through as it is.
+ * @param {IncrementalGraphPullAccess} graph
+ * @param {(operation: UserOperation) => Promise<RecomputeResult>} operate
+ * @returns {Promise<RecomputeResult>}
+ */
+async function withRecomputableCommit(graph, operate) {
+    /** @type {{ result: RecomputeResult | undefined }} */
+    const computed = { result: undefined };
+    try {
+        return await graph.storage.withUserOperation(async (operation) => {
+            computed.result = await operate(operation);
+            return computed.result;
+        });
+    } catch (error) {
+        if (computed.result !== undefined && isStorageFullError(error)) return computed.result;
+        throw error;
+    }
 }
 
 /**
@@ -231,7 +278,7 @@ async function internalPullByNodeKeyDuringPull(graph, nodeKeyStr) {
  * @returns {Promise<RecomputeResult>}
  */
 async function internalSafePullWithStatus(graph, nodeName, bindings = []) {
-    return await pullTopLevel(graph, nodeName, bindings, (nodeKeyStr, operation) =>
+    return await pullTopLevel(graph, nodeName, bindings, (operate) => withRecomputableCommit(graph, operate), (nodeKeyStr, operation) =>
         pullNodeWithTelescopeHeld(graph, nodeKeyStr, operation)
     );
 }
@@ -239,24 +286,38 @@ async function internalSafePullWithStatus(graph, nodeName, bindings = []) {
 /**
  * Run one top-level pull operation holding the dome at nighttime and the node's
  * telescope.
+ *
+ * A pull never waits for the network while it holds a lock. The dropped values it can
+ * be seen to need are fetched before it takes the dome, and one it meets under the lock
+ * makes the attempt fail with `MissingDataError`, after which it is fetched with no lock
+ * held and the pull starts again (`missing_data.js`). Every nested pull which finished
+ * has committed by then, so a restart redoes only what came after it.
  * @param {IncrementalGraphPullAccess} graph
  * @param {string} nodeName
  * @param {Array<ConstValue>} bindings
+ * @param {(operate: (operation: UserOperation) => Promise<RecomputeResult>) => Promise<RecomputeResult>} inOperation - Runs the
+ *   pull's own user operation (`withRecomputableCommit`, or `withUserOperation` for a value
+ *   that cannot be computed again).
  * @param {(nodeKeyStr: NodeKeyString, operation: UserOperation) => Promise<RecomputeResult>} pullNode
  * @returns {Promise<RecomputeResult>}
  */
-async function pullTopLevel(graph, nodeName, bindings, pullNode) {
+async function pullTopLevel(graph, nodeName, bindings, inOperation, pullNode) {
     ensureNodeNameIsHead(nodeName);
     const nodeKeyStr = serializeNodeKey({ head: stringToNodeName(nodeName), args: bindings });
-    return nighttimeActivity(graph.sleeper, () => telescopeActivity(
-        graph.sleeper,
-        nodeKeyStr,
-        () => graph.storage.withUserOperation((operation) => pullNode(nodeKeyStr, operation))
-    ));
+    return await withMissingDataRestarts(
+        graph.missingData,
+        () => nighttimeActivity(graph.sleeper, () => telescopeActivity(
+            graph.sleeper,
+            nodeKeyStr,
+            () => inOperation((operation) => pullNode(nodeKeyStr, operation))
+        )),
+        () => droppedValuesOfPull(graph, nodeKeyStr)
+    );
 }
 
 module.exports = {
     internalPull,
+    internalPullCommitted,
     internalPullUserValue,
     internalPullByNodeKeyDuringPull,
     internalSafePullWithStatus,

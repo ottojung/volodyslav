@@ -13,6 +13,7 @@ const {
     validateAcyclic,
     validateSingleArityPerHead,
     validateInputArities,
+    validateHiddenReads,
     validateMergeArity,
     validateNodeDef,
 } = require("./compiled_node_validation");
@@ -281,6 +282,7 @@ module.exports = {
     validateAcyclic,
     validateSingleArityPerHead,
     validateInputArities,
+    validateHiddenReads,
     patternsCanOverlap,
     createVariablePositionMap,
     extractInputBindings,

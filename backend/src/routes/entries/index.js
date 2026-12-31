@@ -9,6 +9,8 @@ const { handleEntryGetById } = require("./get_by_id");
 const { handleAdditionalProperties } = require("./additional_properties");
 const { handleEntryAssets } = require("./assets");
 const { isFilenameValidationError } = require("../../temporary");
+const { answerNeedsVauPlace } = require("../needs_vau_place");
+const { answerStorageFull } = require("../../storage_full");
 
 /**
 /**
@@ -48,6 +50,8 @@ const { isFilenameValidationError } = require("../../temporary");
  * @property {SleepCapability} sleeper - A sleeper instance for delays.
  * @property {Interface} interface - The incremental graph interface capability.
  * @property {Temporary} temporary - The temporary storage capability.
+ * @property {import('../../level_database').LevelDatabase} levelDatabase - The Level database capability.
+ * @property {import('../../grant_transport').GrantTransport} grantTransport - Calls to the grant store.
  */
 
 /**
@@ -141,6 +145,9 @@ function makeRouter(capabilities) {
         try {
             await handleEntriesGet(req, res, capabilities, reqId);
         } catch (error) {
+            if (answerNeedsVauPlace(res, error) || answerStorageFull(res, error)) {
+                return;
+            }
             capabilities.logger.logError(
                 {
                     request_identifier: reqId.identifier,
@@ -170,6 +177,9 @@ function makeRouter(capabilities) {
         try {
             await handleEntryDelete(req, res, capabilities, reqId);
         } catch (error) {
+            if (answerNeedsVauPlace(res, error) || answerStorageFull(res, error)) {
+                return;
+            }
             capabilities.logger.logError(
                 {
                     request_identifier: reqId.identifier,
@@ -196,6 +206,9 @@ function makeRouter(capabilities) {
         try {
             await handleEntryRestore(req, res, capabilities, reqId);
         } catch (error) {
+            if (answerNeedsVauPlace(res, error) || answerStorageFull(res, error)) {
+                return;
+            }
             capabilities.logger.logError(
                 {
                     request_identifier: reqId.identifier,
@@ -222,6 +235,9 @@ function makeRouter(capabilities) {
         try {
             await handleEntryAssets(req, res, capabilities, reqId);
         } catch (error) {
+            if (answerNeedsVauPlace(res, error) || answerStorageFull(res, error)) {
+                return;
+            }
             capabilities.logger.logError(
                 {
                     request_identifier: reqId.identifier,
@@ -248,6 +264,9 @@ function makeRouter(capabilities) {
         try {
             await handleAdditionalProperties(req, res, capabilities, reqId);
         } catch (error) {
+            if (answerNeedsVauPlace(res, error) || answerStorageFull(res, error)) {
+                return;
+            }
             capabilities.logger.logError(
                 {
                     request_identifier: reqId.identifier,
@@ -274,6 +293,9 @@ function makeRouter(capabilities) {
         try {
             await handleEntryGetById(req, res, capabilities, reqId);
         } catch (error) {
+            if (answerNeedsVauPlace(res, error) || answerStorageFull(res, error)) {
+                return;
+            }
             capabilities.logger.logError(
                 {
                     request_identifier: reqId.identifier,

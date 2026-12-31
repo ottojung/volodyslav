@@ -2,6 +2,8 @@ const event = require("../../event");
 const eventId = event.id;
 const entryModule = require("../../entry");
 const { isEntryNotFoundError } = require("../../event_log_storage");
+const { answerNeedsVauPlace } = require("../needs_vau_place");
+const { answerStorageFull } = require("../../storage_full");
 
 /**
  * @typedef {import('../../environment').Environment} Environment
@@ -78,6 +80,9 @@ async function handleEntryDelete(req, res, capabilities, reqId) {
         if (isEntryNotFoundError(error)) {
             // The entry does not exist, or it is already deleted.
             return res.status(404).json({ error: "Entry not found" });
+        }
+        if (answerNeedsVauPlace(res, error) || answerStorageFull(res, error)) {
+            return res;
         }
         capabilities.logger.logError(
             {

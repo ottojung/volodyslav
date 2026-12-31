@@ -99,6 +99,7 @@ function makeFakeSchemaStorage() {
         const store = data[name];
         return {
             async get(key) { return store.get(String(key)); },
+            async getRow(key) { return store.get(String(key)); },
             async put(key, value) { store.set(String(key), value); },
             async noFlushPut(key, value) {
                 store.set(String(key), value);

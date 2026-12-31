@@ -20,6 +20,8 @@
 /** @typedef {import('./proof_summary').CurrentInputKeysOfNode} CurrentInputKeysOfNode */
 /** @typedef {import('./proof_summary').ProofSummary} ProofSummary */
 /** @typedef {import('./retained').RetainedReplayState} RetainedReplayState */
+/** @typedef {import('./head_header').HeadHeader} HeadHeader */
+/** @typedef {import('./head_header').RetainedHead} RetainedHead */
 
 const {
     ProofSummaryClass,
@@ -37,11 +39,12 @@ const {
     authorLookupOf,
     invalidationSummaryOf,
     isRetainedReplayState,
-    projectRetainedReplay,
     selectedHeadsOf,
     selectedOccurrencesOf,
+    selectedPresenceOf,
     stageRetainedRecords,
 } = require("./retained");
+const { isHeadPayloadNotLoadedError, projectRetainedReplay } = require("./retained_projection");
 const { buildRetainedReplayState, buildRetainedReplayStateFromRecords } = require("./retained_maintenance");
 const { refuseStaleRetainedState } = require("./correspondence");
 const { commitRetainedReplayState, forkRetainedReplayState } = require("./transaction");
@@ -52,6 +55,16 @@ const {
     serializeRetainedReplayState,
 } = require("./state_codec");
 const { RETAINED_STATE_FORMAT, RETAINED_STATE_VERSION } = require("./state_codec_records");
+const {
+    decodeHeadHeader,
+    encodeHeadHeader,
+    headHeaderOf,
+    headHeaderWithHash,
+    isDeleteHeadHeader,
+    isValueHeadHeader,
+    makeRetainedHead,
+} = require("./head_header");
+const { loadRetainedHeadRecords, mergeHeadNodesOf } = require("./head_records");
 const { encodeCertificates, encodeSelected } = require("./state_codec_records");
 const { encodeProofs } = require("./state_codec_scopes");
 
@@ -76,7 +89,17 @@ module.exports = {
     serializeRetainedReplayState,
     countEligibleProofEdges,
     eligibleProofEdgeUnion,
+    decodeHeadHeader,
+    encodeHeadHeader,
     ensureIndex,
+    headHeaderOf,
+    headHeaderWithHash,
+    isDeleteHeadHeader,
+    isHeadPayloadNotLoadedError,
+    isValueHeadHeader,
+    loadRetainedHeadRecords,
+    makeRetainedHead,
+    mergeHeadNodesOf,
     projectLocalRetainedReplay,
     invalidationSummaryOf,
     invalidationViewOf,
@@ -85,6 +108,7 @@ module.exports = {
     projectRetainedReplay,
     selectedHeadsOf,
     selectedOccurrencesOf,
+    selectedPresenceOf,
     selectOccurrences,
     stageAdmittedRecords,
     stageRetainedRecords,

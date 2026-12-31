@@ -151,6 +151,8 @@ class InMemoryDatabase {
                     const fullKey = prefix + key;
                     schemaMap.delete(fullKey);
                 },
+                // Every value is stored inline here, so no row is a dropped stub.
+                droppedStub: async () => undefined,
                 putOp: (key, value) => {
                     return { type: "put", sublevel, key, value };
                 },
@@ -162,6 +164,25 @@ class InMemoryDatabase {
                         if (k.startsWith(prefix)) {
                             yield k.substring(prefix.length);
                         }
+                    }
+                },
+                // Range reads, as the real sublevel serves them (used by the
+                // Journal's range-stub lookups).
+                entries: async function* (options = {}) {
+                    const inside = (k) =>
+                        (options.gte === undefined || k >= options.gte) &&
+                        (options.gt === undefined || k > options.gt) &&
+                        (options.lte === undefined || k <= options.lte) &&
+                        (options.lt === undefined || k < options.lt);
+                    const found = [...schemaMap.keys()]
+                        .filter((k) => k.startsWith(prefix))
+                        .map((k) => k.substring(prefix.length))
+                        .filter(inside)
+                        .sort();
+                    if (options.reverse === true) found.reverse();
+                    const limit = options.limit === undefined || options.limit < 0 ? found.length : options.limit;
+                    for (const k of found.slice(0, limit)) {
+                        yield [k, schemaMap.get(prefix + k)];
                     }
                 },
                 clear: async () => {

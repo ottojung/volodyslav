@@ -45,7 +45,11 @@ const { makeJournalVersionCompatibilityError } = require("./journal");
  *   reached the filesystem, the clock, the network or a database handle could
  *   not present itself as one;
  * - the codec is frozen, so a migration definition cannot change its own
- *   transition halfway through rewriting retained history.
+ *   transition halfway through rewriting retained history;
+ * - `preservesRecordText` is true only when neither transform was declared, so every
+ *   retained record keeps its stored text, and a dropped Journal row may be carried as
+ *   its stub (`docs/specs/skrynia-local-storage-limit.md`, "Migrations, rebuild and
+ *   reset").
  *
  * A codec carries values as opaque JSON, as the Journal holds them: it does not
  * check that a rewritten value is a current-version `ComputedValue`. Retained
@@ -69,15 +73,20 @@ const { makeJournalVersionCompatibilityError } = require("./journal");
  * - `makeJournalFormatCodec(...)` and `makeIdentityJournalFormatCodec()`
  *   satisfy the third property because each freezes the instance before
  *   returning it.
+ * - `makeIdentityJournalFormatCodec()` satisfies the fourth property because it
+ *   declares no transform and passes true; `makeJournalFormatCodec(...)` passes true
+ *   exactly when both transforms were omitted.
  */
 class JournalFormatCodecClass {
     /**
      * @param {(sourceKey: NodeKey) => NodeKey} rewriteNodeKey
      * @param {(sourceKey: NodeKey, payload: unknown) => unknown} rewriteComputedValue
+     * @param {boolean} preservesRecordText
      */
-    constructor(rewriteNodeKey, rewriteComputedValue) {
+    constructor(rewriteNodeKey, rewriteComputedValue, preservesRecordText) {
         this.rewriteNodeKey = rewriteNodeKey;
         this.rewriteComputedValue = rewriteComputedValue;
+        this.preservesRecordText = preservesRecordText;
         Object.freeze(this);
     }
 }
@@ -92,7 +101,8 @@ class JournalFormatCodecClass {
 function makeIdentityJournalFormatCodec() {
     return new JournalFormatCodecClass(
         (sourceKey) => sourceKey,
-        (_sourceKey, payload) => payload
+        (_sourceKey, payload) => payload,
+        true
     );
 }
 
@@ -143,7 +153,8 @@ function makeJournalFormatCodec(transforms) {
             String(typeof declaredValueTransform)
         );
     }
-    return new JournalFormatCodecClass(rewriteNodeKey, rewriteComputedValue);
+    return new JournalFormatCodecClass(rewriteNodeKey, rewriteComputedValue,
+        declaredNodeKeyTransform === undefined && declaredValueTransform === undefined);
 }
 
 /**

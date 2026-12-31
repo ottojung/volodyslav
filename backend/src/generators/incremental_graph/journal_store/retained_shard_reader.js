@@ -1,6 +1,10 @@
 /**
  * Reconstruct the retained replay state only from the indexed node-shard range.
  * Retained Journal record history is never enumerated to obtain the summary.
+ *
+ * Each node's head is kept as a header (`journal_retained/head_header.js`): the
+ * head record is read once, hash-checked against the shard and decoded, and only
+ * its fields without the payload stay in memory.
  */
 const { createHash } = require("node:crypto");
 const {
@@ -9,10 +13,14 @@ const {
     nodeKeyToCanonicalString, parseJournalRecordId, tryDecodeJournalRecord,
 } = require("../journal");
 const {
-    journalKeyToString, journalTextToString, stringToJournalKey,
+    journalKeyToString, journalTextToString, stringToJournalKey, stringToJournalText,
 } = require("../database");
-const { deserializeRetainedReplayState } = require("../journal_retained");
-const { encodeRecordCoordinate } = require("./record_coordinate_key");
+const {
+    decodeHeadHeader, deserializeRetainedReplayState, encodeHeadHeader, headHeaderWithHash, makeRetainedHead,
+} = require("../journal_retained");
+const { fetchRangeRows, rangesOfJournal, recordKeyText, recordRowAt } = require("./dropped_rows");
+const { currentJournalBugReport, currentJournalItemFetcher } = require("./journal_item_fetcher");
+const { headerStubOf, journalStubText } = require("./journal_stub");
 const {
     NODE_PREFIX, emptyStateFromMetadata, shardKeyText,
 } = require("./retained_shard_codec");
@@ -21,32 +29,51 @@ const { ZERO_DIGEST, memberDigest, xorDigest } = require("./retained_shard_integ
 /** @typedef {import('../database/root_database').JournalDatabase} JournalDatabase */
 /** @typedef {import('../journal_retained').CurrentInputKeysOfNode} CurrentInputKeysOfNode */
 /** @typedef {import('../journal/types').JournalAuthor} JournalAuthor */
+/** @typedef {import('../journal_retained').HeadHeader} HeadHeader */
+/** @typedef {import('../journal_retained').RetainedHead} RetainedHead */
 
 /**
+ * The header of one node's head record, as a cold start keeps it.
+ *
+ * This is the one place a cold start turns a head reference into header fields, so
+ * a head row which no longer holds its payload can be read here too. A head in a
+ * dropped range keeps a header stub at its key (`journal_stub.js`), whose hash is
+ * checked against the shard's and whose header is taken as it is, with no fetch. A
+ * head with neither its row nor a header stub, inside a dropped range, breaks the rule
+ * every step that admits a head keeps (`retained_shard_writer.js`); it is read from its
+ * range when a maintenance pass is running, and is `MissingDataError` otherwise. Read so,
+ * it is logged as a bug and its header stub is written back at its key: a maintenance
+ * pass holds the exclusive lock, so the write races with no other, and the next cold
+ * start reads the header with no fetch (`mendHeadHeader`).
+ *
  * @param {JournalDatabase} journalDatabase
  * @param {string} recordIdText
  * @param {string} node
  * @param {string} expectedHash
- * @returns {Promise<string | Error>}
+ * @returns {Promise<HeadHeader | Error>}
  */
-async function encodedHead(journalDatabase, recordIdText, node, expectedHash) {
+async function readHeadHeader(journalDatabase, recordIdText, node, expectedHash) {
     const id = parseJournalRecordId(recordIdText);
     if (id instanceof Error) return id;
-    const key = stringToJournalKey(
-        "record|" + journalAuthorToString(id.author) + "|" +
-        encodeRecordCoordinate(journalSequenceToString(id.sequence))
-    );
-    let raw;
-    for await (const [recordKey, text] of journalDatabase.entries({
-        gte: key, lte: key, limit: 1,
-    })) {
-        if (recordKey === key) raw = text;
-        break;
-    }
-    if (raw === undefined) {
+    const sequence = BigInt(journalSequenceToString(id.sequence));
+    const row = await recordRowAt(rangesOfJournal(journalDatabase), journalAuthorToString(id.author), sequence);
+    if (row.status === 'absent') {
         return makeJournalSourceReadError("the retained summary names a missing head record " + recordIdText);
     }
-    const text = journalTextToString(raw);
+    if (row.status === 'stub') {
+        if (row.stub.sha256 !== expectedHash) {
+            return makeJournalSourceReadError("a retained head's header stub differs from the committed shard hash");
+        }
+        const header = decodeHeadHeader({ record: row.stub.header, hash: expectedHash });
+        if (header instanceof Error) return header;
+        if (nodeKeyToCanonicalString(header.node) !== node || journalRecordIdToString(header.id) !== recordIdText) {
+            return makeJournalSourceReadError("a retained head shard disagrees with its header stub");
+        }
+        return header;
+    }
+    const text = row.status === 'record'
+        ? row.text
+        : (await fetchRangeRows(row.range, currentJournalItemFetcher())).get(sequence) ?? '';
     if (createHash("sha256").update(text, "utf8").digest("hex") !== expectedHash) {
         return makeJournalSourceReadError(
             "the retained head record's content differs from the committed shard hash"
@@ -59,7 +86,28 @@ async function encodedHead(journalDatabase, recordIdText, node, expectedHash) {
         journalRecordIdToString(record.id) !== recordIdText) {
         return makeJournalSourceReadError("a retained head shard disagrees with its Journal record");
     }
-    return text;
+    const header = headHeaderWithHash(record, expectedHash);
+    if (row.status !== 'record') await mendHeadHeader(journalDatabase, header, recordIdText, node);
+    return header;
+}
+
+/**
+ * Log a head that had neither its row nor a header stub, which the rule that every
+ * head has one says never happens, and write its header stub back at its key. Only a
+ * maintenance pass reaches this (only it has a fetcher), and it holds the exclusive lock.
+ * @param {JournalDatabase} journalDatabase
+ * @param {HeadHeader} header
+ * @param {string} recordIdText
+ * @param {string} node
+ * @returns {Promise<void>}
+ */
+async function mendHeadHeader(journalDatabase, header, recordIdText, node) {
+    currentJournalBugReport()?.(
+        "A head had neither its row nor a header stub; it was read from its dropped range and its header stub written back",
+        { head: recordIdText, node });
+    const key = recordKeyText(journalAuthorToString(header.id.author), BigInt(journalSequenceToString(header.id.sequence)));
+    const stub = headerStubOf(header.recordHash, encodeHeadHeader(header).record);
+    await journalDatabase.put(stringToJournalKey(key), stringToJournalText(journalStubText(stub)));
 }
 
 /**
@@ -76,6 +124,8 @@ async function readShardState(journalDatabase, meta, request) {
         return makeJournalSourceReadError("the retained summary has malformed shard-integrity metadata");
     }
     const reconstructed = emptyStateFromMetadata(meta);
+    /** @type {Map<string, RetainedHead>} */
+    const heads = new Map();
     /** @type {Map<string, string>} */
     const digests = new Map();
     let accumulator = ZERO_DIGEST;
@@ -104,15 +154,17 @@ async function readShardState(journalDatabase, meta, request) {
         const digest = memberDigest(physical, text);
         digests.set(shard.node, digest);
         accumulator = xorDigest(accumulator, digest);
-        const failure = await appendShard(journalDatabase, reconstructed, shard);
+        const failure = await appendShard(journalDatabase, reconstructed, heads, shard);
         if (failure !== undefined) return failure;
     }
     if (digests.size !== Reflect.get(meta, "nodeCount") ||
         accumulator !== Reflect.get(meta, "nodeDigest")) {
         return makeJournalSourceReadError("the persisted retained summary has missing or corrupt node shards");
     }
+    // The heads are already headers, so they are not passed through the text form.
     const decoded = deserializeRetainedReplayState(JSON.stringify(reconstructed), request);
     if (decoded instanceof Error) return decoded;
+    decoded.heads = heads;
     decoded.shardDigests = digests;
     decoded.shardAccumulator = accumulator;
     return decoded;
@@ -121,10 +173,11 @@ async function readShardState(journalDatabase, meta, request) {
 /**
  * @param {JournalDatabase} journalDatabase
  * @param {ReturnType<typeof emptyStateFromMetadata>} reconstructed
+ * @param {Map<string, RetainedHead>} heads
  * @param {object} shard
  * @returns {Promise<Error | undefined>}
  */
-async function appendShard(journalDatabase, reconstructed, shard) {
+async function appendShard(journalDatabase, reconstructed, heads, shard) {
     const node = Reflect.get(shard, "node");
     const id = Reflect.get(shard, "headId");
     const hash = Reflect.get(shard, "headHash");
@@ -134,9 +187,9 @@ async function appendShard(journalDatabase, reconstructed, shard) {
         return makeJournalSourceReadError("a retained node shard has an invalid head reference or hash");
     }
     if (id !== null) {
-        const text = await encodedHead(journalDatabase, id, node, hash);
-        if (text instanceof Error) return text;
-        reconstructed.heads.push([node, text]);
+        const header = await readHeadHeader(journalDatabase, id, node, hash);
+        if (header instanceof Error) return header;
+        heads.set(node, makeRetainedHead(header.node, header));
     }
     for (const field of ["selected", "certificates"]) {
         const values = Reflect.get(shard, field);

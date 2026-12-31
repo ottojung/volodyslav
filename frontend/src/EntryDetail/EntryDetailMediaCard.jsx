@@ -1,6 +1,7 @@
 import React from "react";
-import { Card, VStack, Text, Spinner, Box, SimpleGrid, Image, Link } from "@chakra-ui/react";
+import { Card, VStack, Text, Spinner, Box, SimpleGrid, Link } from "@chakra-ui/react";
 import { API_BASE_URL } from "../api_base_url.js";
+import { AssetAudio, AssetImage } from "./AssetMedia.jsx";
 import {
     SPACING,
     CARD_STYLES,
@@ -81,14 +82,7 @@ export function EntryDetailMediaCard({ imageAssets, audioAssets, otherAssets }) 
                                             key={asset.filename}
                                             href={`${API_BASE_URL}${asset.url}`}
                                         >
-                                            <Image
-                                                src={`${API_BASE_URL}${asset.url}`}
-                                                alt={asset.filename}
-                                                objectFit="cover"
-                                                borderRadius="md"
-                                                w="100%"
-                                                h="120px"
-                                            />
+                                            <AssetImage url={`${API_BASE_URL}${asset.url}`} alt={asset.filename} />
                                         </Link>
                                     ))}
                                 </SimpleGrid>
@@ -101,7 +95,7 @@ export function EntryDetailMediaCard({ imageAssets, audioAssets, otherAssets }) 
                                     {audioAssets.map((asset) => (
                                         <Box key={asset.filename}>
                                             <Text fontSize="xs" color="gray.500" mb={1}>{asset.filename}</Text>
-                                            <audio controls style={{ width: "100%" }} src={`${API_BASE_URL}${asset.url}`} />
+                                            <AssetAudio url={`${API_BASE_URL}${asset.url}`} />
                                         </Box>
                                     ))}
                                 </VStack>

@@ -1,5 +1,8 @@
 const express = require("express");
 const { diarySummaryExclusiveProcess, runDiarySummaryPipeline } = require("../jobs");
+const { skryniaSync } = require("../generators");
+const { answerNeedsVauPlace } = require("./needs_vau_place");
+const { answerStorageFull } = require("../storage_full");
 
 /** @typedef {import('../capabilities/root').Capabilities} Capabilities */
 /** @typedef {import('../generators/incremental_graph/database/types').DiaryMostImportantInfoSummaryEntry} DiaryMostImportantInfoSummaryEntry */
@@ -37,6 +40,9 @@ async function handleGetDiarySummary(capabilities, _req, res) {
         const summary = await capabilities.interface.getDiarySummary();
         res.json(summary);
     } catch (error) {
+        if (answerNeedsVauPlace(res, error) || answerStorageFull(res, error)) {
+            return;
+        }
         const errorMessage = error instanceof Error ? error.message : String(error);
         capabilities.logger.logError({ error, errorMessage }, "Failed to get diary summary");
         res.status(500).json({ error: "Internal server error" });
@@ -61,7 +67,8 @@ function makeRouter(capabilities) {
         }
 
         const currentHostname = capabilities.environment.hostname();
-        const analyzerHostname = capabilities.environment.analyzerHostname();
+        const onSkrynia = await skryniaSync.isSkryniaTransportSelected(capabilities);
+        const analyzerHostname = onSkrynia ? currentHostname : capabilities.environment.analyzerHostname();
         if (currentHostname !== analyzerHostname) {
             res.status(503).json({
                 error: "not_analyzer",

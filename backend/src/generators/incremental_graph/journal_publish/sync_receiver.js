@@ -292,6 +292,7 @@ async function syncJournalReceiverToSource(request) {
         publication: {
             target: sourceStorage,
             retainedSource: receiver,
+            retainedJournal: database.replicaJournalSublevel(receiverReplica),
             receiverVersion,
             receiverGraphScheme,
             receiverFingerprint,
@@ -443,9 +444,12 @@ async function syncJournalReceiverFromHeld(request) {
         throw retained;
     }
 
+    // The staged publication writes the changed nodes' rows only, so the
+    // synchronization reads only the head records whose payloads those rows need.
     const result = await synchronizeRetainedJournal({
         receiver,
         retainedState: retained,
+        payloads: 'changed',
         source: snapshot.source,
         localWriter,
         committed,

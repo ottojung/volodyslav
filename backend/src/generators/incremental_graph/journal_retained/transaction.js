@@ -19,7 +19,9 @@
  * failed operation leaves every field of it exactly as it was found.
  *
  * The copy is proportional to the graph: the head candidates, the counted summary's
- * scopes and the previous cut's resolution, none of which is a retained record.
+ * scopes and the previous cut's resolution, none of which is a retained record, and
+ * the map of head records when the state holds one (the records are shared, since
+ * a record is immutable).
  */
 
 /** @typedef {import('./proof_summary').CurrentInputKeysOfNode} CurrentInputKeysOfNode */
@@ -139,7 +141,7 @@ function forkProofSummary(summary) {
  * @returns {RetainedReplayState}
  */
 function forkRetainedReplayState(state) {
-    return new RetainedReplayStateClass(
+    const fork = new RetainedReplayStateClass(
         copyScopes(state.heads),
         forkProofSummary(state.proofs),
         copyScopes(state.certificates),
@@ -151,6 +153,8 @@ function forkRetainedReplayState(state) {
         state.localWriter,
         state.currentInputKeysOfNode
     );
+    fork.headRecords = state.headRecords === undefined ? undefined : new Map(state.headRecords);
+    return fork;
 }
 
 /**
@@ -176,6 +180,11 @@ function commitRetainedReplayState(target, fork) {
     // The local dependents index is derived from the heads it was built over, so it is
     // rebuilt on demand rather than carried across a change of heads.
     target.localIndex = undefined;
+    // Head records loaded by the operation are held for its own duration only: a
+    // state which held headers only, as a cold start or the process-wide registry
+    // hands out, stays so (`head_header.js`). A state which held its records keeps
+    // them, extended by the operation's own.
+    target.headRecords = target.headRecords === undefined ? undefined : fork.headRecords;
     return target;
 }
 

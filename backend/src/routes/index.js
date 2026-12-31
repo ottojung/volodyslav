@@ -14,8 +14,11 @@ const version = require("./version");
 const assets = require("./assets");
 const audioRecordingSession = require("./audio_recording_session");
 const diarySummary = require("./diary_summary");
+const devices = require("./devices");
+const { answerNeedsVauPlace } = require("./needs_vau_place");
 
 module.exports = {
+    answerNeedsVauPlace,
     root,
     upload,
     ping,
@@ -32,4 +35,5 @@ module.exports = {
     assets,
     audioRecordingSession,
     diarySummary,
+    devices,
 };

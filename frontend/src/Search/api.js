@@ -22,6 +22,52 @@ function parseEntries(results) {
     return valid;
 }
 
+/**
+ * What a read answers when the server keeps the data on vau.place only and vau.place
+ * cannot be reached now: the words the page shows, and it asks again once the browser
+ * is online.
+ * @typedef {{ needsVauPlace: string }} NeedsVauPlace
+ */
+
+/** The message a page shows while it waits for vau.place. */
+export const NEEDS_VAU_PLACE_TEXT = "This needs vau.place, which cannot be reached now. It loads again once you are online.";
+
+/**
+ * @param {unknown} value
+ * @returns {value is NeedsVauPlace}
+ */
+export function isNeedsVauPlace(value) {
+    return value !== null && typeof value === "object" && "needsVauPlace" in value && typeof value.needsVauPlace === "string";
+}
+
+/**
+ * The words to show when a response says the request needs vau.place, `undefined`
+ * otherwise: the server's own when it marks them so (an update that needs vau.place
+ * once, `docs/specs/skrynia-local-storage-limit.md`), else `NEEDS_VAU_PLACE_TEXT`.
+ * @param {Response} response
+ * @returns {Promise<string | undefined>}
+ */
+async function needsVauPlaceText(response) {
+    if (response.status !== 503) return undefined;
+    const data = await response.json().catch(() => null);
+    if (data === null || typeof data !== "object" || data.needsVauPlace !== true) return undefined;
+    return data.ownWords === true && typeof data.error === "string" ? data.error : NEEDS_VAU_PLACE_TEXT;
+}
+
+/**
+ * The engine's own plain words when a response says this browser's storage is full
+ * (507 with `storageFull`, `docs/specs/skrynia-browser-runtime.md`, "Storage full"),
+ * `undefined` otherwise.
+ * @param {Response} response
+ * @returns {Promise<string | undefined>}
+ */
+async function storageFullText(response) {
+    if (response.status !== 507) return undefined;
+    const data = await response.json().catch(() => null);
+    if (data === null || typeof data !== "object" || data.storageFull !== true || typeof data.error !== "string") return undefined;
+    return data.error;
+}
+
 /** The number of entries on one page of search results. */
 export const PAGE_SIZE = 50;
 
@@ -30,7 +76,7 @@ export const PAGE_SIZE = 50;
  * @param {string} pattern - The regex pattern to search for.
  * @param {number} [page=1] - Page number (1-based).
  * @param {number} [limit=50] - Maximum number of results per page.
- * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
+ * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string, needsVauPlace?: boolean}>}
  */
 export async function searchEntries(pattern, page = 1, limit = PAGE_SIZE) {
     return await fetchEntriesPage(pattern, page, limit, false);
@@ -41,7 +87,7 @@ export async function searchEntries(pattern, page = 1, limit = PAGE_SIZE) {
  * @param {string} pattern - The regex pattern to search for.
  * @param {number} [page=1] - Page number (1-based).
  * @param {number} [limit=50] - Maximum number of results per page.
- * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
+ * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string, needsVauPlace?: boolean}>}
  */
 export async function searchDeletedEntries(pattern, page = 1, limit = PAGE_SIZE) {
     return await fetchEntriesPage(pattern, page, limit, true);
@@ -78,7 +124,7 @@ export async function reloadDeletedPages(pattern, pages) {
  * @param {number} page
  * @param {number} limit
  * @param {boolean} deleted - List the deleted entries instead of the shown ones.
- * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string}>}
+ * @returns {Promise<{results: Entry[], hasMore: boolean, error?: string, needsVauPlace?: boolean}>}
  */
 async function fetchEntriesPage(pattern, page, limit, deleted) {
     try {
@@ -95,6 +141,16 @@ async function fetchEntriesPage(pattern, page, limit, deleted) {
         if (response.ok) {
             const data = await response.json();
             return { results: parseEntries(data.results), hasMore: data.next != null };
+        }
+
+        const waitText = await needsVauPlaceText(response);
+        if (waitText !== undefined) {
+            return { results: [], hasMore: false, error: waitText, needsVauPlace: true };
+        }
+
+        const fullText = await storageFullText(response);
+        if (fullText !== undefined) {
+            return { results: [], hasMore: false, error: fullText };
         }
 
         logger.warn("Failed to search entries:", response.status);
@@ -167,7 +223,7 @@ export async function fetchAdditionalProperties(id, propertyName) {
 /**
  * Fetches a single entry by its id.
  * @param {string} id - The entry id.
- * @returns {Promise<Entry|null>}
+ * @returns {Promise<Entry|null|NeedsVauPlace>} - `NeedsVauPlace` when the entry is kept on vau.place only and it cannot be reached now.
  */
 export async function fetchEntryById(id) {
     try {
@@ -176,6 +232,11 @@ export async function fetchEntryById(id) {
         if (response.ok) {
             const data = await response.json();
             return makeEntry(data.entry);
+        }
+
+        const waitText = await needsVauPlaceText(response);
+        if (waitText !== undefined) {
+            return { needsVauPlace: waitText };
         }
 
         logger.warn("Failed to fetch entry by id:", response.status);

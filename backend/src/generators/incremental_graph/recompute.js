@@ -37,6 +37,7 @@ const {
     computedValueViolation,
     nodeIdentifierToString,
     ReplicaStateInvariantError,
+    storedValueHash,
 } = require("./database");
 const { lookupNodeIdentifier } = require("./graph_state");
 const { normalizeInputEdges } = require("./database");
@@ -176,6 +177,21 @@ async function handleChanged(incrementalGraph, nodeDefinition, nodeIdentifier, i
 }
 
 /**
+ * The stored value of a materialized node, read through its blob when it has one. A
+ * dropped blob is `MissingDataError`.
+ * @param {BatchBuilder} batch
+ * @param {NodeIdentifier} nodeIdentifier
+ * @returns {Promise<ComputedValue>}
+ */
+async function requireStoredValue(batch, nodeIdentifier) {
+    const value = await batch.values.get(nodeIdentifier);
+    if (value === undefined) {
+        throw new ReplicaStateInvariantError("pull", "has no cached value", nodeIdentifierToString(nodeIdentifier));
+    }
+    return value;
+}
+
+/**
  * @param {IncrementalGraphRecomputeAccess} incrementalGraph
  * @param {(nodeKeyStr: NodeKeyString) => Promise<ComputedValue>} pullDependency
  * @param {ResolvedConcreteNode} nodeDefinition
@@ -190,8 +206,16 @@ async function internalMaybeRecalculate(
 ) {
     const batch = tx.batch;
     const nodeIdentifier = nodeDefinition.outputIdentifier;
-    const oldValue = await batch.values.get(nodeIdentifier);
-    if (nodeDefinition.alreadyMaterialized === true && oldValue === undefined) {
+    const oldValueUse = nodeDefinition.oldValueUse;
+    // A row whose bytes are dropped is read only where its value is needed: always for a
+    // computor that may use it in any way (the read throws `MissingDataError`, before any
+    // input is pulled), and otherwise only to answer from the cache.
+    const oldStub = await batch.values.droppedStub(nodeIdentifier);
+    const oldValue = oldStub === undefined || oldValueUse === undefined
+        ? await batch.values.get(nodeIdentifier)
+        : undefined;
+    const materialized = oldValue !== undefined || oldStub !== undefined;
+    if (nodeDefinition.alreadyMaterialized === true && !materialized) {
         throw new ReplicaStateInvariantError("pull", "has no cached value", nodeIdentifierToString(nodeIdentifier));
     }
 
@@ -225,9 +249,10 @@ async function internalMaybeRecalculate(
     // 1. cached value exists,
     // 2. inputEdges is non-empty,
     // 3. valid[D].has(N) for every D in inputEdges.
-    if (oldValue !== undefined && inputEdges.length > 0) {
+    if (materialized && inputEdges.length > 0) {
         const allPresent = await allIncomingValidityPresent(batch, nodeIdentifier, inputEdges);
         if (allPresent) {
+            const cachedValue = oldValue ?? await requireStoredValue(batch, nodeIdentifier);
             const previousFreshness = await batch.freshness.get(nodeIdentifier);
             batch.freshness.put(nodeIdentifier, "up-to-date");
             if (previousFreshness !== "up-to-date") {
@@ -236,14 +261,14 @@ async function internalMaybeRecalculate(
                 // explained by a certificate for the occurrence it kept.
                 await stageRevalidation(tx, nodeDefinition.outputKey, inputEdges);
             }
-            return { value: oldValue, status: "cached" };
+            return { value: cachedValue, status: "cached" };
         }
     }
 
-    const computedValue = await nodeDefinition.computor(inputValues, oldValue);
+    const computedValue = await nodeDefinition.computor(inputValues, oldValueUse === "ignored" ? undefined : oldValue);
 
     if (isUnchanged(computedValue)) {
-        if (oldValue === undefined) {
+        if (!materialized) {
             throw makeInvalidUnchangedError(nodeDefinition.outputKey);
         }
     } else if (computedValue === null || computedValue === undefined) {
@@ -271,6 +296,15 @@ async function internalMaybeRecalculate(
             throw makeInvalidUnchangedError(nodeDefinition.outputKey);
         }
         return { value: result, status: "unchanged" };
+    }
+
+    // A `compared` computor given no old value because its bytes are dropped would have
+    // returned Unchanged exactly when its value is stored as the same text, so the
+    // stub's hash decides instead of the dropped bytes.
+    if (oldStub !== undefined && oldValue === undefined && oldValueUse === "compared" &&
+        storedValueHash(computedValue) === oldStub.sha256) {
+        await handleUnchanged(nodeDefinition, nodeIdentifier, inputEdges, tx);
+        return { value: computedValue, status: "unchanged" };
     }
 
     await handleChanged(incrementalGraph, nodeDefinition, nodeIdentifier, inputEdges, computedValue, nodeDefinition.alreadyMaterialized, tx);

@@ -28,11 +28,19 @@
  * fs_to_db) therefore sort using the plain Array.prototype.sort() with no
  * custom comparator.
  *
+ * Errors: a failed read, write or delete is wrapped in the error of its step, except
+ * an item that is not stored locally (`MissingDataError`) and a fetch of one that failed
+ * for want of vau.place (`NeedsVauPlaceError`), which pass as they are, so that the
+ * pass that ran the unification sees what it met
+ * (`docs/specs/skrynia-local-storage-limit.md`, "Fetching without holding the graph lock").
+ *
  * TODO: Some ConstValue arguments may contain arbitrary strings which could
  * include characters outside the latin1 range.  When that happens, JS string
  * comparison may diverge from LevelDB byte order.  This edge case is tracked
  * separately and will be addressed in a future change.
  */
+
+const { passesUnwrapped } = require('../../../../missing_data');
 
 /**
  * Thrown when listing source or target keys fails.
@@ -256,7 +264,7 @@ async function unifyStores(adapter) {
                 try {
                     sourceValue = await adapter.readSource(sNext.value);
                 } catch (err) {
-                    throw new UnificationReadError('source', sNext.value, err);
+                    throw passesUnwrapped(err) ? err : new UnificationReadError('source', sNext.value, err);
                 }
                 try {
                     await adapter.putTarget(sNext.value, sourceValue);
@@ -284,14 +292,14 @@ async function unifyStores(adapter) {
                 try {
                     sourceValue = await adapter.readSource(sNext.value);
                 } catch (err) {
-                    throw new UnificationReadError('source', sNext.value, err);
+                    throw passesUnwrapped(err) ? err : new UnificationReadError('source', sNext.value, err);
                 }
                 /** @type {unknown} */
                 let targetValue;
                 try {
                     targetValue = await adapter.readTarget(tNext.value);
                 } catch (err) {
-                    throw new UnificationReadError('target', tNext.value, err);
+                    throw passesUnwrapped(err) ? err : new UnificationReadError('target', tNext.value, err);
                 }
                 if (!adapter.equals(sourceValue, targetValue)) {
                     try {

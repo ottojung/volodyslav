@@ -30,6 +30,14 @@
 
 const crypto = require('crypto');
 
+/**
+ * Set to `true` on an operation that replaces rows of a replica by other rows that
+ * stand for the same Journal and the same projection: dropping a Journal range to the
+ * cache folder and bringing it back (`journal_rows_raw.js`). Such a write leaves the
+ * replica what it was, so it keeps the `mirror` marker.
+ */
+const KEEPS_REPLICA_MEANING = Symbol('keeps-replica-meaning');
+
 /** The `_meta` key that names the faithful inactive replica. */
 const MIRROR_KEY = 'mirror';
 
@@ -99,6 +107,7 @@ function makeMirrorWatch() {
 }
 
 module.exports = {
+    KEEPS_REPLICA_MEANING,
     MIRROR_KEY,
     makeMirrorWatch,
     mirrorMarkerValue,

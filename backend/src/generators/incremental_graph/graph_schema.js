@@ -4,6 +4,7 @@ const {
     validateAcyclic,
     validateSingleArityPerHead,
     validateInputArities,
+    validateHiddenReads,
 } = require("./compiled_node");
 
 const {
@@ -32,6 +33,7 @@ const {
  * - validateAcyclic
  * - validateSingleArityPerHead
  * - validateInputArities
+ * - validateHiddenReads
  *
  * Then builds headIndex, graphScheme, and graphSchemeString from the validated
  * compiled nodes.
@@ -46,6 +48,7 @@ function compileValidatedGraphSchema(nodeDefs) {
     validateAcyclic(compiledNodes);
     validateSingleArityPerHead(compiledNodes);
     validateInputArities(compiledNodes);
+    validateHiddenReads(compiledNodes);
 
     const graphScheme = buildGraphSchemeFromNodeDefs(compiledNodes);
     const graphSchemeString = buildGraphSchemeStringFromNodeDefs(compiledNodes);

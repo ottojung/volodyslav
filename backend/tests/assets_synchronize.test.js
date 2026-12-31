@@ -4,14 +4,18 @@
 
 const { synchronize, isAssetsSynchronizationError } = require("../src/assets/synchronize");
 
-function makeCapabilities({ rsyncCall } = {}) {
+function makeCapabilities({ rsyncCall, skrynia = false } = {}) {
     return {
+        checker: {
+            directoryExists: jest.fn().mockResolvedValue(skrynia ? { path: "/wd/skrynia-transport" } : null),
+        },
         rsync: {
             call: jest.fn().mockImplementation(rsyncCall || (() => Promise.resolve())),
         },
         environment: {
             eventLogAssetsDirectory: jest.fn().mockReturnValue("/local/assets"),
             eventLogAssetsRepository: jest.fn().mockReturnValue("/remote/assets"),
+            workingDirectory: jest.fn().mockReturnValue("/wd"),
         },
         logger: {
             logInfo: jest.fn(),
@@ -21,6 +25,14 @@ function makeCapabilities({ rsyncCall } = {}) {
 }
 
 describe("assets/synchronize", () => {
+    test("does not call rsync on the Skrynia transport", async () => {
+        const capabilities = makeCapabilities({ skrynia: true });
+
+        await synchronize(capabilities);
+
+        expect(capabilities.rsync.call).not.toHaveBeenCalled();
+    });
+
     test("calls rsync exactly twice per synchronize() invocation", async () => {
         const capabilities = makeCapabilities();
 

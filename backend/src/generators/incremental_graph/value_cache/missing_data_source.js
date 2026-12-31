@@ -1,0 +1,55 @@
+/**
+ * Where the graph of a browser database brings dropped values back from: this browser's
+ * cache folder on vau.place (`docs/specs/skrynia-local-storage-limit.md`, "Fetching
+ * without holding the graph lock").
+ *
+ * The graph calls `fetchValue` with no graph lock held (`missing_data.js`), and the blob
+ * row is written back under the exclusive lock, so it never meets a drop or a cleanup.
+ * The network counts as down when the grant transport says so (in a browser,
+ * `navigator.onLine`), and a fetch whose grant call got no answer failed for want of a
+ * connection. A Node database drops nothing and has no source.
+ *
+ * A media file whose contents are dropped comes back from its asset objects on
+ * vau.place (`fetchMediaContents`), through the same queue of fetches.
+ */
+
+const { isUnreachableError } = require('../skrynia_sync');
+const { makeUniqueFunctor } = require('../../../unique_functor');
+const { fetchBlobInto } = require('./drop_fetch');
+const { fetchMediaContents } = require('./media');
+const { pinCacheItem } = require('./pins');
+
+/** @typedef {import('./media').MediaCacheCapabilities} MediaCacheCapabilities */
+/** @typedef {import('../database/root_database').RootDatabase} RootDatabase */
+/** @typedef {import('../missing_data').MissingDataSource} MissingDataSource */
+
+/**
+ * Fetches of one browser run one at a time, so a value or file several reads ask for is
+ * fetched once.
+ */
+const FETCH_KEY = makeUniqueFunctor('value-cache-graph-fetch').instantiate([]);
+
+/**
+ * The source of a graph that runs on `database`, or `undefined` for a Node database.
+ * @param {MediaCacheCapabilities} capabilities
+ * @param {RootDatabase} database
+ * @returns {MissingDataSource | undefined}
+ */
+function makeMissingDataSource(capabilities, database) {
+    if (capabilities.levelDatabase.databaseKind !== 'browser') return undefined;
+    return {
+        reachable: () => capabilities.grantTransport.reachable?.() !== false,
+        fetchValue: async (sha256, bytes) => {
+            await capabilities.sleeper.withMutex(FETCH_KEY, () => fetchBlobInto(capabilities, database, sha256, bytes));
+        },
+        fetchMedia: async (filePath) => {
+            await capabilities.sleeper.withMutex(FETCH_KEY, () => fetchMediaContents(capabilities, filePath));
+        },
+        isUnreachable: isUnreachableError,
+        pin: pinCacheItem,
+    };
+}
+
+module.exports = {
+    makeMissingDataSource,
+};

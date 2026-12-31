@@ -5,12 +5,14 @@ class FileMoverError extends Error {
      * @param {string} message
      * @param {string} sourcePath
      * @param {string} destinationPath
+     * @param {unknown} [cause] - What the file system failed with, a browser's full storage for one.
      */
-    constructor(message, sourcePath, destinationPath) {
+    constructor(message, sourcePath, destinationPath, cause) {
         super(message);
         this.name = "FileMoverError";
         this.sourcePath = sourcePath;
         this.destinationPath = destinationPath;
+        if (cause !== undefined) this.cause = cause;
     }
 }
 
@@ -83,7 +85,8 @@ async function moveDirectory(sourcePath, destinationPath) {
         throw new FileMoverError(
             `Failed to move directory from ${sourcePath} to ${destinationPath}: ${String(error)}`,
             sourcePath,
-            destinationPath
+            destinationPath,
+            error
         );
     }
 }
@@ -102,7 +105,8 @@ async function moveFile(file, destinationPath) {
         throw new FileMoverError(
             `Failed to move file from ${file.path} to ${destinationPath}: ${String(error)}`,
             file.path,
-            destinationPath
+            destinationPath,
+            error
         );
     }
 }

@@ -11,7 +11,7 @@ jest.mock("../src/api_base_url.js", () => ({
     API_BASE_URL: "/api",
 }));
 
-import { deleteEntryById, restoreEntryById, searchDeletedEntries, reloadDeletedPages } from "../src/Search/api.js";
+import { deleteEntryById, restoreEntryById, searchDeletedEntries, reloadDeletedPages, searchEntries, fetchEntryById, NEEDS_VAU_PLACE_TEXT } from "../src/Search/api.js";
 
 function entry(id) {
     return {
@@ -88,5 +88,40 @@ describe("Search api: deleted entries", () => {
         global.fetch.mockReset();
         global.fetch.mockResolvedValueOnce(makeResponse(500, {}));
         await expect(reloadDeletedPages("", 2)).resolves.toMatchObject({ error: "Failed to fetch results" });
+    });
+});
+
+describe("Search api: data kept on vau.place only", () => {
+    beforeEach(() => {
+        global.fetch = jest.fn();
+    });
+
+    it("the list shows the engine's plain words when the browser's storage is full", async () => {
+        const words = "This browser's storage is full, and this needed to write to it, so it was not done.";
+        global.fetch.mockResolvedValue(makeResponse(507, { error: words, storageFull: true }));
+        await expect(searchEntries("")).resolves.toEqual({ results: [], hasMore: false, error: words });
+    });
+
+    it("the list says it needs vau.place when the server answers so", async () => {
+        global.fetch.mockResolvedValue(makeResponse(503, { error: "needs vau.place", needsVauPlace: true }));
+        await expect(searchEntries("")).resolves.toEqual({ results: [], hasMore: false, error: NEEDS_VAU_PLACE_TEXT, needsVauPlace: true });
+    });
+
+    it("an entry says it needs vau.place when the server answers so", async () => {
+        global.fetch.mockResolvedValue(makeResponse(503, { error: "needs vau.place", needsVauPlace: true }));
+        await expect(fetchEntryById("x")).resolves.toEqual({ needsVauPlace: NEEDS_VAU_PLACE_TEXT });
+    });
+
+    it("an update's own words reach the page", async () => {
+        const words = "This update needs vau.place once, which cannot be reached now. It starts again once this browser is online.";
+        global.fetch.mockResolvedValue(makeResponse(503, { error: words, needsVauPlace: true, ownWords: true }));
+        await expect(fetchEntryById("x")).resolves.toEqual({ needsVauPlace: words });
+        await expect(searchEntries("")).resolves.toEqual({ results: [], hasMore: false, error: words, needsVauPlace: true });
+    });
+
+    it("any other 503 is an ordinary failure", async () => {
+        global.fetch.mockResolvedValue(makeResponse(503, { error: "busy" }));
+        await expect(fetchEntryById("x")).resolves.toBeNull();
+        await expect(searchEntries("")).resolves.toEqual({ results: [], hasMore: false, error: "Failed to fetch results" });
     });
 });

@@ -16,9 +16,9 @@
 /** @typedef {import('../database/root_database').JournalDatabase} JournalDatabase */
 /** @typedef {import('./sublevel_source').JournalRanges} JournalRanges */
 
-const { tryDecodeJournalRecord } = require('../journal');
-const { journalTextToString } = require('../database');
-const { makeJournalRecordKey } = require('./journal_database');
+const { journalAuthorToString, journalSequenceToString, tryDecodeJournalRecord } = require('../journal');
+const { rangesOfJournal, resolvedRecordText } = require('./dropped_rows');
+const { currentJournalItemFetcher } = require('./journal_item_fetcher');
 const { makeStreamingJournalSource, readRetainedLengths } = require('./sublevel_source');
 const { reconcileCommittedFrontier, reconcileRetainedWriterHead } = require('./writer_head');
 
@@ -61,6 +61,8 @@ async function readRetainedJournalSource(journalDatabase, committed) {
 
 /**
  * The one retained record at a coordinate, or `undefined` when none is retained there.
+ * A dropped record is read from its range by the running maintenance pass
+ * (`dropped_rows.js`).
  *
  * @param {JournalDatabase} journalDatabase
  * @param {JournalAuthor} author
@@ -68,12 +70,11 @@ async function readRetainedJournalSource(journalDatabase, committed) {
  * @returns {Promise<JournalRecord | JournalError | undefined>}
  */
 async function readRetainedRecord(journalDatabase, author, sequence) {
-    const key = makeJournalRecordKey(author, sequence);
-    if (key instanceof Error) {
-        return key;
-    }
-    const text = await journalDatabase.get(key);
-    return text === undefined ? undefined : tryDecodeJournalRecord(journalTextToString(text));
+    const text = await resolvedRecordText(
+        rangesOfJournal(journalDatabase), journalAuthorToString(author),
+        BigInt(journalSequenceToString(sequence)), currentJournalItemFetcher()
+    );
+    return text === undefined ? undefined : tryDecodeJournalRecord(text);
 }
 
 module.exports = {

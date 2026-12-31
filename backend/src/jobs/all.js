@@ -3,6 +3,7 @@ const { executeDailyTasks } = require("./daily");
 const { runDiarySummaryPipeline } = require("./diary_summary");
 const { fromObject: Duration } = require("../datetime");
 const { synchronizeAll, isSynchronizeAllError, isAssetsSyncError, isGeneratorsSyncError } = require("../sync");
+const { skryniaSync } = require("../generators");
 
 /** @typedef {import('../scheduler').Registration} Registration */
 
@@ -36,6 +37,20 @@ async function everyHour(capabilities) {
             }
         }
     });
+
+    if (await skryniaSync.isSkryniaTransportSelected(capabilities)) {
+        // On vau.place whichever device runs first this hour takes the job.
+        await skryniaSync.runUnderLease(capabilities, "diary-summary", () => runDiarySummaryPipeline(capabilities))
+            .then((outcome) => {
+                if (!outcome.ran) {
+                    capabilities.logger.logInfo({ holder: outcome.holder }, "Another device runs the diary summary this hour");
+                }
+            })
+            .catch((error) => {
+                capabilities.logger.logError({ error }, "Error in diary summary pipeline");
+            });
+        return;
+    }
 
     const currentHostname = capabilities.environment.hostname();
     const analyzerHostname = capabilities.environment.analyzerHostname();

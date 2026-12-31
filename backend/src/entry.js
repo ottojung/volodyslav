@@ -7,6 +7,17 @@ const creatorMake = require("./creator");
 const { setZone } = require("./datetime");
 
 /**
+ * The graph values saving an entry (`POST /entries`) reads whole, besides the merge
+ * nodes' (the entry list and the deleted list): the input's shortcuts are applied with
+ * the config (`event/from_input.js`, `applyShortcuts`). A browser keeps these values on
+ * the device whatever its storage limit, so that an entry can be saved offline
+ * (`docs/specs/skrynia-local-storage-limit.md`, "Saving an entry never needs a dropped
+ * value"). A read added to the save is added here.
+ * @type {ReadonlyArray<{ head: string, args: Array<never> }>}
+ */
+const ENTRY_SAVE_READS = Object.freeze([{ head: "config", args: [] }]);
+
+/**
  * Error thrown when entry data validation fails due to user input issues.
  * This should result in a 400 Bad Request response.
  */
@@ -305,6 +316,7 @@ async function getEntryById(capabilities, id) {
 }
 
 module.exports = {
+    ENTRY_SAVE_READS,
     createEntry,
     getEntries,
     getEntryById,

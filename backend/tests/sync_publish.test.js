@@ -61,7 +61,6 @@ const {
 const {
     SYNC_STAGING_PERSISTED_NAMES,
     clearSyncStaging,
-    syncStagingStorage,
 } = require('../src/generators/incremental_graph/database/sync_staging');
 
 const {
@@ -727,7 +726,7 @@ describe('the synchronization staging surface carries no transport locator', () 
                 authorityPhysical: 400,
             }));
 
-            const staging = syncStagingStorage(db.db);
+            const staging = db.syncStagingStorage();
             await publishSyncOutcome({ target: staging, outcome });
 
             const duringStaging = await everyPersistedKey(db);
@@ -771,7 +770,7 @@ describe('the synchronization staging surface carries no transport locator', () 
                 authorityPhysical: 400,
             }));
 
-            const staging = syncStagingStorage(db.db);
+            const staging = db.syncStagingStorage();
             await publishSyncOutcome({ target: staging, outcome });
             expect((await everyPersistedKey(db)).some((key) => key.startsWith('!sync_staging!')))
                 .toBe(true);
@@ -801,7 +800,7 @@ describe('the published journal reads back as the operation retained it', () => 
                         }),
                 authorityPhysical: 400,
             }));
-            const staging = syncStagingStorage(db.db);
+            const staging = db.syncStagingStorage();
             await publishSyncOutcome({ target: staging, outcome });
 
             /** @type {Array<string>} */

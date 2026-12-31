@@ -15,6 +15,9 @@ import {
 import { useToast } from "../toast.jsx";
 import { fetchConfig, updateConfig } from "../DescriptionEntry/api.js";
 import { ShortcutRow } from "./ShortcutRow.jsx";
+import { DeviceKeysCard } from "./DeviceKeysCard.jsx";
+import { StorageCard } from "./StorageCard.jsx";
+import { UpdateCard } from "./UpdateCard.jsx";
 
 /**
  * @typedef {import('../DescriptionEntry/api.js').Config} Config
@@ -231,6 +234,12 @@ export default function ConfigPage() {
                 >
                     Save Configuration
                 </Button>
+
+                <DeviceKeysCard />
+
+                <UpdateCard />
+
+                <StorageCard />
             </VStack>
         </Container>
     );

@@ -26,6 +26,11 @@ const {
 } = require('./types');
 const { makeRootDatabase, isRootDatabase, isInvalidReplicaPointerError, isSwitchReplicaError, isSchemaBatchVersionError, isMalformedIdentifierLookupError, MissingIdentifierLookupError, isMissingIdentifierLookupError, LAST_NODE_INDEX_KEY, RAW_BATCH_CHUNK_SIZE, RAW_BATCH_TEXT_LENGTH } = require('./root_database');
 const { makeTypedDatabase, isTypedDatabase } = require('./typed_database');
+const { isMissingDataError, isValueStub, makeMissingDataError } = require('./value_blobs');
+const { currentValueItemFetcher, withValueItemFetcher } = require('./value_item_fetcher');
+const { storedValueHash, valuesRowOfKey } = require('./value_blob_rows');
+const accessTimes = require('./access_times');
+const { storedWriteCount } = require('./stored_bytes_hook');
 const { isInvalidFingerprintError, isValidFingerprint, requireValidFingerprint } = require('./fingerprint');
 const {
     checkpointDatabase,
@@ -39,7 +44,9 @@ const { isAnotherHostsDatabase, moveDirectoryAside, moveLocalRepositoryAside, wi
 const { isDatabaseBehindCheckpointError, refusePreJournalDatabaseBehindCheckpoint } = require('./behind_checkpoint');
 const {
     synchronizeNoLock,
+    JournalDatabaseNotStartedError,
     isJournalDatabaseNotStartedError,
+    SyncMergeAggregateError,
     isSyncMergeAggregateError,
 } = require('./synchronize');
 const { renderToFilesystem, scanFromFilesystem, keyToRelativePath, relativePathToKey } = require('./render');
@@ -162,6 +169,15 @@ module.exports = {
     RAW_BATCH_TEXT_LENGTH,
     makeTypedDatabase,
     isTypedDatabase,
+    isMissingDataError,
+    isValueStub,
+    makeMissingDataError,
+    currentValueItemFetcher,
+    withValueItemFetcher,
+    storedValueHash,
+    valuesRowOfKey,
+    accessTimes,
+    storedWriteCount,
     checkpointDatabase,
     checkpointMigration,
     isAnotherHostsDatabase,
@@ -191,7 +207,9 @@ module.exports = {
     versionToString,
     stringToVersion,
     synchronizeNoLock,
+    JournalDatabaseNotStartedError,
     isJournalDatabaseNotStartedError,
+    SyncMergeAggregateError,
     isSyncMergeAggregateError,
     renderToFilesystem,
     scanFromFilesystem,

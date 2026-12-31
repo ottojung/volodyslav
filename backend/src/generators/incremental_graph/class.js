@@ -40,6 +40,7 @@
 /** @typedef {import('./types').IncrementalGraphCapabilities} IncrementalGraphCapabilities */
 /** @typedef {import('./database/graph_scheme').GraphScheme} GraphScheme */
 /** @typedef {import('./prepare_graph_storage').PreparedGraphStorage} PreparedGraphStorage */
+/** @typedef {import('./missing_data').MissingDataSource} MissingDataSource */
 
 const {
     makeGraphStorage,
@@ -65,6 +66,7 @@ const {
 } = require("./invalidate");
 const { makeConcreteNodeCache } = require("./lru_cache");
 const { internalMerge } = require("./merge");
+const { withMissingDataRestarts } = require("./missing_data");
 const {
     internalPull,
     internalPullUserValue,
@@ -96,11 +98,18 @@ class IncrementalGraphClass {
     graphScheme;
 
     /**
+     * Where dropped values come back from: only a browser database has a source.
+     * @type {MissingDataSource | undefined}
+     */
+    missingData;
+
+    /**
      * @param {IncrementalGraphCapabilities} capabilities
      * @param {RootDatabase} rootDatabase
      * @param {PreparedGraphStorage} prepared
+     * @param {MissingDataSource | undefined} missingData
      */
-    constructor(capabilities, rootDatabase, prepared) {
+    constructor(capabilities, rootDatabase, prepared, missingData) {
         this.graphScheme = prepared.graphScheme;
         this.headIndex = prepared.headIndex;
         this.storage = makeGraphStorage(
@@ -115,6 +124,19 @@ class IncrementalGraphClass {
         this.concreteInstantiations = makeConcreteNodeCache();
         this.sleeper = capabilities.sleeper;
         this.datetime = capabilities.datetime;
+        this.missingData = missingData;
+    }
+
+    /**
+     * Run a procedure that reads the graph outside a pull, fetching each dropped value
+     * it meets with every graph lock let go and running it again (`missing_data.js`).
+     * The procedure takes the graph's locks itself.
+     * @template T
+     * @param {() => Promise<T>} procedure
+     * @returns {Promise<T>}
+     */
+    async withMissingData(procedure) {
+        return await withMissingDataRestarts(this.missingData, procedure);
     }
 
     /**
@@ -234,9 +256,10 @@ class IncrementalGraphClass {
  * @param {IncrementalGraphCapabilities} capabilities
  * @param {RootDatabase} rootDatabase
  * @param {PreparedGraphStorage} prepared
+ * @param {MissingDataSource} [missingData] - Where dropped values come back from, for a browser database.
  * @returns {IncrementalGraphClass}
  */
-function makePreparedIncrementalGraph(capabilities, rootDatabase, prepared) {
+function makePreparedIncrementalGraph(capabilities, rootDatabase, prepared, missingData) {
     if (
         prepared === null
         || typeof prepared !== "object"
@@ -257,7 +280,7 @@ function makePreparedIncrementalGraph(capabilities, rootDatabase, prepared) {
             "Use createIncrementalGraph(...) or call prepareIncrementalGraphStorage(...) for this root database first."
         );
     }
-    return new IncrementalGraphClass(capabilities, rootDatabase, prepared);
+    return new IncrementalGraphClass(capabilities, rootDatabase, prepared, missingData);
 }
 
 /**
@@ -267,11 +290,12 @@ function makePreparedIncrementalGraph(capabilities, rootDatabase, prepared) {
  * @param {IncrementalGraphCapabilities} capabilities
  * @param {RootDatabase} rootDatabase
  * @param {import('./types').NodeDef[]} nodeDefs
+ * @param {MissingDataSource} [missingData] - Where dropped values come back from, for a browser database.
  * @returns {Promise<IncrementalGraphClass>}
  */
-async function createIncrementalGraph(capabilities, rootDatabase, nodeDefs) {
+async function createIncrementalGraph(capabilities, rootDatabase, nodeDefs, missingData) {
     const prepared = await prepareIncrementalGraphStorage(rootDatabase, nodeDefs);
-    return makePreparedIncrementalGraph(capabilities, rootDatabase, prepared);
+    return makePreparedIncrementalGraph(capabilities, rootDatabase, prepared, missingData);
 }
 
 /**

@@ -67,6 +67,8 @@
  * @property {Threading} threading - A threading instance.
  * @property {WifiConnectionChecker} wifiChecker - A WiFi connection checker instance.
  * @property {LevelDatabase} levelDatabase - A level database instance.
+ * @property {import('../skrynia').GrantTransport} grantTransport - The grant service network capability.
+ * @property {import('../media_library').MediaLibrary} mediaLibrary - This device's media files.
  */
 
 const random = require("../random");
@@ -100,6 +102,8 @@ const schedule = require('../scheduler');
 const runtimeStateStorage = require('../runtime_state_storage');
 const threadingCapability = require('../threading');
 const levelDatabaseCapability = require('../level_database');
+const grantTransportCapability = require('../grant_transport');
+const mediaLibraryCapability = require('../media_library');
 const { makeInterface } = require('../generators');
 const { makeTemporary } = require('../temporary');
 
@@ -149,6 +153,8 @@ const make = () => {
         state: runtimeStateStorage.make(() => ret),
         threading,
         levelDatabase: levelDatabaseCapability.make(),
+        grantTransport: grantTransportCapability.make(),
+        mediaLibrary: mediaLibraryCapability.make(() => ret),
     };
 
     return ret;

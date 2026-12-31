@@ -30,7 +30,9 @@ const {
     sortValidationBasis,
     tryDecodeJournalRecord,
 } = require("./journal");
-const { makeJournalOccurrenceKey, makeJournalRecordKey, decodeJournalOccurrenceText } = require("./journal_store");
+const {
+    RANGE_STUB_KEY_PREFIX, decodeJournalOccurrenceText, looksLikeStub, makeJournalOccurrenceKey, makeJournalRecordKey,
+} = require("./journal_store");
 const { noTargetRepresentation, rewriteMergeEvent } = require("./journal_rewrite_merge");
 const {
     deserializeNodeKey,
@@ -77,6 +79,7 @@ const RECORD_KEY_PREFIX = "record|";
  * @property {(sourceNodeKeyString: NodeKeyString) => NodeKeyString | CodecRejection} nodeKeyString
  * @property {(recordText: string, storedKey: string) => string | CodecRejection} recordText
  * @property {(occurrenceKeyText: string, label: string) => string | CodecRejection} occurrenceKeyText
+ * @property {boolean} preservesRecordText - Whether every record keeps its stored text.
  */
 
 /**
@@ -354,7 +357,8 @@ function makeHistoryRewriter(codec) {
         return stringToNodeKeyString(nodeKeyStringToString(serializeNodeKey(rewritten)));
     }
 
-    return { nodeKey, payload, nodeKeyString, recordText, occurrenceKeyText };
+    const preservesRecordText = codec.preservesRecordText;
+    return { nodeKey, payload, nodeKeyString, recordText, occurrenceKeyText, preservesRecordText };
 }
 
 /**
@@ -406,6 +410,17 @@ function rewriteJournalEntry(keyText, value, rewriter) {
             keyText: journalKeyToString(makeJournalOccurrenceKey(targetNode)),
             text: JSON.stringify({ node: rewrittenKey, valueId: source.valueId }),
         };
+    }
+    if (keyText.startsWith(RANGE_STUB_KEY_PREFIX) || (keyText.startsWith(RECORD_KEY_PREFIX) && looksLikeStub(text))) {
+        // A dropped row's bytes are in the cache folder. A codec that keeps every
+        // record's text keeps them too, so its stub is carried as it is.
+        if (rewriter.preservesRecordText) {
+            return { keyText, text };
+        }
+        return makeJournalVersionCompatibilityError(
+            "the dropped Journal entry " + keyText + " must be fetched before this codec can rewrite it",
+            "the retained records the entry stands for", "a dropped entry"
+        );
     }
     if (keyText.startsWith(RECORD_KEY_PREFIX)) {
         const rewrittenText = rewriter.recordText(text, keyText);
