@@ -721,7 +721,12 @@ The details follow.
   it is here under another name than the registry gives (a registry write
   that failed on a full storage can leave the registry naming a build
   already deleted). Only if none is the data's, it says so plainly and
-  opens nothing, with "Try again" first; only then the reset
+  opens nothing, with "Try again" first. That page looks for updates as
+  every page that says nothing could start does (step 5), checking the
+  live build's files again, so the data's build is fetched as soon as
+  vau.place has it and a newer release is downloaded meanwhile; its "Try
+  again" waits for that look and tries a downloaded update whatever its
+  last try said. Only then the reset
   steps (a restore link from another owner device), saying plainly that
   clearing this site's data deletes every entry saved in this browser that
   has not reached vau.place yet. It never opens the data with another

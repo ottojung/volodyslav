@@ -320,12 +320,15 @@ async function start() {
             attempt = step.attempt.candidate && cameraHop() ? dataBuild(state.registry, step.attempt) : step.attempt;
             continue;
         }
-        // A restore link's data that no build here takes in: the page speaks of the
+        // A restore link's data whose own build can't be had: the page speaks of the
         // link's data, which this browser never held.
         if (step.kind === "missing" && step.link === true) { show(element, linkMissingWords(step.version), TRY_AGAIN); return; }
         if (step.kind === "missing") missing = step.version;
-        if (missing !== undefined) { show(element, missingWords(missing), TRY_AGAIN); return; }
-        const failure = full ? WORDS.storageFullStart : ["Volodyslav could not start: " + (step.kind === "fail" ? step.detail : "the app's files did not load.")];
+        // The page that says the data's build is missing looks for updates too, as every
+        // page that says nothing could start does, so the build, or a newer release, is
+        // fetched once vau.place has it, and its "Try again" tries the update.
+        const failure = missing !== undefined ? missingWords(missing)
+            : full ? WORDS.storageFullStart : ["Volodyslav could not start: " + (step.kind === "fail" ? step.detail : "the app's files did not load.")];
         keepLooking(element, root, state, { failure, prune: false, tried: attempts.map((other) => other.version), early });
         return;
     }

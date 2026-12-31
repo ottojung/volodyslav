@@ -246,6 +246,18 @@ describe("the starter page", () => {
         expect([...document.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Try again"]);
     });
 
+    test("the data's build missing: the page keeps looking for updates, and Try again tries the update", async () => {
+        const page = await startPage({ registry: { ...emptyRegistry(), live: A }, answers: {}, newest: C, served: [C] });
+        expect(page.engines).toEqual([]);
+        expect(page.text()).toContain("neither in this browser nor could be fetched from vau.place");
+        expect(page.text()).toContain(`Volodyslav ${C} is downloaded, and is tried when you start again.`);
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: A, next: C, retry: false });
+        jest.spyOn(console, "error").mockImplementation(() => undefined);
+        [...document.querySelectorAll("button")].find((button) => button.textContent === "Try again")?.click();
+        await settle();
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: A, next: C, retry: true });
+    });
+
     test("another tab holds the lock: no engine starts here, nothing waits for the lock, and the button starts afresh", async () => {
         const page = await startPage({ registry: { ...emptyRegistry(), live: A }, answers: { [A]: OPEN }, newest: A, served: [A], lock: false });
         expect(page.engines).toEqual([]);
