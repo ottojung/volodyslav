@@ -4,7 +4,8 @@
  *
  * Marking the node out of date is a small write, which goes through; the new value is
  * larger, and is refused. What the app shows afterwards is what was saved, also once
- * there is space again, as nothing saved the refused value.
+ * there is space again, as nothing saved the refused value; so too when two refused
+ * saves overlap.
  */
 
 // Node's Level loads before `fs` is replaced, as the browser build loads browser-level.
@@ -22,29 +23,65 @@ const { goOffline, makeBrowserStorage, realWait, start, stop, switchTo } = requi
 
 jest.setTimeout(300000);
 
+/** @param {Promise<void>} saving @returns {Promise<unknown>} */
+function failureOf(saving) {
+    return saving.then(() => undefined, (error) => error);
+}
+
+/** An opened engine, offline, with `saved` as its saved config. @param {*} world @param {*} browser @param {*} saved */
+async function openWithSaved(world, browser, saved) {
+    const engine = await start(world, browser, "v-a");
+    goOffline(engine);
+    switchTo(engine);
+    expect(await openOrStay(engine.capabilities, { own: "v-a", migrateFrom: [], wait: realWait, beforeOpen: engine.prepare })).toEqual({ status: "open" });
+    await setConfig(engine.capabilities, saved);
+    return engine;
+}
+
+/**
+ * The refused saves' marking of the config out of date went through, and what is shown
+ * is `saved`, with the storage still full, once there is space, and after a restart.
+ * @param {*} world @param {*} browser @param {*} engine @param {*} saved
+ */
+async function expectShownAsSaved(world, browser, engine, saved) {
+    expect(await engine.capabilities.interface.getFreshness("config")).toBe("potentially-outdated");
+    expect(await getConfig(engine.capabilities)).toEqual(saved);
+    browser.full = false;
+    expect(await getConfig(engine.capabilities)).toEqual(saved);
+    await stop(engine);
+    const again = await start(world, browser, "v-a");
+    goOffline(again);
+    switchTo(again);
+    expect(await openOrStay(again.capabilities, { own: "v-a", migrateFrom: [], wait: realWait, beforeOpen: again.prepare })).toEqual({ status: "open" });
+    expect(await getConfig(again.capabilities)).toEqual(saved);
+    await stop(again);
+}
+
 describe("a config save the storage refuses", () => {
     test("leaves the config as it was saved, also once there is space and after a restart", async () => {
         const world = await makeSkryniaWorld();
         const browser = makeBrowserStorage("a");
-        const engine = await start(world, browser, "v-a");
-        goOffline(engine);
-        switchTo(engine);
-        expect(await openOrStay(engine.capabilities, { own: "v-a", migrateFrom: [], wait: realWait, beforeOpen: engine.prepare })).toEqual({ status: "open" });
         const saved = { help: "saved", shortcuts: [] };
-        await setConfig(engine.capabilities, saved);
+        const engine = await openWithSaved(world, browser, saved);
         // Room for the small write that marks the config out of date, none for the value.
         browser.full = { addingMoreThan: 8192 };
-        const refused = await setConfig(engine.capabilities, { help: "x".repeat(50000), shortcuts: [] }).then(() => undefined, (error) => error);
+        const refused = await failureOf(setConfig(engine.capabilities, { help: "x".repeat(50000), shortcuts: [] }));
         expect(isStorageFullError(refused)).toBe(true);
-        expect(await getConfig(engine.capabilities)).toEqual(saved);
-        browser.full = false;
-        expect(await getConfig(engine.capabilities)).toEqual(saved);
-        await stop(engine);
-        const again = await start(world, browser, "v-a");
-        goOffline(again);
-        switchTo(again);
-        expect(await openOrStay(again.capabilities, { own: "v-a", migrateFrom: [], wait: realWait, beforeOpen: again.prepare })).toEqual({ status: "open" });
-        expect(await getConfig(again.capabilities)).toEqual(saved);
-        await stop(again);
+        await expectShownAsSaved(world, browser, engine, saved);
+    });
+
+    test("leaves the config as it was saved when two refused saves overlap", async () => {
+        const world = await makeSkryniaWorld();
+        const browser = makeBrowserStorage("a");
+        const saved = { help: "saved", shortcuts: [] };
+        const engine = await openWithSaved(world, browser, saved);
+        browser.full = { addingMoreThan: 8192 };
+        // The second save fills the box over the first one's value before either pull.
+        const refused = await Promise.all([
+            failureOf(setConfig(engine.capabilities, { help: "y".repeat(50000), shortcuts: [] })),
+            failureOf(setConfig(engine.capabilities, { help: "z".repeat(50000), shortcuts: [] })),
+        ]);
+        expect(refused.map(isStorageFullError)).toEqual([true, true]);
+        await expectShownAsSaved(world, browser, engine, saved);
     });
 });
