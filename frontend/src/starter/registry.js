@@ -57,6 +57,17 @@ export function buildFileUrl(root, version, file) {
     return new URL("b/" + encodeURIComponent(version) + "/" + file, root).href;
 }
 
+/**
+ * `url` marked so that the starter's service worker passes it to vau.place, past the
+ * cache of the build it is a file of, which may hold it damaged or not at all (`sw.js`).
+ * @param {string} url
+ */
+export function pastCache(url) {
+    const marked = new URL(url);
+    marked.searchParams.set("vy-past-cache", "1");
+    return marked.href;
+}
+
 /** @param {unknown} value @returns {value is Array<string>} */
 function isStringList(value) {
     return Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -212,8 +223,9 @@ function contentTypeOf(response) {
 }
 
 /**
- * The response of `url` as it is to be stored, fetched past the HTTP cache, and fetched
- * again when its bytes do not match `hash`.
+ * The response of `url` as it is to be stored, fetched from vau.place past the HTTP
+ * cache and the build's own cache (`pastCache`), and fetched again when its bytes do
+ * not match `hash`.
  * @param {typeof fetch} fetcher
  * @param {string} url
  * @param {string} hash
@@ -221,7 +233,7 @@ function contentTypeOf(response) {
  */
 async function fetchChecked(fetcher, url, hash) {
     for (let fetches = 0; fetches < FETCHES_PER_FILE; fetches += 1) {
-        const response = await fetcher(url, { cache: "no-store" });
+        const response = await fetcher(pastCache(url), { cache: "no-store" });
         if (!response.ok) throw new Error(`Fetching ${url} answered ${String(response.status)}`);
         const bytes = await response.arrayBuffer();
         // Only its type is kept: the body is the decoded bytes, so the server's length
@@ -268,10 +280,11 @@ async function sameFileHere(caches, root, version, file, hash) {
  * bytes than its `build.json` gives (a file another build of the same name left, a file
  * damaged in the cache, or one the service worker filled in from the network), is
  * taken from another build here that holds the same file with those bytes, as most
- * files of two builds are, or else fetched; then its `build.json`. So no file a build or
- * a half download here already has is fetched again for a newer release. A file held
- * with other bytes is deleted first, so fetching it reaches vau.place: the service
- * worker answers a build's file from that build's cache first (`sw.js`). A cache already
+ * files of two builds are, or else fetched from vau.place past the build's cache
+ * (`fetchChecked`); then its `build.json`. So no file a build or a half download here
+ * already has is fetched again for a newer release. A file held with other bytes is
+ * replaced by one `put` over it, never deleted first, so a download cut off at any
+ * point leaves each file as it was or as it is to be, never missing. A cache already
  * whole and checked is not written to.
  * @param {CacheStorage} caches
  * @param {typeof fetch} fetcher
@@ -285,7 +298,6 @@ export async function download(caches, fetcher, root, manifest) {
         const url = buildFileUrl(root, manifest.version, file);
         const hash = manifest.hashes[file] ?? "";
         if (await holdsChecked(cache, url, hash)) continue;
-        await cache.delete(url);
         await cache.put(url, (await sameFileHere(caches, root, manifest.version, file, hash)) ?? await fetchChecked(fetcher, url, hash));
         fetched = true;
     }
@@ -322,6 +334,43 @@ export async function fetchManifest(fetcher, url) {
     } catch {
         return undefined;
     }
+}
+
+/**
+ * The `build.json` of the build `version`, as the service worker answers it, from that
+ * build's cache first; one that can't be read there, or is of another version, as a
+ * damaged copy in the cache would be, is fetched again from vau.place past that cache
+ * (`pastCache`). `undefined` when neither gives one.
+ * @param {typeof fetch} fetcher
+ * @param {URL} root
+ * @param {string} version
+ * @returns {Promise<Manifest | undefined>}
+ */
+export async function fetchBuildManifest(fetcher, root, version) {
+    const url = buildFileUrl(root, version, "build.json");
+    const kept = await fetchManifest(fetcher, url);
+    if (kept !== undefined && kept.version === version) return kept;
+    const fetched = await fetchManifest(fetcher, pastCache(url));
+    return fetched !== undefined && fetched.version === version ? fetched : undefined;
+}
+
+/**
+ * Whether the cache of `version` holds a `build.json` this starter reads, of that
+ * version, and every file it lists. A cache whose `build.json` is there but not every
+ * file, or whose `build.json` is damaged, counts as damaged: the look checks it again.
+ * @param {CacheStorage} caches
+ * @param {URL} root
+ * @param {string} version
+ */
+async function holdsEveryFile(caches, root, version) {
+    const cacheName = buildCacheName(version);
+    const kept = await caches.match(buildFileUrl(root, version, "build.json"), { cacheName });
+    const manifest = kept === undefined ? undefined : parseManifest(await kept.json().catch(() => undefined));
+    if (manifest === undefined || manifest.version !== version) return false;
+    for (const file of manifest.files) {
+        if ((await caches.match(buildFileUrl(root, version, file), { cacheName })) === undefined) return false;
+    }
+    return true;
 }
 
 /**
@@ -380,6 +429,10 @@ async function pruneAfterLook(caches, root, opened, downloading) {
  * `build.json`, also when they are all here, and with `recheck`, after the live build's
  * entry or screens did not load, the live build's files too, so a file damaged in its
  * cache, or one of a release published with other bytes, is fetched again (`download`).
+ * A live build whose cache lacks a file its `build.json` lists, or whose `build.json`
+ * is damaged, is checked again at every look (`holdsEveryFile`), as the service worker
+ * fills such a file in from vau.place unchecked and keeps it nowhere, and offline it
+ * would not start.
  * A live build that cannot be made whole does not hold back a newer release. With
  * `prune`, once the data's build is open, delete every build's
  * cache but the open one, those the registry here names and the newest release's
@@ -400,8 +453,8 @@ export async function lookForUpdates(caches, fetcher, root, state, options) {
     /** @type {string | undefined} */
     let downloading = undefined;
     try {
-        if (before.live !== undefined && (options.recheck === true || !(await isComplete(caches, root, before.live)))) {
-            const own = await fetchManifest(fetcher, buildFileUrl(root, before.live, "build.json"));
+        if (before.live !== undefined && (options.recheck === true || !(await holdsEveryFile(caches, root, before.live)))) {
+            const own = await fetchBuildManifest(fetcher, root, before.live);
             if (own !== undefined) await download(caches, fetcher, root, own).catch(() => undefined);
         }
         const newest = await fetchManifest(fetcher, new URL("build.json", root).href);

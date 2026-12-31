@@ -5,7 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { CONTRACTS, buildCacheName, buildFileUrl, completeBuilds, download, downloadNewest, isComplete, lookForUpdates, parseManifest, prune, readRegistry, registryFromBuilds, writeRegistry } from "../src/starter/registry.js";
+import { CONTRACTS, buildCacheName, buildFileUrl, completeBuilds, download, downloadNewest, fetchBuildManifest, isComplete, lookForUpdates, parseManifest, prune, readRegistry, registryFromBuilds, writeRegistry } from "../src/starter/registry.js";
 import { emptyRegistry } from "../src/starter/choose.js";
 
 /** Minimal `Headers`: what was given, read by name. */
@@ -61,6 +61,22 @@ function fakeCaches() {
 const ROOT = new URL("https://vau.place/a/volodyslav/");
 
 /**
+ * The address a fake network serves for `url`: the mark that sends a request past a
+ * build's cache (`pastCache`) is no part of it.
+ * @param {string} url
+ */
+function plain(url) {
+    const unmarked = new URL(url);
+    unmarked.searchParams.delete("vy-past-cache");
+    return unmarked.href;
+}
+
+/** Whether `url` was asked past the build's cache. @param {string} url */
+function marked(url) {
+    return new URL(url).searchParams.has("vy-past-cache");
+}
+
+/**
  * `manifest` with the hash of each of its files as `bodyOf` serves it.
  * @param {*} manifest
  * @param {(url: string) => string} [bodyOf]
@@ -89,7 +105,8 @@ describe("a build's files", () => {
         const caches = fakeCaches();
         const fetched = [];
         let failAt = 3;
-        const fetcher = jest.fn(async (/** @type {string} */ url) => {
+        const fetcher = jest.fn(async (/** @type {string} */ asked) => {
+            const url = plain(asked);
             fetched.push(url);
             if (fetched.length === failAt) throw new Error("offline");
             return new FakeResponse("code of " + url);
@@ -110,7 +127,7 @@ describe("a build's files", () => {
         // Another build of the same name left its engine worker here.
         await (await caches.open(buildCacheName("v2"))).put(url, new FakeResponse("the engine of another build"));
         const fetched = [];
-        const fetcher = async (/** @type {string} */ asked) => { fetched.push(asked); return new FakeResponse("code of " + asked); };
+        const fetcher = async (/** @type {string} */ asked) => { fetched.push(plain(asked)); return new FakeResponse("code of " + plain(asked)); };
         await download(caches, fetcher, ROOT, MANIFEST);
         expect(fetched).toContain(url);
         expect(await caches.stores.get(buildCacheName("v2"))?.get(url)?.text()).toBe("code of " + url);
@@ -122,15 +139,29 @@ describe("a build's files", () => {
         expect(writes).toEqual([]);
     });
 
-    test("a file damaged in its cache is fetched from vau.place, past the service worker, which answers from the cache first", async () => {
+    test("a file damaged in its cache is fetched from vau.place, past the service worker, which answers from the cache first, and put over it", async () => {
         const caches = fakeCaches();
-        await download(caches, async (/** @type {string} */ url) => new FakeResponse("code of " + url), ROOT, MANIFEST);
+        await download(caches, async (/** @type {string} */ url) => new FakeResponse("code of " + plain(url)), ROOT, MANIFEST);
         const url = buildFileUrl(ROOT, "v2", "main-1.js");
         await (await caches.open(buildCacheName("v2"))).put(url, new FakeResponse("code of half"));
-        // As the starter's service worker does (`sw.js`, `cachedOrFetched`).
-        const throughWorker = async (/** @type {string} */ asked) => (await caches.match(asked, { cacheName: buildCacheName("v2") })) ?? new FakeResponse("code of " + asked);
-        await download(caches, throughWorker, ROOT, MANIFEST);
+        // As the starter's service worker does (`sw.js`): a marked request goes to the
+        // network, any other from the build's cache first.
+        const throughWorker = async (/** @type {string} */ asked) => (marked(asked) ? undefined : await caches.match(asked, { cacheName: buildCacheName("v2") })) ?? new FakeResponse("code of " + plain(asked));
+        // The damaged file stays until its replacement is put over it, never missing.
+        const deleted = [];
+        const watched = { ...caches, open: async (/** @type {string} */ name) => { const cache = await caches.open(name); return { ...cache, delete: async (/** @type {string} */ at) => { deleted.push(at); return await cache.delete(at); } }; } };
+        await download(watched, throughWorker, ROOT, MANIFEST);
         expect(await caches.stores.get(buildCacheName("v2"))?.get(url)?.text()).toBe("code of " + url);
+        expect(deleted).toEqual([]);
+    });
+
+    test("a file whose fetch again is cut off leaves the damaged one in place, never a gap", async () => {
+        const caches = fakeCaches();
+        await download(caches, async (/** @type {string} */ url) => new FakeResponse("code of " + plain(url)), ROOT, MANIFEST);
+        const url = buildFileUrl(ROOT, "v2", "main-1.js");
+        await (await caches.open(buildCacheName("v2"))).put(url, new FakeResponse("code of half"));
+        await expect(download(caches, async () => { throw new Error("the tab closed"); }, ROOT, MANIFEST)).rejects.toThrow("the tab closed");
+        expect(await caches.stores.get(buildCacheName("v2"))?.get(url)?.text()).toBe("code of half");
     });
 
     test("a file the server refuses fails the download", async () => {
@@ -145,7 +176,8 @@ describe("a build's files", () => {
         const hashes = Object.fromEntries(MANIFEST.files.map((file) => [file, hashOf("code of " + buildFileUrl(ROOT, "v2", file))]));
         let wrong = 1;
         const fetched = [];
-        const fetcher = async (/** @type {string} */ asked) => {
+        const fetcher = async (/** @type {string} */ marking) => {
+            const asked = plain(marking);
             fetched.push(asked);
             if (asked === url && wrong > 0) { wrong -= 1; return new FakeResponse("cut off"); }
             return new FakeResponse("code of " + asked);
@@ -162,7 +194,7 @@ describe("a build's files", () => {
         const caches = fakeCaches();
         const hashes = Object.fromEntries(MANIFEST.files.map((file) => [file, hashOf("code of " + buildFileUrl(ROOT, "v2", file))]));
         const gzipped = { "content-type": "text/javascript", "content-encoding": "gzip", "content-length": "17", etag: "x" };
-        await download(caches, async (/** @type {string} */ url) => new FakeResponse("code of " + url, { headers: gzipped }), ROOT, { ...MANIFEST, hashes });
+        await download(caches, async (/** @type {string} */ url) => new FakeResponse("code of " + plain(url), { headers: gzipped }), ROOT, { ...MANIFEST, hashes });
         const kept = caches.stores.get(buildCacheName("v2"))?.get(buildFileUrl(ROOT, "v2", "boot-1.js"));
         expect(kept?.headers.all).toEqual({ "content-type": "text/javascript" });
         expect(Buffer.from(await kept?.arrayBuffer()).toString("utf8")).toBe("code of " + buildFileUrl(ROOT, "v2", "boot-1.js"));
@@ -244,7 +276,7 @@ describe("the registry", () => {
 describe("a look for updates", () => {
     /** @param {Record<string, string>} served - Each file's address and its text. */
     function server(served) {
-        return async (/** @type {string} */ url) => (url in served ? new FakeResponse(served[url]) : new FakeResponse("no", { status: 404 }));
+        return async (/** @type {string} */ url) => (plain(url) in served ? new FakeResponse(served[plain(url)]) : new FakeResponse("no", { status: 404 }));
     }
 
     test("a live build that cannot be made whole does not hold back a newer release", async () => {
@@ -266,12 +298,13 @@ describe("a look for updates", () => {
 
     /**
      * As the starter's service worker answers (`sw.js`): a build's file from that
-     * build's cache first, else from `network`.
+     * build's cache first, else from `network`; one asked past that cache from `network`.
      * @param {*} caches
      * @param {(url: string) => Promise<*>} network
      */
     function throughWorker(caches, network) {
         return async (/** @type {string} */ url) => {
+            if (marked(url)) return await network(url);
             const folder = /\/b\/([^/]+)\//.exec(url);
             const cached = folder === null || folder[1] === undefined ? undefined : await caches.match(url, { cacheName: buildCacheName(decodeURIComponent(folder[1])) });
             return cached ?? await network(url);
@@ -311,19 +344,51 @@ describe("a look for updates", () => {
         expect(await caches.stores.get(buildCacheName(live.version))?.get(main)?.text()).toBe("code of " + main);
     });
 
+    /** A live build downloaded whole, the network that serves it, and its file `main-1.js`. */
+    async function liveHere() {
+        const caches = fakeCaches();
+        const live = hashed({ ...MANIFEST, version: "v0.1.0-5-gaaaaaaaa" }, (url) => "code of " + url);
+        const network = server(Object.fromEntries([
+            [buildFileUrl(ROOT, live.version, "build.json"), JSON.stringify(live)],
+            ...live.files.map((file) => [buildFileUrl(ROOT, live.version, file), "code of " + buildFileUrl(ROOT, live.version, file)]),
+        ]));
+        await download(caches, network, ROOT, live);
+        return { caches, live, network, main: buildFileUrl(ROOT, live.version, "main-1.js") };
+    }
+
+    test("a file missing from a live build's cache that holds its build.json is damage: any look fetches it again", async () => {
+        const { caches, live, network, main } = await liveHere();
+        await (await caches.open(buildCacheName(live.version))).delete(main);
+        expect(await isComplete(caches, ROOT, live.version)).toBe(true);
+        const state = { registry: { ...emptyRegistry(), live: live.version } };
+        await lookForUpdates(caches, throughWorker(caches, network), ROOT, state, { prune: false });
+        expect(await caches.stores.get(buildCacheName(live.version))?.get(main)?.text()).toBe("code of " + main);
+    });
+
+    test("a live build's build.json damaged in its cache is read from vau.place past it, and put back by any look", async () => {
+        const { caches, live, network } = await liveHere();
+        const manifestUrl = buildFileUrl(ROOT, live.version, "build.json");
+        await (await caches.open(buildCacheName(live.version))).put(manifestUrl, new FakeResponse("{ cut off"));
+        expect(await fetchBuildManifest(throughWorker(caches, network), ROOT, live.version)).toEqual(live);
+        expect(await fetchBuildManifest(throughWorker(caches, server({})), ROOT, live.version)).toBeUndefined();
+        const state = { registry: { ...emptyRegistry(), live: live.version } };
+        await lookForUpdates(caches, throughWorker(caches, network), ROOT, state, { prune: false });
+        expect(JSON.parse(await caches.stores.get(buildCacheName(live.version))?.get(manifestUrl)?.text() ?? "null")).toEqual(live);
+    });
+
     test("a new release takes the files it shares with the builds and half downloads here from them, fetching only the rest", async () => {
         const caches = fakeCaches();
         // Only the engine worker differs between builds, as the name of every other file is its content's.
         const bodyOf = (/** @type {string} */ url) => (url.endsWith("engine-worker.js") ? "engine of " + url : "code of " + url.split("/").pop());
         const at = (/** @type {string} */ version) => hashed({ ...MANIFEST, version }, bodyOf);
-        const network = (/** @type {string} */ url) => (url.endsWith("/a/volodyslav/build.json") ? new FakeResponse(JSON.stringify(at("v0.1.0-9-gbbbbbbb"))) : new FakeResponse(bodyOf(url)));
+        const network = (/** @type {string} */ url) => (plain(url).endsWith("/a/volodyslav/build.json") ? new FakeResponse(JSON.stringify(at("v0.1.0-9-gbbbbbbb"))) : new FakeResponse(bodyOf(plain(url))));
         await download(caches, network, ROOT, at("v0.1.0-5-gaaaaaaa"));
         // A half download of a release the newest takes the place of.
         await (await caches.open(buildCacheName("v0.1.0-7-gaaaaaaa"))).put(buildFileUrl(ROOT, "v0.1.0-7-gaaaaaaa", "assets/x-1.js"), new FakeResponse(bodyOf("assets/x-1.js")));
         const fetched = [];
         const state = { registry: { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaa", next: "v0.1.0-7-gaaaaaaa" } };
         await writeRegistry(caches, ROOT, state.registry);
-        await lookForUpdates(caches, async (/** @type {string} */ url) => { fetched.push(url); return network(url); }, ROOT, state, { prune: true });
+        await lookForUpdates(caches, async (/** @type {string} */ url) => { fetched.push(plain(url)); return network(url); }, ROOT, state, { prune: true });
         expect(fetched).toEqual([new URL("build.json", ROOT).href, buildFileUrl(ROOT, "v0.1.0-9-gbbbbbbb", "engine-worker.js")]);
         expect(await completeBuilds(caches, ROOT)).toEqual(["v0.1.0-9-gbbbbbbb", "v0.1.0-5-gaaaaaaa"]);
         expect(await caches.stores.get(buildCacheName("v0.1.0-9-gbbbbbbb"))?.get(buildFileUrl(ROOT, "v0.1.0-9-gbbbbbbb", "main-1.js"))?.text()).toBe("code of main-1.js");
@@ -403,7 +468,7 @@ describe("a look for updates", () => {
         expect(caches.stores.has(buildCacheName(older.version))).toBe(false);
         const fetched = [];
         const secondHalf = async (/** @type {string} */ url) => {
-            fetched.push(url);
+            fetched.push(plain(url));
             return await server({ [new URL("build.json", ROOT).href]: JSON.stringify(newest), [buildFileUrl(ROOT, newest.version, "main-1.js")]: "code" })(url);
         };
         await lookForUpdates(caches, secondHalf, ROOT, state, { prune: true });

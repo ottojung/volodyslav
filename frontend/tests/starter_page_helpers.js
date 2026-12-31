@@ -100,7 +100,11 @@ export async function startPage(setup) {
     quota.full = setup.full === true;
     quota.refuseReads = setup.refuseReads === true;
     const cachedVersion = (/** @type {string} */ url) => (setup.cached ?? []).find((v) => url.startsWith(buildFileUrl(ROOT, v, "")) && caches.stores.has("vy-build-" + v));
-    globalThis.fetch = jest.fn(async (/** @type {string} */ url) => {
+    globalThis.fetch = jest.fn(async (/** @type {string} */ asked) => {
+        // The mark that sends a request past a build's cache (`pastCache`) is no part of the address served.
+        const unmarked = new URL(asked);
+        unmarked.searchParams.delete("vy-past-cache");
+        const url = unmarked.href;
         if (url === new URL("build.json", ROOT).href) {
             if (setup.newest === undefined) throw new Error("offline");
             return new FakeResponse(JSON.stringify(manifestOf(setup.newest)));

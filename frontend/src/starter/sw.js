@@ -4,7 +4,8 @@
  *
  * It touches no data and replaces no build: it keeps the starter's own files, so the
  * app opens offline, and serves each build's files from that build's own cache, which
- * the starter page fills (`registry.js`). A new service worker comes with a new
+ * the starter page fills (`registry.js`), but for a file the starter asks for past that
+ * cache, which goes to the network. A new service worker comes with a new
  * starter, takes over at once and deletes only older starters' caches, never a build's.
  * It installs only once every starter file it fetched matches the hash the release
  * gave it, so a release published halfway, which serves files of two starters, never
@@ -21,6 +22,8 @@
     const STARTER_FILES = { "__STARTER_FILES__": "" };
     const STARTER_CACHE = "vy-starter-" + "__STARTER_HASH__";
     const ENGINE_ANSWER_MILLIS = 30000;
+    /** A build's file asked with this in its query goes to vau.place, past the build's cache. */
+    const PAST_CACHE = "vy-past-cache";
     /** The Web Lock the tab that runs the engine holds (`lock.js`). */
     const ENGINE_LOCK = "volodyslav-engine";
 
@@ -136,6 +139,9 @@
             if (request.method !== "GET" || url.origin !== root.origin || !url.pathname.startsWith(root.pathname)) return;
             const rest = url.pathname.slice(root.pathname.length);
             if (rest.startsWith("b/")) {
+                // The starter asks so for a file it fetches again because the build's cache
+                // holds it damaged or not at all (`registry.js`, `pastCache`).
+                if (url.searchParams.has(PAST_CACHE)) return;
                 const version = decodeURIComponent(rest.split("/")[1] ?? "");
                 event.respondWith(cachedOrFetched("vy-build-" + version, url.origin + url.pathname, request));
             } else if (rest.startsWith("api/")) {

@@ -19,7 +19,7 @@
  */
 
 import { afterOutcome, beforeAttempt, firstAttempt } from "./choose.js";
-import { buildFileUrl, completeBuilds, download, downloadNewest, fetchManifest, lookForUpdates, readRegistry, registryFromBuilds, writeRegistry } from "./registry.js";
+import { buildFileUrl, completeBuilds, download, downloadNewest, fetchBuildManifest, fetchManifest, lookForUpdates, readRegistry, registryFromBuilds, writeRegistry } from "./registry.js";
 import { loadEntry } from "./contract.js";
 import { mountBuild, retryUpdate, starterHandle } from "./mount.js";
 import { takeTabLock } from "./lock.js";
@@ -123,8 +123,9 @@ function readEngine(engine, version) {
  */
 async function tryBuild(root, attempt, signal) {
     const { version } = attempt;
-    const manifest = await fetchManifest(fetch, buildFileUrl(root, version, "build.json"));
-    if (manifest === undefined || manifest.version !== version) {
+    // A `build.json` damaged in the build's cache is fetched again past it.
+    const manifest = await fetchBuildManifest(fetch, root, version);
+    if (manifest === undefined) {
         return { engine: undefined, manifest: undefined, outcome: { kind: "missing", detail: `The files of ${version} are not here.` } };
     }
     // A build that may migrate the data runs only from its whole cache, every file

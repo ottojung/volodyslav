@@ -159,6 +159,14 @@ describe("the starter's service worker", () => {
         expect(scope.skipWaiting).not.toHaveBeenCalled();
     });
 
+    test("leaves a build's file asked past its cache to the network, though the cache holds it", async () => {
+        const { stores, handlers } = sandbox();
+        const url = SCOPE + "b/v1/assets/main-1.js";
+        stores.set("vy-build-v1", new Map([[url, new FakeResponse("damaged main")]]));
+        expect(await fetchEvent(handlers.fetch, { url: url + "?vy-past-cache=1" })).toBeUndefined();
+        expect(textOf(await fetchEvent(handlers.fetch, { url }))).toBe("damaged main");
+    });
+
     test("leaves the newest release's build.json, vau.place and other sites to the network", async () => {
         const { handlers } = sandbox();
         expect(await fetchEvent(handlers.fetch, { url: SCOPE + "build.json" })).toBeUndefined();

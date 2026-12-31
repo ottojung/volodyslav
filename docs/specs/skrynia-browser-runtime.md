@@ -365,6 +365,8 @@ tried, as none opens the data at that version.
 | present | next whole, a file of it changed since (bytes not its hash's) | live | any | the file is fetched again before next is tried; if it can't be, live |
 | present | next whole, published again with other bytes | live | online | the next look fetches again each file that doesn't match the new `build.json` |
 | any | live whole, a file of it damaged in its cache | live | online | its screens or entry fail to load: plain words with "Try again"; the look that page starts checks every file of live and fetches again what doesn't match, so "Try again" opens it |
+| any | live whole, the tab killed while a damaged file of it was fetched again | live | offline, then online | the damaged file is still there, never a gap: offline the same plain words with "Try again"; online the look fetches it again past the cache |
+| any | live's cache holds its `build.json` but lacks a file, or its `build.json` is damaged | live | online | live opens (the file, or `build.json`, read from vau.place past the cache); the first look fetches again what is missing or damaged |
 | names a build deleted here | others whole | that build's | online | that build, fetched from vau.place |
 | names a build deleted here | others whole | that build's | offline | another whole build here if it is the data's own; else plain words, nothing opens |
 | any | live partly here | live | online / offline | live, its files filled in / as above, as missing |
@@ -395,10 +397,21 @@ The details follow.
   download checks the files already in the cache too, and fetches again
   each whose bytes don't match, so a cache refilled from elsewhere (the
   service worker serves a file missing from a build's cache from vau.place,
-  unchecked) never holds two builds under one name. A file held with other
-  bytes is deleted from the cache before it is fetched again, as the service
-  worker answers a build's file from that build's cache first, so the fetch
-  reaches vau.place. A download takes each file it lacks from another
+  unchecked) never holds two builds under one name. A file is fetched with a
+  mark in its query (`vy-past-cache`, `pastCache` in `registry.js`) that the
+  service worker passes straight to the network, as it answers every other
+  request for a build's file from that build's cache first, so the fetch
+  reaches vau.place; the file fetched is put over the one held, never after
+  deleting it, so a download killed at any point leaves each file as it was
+  or as it is to be, never missing. A build's `build.json` that the service
+  worker answers from the cache but that can't be read there, or is of
+  another version, is fetched the same way (`fetchBuildManifest`), so a
+  damaged one reads as missing at no start online. A live build whose cache
+  holds its `build.json` but lacks a file it lists, or holds a damaged
+  `build.json`, counts as damaged: every look for updates checks it again
+  (`holdsEveryFile`), as the service worker fills such a file in from
+  vau.place unchecked, keeps it nowhere, and offline the build would not
+  start. A download takes each file it lacks from another
   build's cache here, a half download included, that holds a file of the
   same name with the bytes the `build.json` names (most files of two builds
   are the same bytes under the same name), and fetches only the rest. An attempt that may
