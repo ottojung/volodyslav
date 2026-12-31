@@ -101,4 +101,36 @@ describe("a browser whose storage is full", () => {
         expect(await entries(a)).toEqual([...before, "note three"].sort());
         await stop(a);
     });
+
+    test("lists every entry though the list computes a value the storage has no room to keep", async () => {
+        const world = await makeSkryniaWorld();
+        const browser = makeBrowserStorage("a");
+        let a = await start(world, browser, "v-a");
+        expect(await open(a, "v-a", [])).toEqual({ status: "open" });
+        // Saved, and never listed: the list's first read computes what it reads.
+        await post(a, "note one");
+        await post(a, "note two");
+        await stop(a);
+        const rows = await dump(a);
+
+        browser.full = true;
+        a = await start(world, browser, "v-a");
+        goOffline(a);
+        expect(await open(a, "v-a", [])).toEqual({ status: "open" });
+        expect(await entries(a)).toEqual(["note one", "note two"]);
+        expect(await entries(a)).toEqual(["note one", "note two"]);
+        await stop(a);
+        // Nothing was kept of what the list computed.
+        browser.full = false;
+        expect(await dump(a)).toEqual(rows);
+
+        // With room again, the list keeps what it computes, and a save goes through.
+        a = await start(world, browser, "v-a");
+        goOffline(a);
+        expect(await open(a, "v-a", [])).toEqual({ status: "open" });
+        expect(await entries(a)).toEqual(["note one", "note two"]);
+        await post(a, "note three");
+        expect(await entries(a)).toEqual(["note one", "note three", "note two"]);
+        await stop(a);
+    });
 });

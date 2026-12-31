@@ -649,9 +649,19 @@ The details follow.
   failed file write, create, copy, append or move included, as each keeps
   what the file system failed with as its cause
   (`backend/src/storage_full.js`, `backend/src/filesystem/`).
+  A read that works out a value it would keep (the entry list, an entry,
+  its photos, the diary summary) answers all the same when the storage
+  refuses to keep it: a top-level pull whose commit, one atomic batch, a
+  full storage refuses answers the value it computed, which is kept
+  nowhere and computed again at the next pull (`withRecomputableCommit` in
+  `incremental_graph/pull.js`). Only the top-level node's commit is let go
+  so: a nested pull's value is what its parent's commit names, so a refusal
+  there fails the read, which is then answered 507 as below. So with the
+  storage full the entry list shows every entry also when it was never
+  listed since the last saves (`browser_engine_open_storage_full.test.js`).
   A request that needed such a write, an entry save, delete or restore,
-  saving the config or the ontology, or a read that may keep what it worked
-  out (the entry list, an entry, its photos, the diary summary), is answered
+  saving the config or the ontology, or a read whose nested pull could not
+  keep its value, is answered
   507 with plain words wherever its route catches the refusal, never a bare
   500, and the entry form and the entry list show them: this browser's storage
   is full, nothing saved before is lost, free some space on this device,
@@ -831,7 +841,8 @@ The details follow.
   `stored_version_dropped_value.test.js` (which data holds a dropped value),
   `browser_engine_open_storage_full.test.js` (with the storage full the
   data's build opens, an entry is refused in plain words, an update stays
-  away and changes nothing, and every entry is there once there is space),
+  away and changes nothing, the entry list shows every entry though it
+  can't keep what it computes, and every entry is there once there is space),
   `browser_engine_open_crash.test.js` (a crash at every write of an update:
   the next start opens the stored version's build, every entry kept, and the
   update goes through on its next try; a start failing after the switch
