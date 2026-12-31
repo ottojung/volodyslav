@@ -584,7 +584,11 @@ The details follow.
      another of the same build under way waits for it, and where that one
      makes the same `build.json` whole, takes its check as its own, so the
      update's own download of that build never writes its cache at once
-     with the early one, and each file is checked once. Once the start is
+     with the early one, and each file is checked once. Each fetch of a
+     build's file or of a `build.json` may take two minutes, its body
+     included (`FETCH_MILLIS` in `registry.js`, enough for a few megabytes
+     over a slow phone connection): one that hangs then fails its download,
+     so it holds back no later download of that build. Once the start is
      done, and hourly while the app is open, it reads the root `build.json`
      (the first time after that early download), downloads a new build into
      its own cache, and records it as `next`. Every look checks all the

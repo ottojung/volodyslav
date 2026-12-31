@@ -189,6 +189,38 @@ describe("a build's files", () => {
         expect(await isComplete(caches, ROOT, "v2")).toBe(true);
     });
 
+    test("a fetch that hangs fails its download after two minutes, and a download of the same build waiting for it then does its own work", async () => {
+        jest.useFakeTimers();
+        try {
+            const caches = fakeCaches();
+            const hung = download(caches, () => new Promise(() => undefined), ROOT, MANIFEST);
+            const failed = hung.then(() => undefined, (error) => error);
+            const second = download(caches, async (/** @type {string} */ url) => new FakeResponse("code of " + plain(url)), ROOT, MANIFEST);
+            // The hung download reaches its first fetch.
+            for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+            jest.advanceTimersByTime(2 * 60 * 1000);
+            expect(String(await failed)).toContain("took longer than 120 seconds");
+            await second;
+            expect(await isComplete(caches, ROOT, "v2")).toBe(true);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    test("a build.json whose fetch hangs reads as none after two minutes", async () => {
+        jest.useFakeTimers();
+        try {
+            const read = fetchBuildManifest(() => new Promise(() => undefined), ROOT, "v2");
+            for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+            jest.advanceTimersByTime(2 * 60 * 1000);
+            for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+            jest.advanceTimersByTime(2 * 60 * 1000);
+            expect(await read).toBeUndefined();
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     test("a file the server refuses fails the download", async () => {
         const caches = fakeCaches();
         await expect(download(caches, async () => new FakeResponse("no", { status: 404 }), ROOT, MANIFEST)).rejects.toThrow(/404/);

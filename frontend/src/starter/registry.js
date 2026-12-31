@@ -29,6 +29,45 @@ const BUILD_CACHE_PREFIX = "vy-build-";
 const FETCHES_PER_FILE = 2;
 
 /**
+ * How long one fetch of a build's file or of a `build.json` may take, its body
+ * included. One that hangs fails then, so it holds back no later download of the same
+ * build, which waits for it (`download`). Two minutes let a build's largest file, a few
+ * megabytes, arrive over a slow phone connection.
+ */
+const FETCH_MILLIS = 2 * 60 * 1000;
+
+/**
+ * What `read` makes of the answer to `url`, or a failure once `FETCH_MILLIS` pass. The
+ * fetch is ended then too, where `fetcher` heeds the signal it is given.
+ * @template T
+ * @param {typeof fetch} fetcher
+ * @param {string} url
+ * @param {RequestInit} init
+ * @param {(response: Response) => Promise<T>} read
+ * @returns {Promise<T>}
+ */
+async function fetchWithin(fetcher, url, init, read) {
+    const controller = new AbortController();
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let timer = undefined;
+    /** @type {Promise<never>} */
+    const late = new Promise((_resolve, reject) => {
+        timer = setTimeout(() => {
+            controller.abort();
+            reject(new Error(`Fetching ${url} took longer than ${String(FETCH_MILLIS / 1000)} seconds`));
+        }, FETCH_MILLIS);
+    });
+    try {
+        const answered = Promise.resolve(fetcher(url, { ...init, signal: controller.signal })).then(read);
+        // Once too late, the fetch's own failure, as it is ended, is no one's to hear.
+        answered.catch(() => undefined);
+        return await Promise.race([answered, late]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/**
  * What a release says of one build (`build.json`).
  * @typedef {object} Manifest
  * @property {number} contract
@@ -246,12 +285,13 @@ function contentTypeOf(response) {
  */
 async function fetchChecked(fetcher, url, hash) {
     for (let fetches = 0; fetches < FETCHES_PER_FILE; fetches += 1) {
-        const response = await fetcher(pastCache(url), { cache: "no-store" });
-        if (!response.ok) throw new Error(`Fetching ${url} answered ${String(response.status)}`);
-        const bytes = await response.arrayBuffer();
-        // Only its type is kept: the body is the decoded bytes, so the server's length
-        // and encoding, of a gzipped answer for one, would not describe it.
-        if ((await sha256Hex(bytes)) === hash) return new Response(bytes, { status: response.status, headers: contentTypeOf(response) });
+        const fetched = await fetchWithin(fetcher, pastCache(url), { cache: "no-store" }, async (response) => {
+            if (!response.ok) throw new Error(`Fetching ${url} answered ${String(response.status)}`);
+            // Only its type is kept: the body is the decoded bytes, so the server's length
+            // and encoding, of a gzipped answer for one, would not describe it.
+            return { status: response.status, headers: contentTypeOf(response), bytes: await response.arrayBuffer() };
+        });
+        if ((await sha256Hex(fetched.bytes)) === hash) return new Response(fetched.bytes, { status: fetched.status, headers: fetched.headers });
     }
     throw new Error(`${url} does not match the hash its build.json gives it`);
 }
@@ -370,15 +410,14 @@ export async function prune(caches, keep) {
 
 /**
  * A `build.json` from vau.place, past the HTTP cache, or `undefined` when there is
- * none or it cannot be read.
+ * none or it cannot be read, also within `FETCH_MILLIS`.
  * @param {typeof fetch} fetcher
  * @param {string} url
  * @returns {Promise<Manifest | undefined>}
  */
 export async function fetchManifest(fetcher, url) {
     try {
-        const response = await fetcher(url, { cache: "no-store" });
-        return response.ok ? parseManifest(await response.json()) : undefined;
+        return await fetchWithin(fetcher, url, { cache: "no-store" }, async (response) => (response.ok ? parseManifest(await response.json()) : undefined));
     } catch {
         return undefined;
     }
