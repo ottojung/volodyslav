@@ -276,6 +276,13 @@ async function sameFileHere(caches, root, version, file, hash) {
 }
 
 /**
+ * The download of each build under way in this page, per Cache Storage, by cache name:
+ * it settles to the `build.json` it made whole, or to `undefined` when it failed.
+ * @type {WeakMap<CacheStorage, Map<string, Promise<string | undefined>>>}
+ */
+const underWay = new WeakMap();
+
+/**
  * Make the build's cache whole and checked: every file it lacks, or holds with other
  * bytes than its `build.json` gives (a file another build of the same name left, a file
  * damaged in the cache, or one the service worker filled in from the network), is
@@ -286,12 +293,40 @@ async function sameFileHere(caches, root, version, file, hash) {
  * replaced by one `put` over it, never deleted first, so a download cut off at any
  * point leaves each file as it was or as it is to be, never missing. A cache already
  * whole and checked is not written to.
+ *
+ * Downloads of one build run one after the other in a page, never on one cache at once,
+ * where one could replace a file the other just checked: one that finds another of the
+ * same build under way waits for it, and where that one makes the same `build.json`
+ * whole, takes its check as its own, so the download a start begins at once and the
+ * update's own download of the same build check each file once.
  * @param {CacheStorage} caches
  * @param {typeof fetch} fetcher
  * @param {URL} root
  * @param {Manifest} manifest
  */
 export async function download(caches, fetcher, root, manifest) {
+    const name = buildCacheName(manifest.version);
+    const body = JSON.stringify(manifest);
+    /** @type {Map<string, Promise<string | undefined>>} */
+    const running = underWay.get(caches) ?? new Map();
+    underWay.set(caches, running);
+    const mine = (running.get(name) ?? Promise.resolve(undefined)).then(async (done) => {
+        if (done !== body) await makeWhole(caches, fetcher, root, manifest);
+    });
+    const settled = mine.then(() => body, () => undefined);
+    running.set(name, settled);
+    settled.then(() => { if (running.get(name) === settled) running.delete(name); });
+    await mine;
+}
+
+/**
+ * `download`'s own work, on a cache no other download in this page writes meanwhile.
+ * @param {CacheStorage} caches
+ * @param {typeof fetch} fetcher
+ * @param {URL} root
+ * @param {Manifest} manifest
+ */
+async function makeWhole(caches, fetcher, root, manifest) {
     const cache = await caches.open(buildCacheName(manifest.version));
     let fetched = false;
     for (const file of manifest.files) {

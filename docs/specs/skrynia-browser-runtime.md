@@ -553,7 +553,12 @@ The details follow.
   5. As each start begins, once it holds the lock and before any build
      opens, it starts downloading the newest release, where it may be the
      update, writing no registry (`downloadNewest` in `registry.js`), so a
-     device used only in short sessions still gets it. Once the start is
+     device used only in short sessions still gets it. Downloads of one
+     build run one after the other in a page (`download`): one that finds
+     another of the same build under way waits for it, and where that one
+     makes the same `build.json` whole, takes its check as its own, so the
+     update's own download of that build never writes its cache at once
+     with the early one, and each file is checked once. Once the start is
      done, and hourly while the app is open, it reads the root `build.json`
      (the first time after that early download), downloads a new build into
      its own cache, and records it as `next`. Every look checks all the

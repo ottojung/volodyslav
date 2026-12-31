@@ -164,6 +164,31 @@ describe("a build's files", () => {
         expect(await caches.stores.get(buildCacheName("v2"))?.get(url)?.text()).toBe("code of half");
     });
 
+    test("two downloads of one build at once: the second waits for the first and takes its check, fetching nothing itself", async () => {
+        const caches = fakeCaches();
+        /** @type {() => void} */
+        let release = () => undefined;
+        const gate = new Promise((resolve) => { release = () => resolve(undefined); });
+        const fetched = [];
+        const fetcher = async (/** @type {string} */ url) => { fetched.push(plain(url)); await gate; return new FakeResponse("code of " + plain(url)); };
+        const first = download(caches, fetcher, ROOT, MANIFEST);
+        const second = download(caches, fetcher, ROOT, MANIFEST);
+        await new Promise((resolve) => { setTimeout(resolve, 10); });
+        release();
+        await Promise.all([first, second]);
+        expect(fetched.sort()).toEqual(MANIFEST.files.map((file) => buildFileUrl(ROOT, "v2", file)).sort());
+        expect(await isComplete(caches, ROOT, "v2")).toBe(true);
+    });
+
+    test("a download waiting for a failed one of the same build does its own work", async () => {
+        const caches = fakeCaches();
+        const failing = download(caches, async () => { throw new Error("offline"); }, ROOT, MANIFEST);
+        const second = download(caches, async (/** @type {string} */ url) => new FakeResponse("code of " + plain(url)), ROOT, MANIFEST);
+        await expect(failing).rejects.toThrow("offline");
+        await second;
+        expect(await isComplete(caches, ROOT, "v2")).toBe(true);
+    });
+
     test("a file the server refuses fails the download", async () => {
         const caches = fakeCaches();
         await expect(download(caches, async () => new FakeResponse("no", { status: 404 }), ROOT, MANIFEST)).rejects.toThrow(/404/);
