@@ -128,17 +128,22 @@ async function openOrStay(capabilities, options) {
     if (decision === "stay") {
         return { status: "stayed", storedVersion: stored.version, reason: "other-version", detail: "" };
     }
-    if (decision === "open") {
+    if (decision === "open" && stored.version === undefined) {
+        // With no database yet nothing is started here: the data a restore link brings
+        // is restored at the first request, and may wait for vau.place.
         await options.beforeOpen();
         return { status: "open" };
     }
     // A migration of a database with dropped Journal ranges or dropped values may read
     // them back from vau.place, after most of its work; with vau.place out of reach it
     // would fail there, so it is not started.
-    const mayNeedVauPlace = stored.droppedJournal || await generators.holdsDroppedValue(capabilities);
+    const mayNeedVauPlace = decision === "migrate" && (stored.droppedJournal || await generators.holdsDroppedValue(capabilities));
     if (mayNeedVauPlace && !(await vauPlaceAnswers(capabilities, options.wait))) {
         return { status: "stayed", storedVersion: stored.version, reason: "needs-vau-place", detail: "vau.place cannot be reached" };
     }
+    // A database at this build's own version is started here as well, so a start that
+    // fails answers `failed` at every start until one goes through, and no screens mount
+    // on an engine whose every request would fail.
     try {
         // Setting up what the engine keeps outside the database may fail too: the
         // database is then untouched.
@@ -151,9 +156,9 @@ async function openOrStay(capabilities, options) {
         const after = await generators.readStoredVersion(capabilities);
         // A full storage's error often has no message of its own.
         const detail = isStorageFullError(error) ? "This browser's storage is full." : error instanceof Error ? error.message : String(error);
-        capabilities.logger.logError({ error, stored: after.version, own: options.own }, "The update did not start");
-        // The switch was made, so the data stays at this version, which no build moves
-        // back; the engine did not start on it, so it serves nothing, and the page says
+        capabilities.logger.logError({ error, stored: after.version, own: options.own }, "The engine did not start");
+        // The data is at this version, the switch made now or before, and no build moves
+        // it back; the engine did not start on it, so it serves nothing, and the page says
         // so with "Try again" instead of showing screens whose every request fails.
         if (after.version === options.own) return { status: "failed", detail };
         return { status: "stayed", storedVersion: after.version, reason: stayReasonOf(error), detail };

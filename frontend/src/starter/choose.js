@@ -337,10 +337,13 @@ function choiceAfter(registry, attempts, outcome, nowMillis) {
         return { registry: { ...registry, live: version, next, failure: failureBesides(registry, version), retry }, step: { kind: "mount" } };
     }
     if (outcome.kind === "failed") {
-        // The data is at this build's version now, so it is live; the page says it did
-        // not start, with "Try again", which opens this build again.
+        // The data is at this build's version, so it is live; the page says it did not
+        // start, with "Try again", which opens this build again, at every start until
+        // one goes through.
         const next = registry.next === version ? undefined : registry.next;
-        const detail = `the data was updated to Volodyslav ${version}, which then stopped (${outcome.detail}). Nothing saved is lost.`;
+        const detail = attempt.migrateFrom.length > 0
+            ? `the data was updated to Volodyslav ${version}, which then stopped (${outcome.detail}). Nothing saved is lost.`
+            : `Volodyslav ${version}, the version the data is at, stopped as it started (${outcome.detail}). Nothing saved is lost.`;
         return { registry: { ...registry, live: version, next, failure: failureBesides(registry, version), retry: false }, step: { kind: "fail", detail } };
     }
     if (outcome.kind === "stayed") {

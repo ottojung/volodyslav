@@ -221,6 +221,16 @@ describe("a start", () => {
         expect(run.registry).toEqual(registry({ live: B }));
     });
 
+    test("the data's own build whose start fails at its own version: the page says so at every start, trying no other build", () => {
+        const failing = () => ({ kind: "failed", detail: "the graph did not load" });
+        for (const start of [registry({ live: B }), registry({ live: B, retry: true })]) {
+            const run = runStart(start, failing, [B, A]);
+            expect(run.attempts.map((a) => [a.version, a.migrateFrom])).toEqual([[B, []]]);
+            expect(run.step).toEqual({ kind: "fail", detail: `Volodyslav ${B}, the version the data is at, stopped as it started (the graph did not load). Nothing saved is lost.` });
+            expect(run.registry).toEqual(registry({ live: B }));
+        }
+    });
+
     test("the data's own build failing after the switch: its version is live, so the next update migrates from it", () => {
         const data = { stored: A };
         const run = runStart(registry({ live: A, next: B }), (attempt) => {

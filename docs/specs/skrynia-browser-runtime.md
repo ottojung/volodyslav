@@ -346,7 +346,14 @@ engine fails to start after its switch, it serves nothing and answers
 `failed` (`engine_open.js`), and no screens mount on it: the page says that
 the data was updated to that version, which then stopped, that nothing saved
 is lost, with "Try again", which opens that build again; no other build is
-tried, as none opens the data at that version.
+tried, as none opens the data at that version. The same holds at every
+later start until one goes through: the open decision starts the engine on
+a database at its own version before it answers `open` (with no database
+yet it starts nothing, as a restore link's data may wait for vau.place),
+and a start that fails answers `failed`, so the page says that the version
+the data is at stopped as it started, that nothing saved is lost, with "Try
+again", and no screens ever mount on an engine whose every request would
+fail.
 
 | Registry | Builds here | Stored version | Storage, network | What opens |
 |---|---|---|---|---|
@@ -357,6 +364,7 @@ tried, as none opens the data at that version.
 | present, but its write fails | live and next whole, update due | live | full | live; the update is not tried, as its try can't be marked |
 | present | next broken (crashes, doesn't load, skipped, tab ended) | live | any | live; next waits a day, or "Try again" |
 | present | live and next whole, update due | live | next's start fails after its switch | nothing mounts: plain words that the data was updated to next, which stopped, and that nothing saved is lost, with "Try again", which opens next |
+| present | live whole | live | live's start keeps failing | nothing mounts, at every start until one goes through: plain words that the version the data is at stopped as it started, that nothing saved is lost, with "Try again"; a fixed release is looked for meanwhile |
 | present | live, next | next (switch made, then a crash) | any | next: live answers that the data is at next |
 | present | any | a version no slot names | any | that version's build, fetched if not here |
 | absent | some whole builds | any | any | the newest whole build if it is the data's; if its name proves it newer, it is tried at once as the update from the data's version, and on a failure the data's build opens; if it is older, or of no known order, the data's build opens; if it crashes, each other whole build in turn |

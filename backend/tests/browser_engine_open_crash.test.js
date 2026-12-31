@@ -110,3 +110,20 @@ describe("a crash at any write of an update", () => {
         expect(failedAfterSwitch).toBeGreaterThan(0);
     });
 });
+
+describe("a start of the data's own build that fails", () => {
+    test("answers failed at every start until one goes through, and never opens on it", async () => {
+        const { world, browser, saved } = await savedByA();
+        for (let i = 0; i < 2; i += 1) {
+            const a = await start(world, browser, "v-a");
+            a.capabilities.interface.ensureInitialized = () => Promise.reject(new Error("the graph did not start"));
+            expect(await open(a, "v-a", [])).toEqual({ status: "failed", detail: "the graph did not start" });
+            await stop(a);
+            expect((await readStoredVersion(a.capabilities)).version).toBe("v-a");
+        }
+        const a = await start(world, browser, "v-a");
+        expect(await open(a, "v-a", [])).toEqual({ status: "open" });
+        expect(await entries(a)).toEqual(saved);
+        await stop(a);
+    });
+});
