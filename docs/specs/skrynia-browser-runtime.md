@@ -199,7 +199,16 @@ build. The Node server build is unchanged.
   another tab. The starter's service worker (`frontend/src/starter/sw.js`)
   answers element requests (photos, recordings) through the same tab.
 - **Joining**: opening an invitation link (`#k=...`) joins this browser,
-  and the fragment is removed from the address bar.
+  and the fragment is removed from the address bar once the link has
+  opened. A join writes nothing until it has read and checked the
+  invitation, and writes the transport store beside its place, moving it
+  there once it holds the settings (`skrynia_sync/join.js`), so a join
+  that fails, with vau.place out of reach or the tab closed halfway,
+  leaves the browser not joined, and the link opens it later. A failed
+  join says why in plain words (`frontend/src/JoinFailed.jsx`): vau.place
+  out of reach (nothing changed, "Try again"), this browser already holds
+  a diary (what that means, "Open my diary"), the link expired or another
+  device opened it (make a new link), or the storage is full.
 - **Version**: the build carries its version, from `git describe` at build
   time, as a constant (`VOLODYSLAV_BUILD`, which `backend/src/version.js`
   reads in a browser build), and lives in its own folder `b/<version>/`.
@@ -303,8 +312,9 @@ the registry or without it.
 Only when the data's build is neither here nor on vau.place does nothing
 open, and the page says so. Nothing saved is ever lost on any of these
 paths. The same holds for data that arrives after a build opened, as a
-restore link's does: it is kept as it is, and the starter opens its build
-or runs the update ("A join or a restore link", below).
+restore link's does: only the build of its version restores it, and the
+starter opens that build and later runs the update ("A join or a restore
+link", below).
 The switch comes before the new build has shown that it can open its
 screens: its engine migrates and opens, and only then are its screens
 loaded. If a release's screens fail after its switch, the data stays at the
@@ -325,7 +335,8 @@ fixed release arrives (step 5); no data is lost.
 | absent | some whole builds | any | any | the newest whole build if it is the data's; if its name proves it newer, it is tried at once as the update from the data's version, and on a failure the data's build opens; if it is older, or of no known order, the data's build opens; if it crashes, each other whole build in turn |
 | absent | none whole (lost with the registry) | older than the newest release | online | the newest release, tried at once as the update from the data's version; on a failure, the data's build, fetched |
 | absent | none whole | any | online, the newest release crashes | nothing: no engine could say the stored version and no whole build here could; plain words with "Try again", never offering the broken release as the fix; the next release that starts opens the data's build |
-| any | any | none, then a restore link brings data at another version | online | after a restart, the update if the build's name proves it newer than that version, else that version's build; nothing runs on the data before |
+| any | any | none, joined with a restore link whose data is at another version | online | that version's build, which restores the data with its own code; the build that joined restores and writes nothing; the update from that version at a later start |
+| any | any | none, joined with a restore link whose data is at another version | offline | the newest build opens and writes nothing; the restore waits, and is refused at another version once vau.place answers, which starts again as above |
 | present | next whole, a file of it changed since (bytes not its hash's) | live | any | the file is fetched again before next is tried; if it can't be, live |
 | names a build deleted here | others whole | that build's | online | that build, fetched from vau.place |
 | names a build deleted here | others whole | that build's | offline | another whole build here if it is the data's own; else plain words, nothing opens |
@@ -642,18 +653,24 @@ The details follow.
   the join only once it loaded what the link brings, the diary a restore
   link continues or a fresh one (`join` in `frontend/src/engine/worker.js`).
   A restore link's data is the old device's, at the version it last
-  published, which may not be the build's. In a browser the start never
-  migrates data the open decision did not ask it to
-  (`backend/src/generators/interface/version_gate.js`): the data is
-  restored as it is, the build's code runs nothing on it, and the engine
+  published, which may not be the build's. Restoring computes the database
+  with the build's own merge rules and storage code, so in a browser only
+  the build of that version restores it: before the restore reads or writes
+  anything, the start reads the version the link's data is at and refuses
+  another one (`refuseBrowserRestoreAtOtherVersion` in
+  `backend/src/generators/interface/version_gate.js`), and the engine
   answers `restart`, serves nothing more, and the page starts again. The
-  starter then decides as at any start: the build stays away from data at
-  another version, is tried as the update from it if its name proves it
-  newer (`asUpdate`), and otherwise the data's own build opens, fetched from
-  vau.place. A restore that could not finish at the join (vau.place out of
-  reach) runs at a later synchronization or request under the same rule;
-  the engine then tells the page to start again
-  (`leaveIfOtherVersion`). A Node installation migrates at start, as before.
+  open decision of a browser with no database counts the link's data
+  version, when vau.place says it within five seconds, as the version stored
+  (`engine_open.js`), so the starter opens that version's build, fetched
+  from vau.place, which restores the data; a newer build then updates it as
+  at any start. A restore that could not finish at the join (vau.place out
+  of reach) runs at a later synchronization or request under the same
+  rule; the engine then tells the page to start again
+  (`leaveIfOtherVersion`), and once the screens are shown the page asks
+  first, with "Start again", so nothing typed is lost by a reload the user
+  did not expect (`startAgain` in `frontend/src/engine/bridge.js`). A Node
+  installation migrates at start, as before.
 - **For the release step** (it is not in this repository): release names
   are `git describe` of a commit on the main line whose tag is a numeric
   v-tag (`v0.3.0`, never `v0.3.1-rc2` or `journal-production-ready`), and a
@@ -673,9 +690,11 @@ The details follow.
   stays on the version it has. As devices sync only within one version, it
   then no longer syncs with devices that updated; Settings says so plainly,
   with what to do (`refusedWords` in
-  `frontend/src/ConfigPage/UpdateCard.jsx`): sync, check that its entries
-  are on a device at the new release, then join this browser afresh with an
-  invitation link. A restore link would bring back its data at the old
+  `frontend/src/ConfigPage/UpdateCard.jsx`): entries saved here since the
+  other devices updated can't reach them by sync, so look on a device at
+  the new release for the newest entry saved here, and clear nothing if it
+  is missing (copy what is missing by hand first); then join this browser
+  afresh with an invitation link. A restore link would bring back its data at the old
   version, which this rule keeps there. To undo a release, make a new one.
 - **Rules every release keeps**:
   1. A browser migration cuts over once: one cutover per update, even across
@@ -734,10 +753,15 @@ The details follow.
   there is space; a build that stays away writes nothing on a full storage),
   `browser_update_cuts_over_once.test.js`,
   `browser_restore_other_version.test.js` (a restore link's data at another
-  version is restored as it is and refused by the build that joined, then
-  migrated only by the open decision, every entry kept),
+  version is not restored by the build that joined, which writes nothing;
+  the open decision answers that version, whose build restores it, and the
+  update then migrates it, every entry kept; offline the open goes on and
+  the restore waits),
+  `skrynia_join.test.js` (a join offline or killed before its store got its
+  name leaves the browser not joined, and the link opens it afterwards),
   `sync_error_words.test.js` (devices at another version in plain words),
   and in the frontend `starter_choose`, `starter_registry`, `starter_sw`,
-  `starter_page`, `starter_page_storage`, `UpdateCard` and `ScreenGuard`.
+  `starter_page`, `starter_page_storage`, `UpdateCard`, `ScreenGuard`,
+  `join_failed` and `restart_ask`.
   The two-build headless-browser scenarios run outside the repository
   ([skrynia-testing.md](skrynia-testing.md)).
