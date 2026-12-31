@@ -8,17 +8,18 @@
  * build the data was last opened with, or stays away and says why; an update that runs
  * long can be skipped. Then it opens the build of the version the data is at, so code
  * and data always match. It mounts that build's screens, records it as `live`, and only
- * then removes builds no longer needed. While the app is open, and also when nothing
- * could start, it downloads a new release beside the running one, which the next start
- * tries (`choose.js`, `registry.js`). What it keeps of these is a hint, written as far
- * as the browser's storage lets it: a start whose writes fail goes on, as the version
- * stored in the data decides which build opens. But an update runs only once its try is
- * marked, so one that ends the tab does not run at every start, and a build is removed
- * only when it is neither the one just opened nor one the registry here names.
+ * then removes builds no longer needed. From the start of the page, while the app is
+ * open, and also when nothing could start, it downloads a new release beside the
+ * running one, which the next start tries (`choose.js`, `registry.js`). What it keeps of
+ * these is a hint, written as far as the browser's storage lets it: a start whose
+ * writes fail goes on, as the version stored in the data decides which build opens.
+ * But an update runs only once its try is marked, so one that ends the tab does not run
+ * at every start, and a build is removed only when it is neither the one just opened
+ * nor one the registry here names.
  */
 
 import { afterOutcome, beforeAttempt, firstAttempt } from "./choose.js";
-import { buildFileUrl, completeBuilds, download, fetchManifest, lookForUpdates, readRegistry, registryFromBuilds, writeRegistry } from "./registry.js";
+import { buildFileUrl, completeBuilds, download, downloadNewest, fetchManifest, lookForUpdates, readRegistry, registryFromBuilds, writeRegistry } from "./registry.js";
 import { loadEntry } from "./contract.js";
 import { mountBuild, retryUpdate, starterHandle } from "./mount.js";
 import { takeTabLock } from "./lock.js";
@@ -209,11 +210,13 @@ async function waitForLook(looking) {
  * @param {HTMLElement} element
  * @param {URL} root
  * @param {{ registry: Registry, refused?: string }} state
- * @param {{ failure: Array<string> | undefined, prune: boolean, tried: Array<string> }} how
+ * @param {{ failure: Array<string> | undefined, prune: boolean, tried: Array<string>, early: Promise<void> }} how
+ *   - `early` is the download this start began as it began, which the first look waits for.
  */
 function keepLooking(element, root, state, how) {
     const { failure } = how;
     let looking = Promise.resolve();
+    let first = how.early;
     let busy = false;
     const again = () => {
         if (busy && failure !== undefined) show(element, [...failure, WORDS.looking]);
@@ -239,9 +242,10 @@ function keepLooking(element, root, state, how) {
         busy = true;
         // Where nothing could start, or the screens did not load, the live build's files
         // are checked again, so a file damaged in its cache is fetched before "Try again".
-        looking = lookForUpdates(caches, fetch, root, state, { prune: how.prune, recheck: failure !== undefined })
+        looking = first.then(() => lookForUpdates(caches, fetch, root, state, { prune: how.prune, recheck: failure !== undefined }))
             .then(() => say(), noRoom)
             .finally(() => { busy = false; });
+        first = Promise.resolve();
     };
     look();
     setInterval(look, CHECK_MILLIS);
@@ -266,6 +270,10 @@ async function start() {
     globalThis.navigator.storage?.persist?.().catch(() => undefined);
     const stored = await readRegistry(caches, root);
     const state = { registry: stored.live === undefined && stored.next === undefined ? await registryFromBuilds(caches, root) : stored };
+    // The newest release downloads beside whatever opens, from the very start, so a
+    // device used only in short sessions still gets it; the first look for updates waits
+    // for it and records it (`keepLooking`). A failure here is that look's to say.
+    const early = downloadNewest(caches, fetch, root, state.registry).catch(() => undefined);
     let attempt = firstAttempt(state.registry, nowMillis());
     // The camera hop loads a page in the middle of a photo, which opens the data's
     // build as it is; the update waits for a start of its own.
@@ -302,7 +310,7 @@ async function start() {
             // release still comes, and the next start tries it. Every other build goes
             // but those the registry here names, which the next start may try, also when
             // the registry could not be written (`registry.js`, `lookForUpdates`).
-            keepLooking(element, root, state, { failure: failed === undefined ? undefined : screensFailedWords(tried.manifest.version, failed), prune: true, tried: attempts.map((other) => other.version) });
+            keepLooking(element, root, state, { failure: failed === undefined ? undefined : screensFailedWords(tried.manifest.version, failed), prune: true, tried: attempts.map((other) => other.version), early });
             return;
         }
         tried.engine?.terminate();
@@ -317,7 +325,7 @@ async function start() {
         if (step.kind === "missing") missing = step.version;
         if (missing !== undefined) { show(element, missingWords(missing), TRY_AGAIN); return; }
         const failure = full ? WORDS.storageFullStart : ["Volodyslav could not start: " + (step.kind === "fail" ? step.detail : "the app's files did not load.")];
-        keepLooking(element, root, state, { failure, prune: false, tried: attempts.map((other) => other.version) });
+        keepLooking(element, root, state, { failure, prune: false, tried: attempts.map((other) => other.version), early });
         return;
     }
 }

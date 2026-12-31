@@ -325,6 +325,21 @@ export async function fetchManifest(fetcher, url) {
 }
 
 /**
+ * Download the newest release beside the builds here, where it may be the update
+ * (`mayBeNext`), and write no registry: a start does this as it begins, beside whatever
+ * build it opens, and the look for updates once the start is done records it as `next`
+ * (`lookForUpdates`).
+ * @param {CacheStorage} caches
+ * @param {typeof fetch} fetcher
+ * @param {URL} root
+ * @param {Registry} registry
+ */
+export async function downloadNewest(caches, fetcher, root, registry) {
+    const newest = await fetchManifest(fetcher, new URL("build.json", root).href);
+    if (newest !== undefined && mayBeNext(registry, newest.version)) await download(caches, fetcher, root, newest);
+}
+
+/**
  * The newest release half downloaded here, if no whole build is newer: its files stay,
  * so the next look goes on with them.
  * @param {CacheStorage} caches

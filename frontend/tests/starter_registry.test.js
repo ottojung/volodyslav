@@ -5,7 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { CONTRACTS, buildCacheName, buildFileUrl, completeBuilds, download, isComplete, lookForUpdates, parseManifest, prune, readRegistry, registryFromBuilds, writeRegistry } from "../src/starter/registry.js";
+import { CONTRACTS, buildCacheName, buildFileUrl, completeBuilds, download, downloadNewest, isComplete, lookForUpdates, parseManifest, prune, readRegistry, registryFromBuilds, writeRegistry } from "../src/starter/registry.js";
 import { emptyRegistry } from "../src/starter/choose.js";
 
 /** Minimal `Headers`: what was given, read by name. */
@@ -327,6 +327,17 @@ describe("a look for updates", () => {
         expect(fetched).toEqual([new URL("build.json", ROOT).href, buildFileUrl(ROOT, "v0.1.0-9-gbbbbbbb", "engine-worker.js")]);
         expect(await completeBuilds(caches, ROOT)).toEqual(["v0.1.0-9-gbbbbbbb", "v0.1.0-5-gaaaaaaa"]);
         expect(await caches.stores.get(buildCacheName("v0.1.0-9-gbbbbbbb"))?.get(buildFileUrl(ROOT, "v0.1.0-9-gbbbbbbb", "main-1.js"))?.text()).toBe("code of main-1.js");
+    });
+
+    test("as a start begins, the newest release is downloaded if it may be the update, and no registry is written", async () => {
+        const caches = fakeCaches();
+        const newest = hashed({ ...MANIFEST, version: "v0.1.0-9-gbbbbbbb", files: ["boot-1.js"] });
+        const fetcher = server({ [new URL("build.json", ROOT).href]: JSON.stringify(newest), [buildFileUrl(ROOT, newest.version, "boot-1.js")]: "code" });
+        await downloadNewest(caches, fetcher, ROOT, { ...emptyRegistry(), live: "v0.1.0-10-gaaaaaaa" });
+        expect(await isComplete(caches, ROOT, newest.version)).toBe(false);
+        await downloadNewest(caches, fetcher, ROOT, { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaa" });
+        expect(await isComplete(caches, ROOT, newest.version)).toBe(true);
+        expect(await readRegistry(caches, ROOT)).toEqual(emptyRegistry());
     });
 
     test("a release whose name is not ordered after the data's is not downloaded, and is named as refused", async () => {
