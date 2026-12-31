@@ -543,7 +543,13 @@ The details follow.
      here or on vau.place but whose entry does not load is a fault of that
      build: it counts as its failure (an update waits a day; the data's own
      build says it could not start, with "Try again"), never as files
-     missing. The data's own open that runs twenty seconds says that it is
+     missing. An engine worker that stops as it starts, as a damaged file
+     of it does, is said in plain words with the browser's own text only in
+     brackets (`openEngine` in `boot.js`), as an entry that did not load is.
+     A join whose link's data is at another version says, while the page
+     starts again, that Volodyslav starts again to open the link's diary with
+     the version it is at, never that the diary is loaded, as that build may
+     not be had (`browser_main.jsx`). The data's own open that runs twenty seconds says that it is
      taking long, with "Try again", which starts afresh; there is nothing
      to skip to, and it may still open. That version is recorded as
      `live` as soon as an engine answers it, whether or not its build then

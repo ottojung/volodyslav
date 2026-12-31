@@ -35,7 +35,10 @@ async function openEngine(migrateFrom, signal) {
     const crashed = new Promise((resolve) => {
         worker.addEventListener("error", (event) => {
             const message = typeof event.message === "string" ? event.message : "";
-            resolve(STORAGE_FULL_WORDS.test(message) ? STORAGE_FULL_ANSWER : { status: "crashed", detail: message || "The engine stopped." });
+            // Plain words, with the browser's own text only in brackets, as for the other
+            // files of a build that did not load (`starter.js`).
+            const detail = `The engine of Volodyslav ${VERSION} stopped as it started` + (message === "" ? "." : ` (${message}).`);
+            resolve(STORAGE_FULL_WORDS.test(message) ? STORAGE_FULL_ANSWER : { status: "crashed", detail });
         });
     });
     /** @type {() => void} */

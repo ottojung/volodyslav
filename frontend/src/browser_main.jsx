@@ -18,7 +18,8 @@ import { JoinFailed } from './JoinFailed.jsx';
 
 const VERSION = globalThis.VOLODYSLAV_BUILD?.version ?? "";
 const OPENING_LINK = "Opening the link and loading your diary from vau.place…";
-const RESTARTING = "Your diary is loaded. Volodyslav starts again to open it…";
+/** Said while the starter starts again for a link's data at another version, which may yet turn out not to open here. */
+const RESTARTING = "Volodyslav starts again to open the link's diary with the version it is at…";
 
 /**
  * The open engine's message channel, from what `openEngine` gave the starter. Only an
