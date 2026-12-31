@@ -40,7 +40,7 @@ const { makeInvalidNodeError } = require("./errors");
 const { daytimeActivity, telescopeActivity } = require("./lock");
 const { checkArity, ensureNodeNameIsHead } = require("./shared");
 const { lookupNodeIdentifier } = require("./graph_state");
-const { internalPull } = require("./pull");
+const { internalPullCommitted } = require("./pull");
 const { propagatePotentiallyOutdated } = require("./propagation");
 const { semanticNodeOf, stageValueInvalidations } = require("./emit");
 
@@ -100,7 +100,8 @@ async function internalMerge(graph, nodeName, change) {
     }
     const nodeKeyStr = serializeNodeKey(nodeKey);
     for (let attempt = 0; attempt < MATERIALIZATION_ATTEMPTS; attempt++) {
-        // The node is materialized first, by an ordinary pull. The change itself is
+        // The node is materialized first, by a pull whose commit must land, so a full
+        // storage's refusal fails the merge as that refusal. The change itself is
         // a daytime activity, like an invalidation, so no pull is in flight while it
         // lands: a dependent's computation, and the certificate it publishes, falls
         // wholly before the merge or wholly after it.
@@ -112,7 +113,7 @@ async function internalMerge(graph, nodeName, change) {
         // telescope, which no pull can hold then (pulls hold it only at nighttime),
         // so the order daytime → telescope(node) → darkroom cannot deadlock with a
         // pull, and only merges of the same node wait for each other.
-        await internalPull(graph, nodeName, []);
+        await internalPullCommitted(graph, nodeName, []);
         const merged = await daytimeActivity(graph.sleeper, () => telescopeActivity(
             graph.sleeper,
             nodeKeyStr,

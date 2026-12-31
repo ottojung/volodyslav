@@ -201,6 +201,22 @@ async function internalPullUserValue(graph, nodeName, bindings = []) {
 }
 
 /**
+ * Top-level pull whose commit must land: a full storage's refusal fails it with that
+ * refusal, rather than answering a value kept nowhere. A merge needs its node
+ * materialized on disk before it changes it (`merge.js`).
+ * @param {IncrementalGraphPullAccess} graph
+ * @param {string} nodeName
+ * @param {Array<ConstValue>} [bindings=[]]
+ * @returns {Promise<ComputedValue>}
+ */
+async function internalPullCommitted(graph, nodeName, bindings = []) {
+    const { value } = await pullTopLevel(graph, nodeName, bindings, (operate) => graph.storage.withUserOperation(operate), (nodeKeyStr, operation) =>
+        pullNodeWithTelescopeHeld(graph, nodeKeyStr, operation)
+    );
+    return value;
+}
+
+/**
  * Run a top-level pull's own operation, whose commit a full storage may refuse. A
  * refused commit writes nothing, being one atomic batch, and the pull answers the value
  * it computed all the same, kept nowhere, so a read such as the entry list never needs
@@ -301,6 +317,7 @@ async function pullTopLevel(graph, nodeName, bindings, inOperation, pullNode) {
 
 module.exports = {
     internalPull,
+    internalPullCommitted,
     internalPullUserValue,
     internalPullByNodeKeyDuringPull,
     internalSafePullWithStatus,

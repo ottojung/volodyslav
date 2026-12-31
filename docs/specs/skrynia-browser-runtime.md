@@ -692,7 +692,11 @@ The details follow.
   saving the config or the ontology, or a read whose nested pull could not
   keep its value, is answered
   507 with plain words wherever its route catches the refusal, never a bare
-  500, and the entry form and the entry list show them: this browser's storage
+  500 (a first save, delete or restore whose list has no value yet too: a
+  merge materializes its node by a pull whose commit must land,
+  `internalPullCommitted` in `incremental_graph/pull.js`, so the refusal
+  reaches the route as that refusal; `browser_merge_storage_full.test.js`),
+  and the entry form and the entry list show them: this browser's storage
   is full, nothing saved before is lost, free some space on this device,
   and don't clear this site's data to make room, as that deletes every
   entry not yet on vau.place. Reading the stored version writes nothing:
