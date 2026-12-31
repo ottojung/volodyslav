@@ -4,7 +4,9 @@
  * joined restores nothing, as restoring computes the database with the build's own
  * code; its open decision answers the version the link's data is at, so the starter
  * opens that version's build, which restores it; the open decision then migrates it as
- * the update, and every entry is there. A Node installation still migrates at start.
+ * the update, and every entry is there. Where that version's build can't be had, a newer
+ * build asked to migrate from that version restores the data and migrates it as the
+ * update. A Node installation still migrates at start.
  */
 
 // Node's Level loads before `fs` is replaced, as the browser build loads browser-level.
@@ -76,9 +78,8 @@ describe("a restore link that brings data at another version", () => {
 
         // The starter starts again: v-b stays away, naming the version the link's data is at.
         let c = await start(world, fresh, "v-b");
-        expect(await open(c, "v-b", [])).toEqual({ status: "stayed", storedVersion: "v-a", reason: "other-version", detail: "" });
-        // Nothing is stored yet, so there is nothing to migrate either.
-        expect(await open(c, "v-b", ["v-a"])).toEqual({ status: "stayed", storedVersion: "v-a", reason: "other-version", detail: "" });
+        expect(await open(c, "v-b", [])).toEqual({ status: "stayed", storedVersion: "v-a", reason: "other-version", detail: "", fromLink: true });
+        expect((await generators.readStoredVersion(c.capabilities)).version).toBe(undefined);
         await stop(c);
 
         // v-a's build opens and restores it with its own code.
@@ -98,6 +99,28 @@ describe("a restore link that brings data at another version", () => {
         await post(c, "note after the update");
         expect(await entries(c)).toEqual([...before, "note after the update"].sort());
         await stop(c);
+    });
+
+    test("whose version's build can't be had, is restored by a newer build asked to migrate from it, as the update", async () => {
+        const world = await makeSkryniaWorld();
+        const { before, device } = await lostDevice(world, "v-a");
+        const { fresh, c: joined } = await joinedFresh(world, device, "v-b");
+        await stop(joined);
+
+        // The starter found no build of v-a, and asks v-b to migrate from it.
+        const c = await start(world, fresh, "v-b");
+        expect(await open(c, "v-b", ["v-a"])).toEqual({ status: "open" });
+        expect(await c.capabilities.interface._database.getGlobalVersion()).toBe("v-b");
+        expect(await entries(c)).toEqual(before);
+        await post(c, "note after the update");
+        expect(await entries(c)).toEqual([...before, "note after the update"].sort());
+        await stop(c);
+
+        // It opens as it is at the next start.
+        const again = await start(world, fresh, "v-b");
+        expect(await open(again, "v-b", [])).toEqual({ status: "open" });
+        expect(await entries(again)).toEqual([...before, "note after the update"].sort());
+        await stop(again);
     });
 
     test("with vau.place out of reach, the open goes on and the restore waits", async () => {

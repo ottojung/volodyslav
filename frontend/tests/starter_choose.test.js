@@ -290,6 +290,45 @@ describe("a start", () => {
     });
 });
 
+describe("a restore link's data at another version, with nothing stored yet", () => {
+    /**
+     * Engines of a browser that joined with a restore link whose data is at `at`: the
+     * build of `at` restores it; another restores it and migrates it only when asked to
+     * migrate from `at`, and otherwise stays away and names it.
+     * @param {string} at
+     * @param {Array<string>} [missing]
+     */
+    const linkEngines = (at, missing = []) => (/** @type {import('../src/starter/choose.js').Attempt} */ attempt) => {
+        if (missing.includes(attempt.version)) return { kind: "missing", detail: "gone" };
+        if (attempt.version === at || attempt.migrateFrom.includes(at)) return { kind: "open" };
+        return { kind: "stayed", storedVersion: at, reason: "other-version", detail: "", fromLink: true };
+    };
+
+    test("is restored by the build of its version, and nothing is live before that", () => {
+        const run = runStart(registry({ live: D }), linkEngines(B), [D]);
+        expect(run.attempts.map((a) => [a.version, a.migrateFrom])).toEqual([[D, []], [B, []]]);
+        expect(run.step).toEqual({ kind: "mount" });
+        expect(run.registry).toEqual(registry({ live: B }));
+    });
+
+    test("whose version's build can't be had, is restored and migrated by the newer build that answered", () => {
+        const run = runStart(registry({ live: D }), linkEngines(B, [B]), [D]);
+        expect(run.attempts.map((a) => [a.version, a.migrateFrom, a.candidate])).toEqual([[D, [], false], [B, [], false], [D, [B], false]]);
+        expect(run.step).toEqual({ kind: "mount" });
+        expect(run.registry).toEqual(registry({ live: D }));
+    });
+
+    test("whose version's build can't be had, and is newer or of no known order: refused in plain words, nothing written", () => {
+        for (const at of [E, "milestone-3-g0000003", "v0.1.0-4-g0000004-dirty"]) {
+            const start = registry({ live: D });
+            const run = runStart(start, linkEngines(at, [at]), [D, C]);
+            expect(run.attempts.map((a) => a.version)).toEqual([D, at]);
+            expect(run.step).toEqual({ kind: "missing", version: at, link: true });
+            expect(run.registry).toEqual(start);
+        }
+    });
+});
+
 describe("a start whose guess fails", () => {
     /** A broken former update `c` crashes; the others answer as engines over data at `a`. */
     const brokenC = (/** @type {{ stored: string }} */ data) => (/** @type {import('../src/starter/choose.js').Attempt} */ attempt) => (attempt.version === C ? { kind: "crashed", detail: "The engine stopped." } : engines(data)(attempt));

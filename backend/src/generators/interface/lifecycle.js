@@ -120,7 +120,7 @@ async function internalEnsureInitializedNoLock(interfaceInstance, options) {
     );
 
     if (!liveDbExists || await liveDatabaseIsEmpty(capabilities)) {
-        await internalBootstrap(capabilities, liveDbPath);
+        await internalBootstrap(capabilities, liveDbPath, options?.migrateFrom);
     }
 
     const ret = await internalEnsureInitializedWithMigration(interfaceInstance, runMigrationUnsafe, options);
@@ -147,13 +147,18 @@ async function internalEnsureInitializedNoLock(interfaceInstance, options) {
  * Recovery derives its source from the existing Git-backed transport, without
  * adding root capabilities or persisting any transport locator.
  *
+ * In a browser, a restore link's data at another version is restored only when the
+ * start may migrate from that version (`version_gate.js`); the migration gate then
+ * migrates it.
+ *
  * @param {GeneratorsCapabilities} capabilities
  * @param {string} liveDbPath
+ * @param {ReadonlyArray<string> | undefined} migrateFrom - The versions the start may migrate from.
  * @returns {Promise<void>}
  */
-async function internalBootstrap(capabilities, liveDbPath) {
+async function internalBootstrap(capabilities, liveDbPath, migrateFrom) {
     const mergeOf = defaultGraphMergeOf(capabilities);
-    const source = await selectedInstallationRecoverySource(capabilities, mergeOf);
+    const source = await selectedInstallationRecoverySource(capabilities, mergeOf, migrateFrom);
     if (source instanceof Error) {
         throw source;
     }

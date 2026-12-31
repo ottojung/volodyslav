@@ -59,6 +59,21 @@ export function missingWords(version) {
 }
 
 /**
+ * What the page says when the data a restore link brings is at a version this browser
+ * can't open: that version's app files are neither here nor on vau.place, and no build
+ * here is provably newer, to take the data in as an update. Nothing was written, so this
+ * browser holds no entries yet.
+ * @param {string} version
+ */
+export function linkMissingWords(version) {
+    return [
+        `The restore link's data is at Volodyslav ${version}, a version this browser can't open: the app's files of that version are neither in this browser nor could be fetched from vau.place. Nothing was opened or changed.`,
+        "If this browser is offline, press Try again once it is online.",
+        "Otherwise this link can't be opened here. This browser holds no entries yet, so clearing this site's data loses nothing: clear it, then open a new invitation link made on an owner device.",
+    ];
+}
+
+/**
  * The names a browser gives a write it refused for want of space: Firefox's Cache
  * Storage fails one with a file error, and may fail even a read of its list so, when
  * the site is over its share (as `backend/src/storage_full.js` knows them).

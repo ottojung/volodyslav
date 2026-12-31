@@ -22,7 +22,7 @@ import { buildFileUrl, completeBuilds, download, fetchManifest, lookForUpdates, 
 import { loadEntry } from "./contract.js";
 import { mountBuild, retryUpdate, starterHandle } from "./mount.js";
 import { takeTabLock } from "./lock.js";
-import { WORDS, isQuotaError, missingWords, noteStorage, screensFailedWords, show } from "./page.js";
+import { WORDS, isQuotaError, linkMissingWords, missingWords, noteStorage, screensFailedWords, show } from "./page.js";
 
 /** @typedef {import('./choose.js').Attempt} Attempt */
 /** @typedef {import('./choose.js').Outcome} Outcome */
@@ -103,7 +103,8 @@ function readEngine(engine, version) {
     if (answer.status === "open") return { engine: handle, outcome: { kind: "open" } };
     if (answer.status === "stayed") {
         const stored = text("storedVersion");
-        return { engine: handle, outcome: { kind: "stayed", storedVersion: stored === "" ? undefined : stored, reason: text("reason"), detail: text("detail") } };
+        const fromLink = "fromLink" in answer && answer.fromLink === true;
+        return { engine: handle, outcome: { kind: "stayed", storedVersion: stored === "" ? undefined : stored, reason: text("reason"), detail: text("detail"), fromLink } };
     }
     // The engine switched the data to its version, then did not start (`engine_open.js`).
     if (answer.status === "failed") return { engine: handle, outcome: { kind: "failed", detail: text("detail") } };
@@ -308,6 +309,9 @@ async function start() {
             attempt = step.attempt.candidate && cameraHop() ? dataBuild(state.registry, step.attempt) : step.attempt;
             continue;
         }
+        // A restore link's data that no build here takes in: the page speaks of the
+        // link's data, which this browser never held.
+        if (step.kind === "missing" && step.link === true) { show(element, linkMissingWords(step.version), TRY_AGAIN); return; }
         if (step.kind === "missing") missing = step.version;
         if (missing !== undefined) { show(element, missingWords(missing), TRY_AGAIN); return; }
         const failure = full ? WORDS.storageFullStart : ["Volodyslav could not start: " + (step.kind === "fail" ? step.detail : "the app's files did not load.")];

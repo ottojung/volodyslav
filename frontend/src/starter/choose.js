@@ -42,25 +42,28 @@ export const RETRY_MILLIS = 24 * 60 * 60 * 1000;
 
 /**
  * One build to start, with the versions it may migrate from; `candidate` when it is
- * `next`, tried as an update.
- * @typedef {{ version: string, migrateFrom: Array<string>, candidate: boolean }} Attempt
+ * `next`, tried as an update; `link`, for the build of the version of the data a
+ * restore link brings, names the build that answered it (`linkUpdate`).
+ * @typedef {{ version: string, migrateFrom: Array<string>, candidate: boolean, link?: string }} Attempt
  */
 
 /**
  * What came of an attempt: the engine opened; it stayed away, with the version the
- * data is stored at; its worker died or gave no answer, or the build's entry did not
- * load although its files are here (`storageFull` when it could not open for a full
- * storage); "Skip for now" ended it; the build's files are neither here nor on
+ * data is stored at (`fromLink` when nothing is stored yet, and that is the version of
+ * the data a restore link brings); its worker died or gave no answer, or the build's
+ * entry did not load although its files are here (`storageFull` when it could not open
+ * for a full storage); "Skip for now" ended it; the build's files are neither here nor on
  * vau.place; or its engine switched the data to its version and then did not start
  * (`failed`).
- * @typedef {{ kind: 'open' } | { kind: 'stayed', storedVersion: string | undefined, reason: string, detail: string } | { kind: 'crashed', detail: string, storageFull?: boolean } | { kind: 'skipped' } | { kind: 'missing', detail: string } | { kind: 'failed', detail: string }} Outcome
+ * @typedef {{ kind: 'open' } | { kind: 'stayed', storedVersion: string | undefined, reason: string, detail: string, fromLink?: boolean } | { kind: 'crashed', detail: string, storageFull?: boolean } | { kind: 'skipped' } | { kind: 'missing', detail: string } | { kind: 'failed', detail: string }} Outcome
  */
 
 /**
  * What to do next: mount the build just opened; try another (`missing` names the
  * version the data is at when its files are neither here nor on vau.place); say that
- * those files are not here; or say that nothing could start.
- * @typedef {{ kind: 'mount' } | { kind: 'try', attempt: Attempt, missing?: string } | { kind: 'missing', version: string } | { kind: 'fail', detail: string }} Step
+ * those files are not here (`link` when that is the data a restore link brings, which
+ * no build here takes in); or say that nothing could start.
+ * @typedef {{ kind: 'mount' } | { kind: 'try', attempt: Attempt, missing?: string } | { kind: 'missing', version: string, link?: boolean } | { kind: 'fail', detail: string }} Step
  */
 
 /** @returns {Registry} */
@@ -276,7 +279,8 @@ function failureBesides(registry, version) {
 /**
  * The registry after `outcome` of the last of `attempts`, and the next step: where that
  * gives up on opening, another build here (`orAnotherBuild`), unless the data is at the
- * version of the build that just failed on it, which no other build opens.
+ * version of the build that just failed on it, or is a restore link's data that no
+ * build here takes in, which no other build opens.
  * @param {Registry} registry - As before that attempt (`beforeAttempt` included).
  * @param {Array<Attempt>} attempts - Every attempt of this start, the last one just made.
  * @param {Outcome} outcome
@@ -286,7 +290,7 @@ function failureBesides(registry, version) {
  */
 export function afterOutcome(registry, attempts, outcome, nowMillis, here) {
     const next = choiceAfter(registry, attempts, outcome, nowMillis);
-    if (outcome.kind === "failed") return next;
+    if (outcome.kind === "failed" || (next.step.kind === "missing" && next.step.link === true)) return next;
     return { registry: next.registry, step: orAnotherBuild(attempts, here, next.step) };
 }
 
@@ -312,6 +316,25 @@ function asUpdate(registry, attempts, version, stored, nowMillis) {
     const withNext = { ...registry, next: version };
     if (!shouldTryNext(withNext, nowMillis)) return undefined;
     return { registry: withNext, step: { kind: "try", attempt: { version, migrateFrom: [stored], candidate: true } } };
+}
+
+/**
+ * The step after the build of the version `at` of the data a restore link brings turned
+ * out to be neither here nor on vau.place. `build`, the build that answered that the
+ * link brings data at `at`, restores the data and migrates it as an ordinary update,
+ * where its name proves it newer than `at` (`isOlder`, as for any update); as nothing is
+ * stored here yet, there is no other build to open, so it is tried at every start until
+ * it goes through. Otherwise this browser can't open the link's data, and says so
+ * having written nothing.
+ * @param {Array<Attempt>} attempts
+ * @param {string} build
+ * @param {string} at
+ * @returns {Step}
+ */
+function linkUpdate(attempts, build, at) {
+    const tried = attempts.some((other) => other.version === build && other.migrateFrom.includes(at));
+    if (tried || !isOlder(at, build)) return { kind: "missing", version: at, link: true };
+    return { kind: "try", attempt: { version: build, migrateFrom: [at], candidate: false } };
 }
 
 /**
@@ -347,6 +370,12 @@ function choiceAfter(registry, attempts, outcome, nowMillis) {
                 : { version, reason: outcome.reason, detail: outcome.detail, atMillis: nowMillis };
         const after = { ...registry, failure };
         if (outcome.storedVersion === undefined) return { registry: after, step: { kind: "fail", detail: outcome.detail } };
+        // Nothing is stored yet, so nothing is live: the build of the version of the
+        // link's data restores it, or, where it can't be had, the build that answered
+        // (`linkUpdate`).
+        if (outcome.fromLink === true) {
+            return { registry: after, step: tryOpening(attempts, { version: outcome.storedVersion, migrateFrom: [], candidate: false, link: version }) };
+        }
         // The data is at that version: it is live here whether or not its build opens,
         // so a later update migrates from it.
         const atData = { ...after, live: outcome.storedVersion };
@@ -363,6 +392,7 @@ function choiceAfter(registry, attempts, outcome, nowMillis) {
         const failure = { version, reason: outcome.kind === "skipped" ? "skipped" : full ? "storage-full" : "error", detail, atMillis: nowMillis };
         return { registry: { ...registry, failure }, step: tryOpening(attempts, { version: registry.live ?? version, migrateFrom: [], candidate: false }) };
     }
+    if (!candidate && attempt.link !== undefined) return { registry, step: linkUpdate(attempts, attempt.link, version) };
     // Only the build of the version the data is at, as far as is known here, is said to
     // be missing; a guess whose files are gone is one more build that did not open.
     if (!candidate) return { registry, step: version === registry.live ? { kind: "missing", version } : { kind: "fail", detail: outcome.detail } };
