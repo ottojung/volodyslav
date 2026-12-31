@@ -6,7 +6,8 @@
 
 const { makeMissingDataError } = require("../src/generators/incremental_graph/database");
 const { withMissingDataRestarts } = require("../src/generators/incremental_graph/missing_data");
-const { answerNeedsVauPlace } = require("../src/routes/needs_vau_place");
+const { NEEDS_VAU_PLACE_MESSAGE, answerNeedsVauPlace } = require("../src/routes/needs_vau_place");
+const { GrantTransportError } = require("../src/skrynia/errors");
 const { UPDATE_NEEDS_VAU_PLACE_MESSAGE, withUpdateWording } = require("../src/generators/interface/update_wording");
 
 const SHA = (n) => String(n).padStart(64, "0");
@@ -39,6 +40,18 @@ describe("the answer of a route that needs vau.place", () => {
         const other = fakeResponse();
         expect(answerNeedsVauPlace(other, new Error("boom"))).toBe(false);
         expect(other.body).toBeUndefined();
+    });
+
+    test("is the same 503 for a call to vau.place that got no answer, also as the cause of another error", () => {
+        const unanswered = new GrantTransportError("offline");
+        const res = fakeResponse();
+        expect(answerNeedsVauPlace(res, unanswered)).toBe(true);
+        expect(res.statusCode).toBe(503);
+        expect(res.body).toEqual({ error: NEEDS_VAU_PLACE_MESSAGE, needsVauPlace: true });
+
+        const wrapped = fakeResponse();
+        expect(answerNeedsVauPlace(wrapped, new Error("Loading the diary failed", { cause: unanswered }))).toBe(true);
+        expect(wrapped.statusCode).toBe(503);
     });
 
     test("gives an update's own words, marked so the page shows them", async () => {

@@ -77,6 +77,12 @@ describe('Error Handling System', () => {
             expect(getUserFriendlyErrorMessage(error)).toBe(words);
         });
 
+        it('shows the engine\'s own words when the entry needs vau.place, which cannot be reached', () => {
+            const words = "This needs vau.place, which cannot be reached now.";
+            const error = makeEntrySubmissionError(words, 503);
+            expect(getUserFriendlyErrorMessage(error)).toBe(words);
+        });
+
         it('handles unknown errors gracefully', () => {
             const error = new Error('Unknown error');
             const message = getUserFriendlyErrorMessage(error);
