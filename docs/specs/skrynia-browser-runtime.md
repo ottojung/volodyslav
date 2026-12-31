@@ -249,7 +249,9 @@ build. The Node server build is unchanged.
   `audio/webm`, `.m4a` is `audio/mp4`, `.wav` is `audio/wav`), the type a
   Node installation sends for the same file. The virtual file system's
   read streams say "open" or "error" as Node's do, which live-diary
-  transcription waits for.
+  transcription waits for, and the host makes the temporary directory
+  (`os.tmpdir()`, `/tmp` in a browser) at start, where live-diary
+  transcription writes each audio window.
 
 Known gaps on this branch: the AI calls were tried in headless Chromium
 against local stand-ins for Gemini and OpenAI only, never against the

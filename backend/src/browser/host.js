@@ -12,6 +12,7 @@
  * `destroy`; tests pass other Level implementations.
  */
 
+const os = require("os");
 const { Level } = require("level");
 const { fs: fsShim } = require("./shims");
 const { makeVirtualFs } = require("./virtual_fs");
@@ -66,6 +67,9 @@ async function openHost(options) {
         dropLevel: options.dropLevel,
     }, { now: options.nowMillis });
     fsShim.holder.current = vfs;
+    // The temporary directory exists, as it does wherever Node runs: temporary files,
+    // such as a live diary's audio for transcription, go in directories made in it.
+    await vfs.promises.mkdir(os.tmpdir(), { recursive: true });
     for (const [key, value] of Object.entries(options.environment)) {
         process.env[key] = value;
     }
