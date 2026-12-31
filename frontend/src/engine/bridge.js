@@ -81,6 +81,37 @@ function joinRefusalOf(error) {
     return error instanceof EngineError ? error.reason : "";
 }
 
+/** Whether the screens run on this tab's engine, so a restart may lose what they hold. */
+let screensShown = false;
+
+/** What the page says before it starts again under the screens. */
+const RESTART_WORDS = "Volodyslav has to start again to open your diary: what this browser loaded is at another release, which another build of the app opens. Nothing can be saved until then. Copy anything you typed that is not saved yet, then press “Start again”.";
+
+/**
+ * Start again for the starter to open the build the data needs: at once while no
+ * screen is shown, and otherwise only once the user says so, so nothing they typed is
+ * lost by a reload they did not expect.
+ */
+function startAgain() {
+    if (!screensShown) {
+        globalThis.location.reload();
+        return;
+    }
+    if (document.getElementById("volodyslav-restart") !== null) return;
+    const banner = document.createElement("div");
+    banner.id = "volodyslav-restart";
+    banner.setAttribute("role", "alert");
+    banner.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:10000;padding:12px;background:#fff4e5;color:#222;border-bottom:1px solid #d9a440;font:15px sans-serif";
+    const words = document.createElement("p");
+    words.textContent = RESTART_WORDS;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Start again";
+    button.addEventListener("click", () => globalThis.location.reload());
+    banner.append(words, button);
+    document.body.append(banner);
+}
+
 /**
  * @param {Worker} worker
  */
@@ -92,7 +123,7 @@ function makeCaller(worker) {
         // The data turned out to be at another version than this build's, as a restore
         // link's may (`worker.js`): the starter starts again and opens the build it needs.
         if (event.data?.type === "restart") {
-            globalThis.location.reload();
+            startAgain();
             return;
         }
         const entry = waiting.get(event.data.id);
@@ -196,6 +227,7 @@ function engineCall() {
  */
 function installEngine(call) {
     runningCall = call;
+    screensShown = true;
     const apiPrefix = new URL(API_BASE_URL + "/", globalThis.location.href).pathname;
     const nativeFetch = globalThis.fetch.bind(globalThis);
     globalThis.fetch = async (input, init) => {
@@ -214,4 +246,4 @@ function installEngine(call) {
     globalThis.addEventListener?.("pagehide", () => { call({ type: "write-out-access-times" }).catch(() => undefined); });
 }
 
-export { engineCall, environment, installEngine, joinRefusalOf, makeCaller };
+export { RESTART_WORDS, engineCall, environment, installEngine, joinRefusalOf, makeCaller };
