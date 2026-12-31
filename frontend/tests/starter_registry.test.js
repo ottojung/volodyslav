@@ -264,6 +264,53 @@ describe("a look for updates", () => {
         expect(await isComplete(caches, ROOT, live.version)).toBe(false);
     });
 
+    /**
+     * As the starter's service worker answers (`sw.js`): a build's file from that
+     * build's cache first, else from `network`.
+     * @param {*} caches
+     * @param {(url: string) => Promise<*>} network
+     */
+    function throughWorker(caches, network) {
+        return async (/** @type {string} */ url) => {
+            const folder = /\/b\/([^/]+)\//.exec(url);
+            const cached = folder === null || folder[1] === undefined ? undefined : await caches.match(url, { cacheName: buildCacheName(decodeURIComponent(folder[1])) });
+            return cached ?? await network(url);
+        };
+    }
+
+    test("a release published again with other bytes is fetched again, though its download was whole", async () => {
+        const caches = fakeCaches();
+        const version = "v0.1.0-9-gbbbbbbbb";
+        const worker = buildFileUrl(ROOT, version, "engine-worker.js");
+        const published = (/** @type {string} */ bytes) => hashed({ ...MANIFEST, version, files: ["engine-worker.js"] }, () => bytes);
+        const network = (/** @type {string} */ bytes) => server({ [new URL("build.json", ROOT).href]: JSON.stringify(published(bytes)), [worker]: bytes });
+        const state = { registry: { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaaa" } };
+        await lookForUpdates(caches, throughWorker(caches, network("code of another build")), ROOT, state, { prune: false });
+        expect(state.registry.next).toBe(version);
+        await lookForUpdates(caches, throughWorker(caches, network("code of this build")), ROOT, state, { prune: false });
+        expect(await caches.stores.get(buildCacheName(version))?.get(worker)?.text()).toBe("code of this build");
+        expect(JSON.parse(await caches.stores.get(buildCacheName(version))?.get(buildFileUrl(ROOT, version, "build.json"))?.text() ?? "null")).toEqual(published("code of this build"));
+        expect(state.registry.next).toBe(version);
+    });
+
+    test("after the live build did not load, its files are checked again, and a damaged one is fetched again", async () => {
+        const caches = fakeCaches();
+        const live = hashed({ ...MANIFEST, version: "v0.1.0-5-gaaaaaaaa" }, (url) => "code of " + url);
+        const network = server(Object.fromEntries([
+            [buildFileUrl(ROOT, live.version, "build.json"), JSON.stringify(live)],
+            ...live.files.map((file) => [buildFileUrl(ROOT, live.version, file), "code of " + buildFileUrl(ROOT, live.version, file)]),
+        ]));
+        await download(caches, network, ROOT, live);
+        const main = buildFileUrl(ROOT, live.version, "main-1.js");
+        await (await caches.open(buildCacheName(live.version))).put(main, new FakeResponse("code of half"));
+        const state = { registry: { ...emptyRegistry(), live: live.version } };
+        // An ordinary look leaves a whole live build as it is.
+        await lookForUpdates(caches, throughWorker(caches, network), ROOT, state, { prune: false });
+        expect(await caches.stores.get(buildCacheName(live.version))?.get(main)?.text()).toBe("code of half");
+        await lookForUpdates(caches, throughWorker(caches, network), ROOT, state, { prune: false, recheck: true });
+        expect(await caches.stores.get(buildCacheName(live.version))?.get(main)?.text()).toBe("code of " + main);
+    });
+
     test("a release whose name is not ordered after the data's is not downloaded, and is named as refused", async () => {
         const caches = fakeCaches();
         const final = hashed({ ...MANIFEST, version: "v0.3.1", files: [] });

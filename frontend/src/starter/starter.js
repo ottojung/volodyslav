@@ -237,7 +237,9 @@ function keepLooking(element, root, state, how) {
     };
     const look = () => {
         busy = true;
-        looking = lookForUpdates(caches, fetch, root, state, { prune: how.prune })
+        // Where nothing could start, or the screens did not load, the live build's files
+        // are checked again, so a file damaged in its cache is fetched before "Try again".
+        looking = lookForUpdates(caches, fetch, root, state, { prune: how.prune, recheck: failure !== undefined })
             .then(() => say(), noRoom)
             .finally(() => { busy = false; });
     };

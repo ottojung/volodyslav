@@ -337,8 +337,12 @@ async function pruneAfterLook(caches, root, opened, downloading) {
 
 /**
  * Keep the live build whole, and download a new release beside it as `next`, if it may
- * be one (`mayBeNext`). A live build that cannot be made whole does not hold back a
- * newer release. With `prune`, once the data's build is open, delete every build's
+ * be one (`mayBeNext`). Every look checks the newest release's files against its
+ * `build.json`, also when they are all here, and with `recheck`, after the live build's
+ * entry or screens did not load, the live build's files too, so a file damaged in its
+ * cache, or one of a release published with other bytes, is fetched again (`download`).
+ * A live build that cannot be made whole does not hold back a newer release. With
+ * `prune`, once the data's build is open, delete every build's
  * cache but the open one, those the registry here names and the newest release's
  * half download (`pruneAfterLook`), whether or not the download works: a download that
  * fails for a full storage, offline or halfway, holds back no space the old builds take,
@@ -350,14 +354,14 @@ async function pruneAfterLook(caches, root, opened, downloading) {
  * @param {URL} root
  * @param {{ registry: Registry, refused?: string }} state - `refused` is set to the newest
  *   release when it may not be the update.
- * @param {{ prune: boolean }} options
+ * @param {{ prune: boolean, recheck?: boolean }} options
  */
 export async function lookForUpdates(caches, fetcher, root, state, options) {
     const before = state.registry;
     /** @type {string | undefined} */
     let downloading = undefined;
     try {
-        if (before.live !== undefined && !(await isComplete(caches, root, before.live))) {
+        if (before.live !== undefined && (options.recheck === true || !(await isComplete(caches, root, before.live)))) {
             const own = await fetchManifest(fetcher, buildFileUrl(root, before.live, "build.json"));
             if (own !== undefined) await download(caches, fetcher, root, own).catch(() => undefined);
         }
@@ -367,10 +371,9 @@ export async function lookForUpdates(caches, fetcher, root, state, options) {
         // that goes back, which the release step never publishes, is not.
         if (newest !== undefined) state.refused = refusedRelease(state.registry, newest.version);
         if (newest !== undefined && mayBeNext(state.registry, newest.version)) {
-            const waiting = newest.version === state.registry.next && await isComplete(caches, root, newest.version);
-            if (!waiting) {
-                downloading = newest.version;
-                await download(caches, fetcher, root, newest);
+            downloading = newest.version;
+            await download(caches, fetcher, root, newest);
+            if (state.registry.next !== newest.version) {
                 state.registry = { ...state.registry, next: newest.version };
                 await writeRegistry(caches, root, state.registry);
             }
