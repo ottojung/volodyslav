@@ -244,9 +244,11 @@ async function holdsChecked(cache, url, hash) {
 
 /**
  * Make the build's cache whole and checked: every file it lacks, or holds with other
- * bytes than its `build.json` gives (a file another build of the same name left, or the
- * service worker filled in from the network), is fetched; then its `build.json`. A
- * cache already whole and checked is not written to.
+ * bytes than its `build.json` gives (a file another build of the same name left, a file
+ * damaged in the cache, or one the service worker filled in from the network), is
+ * fetched; then its `build.json`. A file held with other bytes is deleted first, so
+ * fetching it reaches vau.place: the service worker answers a build's file from that
+ * build's cache first (`sw.js`). A cache already whole and checked is not written to.
  * @param {CacheStorage} caches
  * @param {typeof fetch} fetcher
  * @param {URL} root
@@ -259,6 +261,7 @@ export async function download(caches, fetcher, root, manifest) {
         const url = buildFileUrl(root, manifest.version, file);
         const hash = manifest.hashes[file] ?? "";
         if (await holdsChecked(cache, url, hash)) continue;
+        await cache.delete(url);
         await cache.put(url, await fetchChecked(fetcher, url, hash));
         fetched = true;
     }

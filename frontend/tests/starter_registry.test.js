@@ -46,6 +46,7 @@ function fakeCaches() {
         return {
             match: async (/** @type {string} */ url) => store.get(url),
             put: async (/** @type {string} */ url, /** @type {FakeResponse} */ response) => { store.set(url, response); },
+            delete: async (/** @type {string} */ url) => store.delete(url),
         };
     };
     return {
@@ -119,6 +120,17 @@ describe("a build's files", () => {
         await download(watched, fetcher, ROOT, MANIFEST);
         expect(fetched).toEqual([]);
         expect(writes).toEqual([]);
+    });
+
+    test("a file damaged in its cache is fetched from vau.place, past the service worker, which answers from the cache first", async () => {
+        const caches = fakeCaches();
+        await download(caches, async (/** @type {string} */ url) => new FakeResponse("code of " + url), ROOT, MANIFEST);
+        const url = buildFileUrl(ROOT, "v2", "main-1.js");
+        await (await caches.open(buildCacheName("v2"))).put(url, new FakeResponse("code of half"));
+        // As the starter's service worker does (`sw.js`, `cachedOrFetched`).
+        const throughWorker = async (/** @type {string} */ asked) => (await caches.match(asked, { cacheName: buildCacheName("v2") })) ?? new FakeResponse("code of " + asked);
+        await download(caches, throughWorker, ROOT, MANIFEST);
+        expect(await caches.stores.get(buildCacheName("v2"))?.get(url)?.text()).toBe("code of " + url);
     });
 
     test("a file the server refuses fails the download", async () => {

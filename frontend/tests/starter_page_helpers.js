@@ -51,6 +51,7 @@ function fakeCaches(quota) {
                 if (quota.full) throw Object.assign(new Error("Quota exceeded."), { name: "QuotaExceededError" });
                 store.set(url, r);
             },
+            delete: async (/** @type {string} */ url) => store.delete(url),
         };
     };
     return {
