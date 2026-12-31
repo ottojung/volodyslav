@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Button, Card, Field, Heading, Input, Text, VStack } from "@chakra-ui/react";
 import { useToast } from "../toast.jsx";
 import { DEVICE_KEYS, isBrowserBuild, readDeviceKey, writeDeviceKey } from "../engine/device_keys.js";
+import { applyDeviceKeys } from "../engine/bridge.js";
 
 /**
  * The AI keys of this device, in the browser build only. They are never synced.
@@ -14,11 +15,13 @@ export function DeviceKeysCard() {
     );
     if (!isBrowserBuild()) return null;
 
-    const handleSave = () => {
+    const handleSave = async () => {
         for (const { storage } of DEVICE_KEYS) writeDeviceKey(storage, values[storage] ?? "");
+        // The engine running in this tab takes them at once; otherwise its next start reads them.
+        const applied = await applyDeviceKeys();
         toast({
             title: "Keys saved on this device",
-            description: "Reload the page to use them.",
+            description: applied ? "They are used from now on." : "Reload the page to use them.",
             status: "success",
             duration: 4000,
             isClosable: true,
