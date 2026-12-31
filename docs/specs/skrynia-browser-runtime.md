@@ -90,6 +90,18 @@ in IndexedDB.
   (`frontend/src/starter/starter.js`). Decision D14 also has the button ask
   the first tab to close its engine; that part is not built. No tab takes
   the lock while the old engine may still be writing.
+- Each engine worker holds a Web Lock of its own, `volodyslav-engine-worker`,
+  for its whole life (`frontend/src/engine/worker_lock.js`): it asks for it
+  as it starts and opens neither the host nor the data before it holds it,
+  and the browser frees it only once the worker has ended. So no two engine
+  workers ever touch the data at once, whatever the timing of the pages
+  that started them: a page reloaded during an update, or "Skip for now",
+  which ends a worker that may still be at work, starts a worker that waits
+  for the old one to be gone. A browser that gives a worker no Web Locks
+  gets an engine that does not open. Web Locks work in dedicated workers in
+  the Chromium, Firefox ESR 128 and WebKitGTK 2.50 of the browser runs of
+  Dec 31: there the page's `navigator.locks.query()` lists the worker's lock
+  as held while the app runs, and once only with two tabs open.
 - A browser without Web Locks (`navigator.locks`) gets no engine at all:
   the tab says the browser cannot make sure Volodyslav runs in one tab only
   and names current browsers (`frontend/src/starter/starter.js`).
@@ -197,7 +209,10 @@ build. The Node server build is unchanged.
   `fetch` so calls under `/api/` go to the worker
   (`frontend/src/engine/bridge.js`). A second tab is told the engine runs in
   another tab. The starter's service worker (`frontend/src/starter/sw.js`)
-  answers element requests (photos, recordings) through the same tab.
+  answers element requests (photos, recordings) through the tab that holds
+  the Web Lock `volodyslav-engine`, as the browser's list of locks
+  (`navigator.locks.query()`) names it; only where the browser names none,
+  through the tab the request came from, else the first tab.
 - **Joining**: opening an invitation link (`#k=...`) joins this browser,
   and the fragment is removed from the address bar once the link has
   opened. A join writes nothing until it has read and checked the
@@ -308,19 +323,27 @@ its own version or answers the stored one, so the wrong build never opens
 the data, and the starter tries the builds here until the data's own opens. An
 update moves the data only to a build whose name proves it newer than the
 version the data is at, so the data never moves to an older build, with
-the registry or without it.
+the registry or without it: the starter chooses so, and each engine
+migrates only from a version its own is provably newer than, by the same
+`isOlder` (`frontend/src/engine/migrate_from.js`), whatever it is asked.
 Only when the data's build is neither here nor on vau.place does nothing
 open, and the page says so. Nothing saved is ever lost on any of these
 paths. The same holds for data that arrives after a build opened, as a
 restore link's does: only the build of its version restores it, and the
-starter opens that build and later runs the update ("A join or a restore
-link", below).
+starter opens that build and later runs the update, or, where that build is
+neither here nor on vau.place, a build whose name proves it newer restores
+it and migrates it as the update ("A join or a restore link", below).
 The switch comes before the new build has shown that it can open its
 screens: its engine migrates and opens, and only then are its screens
 loaded. If a release's screens fail after its switch, the data stays at the
 new version, as no build may move it back, and the user sees the plain page
 that the screens of this version did not load, with "Try again", until a
-fixed release arrives (step 5); no data is lost.
+fixed release arrives (step 5); no data is lost. Likewise, if the new build's
+engine fails to start after its switch, it serves nothing and answers
+`failed` (`engine_open.js`), and no screens mount on it: the page says that
+the data was updated to that version, which then stopped, that nothing saved
+is lost, with "Try again", which opens that build again; no other build is
+tried, as none opens the data at that version.
 
 | Registry | Builds here | Stored version | Storage, network | What opens |
 |---|---|---|---|---|
@@ -330,14 +353,18 @@ fixed release arrives (step 5); no data is lost.
 | present | live and next whole, update due | live | fills during the migration | live, writing nothing it needs; next failed before its switch, cleared what it built, waits a day (`storage-full`) |
 | present, but its write fails | live and next whole, update due | live | full | live; the update is not tried, as its try can't be marked |
 | present | next broken (crashes, doesn't load, skipped, tab ended) | live | any | live; next waits a day, or "Try again" |
+| present | live and next whole, update due | live | next's start fails after its switch | nothing mounts: plain words that the data was updated to next, which stopped, and that nothing saved is lost, with "Try again", which opens next |
 | present | live, next | next (switch made, then a crash) | any | next: live answers that the data is at next |
 | present | any | a version no slot names | any | that version's build, fetched if not here |
 | absent | some whole builds | any | any | the newest whole build if it is the data's; if its name proves it newer, it is tried at once as the update from the data's version, and on a failure the data's build opens; if it is older, or of no known order, the data's build opens; if it crashes, each other whole build in turn |
 | absent | none whole (lost with the registry) | older than the newest release | online | the newest release, tried at once as the update from the data's version; on a failure, the data's build, fetched |
 | absent | none whole | any | online, the newest release crashes | nothing: no engine could say the stored version and no whole build here could; plain words with "Try again", never offering the broken release as the fix; the next release that starts opens the data's build |
 | any | any | none, joined with a restore link whose data is at another version | online | that version's build, which restores the data with its own code; the build that joined restores and writes nothing; the update from that version at a later start |
-| any | any | none, joined with a restore link whose data is at another version | offline | the newest build opens and writes nothing; the restore waits, and is refused at another version once vau.place answers, which starts again as above |
+| any | any | none, joined with a restore link whose data is at another version | offline | the newest build opens and writes nothing; the restore waits, and is refused at another version once vau.place answers, which starts again as above; a save meanwhile answers 503 in plain words, and what was typed stays |
+| any | any | none, joined with a restore link whose data is at a version whose build is neither here nor on vau.place | online | the build that answered, if its name proves it newer, restores the data and migrates it as the update, tried at every start until it goes through; else nothing is written, and plain words say that the link's data is at a version this browser can't open, with "Try again" for a browser offline, and that clearing this site's data loses nothing here before a new invitation link |
 | present | next whole, a file of it changed since (bytes not its hash's) | live | any | the file is fetched again before next is tried; if it can't be, live |
+| present | next whole, published again with other bytes | live | online | the next look fetches again each file that doesn't match the new `build.json` |
+| any | live whole, a file of it damaged in its cache | live | online | its screens or entry fail to load: plain words with "Try again"; the look that page starts checks every file of live and fetches again what doesn't match, so "Try again" opens it |
 | names a build deleted here | others whole | that build's | online | that build, fetched from vau.place |
 | names a build deleted here | others whole | that build's | offline | another whole build here if it is the data's own; else plain words, nothing opens |
 | any | live partly here | live | online / offline | live, its files filled in / as above, as missing |
@@ -368,7 +395,13 @@ The details follow.
   download checks the files already in the cache too, and fetches again
   each whose bytes don't match, so a cache refilled from elsewhere (the
   service worker serves a file missing from a build's cache from vau.place,
-  unchecked) never holds two builds under one name. An attempt that may
+  unchecked) never holds two builds under one name. A file held with other
+  bytes is deleted from the cache before it is fetched again, as the service
+  worker answers a build's file from that build's cache first, so the fetch
+  reaches vau.place. A download takes each file it lacks from another
+  build's cache here, a half download included, that holds a file of the
+  same name with the bytes the `build.json` names (most files of two builds
+  are the same bytes under the same name), and fetches only the rest. An attempt that may
   migrate the data (an update, `asUpdate` included) runs only from a whole,
   checked cache: the starter puts the build through that download first,
   and tries it only if it ends whole, as offline it does when every file is
@@ -459,8 +492,13 @@ The details follow.
      is. The engine reads
      the stored version (`readStoredVersion`, the root database alone, no
      graph) and opens at its own version or with no database; migrates from
-     a listed version; and otherwise stays away, writes nothing, and answers
-     the stored version (`backend/src/browser/engine_open.js`). Before it
+     a listed version that its own version is provably newer than
+     (`frontend/src/engine/migrate_from.js`, by the starter's own `isOlder`);
+     and otherwise stays away, writes nothing, and answers the stored
+     version (`backend/src/browser/engine_open.js`). A start that fails after
+     the switch answers `failed`, and the starter mounts no screens on it
+     (above). The worker holds its own Web Lock before it opens anything
+     ("One engine per browser profile"). Before it
      opened, the worker refuses every request, synchronization and timer, so
      nothing starts a migration by itself (`frontend/src/engine/worker.js`),
      and only once it is to open or migrate does it set up its log in the
@@ -499,9 +537,16 @@ The details follow.
      the old builds take. The newest release's half download stays, also
      on a look that could not read the release, so the next look goes on
      with the files it already has; an older one's goes.
-  5. While the app is open it reads the root `build.json` at the start and
-     hourly, downloads a new build into its own cache, and records it as
-     `next`. A newer download takes the place of an older `next`. So with
+  5. As each start begins, once it holds the lock and before any build
+     opens, it starts downloading the newest release, where it may be the
+     update, writing no registry (`downloadNewest` in `registry.js`), so a
+     device used only in short sessions still gets it. Once the start is
+     done, and hourly while the app is open, it reads the root `build.json`
+     (the first time after that early download), downloads a new build into
+     its own cache, and records it as `next`. Every look checks all the
+     newest release's files against its `build.json`, also when they are all
+     here, so a release published again with other bytes is fetched again. A
+     newer download takes the place of an older `next`. So with
      several releases waiting only the newest is tried, as one migration
      from `live`. It does the same when the screens of the data's build fail
      to load, or nothing could start (an engine that fails on its data):
@@ -509,7 +554,10 @@ The details follow.
      screens of this version did not load, nothing saved is lost, and a fix
      is looked for on vau.place; the browser's own text only as a details
      line), and when the storage is too full for a fix to download, it says
-     so on that page; with "Try again", which starts afresh and tries a
+     so on that page. The look such a page starts also checks every file of
+     the live build and fetches again what does not match (`recheck`), so a
+     file damaged in its cache is mended before "Try again". The page comes
+     with "Try again", which starts afresh and tries a
      downloaded update whatever its last try said; the page names a
      download as what is tried next only when this start did not try it,
      so a build that just failed is never offered as the fix. Pressed while
@@ -662,14 +710,38 @@ The details follow.
   answers `restart`, serves nothing more, and the page starts again. The
   open decision of a browser with no database counts the link's data
   version, when vau.place says it within five seconds, as the version stored
-  (`engine_open.js`), so the starter opens that version's build, fetched
-  from vau.place, which restores the data; a newer build then updates it as
-  at any start. A restore that could not finish at the join (vau.place out
+  (`engine_open.js`), and marks its answer as the link's (`fromLink`), so
+  the starter records nothing as live and opens that version's build,
+  fetched from vau.place, which restores the data; a newer build then
+  updates it as at any start. Where that version's build is neither here
+  nor on vau.place (a lost device that ran Node, a dev build, any version
+  never published), the build that answered, if its name proves it newer
+  than the link's data (`isOlder`), is asked to migrate from that version
+  (`linkUpdate` in `choose.js`): it restores the data, which
+  `refuseBrowserRestoreAtOtherVersion` then lets through, and migrates it
+  as an ordinary update, in the inactive replica with one switch. As
+  nothing is stored here yet there is nothing else to open, so it is tried
+  at every start until it goes through. Otherwise, a link's data of a newer
+  version or of no known order, the start stops before anything is
+  written, and the page says that the restore link's data is at a version
+  this browser can't open, as its app files are neither here nor could be
+  fetched from vau.place, that nothing was opened or changed, to press Try
+  again once online if this browser is offline, and else that this
+  browser holds no entries yet, so clearing this site's data loses nothing,
+  and then to open a new invitation link made on an owner device
+  (`linkMissingWords` in `page.js`; the join's store stays until the site's
+  data is cleared, as a joined browser refuses another link). A restore
+  that could not finish at the join (vau.place out
   of reach) runs at a later synchronization or request under the same
   rule; the engine then tells the page to start again
   (`leaveIfOtherVersion`), and once the screens are shown the page asks
   first, with "Start again", so nothing typed is lost by a reload the user
-  did not expect (`startAgain` in `frontend/src/engine/bridge.js`). A Node
+  did not expect (`startAgain` in `frontend/src/engine/bridge.js`). A save
+  made while it still waits for vau.place, which cannot be reached,
+  answers 503, "This needs vau.place, which cannot be reached now.", as
+  every failure of a route caused by a call to vau.place that got no
+  answer does (`answerNeedsVauPlace` in `backend/src/routes/needs_vau_place.js`),
+  and the entry form shows these words and keeps what was typed. A Node
   installation migrates at start, as before.
 - **For the release step** (it is not in this repository): release names
   are `git describe` of a commit on the main line whose tag is a numeric
@@ -746,7 +818,8 @@ The details follow.
   away and changes nothing, and every entry is there once there is space),
   `browser_engine_open_crash.test.js` (a crash at every write of an update:
   the next start opens the stored version's build, every entry kept, and the
-  update goes through on its next try),
+  update goes through on its next try; a start failing after the switch
+  answers `failed`),
   `browser_update_failed_full.test.js` (the storage fills up halfway through
   an update's migration: what it built is cleared, the old build opens with
   no write, lists every entry, refuses a save in plain words, saves once
@@ -755,13 +828,17 @@ The details follow.
   `browser_restore_other_version.test.js` (a restore link's data at another
   version is not restored by the build that joined, which writes nothing;
   the open decision answers that version, whose build restores it, and the
-  update then migrates it, every entry kept; offline the open goes on and
+  update then migrates it, every entry kept; a newer build asked to migrate
+  from that version restores and migrates it; offline the open goes on and
   the restore waits),
+  `needs_vau_place_route.test.js` (a call to vau.place that got no answer is
+  a 503 in plain words),
   `skrynia_join.test.js` (a join offline or killed before its store got its
   name leaves the browser not joined, and the link opens it afterwards),
   `sync_error_words.test.js` (devices at another version in plain words),
   and in the frontend `starter_choose`, `starter_registry`, `starter_sw`,
-  `starter_page`, `starter_page_storage`, `UpdateCard`, `ScreenGuard`,
-  `join_failed` and `restart_ask`.
+  `starter_page`, `starter_page_storage`, `engine_migrate_from`,
+  `engine_worker_lock`, `UpdateCard`, `ScreenGuard`, `join_failed` and
+  `restart_ask`.
   The two-build headless-browser scenarios run outside the repository
   ([skrynia-testing.md](skrynia-testing.md)).
