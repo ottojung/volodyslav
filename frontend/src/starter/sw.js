@@ -21,6 +21,8 @@
     const STARTER_FILES = { "__STARTER_FILES__": "" };
     const STARTER_CACHE = "vy-starter-" + "__STARTER_HASH__";
     const ENGINE_ANSWER_MILLIS = 30000;
+    /** The Web Lock the tab that runs the engine holds (`lock.js`). */
+    const ENGINE_LOCK = "volodyslav-engine";
 
     /** @param {ArrayBuffer} bytes @returns {Promise<string>} */
     const sha256Hex = async (bytes) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -50,13 +52,20 @@
     const isServiceWorker = (scope) => typeof scope === "object" && scope !== null && "registration" in scope && "skipWaiting" in scope;
 
     /**
+     * The tab that runs the engine: the one that holds the engine's Web Lock (`lock.js`),
+     * whichever tab or frame the request came from; only where the browser does not say
+     * who holds it, the tab the request came from, else the first tab.
      * @param {ServiceWorkerGlobalScope} worker
      * @param {string} clientId
      * @returns {Promise<Client | undefined>}
      */
     const engineClient = async (worker, clientId) => {
-        const own = clientId === "" ? undefined : await worker.clients.get(clientId);
-        if (own !== undefined) return own;
+        const locks = await worker.navigator?.locks?.query?.().catch(() => undefined);
+        const holder = locks?.held?.find((lock) => lock.name === ENGINE_LOCK)?.clientId;
+        for (const id of [holder, clientId]) {
+            const client = id === undefined || id === "" ? undefined : await worker.clients.get(id);
+            if (client !== undefined) return client;
+        }
         const windows = await worker.clients.matchAll({ type: "window" });
         return windows[0];
     };

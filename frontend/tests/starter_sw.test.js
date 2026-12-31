@@ -86,8 +86,14 @@ function sandbox(how = {}) {
             constructor(url, init = {}) { this.url = url; this.cache = init.cache; }
         },
         Response: FakeResponse,
-        // jsdom has none; no test here asks a tab for an answer.
-        MessageChannel: class FakeChannel {},
+        // jsdom has none: what the far port is sent reaches the near port's handler.
+        MessageChannel: class FakeChannel {
+            constructor() {
+                /** @type {{ onmessage: ((event: { data: unknown }) => void) | null }} */
+                this.port1 = { onmessage: null };
+                this.port2 = { postMessage: (/** @type {unknown} */ data) => { this.port1.onmessage?.({ data }); } };
+            }
+        },
         setTimeout,
         clearTimeout,
         Uint8Array,
@@ -172,6 +178,28 @@ describe("the starter's service worker", () => {
         expect([...stores.keys()].sort()).toEqual(["vy-build-v1", "vy-build-v2", "vy-registry", "vy-starter-new"]);
         expect(scope.skipWaiting).toHaveBeenCalled();
         expect(scope.clients.claim).toHaveBeenCalled();
+    });
+
+    test("an element's request under api/ is answered by the tab that holds the engine's lock, not the first tab", async () => {
+        const { scope, handlers } = sandbox();
+        const asked = [];
+        /** @param {string} id @param {boolean} runsEngine */
+        const tab = (id, runsEngine) => ({
+            id,
+            postMessage: (/** @type {unknown} */ _message, /** @type {Array<*>} */ [port]) => {
+                asked.push(id);
+                if (runsEngine) port.postMessage({ ok: true, status: 200, body: new Uint8Array([1, 2, 3]), headers: { "content-type": "image/jpeg" } });
+            },
+        });
+        /** @type {Record<string, *>} */
+        const tabs = { "tab-elsewhere": tab("tab-elsewhere", false), "tab-engine": tab("tab-engine", true) };
+        scope.clients.get = async (/** @type {string} */ id) => tabs[id];
+        scope.clients.matchAll = async () => [tabs["tab-elsewhere"], tabs["tab-engine"]];
+        scope.navigator = { locks: { query: async () => ({ held: [{ name: "volodyslav-engine", mode: "exclusive", clientId: "tab-engine" }], pending: [] }) } };
+        const answer = await fetchEvent(handlers.fetch, { url: SCOPE + "api/assets/x.jpg" });
+        expect(asked).toEqual(["tab-engine"]);
+        expect(answer.status).toBe(200);
+        expect(answer.headers.get("content-type")).toBe("image/jpeg");
     });
 
     test("with no tab running the engine, an element's request under api/ goes to the network", async () => {
