@@ -243,12 +243,36 @@ async function holdsChecked(cache, url, hash) {
 }
 
 /**
+ * The file `file` with the bytes `hash` names, as another build's cache here holds it
+ * under its own folder, kept as `fetchChecked` keeps a file; `undefined` when none does.
+ * @param {CacheStorage} caches
+ * @param {URL} root
+ * @param {string} version - The build the file is wanted for, whose own cache is not looked in.
+ * @param {string} file
+ * @param {string} hash
+ * @returns {Promise<Response | undefined>}
+ */
+async function sameFileHere(caches, root, version, file, hash) {
+    for (const name of await caches.keys()) {
+        if (!name.startsWith(BUILD_CACHE_PREFIX) || name === buildCacheName(version)) continue;
+        const cached = await caches.match(buildFileUrl(root, name.slice(BUILD_CACHE_PREFIX.length), file), { cacheName: name });
+        if (cached === undefined) continue;
+        const bytes = await cached.arrayBuffer();
+        if ((await sha256Hex(bytes)) === hash) return new Response(bytes, { status: cached.status, headers: contentTypeOf(cached) });
+    }
+    return undefined;
+}
+
+/**
  * Make the build's cache whole and checked: every file it lacks, or holds with other
  * bytes than its `build.json` gives (a file another build of the same name left, a file
  * damaged in the cache, or one the service worker filled in from the network), is
- * fetched; then its `build.json`. A file held with other bytes is deleted first, so
- * fetching it reaches vau.place: the service worker answers a build's file from that
- * build's cache first (`sw.js`). A cache already whole and checked is not written to.
+ * taken from another build here that holds the same file with those bytes, as most
+ * files of two builds are, or else fetched; then its `build.json`. So no file a build or
+ * a half download here already has is fetched again for a newer release. A file held
+ * with other bytes is deleted first, so fetching it reaches vau.place: the service
+ * worker answers a build's file from that build's cache first (`sw.js`). A cache already
+ * whole and checked is not written to.
  * @param {CacheStorage} caches
  * @param {typeof fetch} fetcher
  * @param {URL} root
@@ -262,7 +286,7 @@ export async function download(caches, fetcher, root, manifest) {
         const hash = manifest.hashes[file] ?? "";
         if (await holdsChecked(cache, url, hash)) continue;
         await cache.delete(url);
-        await cache.put(url, await fetchChecked(fetcher, url, hash));
+        await cache.put(url, (await sameFileHere(caches, root, manifest.version, file, hash)) ?? await fetchChecked(fetcher, url, hash));
         fetched = true;
     }
     const manifestUrl = buildFileUrl(root, manifest.version, "build.json");

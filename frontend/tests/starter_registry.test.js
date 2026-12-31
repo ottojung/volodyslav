@@ -311,6 +311,24 @@ describe("a look for updates", () => {
         expect(await caches.stores.get(buildCacheName(live.version))?.get(main)?.text()).toBe("code of " + main);
     });
 
+    test("a new release takes the files it shares with the builds and half downloads here from them, fetching only the rest", async () => {
+        const caches = fakeCaches();
+        // Only the engine worker differs between builds, as the name of every other file is its content's.
+        const bodyOf = (/** @type {string} */ url) => (url.endsWith("engine-worker.js") ? "engine of " + url : "code of " + url.split("/").pop());
+        const at = (/** @type {string} */ version) => hashed({ ...MANIFEST, version }, bodyOf);
+        const network = (/** @type {string} */ url) => (url.endsWith("/a/volodyslav/build.json") ? new FakeResponse(JSON.stringify(at("v0.1.0-9-gbbbbbbb"))) : new FakeResponse(bodyOf(url)));
+        await download(caches, network, ROOT, at("v0.1.0-5-gaaaaaaa"));
+        // A half download of a release the newest takes the place of.
+        await (await caches.open(buildCacheName("v0.1.0-7-gaaaaaaa"))).put(buildFileUrl(ROOT, "v0.1.0-7-gaaaaaaa", "assets/x-1.js"), new FakeResponse(bodyOf("assets/x-1.js")));
+        const fetched = [];
+        const state = { registry: { ...emptyRegistry(), live: "v0.1.0-5-gaaaaaaa", next: "v0.1.0-7-gaaaaaaa" } };
+        await writeRegistry(caches, ROOT, state.registry);
+        await lookForUpdates(caches, async (/** @type {string} */ url) => { fetched.push(url); return network(url); }, ROOT, state, { prune: true });
+        expect(fetched).toEqual([new URL("build.json", ROOT).href, buildFileUrl(ROOT, "v0.1.0-9-gbbbbbbb", "engine-worker.js")]);
+        expect(await completeBuilds(caches, ROOT)).toEqual(["v0.1.0-9-gbbbbbbb", "v0.1.0-5-gaaaaaaa"]);
+        expect(await caches.stores.get(buildCacheName("v0.1.0-9-gbbbbbbb"))?.get(buildFileUrl(ROOT, "v0.1.0-9-gbbbbbbb", "main-1.js"))?.text()).toBe("code of main-1.js");
+    });
+
     test("a release whose name is not ordered after the data's is not downloaded, and is named as refused", async () => {
         const caches = fakeCaches();
         const final = hashed({ ...MANIFEST, version: "v0.3.1", files: [] });
