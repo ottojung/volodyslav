@@ -22,6 +22,7 @@ import entry from "../../../backend/src/entry.js";
 import express from "../../../backend/src/browser/shims/express.js";
 import engineOpen from "../../../backend/src/browser/engine_open.js";
 import storageFull from "../../../backend/src/storage_full.js";
+import { migrateFromOf } from "./migrate_from.js";
 
 /** How often the browser synchronizes while open (decision D8). */
 const SYNC_INTERVAL_MS = 60 * 1000;
@@ -186,8 +187,9 @@ async function storageReport(schedule) {
 
 /**
  * Open the host and decide whether this build may open the database: only at its own
- * version, or by a migration from a version in `migrateFrom`
- * (`backend/src/browser/engine_open.js`). The timers start only once it opened.
+ * version, or by a migration from a version in `migrateFrom` that its own version is
+ * provably newer than (`migrate_from.js`, `backend/src/browser/engine_open.js`). The
+ * timers start only once it opened.
  * @param {Record<string, string>} environment
  * @param {unknown} migrateFrom - The versions the starter lets it migrate from.
  */
@@ -199,7 +201,7 @@ async function openEngine(environment, migrateFrom) {
     if (opened === undefined) {
         const answer = await engineOpen.openOrStay(capabilities, {
             own,
-            migrateFrom: Array.isArray(migrateFrom) ? migrateFrom.filter((version) => typeof version === "string") : [],
+            migrateFrom: migrateFromOf(migrateFrom, own),
             wait: (millis) => new Promise((resolve) => { setTimeout(resolve, millis); }),
             beforeOpen: engine.prepare,
         });
