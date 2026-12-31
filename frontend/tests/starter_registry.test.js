@@ -5,6 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { ReadableStream } from "node:stream/web";
 import { CONTRACTS, buildCacheName, buildFileUrl, completeBuilds, download, downloadNewest, fetchBuildManifest, isComplete, lookForUpdates, parseManifest, prune, readRegistry, registryFromBuilds, writeRegistry } from "../src/starter/registry.js";
 import { emptyRegistry } from "../src/starter/choose.js";
 
@@ -18,16 +19,61 @@ class FakeHeaders {
 
 /** A minimal `Response`: jsdom has none. */
 class FakeResponse {
-    /** @param {string | null | ArrayBuffer} body @param {{ status?: number, headers?: Record<string, string> }} [init] */
+    /** @param {string | null | ArrayBuffer | ReadableStream} body @param {{ status?: number, headers?: Record<string, string> }} [init] */
     constructor(body, init = {}) {
-        this.body = body;
+        this.given = body;
         this.status = init.status ?? 200;
         this.ok = this.status >= 200 && this.status < 300;
         this.headers = new FakeHeaders(init.headers ?? {});
     }
-    async json() { return JSON.parse(String(this.body)); }
-    async text() { return typeof this.body === "string" || this.body === null ? String(this.body) : new TextDecoder().decode(this.body); }
-    async arrayBuffer() { return typeof this.body === "string" || this.body === null ? new TextEncoder().encode(String(this.body)).buffer : this.body; }
+    /** The body as `fetch` gives it: a stream of its bytes, here in one part unless given as a stream. */
+    get body() {
+        if (this.given instanceof ReadableStream) return this.given;
+        const bytes = new Uint8Array(this.bytes());
+        return new ReadableStream({ start: (controller) => { controller.enqueue(bytes); controller.close(); } });
+    }
+    /** @returns {ArrayBuffer} */
+    bytes() { return typeof this.given === "string" || this.given === null ? new TextEncoder().encode(String(this.given)).buffer : this.given; }
+    async json() { return JSON.parse(String(this.given)); }
+    async text() { return new TextDecoder().decode(this.bytes()); }
+    async arrayBuffer() { return this.bytes(); }
+}
+
+/**
+ * A body that arrives as `text` in `parts` parts, one every `millis`, and stalls for
+ * good after `stopAfter` of them.
+ * @param {string} text @param {number} parts @param {number} millis @param {number} [stopAfter]
+ */
+function trickling(text, parts, millis, stopAfter = parts) {
+    const size = Math.ceil(text.length / parts);
+    let sent = 0;
+    return new ReadableStream({
+        pull: (controller) => new Promise((resolve) => {
+            if (sent === stopAfter) return;
+            setTimeout(() => {
+                controller.enqueue(new TextEncoder().encode(text.slice(sent * size, (sent + 1) * size)));
+                sent += 1;
+                if (sent === parts) controller.close();
+                resolve(undefined);
+            }, millis);
+        }),
+    });
+}
+
+/**
+ * Fake time run on ten seconds at a time until `promise` settles, at most `limit`.
+ * @param {Promise<unknown>} promise @param {number} limit
+ * @returns {Promise<number>} How long it ran.
+ */
+async function runUntilSettled(promise, limit) {
+    let settled = false;
+    promise.then(() => { settled = true; }, () => { settled = true; });
+    let elapsed = 0;
+    while (!settled && elapsed < limit) {
+        await jest.advanceTimersByTimeAsync(10 * 1000);
+        elapsed += 10 * 1000;
+    }
+    return elapsed;
 }
 
 
@@ -199,9 +245,49 @@ describe("a build's files", () => {
             // The hung download reaches its first fetch.
             for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
             jest.advanceTimersByTime(2 * 60 * 1000);
-            expect(String(await failed)).toContain("took longer than 120 seconds");
+            expect(String(await failed)).toContain("received nothing for 120 seconds");
             await second;
             expect(await isComplete(caches, ROOT, "v2")).toBe(true);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    test("a file whose body keeps arriving, however slowly, is fetched whole past two minutes", async () => {
+        jest.useFakeTimers();
+        try {
+            const caches = fakeCaches();
+            // Each file arrives in four parts a minute and a half apart: six minutes in all.
+            const steady = async (/** @type {string} */ url) => new FakeResponse(trickling("code of " + plain(url), 4, 90 * 1000));
+            const downloading = download(caches, steady, ROOT, MANIFEST);
+            expect(await runUntilSettled(downloading, 60 * 60 * 1000)).toBeGreaterThan(6 * 60 * 1000);
+            await downloading;
+            expect(await isComplete(caches, ROOT, "v2")).toBe(true);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    test("a file whose body stops arriving fails its download two minutes after its last part, and its fetch is ended", async () => {
+        jest.useFakeTimers();
+        try {
+            const caches = fakeCaches();
+            /** @type {Array<AbortSignal>} */
+            const signals = [];
+            // Two parts a minute and a half apart, then nothing more.
+            const stalling = async (/** @type {string} */ url, /** @type {RequestInit} */ init) => {
+                if (init.signal) signals.push(init.signal);
+                return new FakeResponse(trickling("code of " + plain(url), 4, 90 * 1000, 2));
+            };
+            const downloading = download(caches, stalling, ROOT, MANIFEST);
+            const failed = downloading.then(() => undefined, (error) => error);
+            // Past two minutes in all, it is still receiving.
+            expect(await runUntilSettled(downloading, 4 * 60 * 1000)).toBe(4 * 60 * 1000);
+            // Two minutes after its last part, it fails.
+            expect(await runUntilSettled(downloading, 2 * 60 * 1000)).toBe(60 * 1000);
+            expect(String(await failed)).toContain("received nothing for 120 seconds");
+            expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+            expect(await isComplete(caches, ROOT, "v2")).toBe(false);
         } finally {
             jest.useRealTimers();
         }

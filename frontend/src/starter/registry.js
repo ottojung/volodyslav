@@ -29,39 +29,73 @@ const BUILD_CACHE_PREFIX = "vy-build-";
 const FETCHES_PER_FILE = 2;
 
 /**
- * How long one fetch of a build's file or of a `build.json` may take, its body
- * included. One that hangs fails then, so it holds back no later download of the same
- * build, which waits for it (`download`). Two minutes let a build's largest file, a few
- * megabytes, arrive over a slow phone connection.
+ * How long a fetch of a build's file or of a `build.json` may go with nothing arriving:
+ * no answer yet, or no more of its body. One that stalls so long fails, so it holds back
+ * no later download of the same build, which waits for it (`download`); one that keeps
+ * receiving, however slowly, as a build's largest file, a few megabytes, over a slow
+ * phone connection, takes as long as it needs.
  */
-const FETCH_MILLIS = 2 * 60 * 1000;
+const STALL_MILLIS = 2 * 60 * 1000;
+
+/** @param {Array<Uint8Array>} parts @returns {ArrayBuffer} */
+function joined(parts) {
+    const bytes = new Uint8Array(parts.reduce((length, part) => length + part.byteLength, 0));
+    let at = 0;
+    for (const part of parts) {
+        bytes.set(part, at);
+        at += part.byteLength;
+    }
+    return bytes.buffer;
+}
 
 /**
- * What `read` makes of the answer to `url`, or a failure once `FETCH_MILLIS` pass. The
- * fetch is ended then too, where `fetcher` heeds the signal it is given.
- * @template T
+ * The answer to `url` with its body's bytes, or a failure once `STALL_MILLIS` pass with
+ * nothing arriving: before the answer, or between two parts of its body. The fetch is
+ * ended then too, where `fetcher` heeds the signal it is given.
  * @param {typeof fetch} fetcher
  * @param {string} url
  * @param {RequestInit} init
- * @param {(response: Response) => Promise<T>} read
- * @returns {Promise<T>}
+ * @returns {Promise<{ response: Response, bytes: ArrayBuffer }>}
  */
-async function fetchWithin(fetcher, url, init, read) {
+async function fetchWhileArriving(fetcher, url, init) {
     const controller = new AbortController();
     /** @type {ReturnType<typeof setTimeout> | undefined} */
     let timer = undefined;
+    /** @type {(error: Error) => void} */
+    let fail = () => undefined;
     /** @type {Promise<never>} */
-    const late = new Promise((_resolve, reject) => {
+    const stalled = new Promise((_resolve, reject) => { fail = reject; });
+    // Each time something arrives, the fetch has `STALL_MILLIS` again, until it is ended.
+    const waitForMore = () => {
+        clearTimeout(timer);
+        if (controller.signal.aborted) return;
         timer = setTimeout(() => {
             controller.abort();
-            reject(new Error(`Fetching ${url} took longer than ${String(FETCH_MILLIS / 1000)} seconds`));
-        }, FETCH_MILLIS);
-    });
+            fail(new Error(`Fetching ${url} received nothing for ${String(STALL_MILLIS / 1000)} seconds`));
+        }, STALL_MILLIS);
+    };
+    const receive = async () => {
+        const response = await fetcher(url, { ...init, signal: controller.signal });
+        /** @type {Array<Uint8Array>} */
+        const parts = [];
+        if (response.body !== null) {
+            const reader = response.body.getReader();
+            for (waitForMore(); !controller.signal.aborted; waitForMore()) {
+                const part = await reader.read();
+                if (part.done) break;
+                parts.push(part.value);
+            }
+            // A body still coming once the fetch is ended is let go of.
+            if (controller.signal.aborted) reader.cancel().catch(() => undefined);
+        }
+        return { response, bytes: joined(parts) };
+    };
+    waitForMore();
     try {
-        const answered = Promise.resolve(fetcher(url, { ...init, signal: controller.signal })).then(read);
-        // Once too late, the fetch's own failure, as it is ended, is no one's to hear.
-        answered.catch(() => undefined);
-        return await Promise.race([answered, late]);
+        const received = receive();
+        // Once stalled, the fetch's own failure, as it is ended, is no one's to hear.
+        received.catch(() => undefined);
+        return await Promise.race([received, stalled]);
     } finally {
         clearTimeout(timer);
     }
@@ -285,13 +319,11 @@ function contentTypeOf(response) {
  */
 async function fetchChecked(fetcher, url, hash) {
     for (let fetches = 0; fetches < FETCHES_PER_FILE; fetches += 1) {
-        const fetched = await fetchWithin(fetcher, pastCache(url), { cache: "no-store" }, async (response) => {
-            if (!response.ok) throw new Error(`Fetching ${url} answered ${String(response.status)}`);
-            // Only its type is kept: the body is the decoded bytes, so the server's length
-            // and encoding, of a gzipped answer for one, would not describe it.
-            return { status: response.status, headers: contentTypeOf(response), bytes: await response.arrayBuffer() };
-        });
-        if ((await sha256Hex(fetched.bytes)) === hash) return new Response(fetched.bytes, { status: fetched.status, headers: fetched.headers });
+        const { response, bytes } = await fetchWhileArriving(fetcher, pastCache(url), { cache: "no-store" });
+        if (!response.ok) throw new Error(`Fetching ${url} answered ${String(response.status)}`);
+        // Only its type is kept: the body is the decoded bytes, so the server's length
+        // and encoding, of a gzipped answer for one, would not describe it.
+        if ((await sha256Hex(bytes)) === hash) return new Response(bytes, { status: response.status, headers: contentTypeOf(response) });
     }
     throw new Error(`${url} does not match the hash its build.json gives it`);
 }
@@ -410,14 +442,15 @@ export async function prune(caches, keep) {
 
 /**
  * A `build.json` from vau.place, past the HTTP cache, or `undefined` when there is
- * none or it cannot be read, also within `FETCH_MILLIS`.
+ * none or it cannot be read, also when its fetch stalls (`STALL_MILLIS`).
  * @param {typeof fetch} fetcher
  * @param {string} url
  * @returns {Promise<Manifest | undefined>}
  */
 export async function fetchManifest(fetcher, url) {
     try {
-        return await fetchWithin(fetcher, url, { cache: "no-store" }, async (response) => (response.ok ? parseManifest(await response.json()) : undefined));
+        const { response, bytes } = await fetchWhileArriving(fetcher, url, { cache: "no-store" });
+        return response.ok ? parseManifest(JSON.parse(new TextDecoder().decode(bytes))) : undefined;
     } catch {
         return undefined;
     }

@@ -5,6 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { ReadableStream } from "node:stream/web";
 import { announce } from "../src/starter/contract.js";
 import { buildFileUrl, writeRegistry } from "../src/starter/registry.js";
 
@@ -17,10 +18,17 @@ const realSetTimeout = globalThis.setTimeout;
 /** A minimal `Response`: jsdom has none. */
 class FakeResponse {
     /** @param {string | null | ArrayBuffer} body @param {{ status?: number }} [init] */
-    constructor(body, init = {}) { this.body = body; this.status = init.status ?? 200; this.ok = this.status < 300; this.headers = { get: () => null }; }
-    async text() { return typeof this.body === "string" || this.body === null ? String(this.body) : Buffer.from(this.body).toString("utf8"); }
+    constructor(body, init = {}) { this.given = body; this.status = init.status ?? 200; this.ok = this.status < 300; this.headers = { get: () => null }; }
+    /** The body as `fetch` gives it: a stream of its bytes, in one part. */
+    get body() {
+        const bytes = new Uint8Array(this.bytes());
+        return new ReadableStream({ start: (controller) => { controller.enqueue(bytes); controller.close(); } });
+    }
+    /** @returns {ArrayBuffer} */
+    bytes() { return typeof this.given === "string" || this.given === null ? new TextEncoder().encode(String(this.given)).buffer : this.given; }
+    async text() { return Buffer.from(this.bytes()).toString("utf8"); }
     async json() { return JSON.parse(await this.text()); }
-    async arrayBuffer() { return typeof this.body === "string" || this.body === null ? new TextEncoder().encode(String(this.body)).buffer : this.body; }
+    async arrayBuffer() { return this.bytes(); }
 }
 
 /** The platform's SHA-256, which jsdom lacks. */
