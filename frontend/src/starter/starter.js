@@ -228,9 +228,11 @@ async function waitForLook(looking) {
 /**
  * Look for a new release now and hourly. When nothing could start, say why, with a
  * button that starts again and tries a downloaded update whatever its last try said;
- * pressed while a look runs, it waits for that look, so a fix being downloaded is the
- * one tried. A download is offered as the fix only when this start did not try it, so
- * a build that just failed is never named as what comes next.
+ * pressed, it starts a fresh look, after any that runs, and waits for it, so a fix
+ * being downloaded, or one vau.place has once the browser is back online, is the one
+ * tried. Looks run one after the other. A download is offered as the fix only when
+ * this start did not try it, so a build that just failed is never named as what comes
+ * next.
  * @param {HTMLElement} element
  * @param {URL} root
  * @param {{ registry: Registry, refused?: string }} state
@@ -241,9 +243,9 @@ function keepLooking(element, root, state, how) {
     const { failure } = how;
     let looking = Promise.resolve();
     let first = how.early;
-    let busy = false;
     const again = () => {
-        if (busy && failure !== undefined) show(element, [...failure, WORDS.looking]);
+        if (failure !== undefined) show(element, [...failure, WORDS.looking]);
+        look();
         waitForLook(looking).then(() => retryUpdate(state, root)).catch(() => globalThis.location.reload());
     };
     /** @param {Array<string>} [extra] */
@@ -263,18 +265,18 @@ function keepLooking(element, root, state, how) {
         else if (failure !== WORDS.storageFullStart) say([WORDS.noRoomForFix]);
     };
     const look = () => {
-        busy = true;
         // Where nothing could start, or the screens did not load, the live build's files
         // are checked again, so a file damaged in its cache is fetched before "Try again";
         // and at most once a day otherwise, so is one that stops nothing at the start, as
         // a style sheet or a chunk loaded later does (`recheckDue`).
-        looking = first.then(() => {
+        const after = first;
+        looking = looking.then(() => after).then(() => {
             const at = nowMillis();
             const recheck = failure !== undefined || recheckDue(state.registry, at);
             return lookForUpdates(caches, fetch, root, state, { prune: how.prune, recheck, nowMillis: at });
         })
             .then(() => say(), noRoom)
-            .finally(() => { busy = false; });
+            .catch(() => undefined);
         first = Promise.resolve();
     };
     look();

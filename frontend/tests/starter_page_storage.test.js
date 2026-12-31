@@ -134,6 +134,21 @@ describe("the starter page", () => {
         expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: A, next: C, retry: true });
     });
 
+    test("Try again pressed once the browser is back online: it looks again first, so one press brings the data's build", async () => {
+        // Offline: the data's build is neither here nor can be fetched, and the page's look fails.
+        const setup = { registry: { ...emptyRegistry(), live: A }, answers: { [A]: OPEN }, newest: undefined, served: [] };
+        const page = await startPage(setup);
+        expect(page.text()).toContain(`last opened by Volodyslav ${A}`);
+        expect(buildCaches(page.caches)).toEqual([]);
+        // Online again.
+        setup.newest = A;
+        setup.served.push(A);
+        [...document.querySelectorAll("button")].find((button) => button.textContent === "Try again")?.click();
+        await settle();
+        expect(buildCaches(page.caches)).toEqual(["vy-build-" + A]);
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: A, retry: true });
+    });
+
     test("the screens failing while the storage is too full for the fix: the page says so, with Try again", async () => {
         const quota = { full: false };
         const fills = () => { quota.full = true; return OPEN(); };

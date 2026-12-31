@@ -613,9 +613,12 @@ The details follow.
      with "Try again", which starts afresh and tries a
      downloaded update whatever its last try said; the page names a
      download as what is tried next only when this start did not try it,
-     so a build that just failed is never offered as the fix. Pressed while
-     a look for updates runs, it says so and waits for that look, at most a minute, so
-     a fix being downloaded is the one tried. So a fixed release still
+     so a build that just failed is never offered as the fix. Pressed, it
+     says that it looks for a new version, starts a fresh look for updates,
+     after any that runs (looks run one after the other), and waits for it,
+     at most a minute, so a fix being downloaded, or one vau.place has once
+     a browser that was offline is back online, is the one tried with one
+     press. So a fixed release still
      arrives. A live build that can't be made whole doesn't hold back the
      newest one. It takes as `next` only a version whose name proves it
      newer than `live`, the version the data is at (`mayBeNext` in
@@ -766,8 +769,8 @@ The details follow.
   every page that says nothing could start does (step 5), checking the
   live build's files again, so the data's build is fetched as soon as
   vau.place has it and a newer release is downloaded meanwhile; its "Try
-  again" waits for that look and tries a downloaded update whatever its
-  last try said. Only then the reset
+  again" starts a fresh look, waits for it, and tries a downloaded update
+  whatever its last try said. Only then the reset
   steps (a restore link from another owner device), saying plainly that
   clearing this site's data deletes every entry saved in this browser that
   has not reached vau.place yet. It never opens the data with another
