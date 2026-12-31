@@ -23,6 +23,7 @@ import express from "../../../backend/src/browser/shims/express.js";
 import engineOpen from "../../../backend/src/browser/engine_open.js";
 import storageFull from "../../../backend/src/storage_full.js";
 import { migrateFromOf } from "./migrate_from.js";
+import { holdWorkerLock } from "./worker_lock.js";
 
 /** How often the browser synchronizes while open (decision D8). */
 const SYNC_INTERVAL_MS = 60 * 1000;
@@ -55,6 +56,13 @@ let opened;
 let away = false;
 /** This build's own version, a constant of the build (`version.js`). */
 const OWN = globalThis.VOLODYSLAV_BUILD?.version ?? "";
+/**
+ * Settles once this worker holds the engine workers' Web Lock, which it keeps for its
+ * whole life (`worker_lock.js`); nothing is opened before.
+ */
+const holding = holdWorkerLock(globalThis.navigator?.locks);
+// A browser without Web Locks in a worker fails the open, which awaits this.
+holding.catch(() => undefined);
 
 /**
  * @param {Record<string, string>} environment
@@ -189,11 +197,13 @@ async function storageReport(schedule) {
  * Open the host and decide whether this build may open the database: only at its own
  * version, or by a migration from a version in `migrateFrom` that its own version is
  * provably newer than (`migrate_from.js`, `backend/src/browser/engine_open.js`). The
- * timers start only once it opened.
+ * timers start only once it opened. It waits for the engine workers' lock first, so the
+ * worker of another page or another try that may still be at work has ended.
  * @param {Record<string, string>} environment
  * @param {unknown} migrateFrom - The versions the starter lets it migrate from.
  */
 async function openEngine(environment, migrateFrom) {
+    await holding;
     hosting ??= open(environment);
     const engine = await hosting;
     const { capabilities, schedule } = engine;
