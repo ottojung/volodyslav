@@ -1,4 +1,6 @@
 import React, { useState } from "react";
+import { joinRefusalOf } from "./engine/bridge.js";
+import { joinFailureWords } from "./JoinFailed.jsx";
 
 /**
  * What a browser build shows where this browser holds no diary
@@ -18,21 +20,30 @@ export const NO_DIARY_WORDS = [
     "To start here, open the invitation link for this device. To load your diary into this browser again when its data was deleted: on another of your owner devices, open the Devices page, and under “Add a device” name this browser and choose under “Continues” this browser, whose data was lost. Press “Make restore link”, then open that link here, or paste it below.",
 ];
 
+/** What is said while no link failed. @type {Array<string>} */
+const NO_PROBLEM = [];
+
 /**
  * @param {{ join: (link: string) => Promise<void>, onJoined: () => void }} props
  * @returns {React.JSX.Element}
  */
 export function NoDiaryHere({ join, onJoined }) {
     const [link, setLink] = useState("");
-    const [problem, setProblem] = useState("");
+    const [problem, setProblem] = useState(NO_PROBLEM);
     const [busy, setBusy] = useState(false);
     const open = async () => {
         setBusy(true);
-        setProblem("");
-        const failed = await join(link.trim()).then(() => undefined, (error) => String(error));
+        setProblem(NO_PROBLEM);
+        const failed = await join(link.trim()).then(() => undefined, (/** @type {unknown} */ error) => error);
         setBusy(false);
-        if (failed === undefined) onJoined();
-        else setProblem(failed);
+        if (failed === undefined) {
+            onJoined();
+            return;
+        }
+        // Why, in plain words (`JoinFailed.jsx`); the link stays in the field to open again.
+        const name = failed instanceof Error ? failed.name : "";
+        const message = failed instanceof Error ? failed.message : String(failed);
+        setProblem(joinFailureWords(joinRefusalOf(failed), name, message).words);
     };
     return (
         <div>
@@ -41,7 +52,7 @@ export function NoDiaryHere({ join, onJoined }) {
             <input id="join-link" value={link} onChange={(event) => setLink(event.target.value)} />
             <button type="button" onClick={() => { void open(); }} disabled={busy || link.trim() === ""}>Open the link</button>
             {busy && <p>Opening the link and loading your diary from vau.place…</p>}
-            {problem !== "" && <p role="alert">{problem}</p>}
+            {problem.length > 0 && <div role="alert">{problem.map((text) => <p key={text}>{text}</p>)}</div>}
         </div>
     );
 }

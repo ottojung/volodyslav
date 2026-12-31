@@ -56,6 +56,32 @@ function environment() {
  */
 
 /**
+ * An engine's refusal as the page gets it: the worker's error with its name, and why a
+ * link was not opened, when it was a join (`worker.js`, `joinRefusalOf`).
+ */
+class EngineError extends Error {
+    /**
+     * @param {string} message
+     * @param {string} name
+     * @param {string} reason
+     */
+    constructor(message, name, reason) {
+        super(message);
+        if (name !== "") this.name = name;
+        this.reason = reason;
+    }
+}
+
+/**
+ * Why a link was not opened, as the engine said it; `""` when it did not say.
+ * @param {unknown} error
+ * @returns {string}
+ */
+function joinRefusalOf(error) {
+    return error instanceof EngineError ? error.reason : "";
+}
+
+/**
  * @param {Worker} worker
  */
 function makeCaller(worker) {
@@ -77,9 +103,8 @@ function makeCaller(worker) {
             return;
         }
         // The worker's error keeps its name, so a full storage is told apart.
-        const error = new Error(event.data.error);
-        if (typeof event.data.errorName === "string" && event.data.errorName !== "") error.name = event.data.errorName;
-        entry.reject(error);
+        const name = typeof event.data.errorName === "string" ? event.data.errorName : "";
+        entry.reject(new EngineError(event.data.error, name, typeof event.data.reason === "string" ? event.data.reason : ""));
     });
     /**
      * @param {Record<string, unknown>} message
@@ -189,4 +214,4 @@ function installEngine(call) {
     globalThis.addEventListener?.("pagehide", () => { call({ type: "write-out-access-times" }).catch(() => undefined); });
 }
 
-export { engineCall, environment, installEngine, makeCaller };
+export { engineCall, environment, installEngine, joinRefusalOf, makeCaller };

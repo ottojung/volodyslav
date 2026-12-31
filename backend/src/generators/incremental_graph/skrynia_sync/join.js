@@ -26,11 +26,21 @@ const { isSkryniaTransportSelected, makeClient, openTransportStore, transportSto
  * }} JoinCapabilities
  */
 
+/**
+ * Why a link was not opened, for the page to say in plain words: this installation has
+ * joined already, the link has expired, or another installation opened it first.
+ * @typedef {'already-joined' | 'expired' | 'used'} JoinRefusal
+ */
+
 class JoinError extends Error {
-    /** @param {string} message */
-    constructor(message) {
+    /**
+     * @param {JoinRefusal} reason
+     * @param {string} message
+     */
+    constructor(reason, message) {
         super(message);
         this.name = 'JoinError';
+        this.reason = reason;
     }
 }
 
@@ -58,7 +68,7 @@ async function refuseIfJoined(capabilities) {
     } finally {
         await store.close();
     }
-    if (joined) throw new JoinError('this installation has already joined a Volodyslav folder');
+    if (joined) throw new JoinError('already-joined', 'this installation has already joined a Volodyslav folder');
     await capabilities.deleter.deleteDirectory(transportStorePath(capabilities));
 }
 
@@ -103,7 +113,7 @@ async function joinWithInvitationLink(capabilities, link) {
     });
     const invitation = await skrynia.readInvitation(reader, parsed.secret);
     if (capabilities.datetime.now().toISOString() > invitation.expires) {
-        throw new JoinError('this invitation link has expired');
+        throw new JoinError('expired', 'this invitation link has expired');
     }
     /** @type {import('../../../skrynia').TransportSettings} */
     const settings = {
@@ -124,7 +134,7 @@ async function joinWithInvitationLink(capabilities, link) {
     const client = makeClient(capabilities, settings);
     try {
         await client.head(skrynia.registrationKey(settings.root, settings.device));
-        throw new JoinError('this invitation link was already used by another installation');
+        throw new JoinError('used', 'this invitation link was already used by another installation');
     } catch (error) {
         if (!skrynia.isRefusal(error, 'object_not_found')) throw error;
     }

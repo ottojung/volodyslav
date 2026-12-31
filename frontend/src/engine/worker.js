@@ -214,6 +214,18 @@ async function openEngine(environment, migrateFrom) {
 }
 
 /**
+ * Why a link was not opened, for the page to say in plain words (`JoinFailed.jsx`):
+ * vau.place out of reach, or the join's own refusal (`skrynia_sync/join.js`); `""` for
+ * any other failure.
+ * @param {unknown} error
+ * @returns {string}
+ */
+function joinRefusalOf(error) {
+    if (generators.skryniaSync.isJoinError(error)) return error.reason;
+    return generators.skryniaSync.isUnreachableError(error) ? "unreachable" : "";
+}
+
+/**
  * @param {MessageEvent} event
  */
 async function onMessage(event) {
@@ -281,7 +293,8 @@ async function onMessage(event) {
         // when it is only the cause of the error (`storage_full.js`).
         const name = storageFull.isStorageFullError(error) ? "QuotaExceededError" : error instanceof Error ? error.name : "";
         const message = error instanceof Error ? error.message : String(error);
-        self.postMessage({ id, ok: false, error: message === "" ? name : message, errorName: name });
+        const reason = type === "join" ? joinRefusalOf(error) : "";
+        self.postMessage({ id, ok: false, error: message === "" ? name : message, errorName: name, reason });
     }
 }
 

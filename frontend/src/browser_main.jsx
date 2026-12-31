@@ -3,10 +3,11 @@ import ReactDOM from 'react-dom/client';
 import { AppRoutes } from './AppRoutes.jsx';
 import { ScreenGuard } from './ScreenGuard.jsx';
 import { announce } from './starter/contract.js';
-import { installEngine } from './engine/bridge.js';
+import { installEngine, joinRefusalOf } from './engine/bridge.js';
 import { linkStarter } from './engine/starter_link.js';
 import { markJoinedBeforeRestart, markJoinedNow } from './engine/joined_now.js';
 import { NoDiaryHere } from './NoDiaryHere.jsx';
+import { JoinFailed } from './JoinFailed.jsx';
 
 /**
  * The entry of a browser build that shows its screens (contract 1,
@@ -48,9 +49,13 @@ async function mount(root, engine, starter) {
     linkStarter(starter);
     const screen = ReactDOM.createRoot(root);
     const showApp = () => { screen.render(<ScreenGuard><AppRoutes /></ScreenGuard>); };
+    // A link stays in the address until it has opened, so a join that fails, or a tab
+    // closed during it, can open it again.
+    const dropLink = () => { globalThis.history.replaceState(null, '', globalThis.location.pathname + globalThis.location.search); };
     /** @param {string} link */
     const join = async (link) => {
         const answer = await call({ type: 'join', link });
+        dropLink();
         if (answer.restart === true) {
             // The link brought data at another version than this build's: the starter
             // starts again and opens the build of that data or runs the update, so this
@@ -66,11 +71,23 @@ async function mount(root, engine, starter) {
     const hash = globalThis.location.hash;
     if (hash.includes('k=')) {
         const link = globalThis.location.href;
-        globalThis.history.replaceState(null, '', globalThis.location.pathname + globalThis.location.search);
-        screen.render(<p>{OPENING_LINK}</p>);
-        const message = await join(link).then(() => null, (error) => String(error));
-        if (message === null) showApp();
-        else screen.render(<p>{message}</p>);
+        const attempt = async () => {
+            screen.render(<p>{OPENING_LINK}</p>);
+            const failure = await join(link).then(() => undefined, (/** @type {unknown} */ error) => error);
+            if (failure === undefined) {
+                showApp();
+                return;
+            }
+            // Why, in plain words, with a way on (`JoinFailed.jsx`).
+            screen.render(<JoinFailed
+                reason={joinRefusalOf(failure)}
+                name={failure instanceof Error ? failure.name : ''}
+                message={failure instanceof Error ? failure.message : String(failure)}
+                onRetry={() => { void attempt(); }}
+                onOpen={() => { dropLink(); showApp(); }}
+            />);
+        };
+        await attempt();
         return;
     }
     if (joined) showApp();
