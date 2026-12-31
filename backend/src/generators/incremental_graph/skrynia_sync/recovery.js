@@ -16,7 +16,8 @@
  *
  * The version the old folder's data is at is read first (`restoreLinkVersion`), so a
  * browser build of another version leaves the restore to that version's build, which
- * computes the restored database with its own code (`version_gate.js`).
+ * computes the restored database with its own code; where that build can't be had, no
+ * browser restores the data, which stays on vau.place (`version_gate.js`).
  */
 
 const skrynia = require('../../../skrynia');

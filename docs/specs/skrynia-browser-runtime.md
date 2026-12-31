@@ -330,9 +330,9 @@ Only when the data's build is neither here nor on vau.place does nothing
 open, and the page says so. Nothing saved is ever lost on any of these
 paths. The same holds for data that arrives after a build opened, as a
 restore link's does: only the build of its version restores it, and the
-starter opens that build and later runs the update, or, where that build is
-neither here nor on vau.place, a build whose name proves it newer restores
-it and migrates it as the update ("A join or a restore link", below).
+starter opens that build and later runs the update; where that build is
+neither here nor on vau.place, nothing opens, nothing is written, and the
+data stays on vau.place ("A join or a restore link", below).
 The switch comes before the new build has shown that it can open its
 screens: its engine migrates and opens, and only then are its screens
 loaded. If a release's screens fail after its switch, the data stays at the
@@ -361,7 +361,7 @@ tried, as none opens the data at that version.
 | absent | none whole | any | online, the newest release crashes | nothing: no engine could say the stored version and no whole build here could; plain words with "Try again", never offering the broken release as the fix; the next release that starts opens the data's build |
 | any | any | none, joined with a restore link whose data is at another version | online | that version's build, which restores the data with its own code; the build that joined restores and writes nothing; the update from that version at a later start |
 | any | any | none, joined with a restore link whose data is at another version | offline | the newest build opens and writes nothing; the restore waits, and is refused at another version once vau.place answers, which starts again as above; a save meanwhile answers 503 in plain words, and what was typed stays |
-| any | any | none, joined with a restore link whose data is at a version whose build is neither here nor on vau.place | online | the build that answered, if its name proves it newer, restores the data and migrates it as the update, tried at every start until it goes through; else nothing is written, and plain words say that the link's data is at a version this browser can't open, with "Try again" for a browser offline, and that clearing this site's data loses nothing here before a new invitation link |
+| any | any | none, joined with a restore link whose data is at a version whose build is neither here nor on vau.place | any | nothing, whatever the order of that version: nothing is written, the data stays on vau.place, and plain words say that the link's data is at a version this browser can't open, with "Try again" for a browser offline, and that clearing this site's data loses nothing here before a plain invitation link |
 | present | next whole, a file of it changed since (bytes not its hash's) | live | any | the file is fetched again before next is tried; if it can't be, live |
 | present | next whole, published again with other bytes | live | online | the next look fetches again each file that doesn't match the new `build.json` |
 | any | live whole, a file of it damaged in its cache | live | online | its screens or entry fail to load: plain words with "Try again"; the look that page starts checks every file of live and fetches again what doesn't match, so "Try again" opens it |
@@ -715,22 +715,25 @@ The details follow.
   fetched from vau.place, which restores the data; a newer build then
   updates it as at any start. Where that version's build is neither here
   nor on vau.place (a lost device that ran Node, a dev build, any version
-  never published), the build that answered, if its name proves it newer
-  than the link's data (`isOlder`), is asked to migrate from that version
-  (`linkUpdate` in `choose.js`): it restores the data, which
-  `refuseBrowserRestoreAtOtherVersion` then lets through, and migrates it
-  as an ordinary update, in the inactive replica with one switch. As
-  nothing is stored here yet there is nothing else to open, so it is tried
-  at every start until it goes through. Otherwise, a link's data of a newer
-  version or of no known order, the start stops before anything is
-  written, and the page says that the restore link's data is at a version
-  this browser can't open, as its app files are neither here nor could be
-  fetched from vau.place, that nothing was opened or changed, to press Try
-  again once online if this browser is offline, and else that this
-  browser holds no entries yet, so clearing this site's data loses nothing,
-  and then to open a new invitation link made on an owner device
-  (`linkMissingWords` in `page.js`; the join's store stays until the site's
-  data is cleared, as a joined browser refuses another link). A restore
+  never published), no build restores the data, whatever the order of that
+  version: `isOlder` gives a real order only for published browser
+  releases, as the release step publishes only descendants, so a version
+  that is not one is not proven to come before any build, and a migration
+  from it could move data to code that does not know what that version
+  changed. No engine restores a link's data at another version, whatever
+  it is asked to migrate from (`refuseBrowserRestoreAtOtherVersion`), and
+  the starter asks none to (`choiceAfter` in `choose.js`). The start stops
+  before anything is written, and the page says that the restore link's
+  data is at a version this browser can't open, as its app files are
+  neither here nor could be fetched from vau.place, that nothing was opened
+  or changed and the data stays on vau.place, to press Try again once
+  online if this browser is offline or vau.place could not be reached, and
+  else that this browser holds no entries yet, so clearing this site's data
+  loses nothing, and then to open a plain invitation link (not a restore
+  link) made on an owner device (`linkMissingWords` in `page.js`; the
+  join's store stays until the site's data is cleared, as a joined browser
+  refuses another link). Once that version's build is published, Try again
+  restores the data with it. A restore
   that could not finish at the join (vau.place out
   of reach) runs at a later synchronization or request under the same
   rule; the engine then tells the page to start again
@@ -828,9 +831,9 @@ The details follow.
   `browser_restore_other_version.test.js` (a restore link's data at another
   version is not restored by the build that joined, which writes nothing;
   the open decision answers that version, whose build restores it, and the
-  update then migrates it, every entry kept; a newer build asked to migrate
-  from that version restores and migrates it; offline the open goes on and
-  the restore waits),
+  update then migrates it, every entry kept; no other build restores it,
+  even one asked to migrate from that version, and it stays on vau.place;
+  offline the open goes on and the restore waits),
   `needs_vau_place_route.test.js` (a call to vau.place that got no answer is
   a 503 in plain words),
   `skrynia_join.test.js` (a join offline or killed before its store got its

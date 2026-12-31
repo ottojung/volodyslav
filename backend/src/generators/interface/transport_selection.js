@@ -73,18 +73,16 @@ async function synchronizeThroughSelectedTransport(capabilities, options, mergeO
 /**
  * The installation recovery source of the transport this installation selected, for
  * the absent-state decision (`database-lifecycle.md` §4). A browser's restore link that
- * brings data at another version is refused before anything is read or written, unless
- * the start may migrate from that version: that version's build restores it
- * (`version_gate.js`).
+ * brings data at another version is refused before anything is read or written: that
+ * version's build restores it (`version_gate.js`).
  * @param {GeneratorsCapabilities} capabilities
  * @param {import('../incremental_graph').MergeOf} mergeOf - The running release's merge rule per node.
- * @param {ReadonlyArray<string> | undefined} migrateFrom - The versions the start may migrate from.
  */
-async function selectedInstallationRecoverySource(capabilities, mergeOf, migrateFrom) {
+async function selectedInstallationRecoverySource(capabilities, mergeOf) {
     if (!await skryniaSync.isSkryniaTransportSelected(capabilities)) {
         return gitInstallationRecoverySource(capabilities, mergeOf);
     }
-    await refuseBrowserRestoreAtOtherVersion(capabilities, migrateFrom);
+    await refuseBrowserRestoreAtOtherVersion(capabilities);
     return skryniaSync.skryniaInstallationRecoverySource(capabilities, mergeOf);
 }
 

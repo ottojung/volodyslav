@@ -60,19 +60,21 @@ async function refuseUnaskedBrowserMigration(capabilities, database, migrateFrom
 
 /**
  * Refuse, in a browser, to restore a restore link's data at another version than this
- * build's, before anything is written, unless `migrateFrom` names that version: the
- * starter then opens the build of that version (`backend/src/browser/engine_open.js`),
- * or, where that build can't be had and this one is newer, asks this one to restore the
- * data and migrate it as the update. A Node installation reads nothing here.
+ * build's, before anything is written: the starter then opens the build of that version
+ * (`backend/src/browser/engine_open.js`), or, where that build can't be had, opens
+ * nothing and says so. No build restores such data to migrate it: only a published
+ * browser release is proven to come before a newer one (the release step publishes only
+ * descendants), and the data of a Node device, a dev build or an unpublished version
+ * may hold changes that this build's code does not know. A Node installation reads
+ * nothing here.
  * @param {GeneratorsCapabilities} capabilities
- * @param {ReadonlyArray<string> | undefined} migrateFrom
  */
-async function refuseBrowserRestoreAtOtherVersion(capabilities, migrateFrom) {
+async function refuseBrowserRestoreAtOtherVersion(capabilities) {
     if (capabilities.levelDatabase?.databaseKind !== "browser") return;
     const stored = await skryniaSync.restoreLinkVersion(capabilities);
     if (stored === undefined) return;
     const own = await getVersion(capabilities);
-    if (stored !== own && !(migrateFrom ?? []).includes(stored)) throw new OtherVersionError(stored, own);
+    if (stored !== own) throw new OtherVersionError(stored, own);
 }
 
 module.exports = {

@@ -293,14 +293,14 @@ describe("a start", () => {
 describe("a restore link's data at another version, with nothing stored yet", () => {
     /**
      * Engines of a browser that joined with a restore link whose data is at `at`: the
-     * build of `at` restores it; another restores it and migrates it only when asked to
-     * migrate from `at`, and otherwise stays away and names it.
+     * build of `at` restores it; another stays away and names it, whatever it is asked to
+     * migrate from.
      * @param {string} at
      * @param {Array<string>} [missing]
      */
     const linkEngines = (at, missing = []) => (/** @type {import('../src/starter/choose.js').Attempt} */ attempt) => {
         if (missing.includes(attempt.version)) return { kind: "missing", detail: "gone" };
-        if (attempt.version === at || attempt.migrateFrom.includes(at)) return { kind: "open" };
+        if (attempt.version === at) return { kind: "open" };
         return { kind: "stayed", storedVersion: at, reason: "other-version", detail: "", fromLink: true };
     };
 
@@ -311,15 +311,8 @@ describe("a restore link's data at another version, with nothing stored yet", ()
         expect(run.registry).toEqual(registry({ live: B }));
     });
 
-    test("whose version's build can't be had, is restored and migrated by the newer build that answered", () => {
-        const run = runStart(registry({ live: D }), linkEngines(B, [B]), [D]);
-        expect(run.attempts.map((a) => [a.version, a.migrateFrom, a.candidate])).toEqual([[D, [], false], [B, [], false], [D, [B], false]]);
-        expect(run.step).toEqual({ kind: "mount" });
-        expect(run.registry).toEqual(registry({ live: D }));
-    });
-
-    test("whose version's build can't be had, and is newer or of no known order: refused in plain words, nothing written", () => {
-        for (const at of [E, "milestone-3-g0000003", "v0.1.0-4-g0000004-dirty"]) {
+    test("whose version's build can't be had, older, newer or of no known order: refused in plain words, nothing migrated or written", () => {
+        for (const at of [B, E, "milestone-3-g0000003", "v0.1.0-4-g0000004-dirty"]) {
             const start = registry({ live: D });
             const run = runStart(start, linkEngines(at, [at]), [D, C]);
             expect(run.attempts.map((a) => a.version)).toEqual([D, at]);

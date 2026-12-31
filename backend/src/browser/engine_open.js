@@ -14,9 +14,8 @@
  * - any other version: it answers `stayed` and writes nothing.
  * A browser that joined with a restore link and has no database yet counts as at the
  * version of the data the link brings, when vau.place says it: that data is restored
- * by its own version's build, or, where the starter lists that version to migrate from
- * (its build is neither here nor on vau.place), by this build, which restores it and
- * migrates it as the update (`version_gate.js`).
+ * only by its own version's build, and never migrated by another, whatever the starter
+ * asks (`version_gate.js`).
  * After `stayed` the starter starts the build of the stored version instead. Only once
  * it is to open or migrate does it call `beforeOpen`, which sets up what the engine
  * keeps outside the database (its log), so an engine that stays away writes nothing
@@ -117,17 +116,17 @@ async function restoreLinkVersion(capabilities, wait) {
  */
 async function openOrStay(capabilities, options) {
     const stored = await generators.readStoredVersion(capabilities);
-    // With nothing stored yet, the data is the one a restore link brings, at the version
-    // vau.place says: its own build restores it, or this one by a migration from it.
-    const brought = stored.version === undefined ? await restoreLinkVersion(capabilities, options.wait) : undefined;
-    const fromLink = brought !== undefined && brought !== options.own;
-    const at = fromLink ? brought : stored.version;
-    const decision = openDecision(at, options.own, options.migrateFrom);
-    if (decision === "stay" && fromLink) {
-        return { status: "stayed", storedVersion: at, reason: "other-version", detail: "", fromLink: true };
+    if (stored.version === undefined) {
+        // Nothing is stored yet, so nothing is migrated: the data a restore link brings
+        // at another version is restored only by its own build.
+        const brought = await restoreLinkVersion(capabilities, options.wait);
+        if (brought !== undefined && brought !== options.own) {
+            return { status: "stayed", storedVersion: brought, reason: "other-version", detail: "", fromLink: true };
+        }
     }
+    const decision = openDecision(stored.version, options.own, options.migrateFrom);
     if (decision === "stay") {
-        return { status: "stayed", storedVersion: at, reason: "other-version", detail: "" };
+        return { status: "stayed", storedVersion: stored.version, reason: "other-version", detail: "" };
     }
     if (decision === "open") {
         await options.beforeOpen();
@@ -135,9 +134,8 @@ async function openOrStay(capabilities, options) {
     }
     // A migration of a database with dropped Journal ranges or dropped values may read
     // them back from vau.place, after most of its work; with vau.place out of reach it
-    // would fail there, so it is not started. A restore link's data is all read from
-    // vau.place anyway.
-    const mayNeedVauPlace = !fromLink && (stored.droppedJournal || await generators.holdsDroppedValue(capabilities));
+    // would fail there, so it is not started.
+    const mayNeedVauPlace = stored.droppedJournal || await generators.holdsDroppedValue(capabilities);
     if (mayNeedVauPlace && !(await vauPlaceAnswers(capabilities, options.wait))) {
         return { status: "stayed", storedVersion: stored.version, reason: "needs-vau-place", detail: "vau.place cannot be reached" };
     }
