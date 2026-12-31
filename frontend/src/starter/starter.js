@@ -132,8 +132,26 @@ function untilAborted(promise, signal) {
 }
 
 /**
+ * A signal that aborts once `first` or `second` does.
+ * @param {AbortSignal} first
+ * @param {AbortSignal | null | undefined} second
+ * @returns {AbortSignal}
+ */
+function abortedByEither(first, second) {
+    if (second === null || second === undefined) return first;
+    const controller = new AbortController();
+    const end = () => { controller.abort(); };
+    for (const signal of [first, second]) {
+        if (signal.aborted) end();
+        else signal.addEventListener("abort", end, { once: true });
+    }
+    return controller.signal;
+}
+
+/**
  * Load the build of `attempt` and start its engine; `signal` ends its download and its
- * worker before it answers.
+ * worker before it answers. Each fetch it makes is ended by `signal`, and also by the
+ * signal the registry gives it, which ends a fetch that stalls (`registry.js`).
  * @param {URL} root
  * @param {Attempt} attempt
  * @param {AbortSignal} signal
@@ -142,7 +160,7 @@ function untilAborted(promise, signal) {
 async function tryBuild(root, attempt, signal) {
     const { version } = attempt;
     /** @type {typeof fetch} */
-    const fetchUntilEnded = (input, init) => fetch(input, { ...init, signal });
+    const fetchUntilEnded = (input, init) => fetch(input, { ...init, signal: abortedByEither(signal, init?.signal) });
     // A `build.json` damaged in the build's cache is fetched again past it.
     const manifest = await fetchBuildManifest(fetchUntilEnded, root, version);
     if (manifest === undefined) {

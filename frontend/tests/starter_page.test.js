@@ -19,6 +19,18 @@ afterEach(() => {
     delete globalThis.fetch;
 });
 
+/**
+ * The signal each fetch of a file of `version`'s, past its `build.json`, was given.
+ * @param {string} version
+ * @returns {Array<AbortSignal>}
+ */
+function signalsOfFilesOf(version) {
+    return jest.mocked(globalThis.fetch).mock.calls
+        .filter(([url]) => String(url).startsWith(buildFileUrl(ROOT, version, "")) && !String(url).includes("build.json"))
+        .map(([, init]) => init?.signal)
+        .filter((signal) => signal instanceof AbortSignal);
+}
+
 describe("the starter page", () => {
     test("with an update that needs vau.place offline: the old build opens, the new one only was tried, and both stay", async () => {
         const page = await startPage({ registry: { ...emptyRegistry(), live: A, next: B }, answers: { [A]: OPEN, [B]: OFFLINE }, newest: B, served: [A, B] });
@@ -123,6 +135,20 @@ describe("the starter page", () => {
         expect(page.engines.map((e) => e.version)).toEqual([A]);
         expect(page.mounted).toEqual([A]);
         expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: A, next: B, failure: { version: B, reason: "skipped" } });
+    });
+
+    test("a fetch of the update's download that stalls is ended, also the try's own, and the live build opens", async () => {
+        const page = await startPage({
+            registry: { ...emptyRegistry(), live: A, next: B }, answers: { [A]: OPEN, [B]: OPEN }, newest: B, served: [A, B],
+            slow: { version: B, until: new Promise(() => {}) },
+            // Two minutes with nothing arriving pass at once; no Skip is offered.
+            delays: (ms) => (ms === 2 * 60 * 1000 ? 1 : ms >= 20000 ? 2 ** 31 - 1 : ms),
+        });
+        await settle();
+        expect(page.mounted).toEqual([A]);
+        const signals = signalsOfFilesOf(B);
+        expect(signals.length).toBeGreaterThan(1);
+        expect(signals.every((signal) => signal.aborted)).toBe(true);
     });
 
     test("an update skipped just as it switched the data: the old build stays away, and the new one opens", async () => {

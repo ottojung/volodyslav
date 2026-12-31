@@ -595,7 +595,9 @@ The details follow.
      its body (`STALL_MILLIS` in `registry.js`): one that hangs then fails
      its download, so it holds back no later download of that build, and
      one that keeps receiving, however slowly, as a build's largest file
-     over a slow phone connection, takes as long as it needs. Once the start is
+     over a slow phone connection, takes as long as it needs. A try's own
+     download (`tryBuild` in `starter.js`) gives each fetch a signal that
+     ends it when either that limit or "Skip for now" does. Once the start is
      done, and hourly while the app is open, it reads the root `build.json`
      (the first time after that early download), downloads a new build into
      its own cache, and records it as `next`. Every look checks all the
