@@ -168,6 +168,13 @@ Runs after publish. For each peer `D` from `list R/dev/*` (skipping self):
 One failing peer does not stop the others; every failure is reported at
 the end in one `SyncMergeAggregateError`, as with Git.
 
+**A removed device on another version is skipped.** A peer refused for its
+version whose `R/admin/<D>` is marked `removed` is logged and skipped, not
+reported: it can never publish again, so it would fail every
+synchronization for good. Its records that no device on this version holds
+never arrive. A removed peer on this version is read as before; a peer not
+marked removed still fails for its version.
+
 **A browser publishes again after it imported** (built after the test round
 of Dec 27, `republishImported` in `skrynia_sync/synchronize.js`). When some
 import changed its active replica, a browser runs the publish once more at

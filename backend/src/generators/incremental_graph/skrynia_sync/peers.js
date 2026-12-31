@@ -152,7 +152,25 @@ async function labelOf(client, settings, device) {
     }
 }
 
+/**
+ * Whether an owner device removed `device`: its `R/admin/<device>` carries the `removed`
+ * mark, which every holder of `R` can read. An object that can't be read or doesn't
+ * parse reads as not removed, so the device's failure is reported as before.
+ * @param {GrantClient} client
+ * @param {TransportSettings} settings
+ * @param {DeviceName} device
+ * @returns {Promise<boolean>}
+ */
+async function isRemovedPeer(client, settings, device) {
+    try {
+        return (await skrynia.readDeviceAdmin(client, settings.root, device)).removed;
+    } catch {
+        return false;
+    }
+}
+
 module.exports = {
+    isRemovedPeer,
     labelOf,
     listPeers,
     pinPeer,
