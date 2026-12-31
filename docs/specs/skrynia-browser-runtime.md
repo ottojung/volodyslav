@@ -232,11 +232,20 @@ build. The Node server build is unchanged.
   time, as a constant (`VOLODYSLAV_BUILD`, which `backend/src/version.js`
   reads in a browser build), and lives in its own folder `b/<version>/`.
   No build keeps its version in the virtual file system all builds share.
+- **AI keys**: each device enters its own OpenAI and Gemini keys in Manage
+  Config, under "AI keys on this device"; the page keeps them in
+  `localStorage` (`volodyslav-openai-key`, `volodyslav-gemini-key`) and
+  never syncs them. The engine gets them in its environment when it starts,
+  and saving them hands them to the running engine too, so the next AI call
+  uses them without a reload. An AI call without its key fails with words
+  that name the missing key and say to add it there
+  (`backend/src/browser/device_keys.js`), never with an environment
+  variable's name.
 
-Known gaps on this branch: the AI keys are read from `localStorage`
-(`volodyslav-openai-key`, `volodyslav-gemini-key`) with no settings
-screen yet; audio recording sessions and transcription were not tried in
-a browser.
+Known gaps on this branch: a recording's transcription hands the Gemini
+client the audio file's path, which the client's browser build cannot
+upload, so with a Gemini key it fails with "Failed to upload audio file
+for transcription"; audio recording sessions were not tried in a browser.
 
 ## Installing and updating the app
 
