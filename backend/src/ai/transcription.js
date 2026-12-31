@@ -23,7 +23,8 @@ const {
     createPartFromUri,
     AudioTranscriptionConfigMode,
 } = require("@google/genai");
-const { OpenAI } = require("openai");
+/** @typedef {import("openai").OpenAI} OpenAI */
+const { makeOpenAIClient } = require("./browser_build");
 const path = require("path");
 const memconst = require("../memconst");
 const memoize = require("@emotion/memoize").default;
@@ -413,15 +414,15 @@ function getTranscriberInfo() {
 function make(getCapabilities) {
     const getCapabilitiesMemo = memconst(getCapabilities);
     const makeClient = memoize((apiKey) => new GoogleGenAI({ apiKey }));
-    const makeOpenAIClient = memoize((apiKey) => new OpenAI({ apiKey }));
+    const makeOpenAI = memoize(makeOpenAIClient);
     return {
         transcribeStream: (fileStream) => transcribeStream(makeClient, getCapabilitiesMemo(), fileStream),
         transcribeStreamDetailed: (fileStream) =>
             transcribeStreamDetailed(makeClient, getCapabilitiesMemo(), fileStream),
         transcribeStreamPrecise: (fileStream, signal) =>
-            transcribeStreamPrecise(makeOpenAIClient, getCapabilitiesMemo(), fileStream, signal),
+            transcribeStreamPrecise(makeOpenAI, getCapabilitiesMemo(), fileStream, signal),
         transcribeStreamPreciseDetailed: (fileStream, signal) =>
-            transcribeStreamPreciseDetailed(makeOpenAIClient, getCapabilitiesMemo(), fileStream, signal),
+            transcribeStreamPreciseDetailed(makeOpenAI, getCapabilitiesMemo(), fileStream, signal),
         getTranscriberInfo,
     };
 }

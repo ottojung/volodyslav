@@ -12,7 +12,8 @@
  *   • Factory Pattern - Exposes a make() function for easy dependency injection or mocking.
  */
 
-const { OpenAI } = require("openai");
+/** @typedef {import("openai").OpenAI} OpenAI */
+const { makeOpenAIClient } = require("./browser_build");
 const memconst = require("../memconst");
 const memoize = require("@emotion/memoize").default;
 
@@ -218,7 +219,7 @@ async function updateSummary(openai, capabilities, input) {
  */
 function make(getCapabilities) {
     const getCapabilitiesMemo = memconst(getCapabilities);
-    const openai = memoize((apiKey) => new OpenAI({ apiKey }));
+    const openai = memoize(makeOpenAIClient);
     return {
         updateSummary: (input) =>
             updateSummary(openai, getCapabilitiesMemo(), input),

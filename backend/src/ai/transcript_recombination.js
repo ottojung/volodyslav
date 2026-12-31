@@ -25,7 +25,8 @@
  *   concatenation marker.
  */
 
-const { OpenAI } = require("openai");
+/** @typedef {import("openai").OpenAI} OpenAI */
+const { makeOpenAIClient } = require("./browser_build");
 const memconst = require("../memconst");
 const memoize = require("@emotion/memoize").default;
 
@@ -415,7 +416,7 @@ async function recombineOverlap(makeClient, capabilities, existingOverlapText, n
  */
 function make(getCapabilities) {
     const getCapabilitiesMemo = memconst(getCapabilities);
-    const makeClient = memoize(/** @param {string} apiKey */ (apiKey) => new OpenAI({ apiKey }));
+    const makeClient = memoize(makeOpenAIClient);
     return {
         recombineOverlap: (existingOverlapText, newWindowText) =>
             recombineOverlap(makeClient, getCapabilitiesMemo(), existingOverlapText, newWindowText),
