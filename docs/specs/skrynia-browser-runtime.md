@@ -593,7 +593,12 @@ The details follow.
      line), and when the storage is too full for a fix to download, it says
      so on that page. The look such a page starts also checks every file of
      the live build and fetches again what does not match (`recheck`), so a
-     file damaged in its cache is mended before "Try again". The page comes
+     file damaged in its cache is mended before "Try again". Any other look
+     does so at most once a day (`recheckDue` in `choose.js`; the time of
+     the last check that left the live build whole is kept in the registry
+     as `checked`, as far as the storage lets it), so a damaged file that
+     stops nothing at the start, a style sheet or a chunk loaded later, is
+     found and fetched again too. The page comes
      with "Try again", which starts afresh and tries a
      downloaded update whatever its last try said; the page names a
      download as what is tried next only when this start did not try it,

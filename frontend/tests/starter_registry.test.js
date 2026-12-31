@@ -381,6 +381,20 @@ describe("a look for updates", () => {
         return { caches, live, network, main: buildFileUrl(ROOT, live.version, "main-1.js") };
     }
 
+    test("a check of the live build's files that leaves it whole is recorded with its time, and read back", async () => {
+        const { caches, live, network, main } = await liveHere();
+        await (await caches.open(buildCacheName(live.version))).put(main, new FakeResponse("code of half"));
+        const state = { registry: { ...emptyRegistry(), live: live.version } };
+        await lookForUpdates(caches, throughWorker(caches, network), ROOT, state, { prune: false, recheck: true, nowMillis: 77 });
+        expect(await caches.stores.get(buildCacheName(live.version))?.get(main)?.text()).toBe("code of " + main);
+        expect(state.registry.checked).toEqual({ version: live.version, atMillis: 77 });
+        expect((await readRegistry(caches, ROOT)).checked).toEqual({ version: live.version, atMillis: 77 });
+        // A check that can't make it whole (offline) is not recorded.
+        const offline = { registry: { ...emptyRegistry(), live: live.version } };
+        await lookForUpdates(fakeCaches(), server({}), ROOT, offline, { prune: false, recheck: true, nowMillis: 78 });
+        expect(offline.registry.checked).toBeUndefined();
+    });
+
     test("a file missing from a live build's cache that holds its build.json is damage: any look fetches it again", async () => {
         const { caches, live, network, main } = await liveHere();
         await (await caches.open(buildCacheName(live.version))).delete(main);

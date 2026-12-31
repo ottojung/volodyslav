@@ -3,7 +3,7 @@
  * answer leads to, for every way a start can go.
  */
 
-import { RETRY_MILLIS, afterOutcome, beforeAttempt, emptyRegistry, firstAttempt, isOlder, mayBeNext, newestFirst, refusedRelease, shouldTryNext, waitingUpdate } from "../src/starter/choose.js";
+import { RECHECK_MILLIS, RETRY_MILLIS, afterOutcome, beforeAttempt, emptyRegistry, firstAttempt, isOlder, mayBeNext, newestFirst, recheckDue, refusedRelease, shouldTryNext, waitingUpdate } from "../src/starter/choose.js";
 
 const NOW = 1_000_000_000;
 
@@ -479,5 +479,15 @@ describe("a start whose registry did not last", () => {
         expect(runStart(failed, engines({ stored: B })).attempts.map((a) => a.candidate)).toEqual([false, false]);
         const offline = registry({ live: D, failure: failureOf("needs-vau-place", { version: D }) });
         expect(runStart(offline, engines({ stored: B }, { migrates: true })).attempts.map((a) => a.candidate)).toEqual([false, true]);
+    });
+});
+
+describe("the check of the live build's files", () => {
+    test("is due with none made, after one of another build, and a day after the last; never with nothing live", () => {
+        expect(recheckDue(registry({ live: A }), NOW)).toBe(true);
+        expect(recheckDue(registry({ live: B, checked: { version: A, atMillis: NOW } }), NOW)).toBe(true);
+        expect(recheckDue(registry({ live: A, checked: { version: A, atMillis: NOW - 1000 } }), NOW)).toBe(false);
+        expect(recheckDue(registry({ live: A, checked: { version: A, atMillis: NOW - RECHECK_MILLIS } }), NOW)).toBe(true);
+        expect(recheckDue(registry({}), NOW)).toBe(false);
     });
 });

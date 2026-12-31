@@ -18,7 +18,7 @@
  * nor one the registry here names.
  */
 
-import { afterOutcome, beforeAttempt, firstAttempt } from "./choose.js";
+import { afterOutcome, beforeAttempt, firstAttempt, recheckDue } from "./choose.js";
 import { buildFileUrl, completeBuilds, download, downloadNewest, fetchBuildManifest, fetchManifest, lookForUpdates, readRegistry, registryFromBuilds, writeRegistry } from "./registry.js";
 import { loadEntry } from "./contract.js";
 import { mountBuild, retryUpdate, starterHandle } from "./mount.js";
@@ -263,8 +263,14 @@ function keepLooking(element, root, state, how) {
     const look = () => {
         busy = true;
         // Where nothing could start, or the screens did not load, the live build's files
-        // are checked again, so a file damaged in its cache is fetched before "Try again".
-        looking = first.then(() => lookForUpdates(caches, fetch, root, state, { prune: how.prune, recheck: failure !== undefined }))
+        // are checked again, so a file damaged in its cache is fetched before "Try again";
+        // and at most once a day otherwise, so is one that stops nothing at the start, as
+        // a style sheet or a chunk loaded later does (`recheckDue`).
+        looking = first.then(() => {
+            const at = nowMillis();
+            const recheck = failure !== undefined || recheckDue(state.registry, at);
+            return lookForUpdates(caches, fetch, root, state, { prune: how.prune, recheck, nowMillis: at });
+        })
             .then(() => say(), noRoom)
             .finally(() => { busy = false; });
         first = Promise.resolve();

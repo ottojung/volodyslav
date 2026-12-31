@@ -34,21 +34,34 @@ describe("the starter page", () => {
         const page = await startPage({ registry: { ...emptyRegistry(), live: A, next: B }, answers: { [A]: OPEN, [B]: OPEN }, newest: B, served: [A, B] });
         expect(page.engines.map((e) => e.version)).toEqual([B]);
         expect(page.mounted).toEqual([B]);
-        expect(await readRegistry(page.caches, ROOT)).toEqual({ ...emptyRegistry(), live: B });
+        expect(await readRegistry(page.caches, ROOT)).toEqual({ ...emptyRegistry(), live: B, checked: { version: B, atMillis: expect.any(Number) } });
         expect(buildCaches(page.caches)).toEqual(["vy-build-" + B]);
     });
 
     test("a first visit opens the newest build, and downloads it whole", async () => {
         const page = await startPage({ answers: { [B]: OPEN }, newest: B, served: [B] });
         expect(page.mounted).toEqual([B]);
-        expect(await readRegistry(page.caches, ROOT)).toEqual({ ...emptyRegistry(), live: B });
+        expect(await readRegistry(page.caches, ROOT)).toEqual({ ...emptyRegistry(), live: B, checked: { version: B, atMillis: expect.any(Number) } });
         expect([...page.caches.stores.get("vy-build-" + B)?.keys() ?? []]).toContain(buildFileUrl(ROOT, B, "build.json"));
     });
 
     test("a new release is downloaded beside the running build, for the next start", async () => {
         const page = await startPage({ registry: { ...emptyRegistry(), live: A }, answers: { [A]: OPEN }, newest: C, served: [A, C] });
         expect(page.mounted).toEqual([A]);
-        expect(await readRegistry(page.caches, ROOT)).toEqual({ ...emptyRegistry(), live: A, next: C });
+        expect(await readRegistry(page.caches, ROOT)).toEqual({ ...emptyRegistry(), live: A, next: C, checked: { version: A, atMillis: expect.any(Number) } });
+    });
+
+    test("a damaged file of the live build that stops nothing is fetched again by the look, at most once a day", async () => {
+        const fileOf = async (/** @type {*} */ page) => await page.caches.stores.get("vy-build-" + A)?.get(buildFileUrl(ROOT, A, `main-${A}.js`))?.text();
+        const now = performance.timeOrigin + performance.now();
+        const recent = await startPage({ registry: { ...emptyRegistry(), live: A, checked: { version: A, atMillis: now } }, answers: { [A]: OPEN }, newest: A, served: [A], cached: [A], wrongBytes: [A] });
+        expect(recent.mounted).toEqual([A]);
+        expect(await fileOf(recent)).toBe("other bytes");
+        jest.restoreAllMocks();
+        const due = await startPage({ registry: { ...emptyRegistry(), live: A, checked: { version: A, atMillis: now - 25 * 60 * 60 * 1000 } }, answers: { [A]: OPEN }, newest: A, served: [A], cached: [A], wrongBytes: [A] });
+        expect(due.mounted).toEqual([A]);
+        expect(await fileOf(due)).toBe("code");
+        expect((await readRegistry(due.caches, ROOT)).checked).toEqual({ version: A, atMillis: expect.any(Number) });
     });
 
     test("a release older than live is not taken as an update", async () => {

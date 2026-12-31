@@ -126,6 +126,18 @@ function parseFailure(value) {
     return { version, reason, detail, atMillis };
 }
 
+/**
+ * @param {unknown} value
+ * @returns {{ version: string, atMillis: number } | undefined}
+ */
+function parseChecked(value) {
+    if (value === null || typeof value !== "object") return undefined;
+    const version = "version" in value ? value.version : undefined;
+    const atMillis = "atMillis" in value ? value.atMillis : undefined;
+    if (typeof version !== "string" || typeof atMillis !== "number") return undefined;
+    return { version, atMillis };
+}
+
 /** @param {unknown} value @returns {string | undefined} */
 function optionalString(value) {
     return typeof value === "string" ? value : undefined;
@@ -152,6 +164,7 @@ export async function readRegistry(caches, root) {
         next: optionalString("next" in value ? value.next : undefined),
         failure: parseFailure("failure" in value ? value.failure : undefined),
         retry: "retry" in value && value.retry === true,
+        checked: parseChecked("checked" in value ? value.checked : undefined),
     };
 }
 
@@ -481,16 +494,23 @@ async function pruneAfterLook(caches, root, opened, downloading) {
  * @param {URL} root
  * @param {{ registry: Registry, refused?: string }} state - `refused` is set to the newest
  *   release when it may not be the update.
- * @param {{ prune: boolean, recheck?: boolean }} options
+ * @param {{ prune: boolean, recheck?: boolean, nowMillis?: number }} options - With
+ *   `nowMillis`, a check that leaves the live build whole is recorded as made then
+ *   (`checked` in the registry, which `recheckDue` reads), as far as the storage lets it.
  */
 export async function lookForUpdates(caches, fetcher, root, state, options) {
     const before = state.registry;
     /** @type {string | undefined} */
     let downloading = undefined;
     try {
-        if (before.live !== undefined && (options.recheck === true || !(await holdsEveryFile(caches, root, before.live)))) {
-            const own = await fetchBuildManifest(fetcher, root, before.live);
-            if (own !== undefined) await download(caches, fetcher, root, own).catch(() => undefined);
+        const live = before.live;
+        if (live !== undefined && (options.recheck === true || !(await holdsEveryFile(caches, root, live)))) {
+            const own = await fetchBuildManifest(fetcher, root, live);
+            const whole = own !== undefined && await download(caches, fetcher, root, own).then(() => true, () => false);
+            if (whole && options.nowMillis !== undefined) {
+                state.registry = { ...state.registry, checked: { version: live, atMillis: options.nowMillis } };
+                await writeRegistry(caches, root, state.registry).catch(() => undefined);
+            }
         }
         const newest = await fetchManifest(fetcher, new URL("build.json", root).href);
         // A release this browser can't take by itself, as its name is not ordered against

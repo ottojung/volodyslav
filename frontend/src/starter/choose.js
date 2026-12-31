@@ -38,7 +38,27 @@ export const RETRY_MILLIS = 24 * 60 * 60 * 1000;
  * @property {string | undefined} next - A complete download newer than `live`.
  * @property {Failure | undefined} failure - The last failed try of `next`.
  * @property {boolean} retry - "Try the update again" was pressed.
+ * @property {{ version: string, atMillis: number }} [checked] - When a look for
+ *   updates last checked every file of the build `version` against its hash
+ *   (`recheckDue`).
  */
+
+/** How often a look for updates checks the live build's files against their hashes. */
+export const RECHECK_MILLIS = 24 * 60 * 60 * 1000;
+
+/**
+ * Whether the look for updates is to check the live build's files against their hashes
+ * again: at most once a day, so a damaged file that does not stop the start (a style
+ * sheet, a chunk loaded later) is found and fetched again.
+ * @param {Registry} registry
+ * @param {number} nowMillis
+ * @returns {boolean}
+ */
+export function recheckDue(registry, nowMillis) {
+    const { live, checked } = registry;
+    if (live === undefined) return false;
+    return checked === undefined || checked.version !== live || nowMillis - checked.atMillis >= RECHECK_MILLIS;
+}
 
 /**
  * One build to start, with the versions it may migrate from; `candidate` when it is
