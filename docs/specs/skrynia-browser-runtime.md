@@ -210,7 +210,8 @@ build. The Node server build is unchanged.
   (`frontend/src/engine/bridge.js`). A second tab is told the engine runs in
   another tab. The starter's service worker (`frontend/src/starter/sw.js`)
   answers element requests (photos, recordings) through the tab that runs
-  the engine: it asks every tab of the app, and only the tab that holds the
+  the engine: it asks every tab of the app (each window under the app's own
+  address, never another page of the site), and only the tab that holds the
   Web Lock `volodyslav-engine` and runs the engine answers
   (`answerServiceWorker` in `bridge.js`), so a request from a second tab,
   or a photo opened in a tab of its own, reaches it. (Chosen over the

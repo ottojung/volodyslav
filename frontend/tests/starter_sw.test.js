@@ -188,22 +188,28 @@ describe("the starter's service worker", () => {
         expect(scope.clients.claim).toHaveBeenCalled();
     });
 
-    test("an element's request under api/ is asked of every tab, and answered by the one that runs the engine, not the first tab", async () => {
+    test("an element's request under api/ is asked of every tab of the app, and answered by the one that runs the engine, not the first tab", async () => {
         const { scope, handlers } = sandbox();
         const asked = [];
-        /** @param {string} id @param {boolean} runsEngine */
-        const tab = (id, runsEngine) => ({
+        /** @param {string} id @param {boolean} runsEngine @param {string} url */
+        const tab = (id, runsEngine, url) => ({
             id,
+            url,
             postMessage: (/** @type {unknown} */ _message, /** @type {Array<*>} */ [port]) => {
                 asked.push(id);
                 if (runsEngine) port.postMessage({ ok: true, status: 200, body: new Uint8Array([1, 2, 3]), headers: { "content-type": "image/jpeg" } });
             },
         });
         /** @type {Record<string, *>} */
-        const tabs = { "tab-elsewhere": tab("tab-elsewhere", false), "tab-engine": tab("tab-engine", true) };
+        const tabs = {
+            "tab-elsewhere": tab("tab-elsewhere", false, SCOPE + "entry/abc"),
+            "tab-engine": tab("tab-engine", true, SCOPE),
+            // Another page of the site, outside the app, is not asked.
+            "tab-other-page": tab("tab-other-page", false, "https://vau.place/a/other/"),
+        };
         // Browsers give the clients of their lists of locks in ids no client matches.
         scope.clients.get = async () => undefined;
-        scope.clients.matchAll = async () => [tabs["tab-elsewhere"], tabs["tab-engine"]];
+        scope.clients.matchAll = async () => [tabs["tab-elsewhere"], tabs["tab-other-page"], tabs["tab-engine"]];
         const answer = await fetchEvent(handlers.fetch, { url: SCOPE + "api/assets/x.jpg" });
         expect(asked).toEqual(["tab-elsewhere", "tab-engine"]);
         expect(answer.status).toBe(200);

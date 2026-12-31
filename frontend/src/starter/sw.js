@@ -56,13 +56,17 @@
      * Ask every tab of the app for an element's request: only the one that runs the
      * engine answers (`frontend/src/engine/bridge.js`), as the engine runs in one tab at
      * a time (the Web Lock, `lock.js`), so the request reaches it whichever tab or frame
-     * it came from, with no client id to match, which browsers do not give alike.
+     * it came from, with no client id to match, which browsers do not give alike. A tab
+     * of the app is one under its own address (`root`); other pages of the site are not
+     * asked.
      * @param {ServiceWorkerGlobalScope} worker
+     * @param {URL} root
      * @param {Request} request
      * @returns {Promise<Response>}
      */
-    const askEngine = async (worker, request) => {
-        const windows = await worker.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const askEngine = async (worker, root, request) => {
+        const all = await worker.clients.matchAll({ type: "window", includeUncontrolled: true });
+        const windows = all.filter((client) => client.url.startsWith(root.href));
         if (windows.length === 0) return fetch(request);
         /** @type {unknown} */
         const answer = await new Promise((resolve) => {
@@ -129,7 +133,7 @@
                 const version = decodeURIComponent(rest.split("/")[1] ?? "");
                 event.respondWith(cachedOrFetched("vy-build-" + version, url.origin + url.pathname, request));
             } else if (rest.startsWith("api/")) {
-                event.respondWith(askEngine(worker, request));
+                event.respondWith(askEngine(worker, root, request));
             } else if (request.mode === "navigate") {
                 event.respondWith(cachedOrFetched(STARTER_CACHE, new URL("index.html", root).href, request));
             } else if (Object.prototype.hasOwnProperty.call(STARTER_FILES, rest)) {
