@@ -497,7 +497,9 @@ The details follow.
      and asks its engine to open with `migrateFrom: [live]`
      (`openEngine(migrateFrom, signal)`). While it runs the page says
      "Updating Volodyslav…"; after twenty seconds it offers "Skip for now":
-     the signal ends the update's worker, and the starter opens the build of
+     the signal ends the update's download (its fetches, and the wait for
+     the start's early download of the same build) and the update's worker,
+     and the starter opens the build of
      the version the data is at, in the same page (the update's entry, loaded
      already, is not loaded again). That is safe whenever it happens, as the
      switch is one write, made or not. A skipped update counts as a failure

@@ -114,8 +114,24 @@ function readEngine(engine, version) {
 }
 
 /**
- * Load the build of `attempt` and start its engine; `signal` ends its worker before it
- * answers.
+ * `promise`, or a refusal as soon as `signal` aborts, whichever comes first.
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {AbortSignal} signal
+ * @returns {Promise<T>}
+ */
+function untilAborted(promise, signal) {
+    return new Promise((resolve, reject) => {
+        const stop = () => { reject(new Error("The try was ended.")); };
+        if (signal.aborted) stop();
+        signal.addEventListener("abort", stop, { once: true });
+        promise.then(resolve, reject).finally(() => { signal.removeEventListener("abort", stop); });
+    });
+}
+
+/**
+ * Load the build of `attempt` and start its engine; `signal` ends its download and its
+ * worker before it answers.
  * @param {URL} root
  * @param {Attempt} attempt
  * @param {AbortSignal} signal
@@ -123,16 +139,19 @@ function readEngine(engine, version) {
  */
 async function tryBuild(root, attempt, signal) {
     const { version } = attempt;
+    /** @type {typeof fetch} */
+    const fetchUntilEnded = (input, init) => fetch(input, { ...init, signal });
     // A `build.json` damaged in the build's cache is fetched again past it.
-    const manifest = await fetchBuildManifest(fetch, root, version);
+    const manifest = await fetchBuildManifest(fetchUntilEnded, root, version);
     if (manifest === undefined) {
         return { engine: undefined, manifest: undefined, outcome: { kind: "missing", detail: `The files of ${version} are not here.` } };
     }
     // A build that may migrate the data runs only from its whole cache, every file
     // checked against its hash, so its engine is the one its name says; a plain open,
-    // which writes nothing it does not own, may take a file from vau.place.
+    // which writes nothing it does not own, may take a file from vau.place. "Skip for
+    // now" ends the download too, also one it waits for (`download`).
     if (attempt.migrateFrom.length > 0) {
-        const whole = await download(caches, fetch, root, manifest).then(() => true, () => false);
+        const whole = await untilAborted(download(caches, fetchUntilEnded, root, manifest), signal).then(() => true, () => false);
         if (!whole) return { engine: undefined, manifest: undefined, outcome: { kind: "missing", detail: `The files of ${version} are not all here, checked.` } };
     }
     // Its files are here or on vau.place, so an entry that does not load is a fault of
@@ -178,7 +197,9 @@ async function tryWithWayOut(element, root, attempt) {
     }, SKIP_OFFER_MILLIS);
     try {
         const tried = await tryBuild(root, attempt, controller.signal);
-        if (controller.signal.aborted && tried.outcome.kind === "crashed") return { ...tried, outcome: { kind: "skipped" } };
+        // Skipped during its download, its files read as not all here: that is the skip.
+        const ended = tried.outcome.kind === "crashed" || tried.outcome.kind === "missing";
+        if (controller.signal.aborted && ended) return { ...tried, outcome: { kind: "skipped" } };
         return tried;
     } finally {
         done = true;

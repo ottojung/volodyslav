@@ -98,6 +98,20 @@ describe("the starter page", () => {
         expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: A, next: B, failure: { version: B, reason: "skipped" } });
     });
 
+    test("Skip for now during the update's download ends the download, and opens the live build", async () => {
+        const page = await startPage({
+            registry: { ...emptyRegistry(), live: A, next: B }, answers: { [A]: OPEN, [B]: OPEN }, newest: B, served: [A, B],
+            slow: { version: B, until: new Promise(() => {}) },
+            delays: (ms) => (ms === 20000 ? 1 : ms > 20000 ? 2 ** 31 - 1 : ms),
+        });
+        expect(page.text()).toContain("Updating Volodyslav");
+        [...document.querySelectorAll("button")].find((button) => button.textContent === "Skip for now")?.click();
+        await settle();
+        expect(page.engines.map((e) => e.version)).toEqual([A]);
+        expect(page.mounted).toEqual([A]);
+        expect(await readRegistry(page.caches, ROOT)).toMatchObject({ live: A, next: B, failure: { version: B, reason: "skipped" } });
+    });
+
     test("an update skipped just as it switched the data: the old build stays away, and the new one opens", async () => {
         const data = { stored: A };
         const b = (/** @type {Array<string>} */ from, /** @type {AbortSignal} */ signal) => (from.length === 0 ? OPEN() : new Promise((resolve) => {
