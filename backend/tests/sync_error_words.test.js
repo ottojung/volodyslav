@@ -37,4 +37,18 @@ describe("makeSyncErrorResponse", () => {
         const response = makeSyncErrorResponse(wrapped(new SyncMergeAggregateError([{ hostname: "aaaa", message: TECHNICAL }])));
         expect(response.message).toMatch(/^Sync failed: Generators database sync failed/);
     });
+
+    test("ends where a chain of causes loops, and still finds the plain words in it", () => {
+        const aggregate = new SyncMergeAggregateError([{ hostname: "aaaa", message: TECHNICAL, plain: PLAIN }]);
+        const outer = wrapped(aggregate);
+        const looping = new Error("a file could not be read");
+        const again = new Error("the read was retried", { cause: looping });
+        looping.cause = again;
+        aggregate.cause = looping;
+        const response = makeSyncErrorResponse(outer);
+        expect(response.message).toBe(PLAIN);
+        expect(response.details[0]?.causes).toEqual([
+            aggregate.message, "a file could not be read", "the read was retried",
+        ]);
+    });
 });

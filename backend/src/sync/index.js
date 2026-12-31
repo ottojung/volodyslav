@@ -106,9 +106,12 @@ function isSynchronizeAllError(object) {
 function describeErrorCauses(error) {
     /** @type {string[]} */
     const causes = [];
+    /** The errors already described, so a chain of causes that loops ends. @type {Set<unknown>} */
+    const seen = new Set();
     let current = error;
 
-    while (current !== undefined) {
+    while (current !== undefined && !seen.has(current)) {
+        seen.add(current);
         if (current instanceof Error) {
             causes.push(current.message);
             current = "cause" in current ? current.cause : undefined;
@@ -122,20 +125,25 @@ function describeErrorCauses(error) {
     return causes;
 }
 
+/** How deep the errors inside an error are followed for merge failures, as in `storage_full.js`. */
+const MAX_CAUSES = 8;
+
 /**
  * The failures of every merge aggregate in `error`'s causes, each with its plain words
- * if it has them (`SyncMergeAggregateError`, a peer at another version).
+ * if it has them (`SyncMergeAggregateError`, a peer at another version). The causes are
+ * followed `MAX_CAUSES` deep at most, so a chain that loops ends.
  * @param {unknown} error
+ * @param {number} [depth]
  * @returns {Array<string | undefined>}
  */
-function mergeFailuresIn(error) {
-    if (error === null || typeof error !== "object") return [];
+function mergeFailuresIn(error, depth = 0) {
+    if (error === null || typeof error !== "object" || depth >= MAX_CAUSES) return [];
     const failures = "name" in error && error.name === "SyncMergeAggregateError" && "failures" in error && Array.isArray(error.failures)
         ? error.failures.map((/** @type {unknown} */ failure) => (failure !== null && typeof failure === "object" && "plain" in failure && typeof failure.plain === "string" ? failure.plain : undefined))
         : [];
     const inner = ["cause", "synchronizeCause", "reopenCause"].map((name) => (name in error ? Reflect.get(error, name) : undefined));
     const errors = "errors" in error && Array.isArray(error.errors) ? error.errors : [];
-    return [...failures, ...[...inner, ...errors].flatMap(mergeFailuresIn)];
+    return [...failures, ...[...inner, ...errors].flatMap((other) => mergeFailuresIn(other, depth + 1))];
 }
 
 /**
