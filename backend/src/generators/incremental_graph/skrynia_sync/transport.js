@@ -114,10 +114,11 @@ function shareOf(capabilities, location) {
  * once (Node's, in tests) never sees a second open. Every write is one `put`, `del` or
  * `batch`, so holders see each other's writes whole.
  * @param {Pick<TransportCapabilities, 'environment' | 'levelDatabase'>} capabilities
+ * @param {string} [location] - Where the store is, when not at its place: a join writes it
+ *   beside it first (`join.js`).
  * @returns {Promise<LocalStore>}
  */
-async function openTransportStore(capabilities) {
-    const location = transportStorePath(capabilities);
+async function openTransportStore(capabilities, location = transportStorePath(capabilities)) {
     const { open, closing } = connectionsOf(capabilities);
     const share = shareOf(capabilities, location);
     share.holders += 1;
