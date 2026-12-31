@@ -362,6 +362,38 @@ async function makeVirtualFs(backing, clock) {
     let pending = Promise.resolve();
     const settled = async () => { await pending; };
 
+    /**
+     * A read stream of file `p`, with the part of Node's `fs.ReadStream` the engine
+     * uses: its path, the bytes it reads, an "open" once the file is found or an
+     * "error" when it is not, and `destroy`. Its bytes are read by `bytes` or by path.
+     * @param {string} p
+     */
+    function createReadStream(p) {
+        const target = abs(p);
+        /** @type {Promise<VirtualFsError | undefined>} */
+        const found = settled().then(() => {
+            const meta = metas.get(target);
+            if (meta === undefined) return new VirtualFsError("ENOENT", "open", target);
+            if (meta.kind !== "file") return new VirtualFsError("EISDIR", "open", target);
+            return undefined;
+        });
+        return {
+            path: target,
+            bytes: () => read(target),
+            /**
+             * @param {string} event
+             * @param {(error?: VirtualFsError) => void} listener
+             */
+            once: (event, listener) => {
+                void found.then((error) => {
+                    if (error === undefined && event === "open") listener();
+                    if (error !== undefined && event === "error") listener(error);
+                });
+            },
+            destroy: () => undefined,
+        };
+    }
+
     const promises = {
         /** @param {string} p @param {string} [encoding] */
         readFile: async (p, encoding) => {
@@ -399,8 +431,7 @@ async function makeVirtualFs(backing, clock) {
     return {
         promises,
         levelNameFor,
-        /** @param {string} p */
-        createReadStream: (p) => ({ path: abs(p), bytes: () => read(abs(p)) }),
+        createReadStream,
         settled,
         dropContents,
         restoreContents,

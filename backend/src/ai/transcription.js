@@ -23,7 +23,9 @@ const {
     createPartFromUri,
     AudioTranscriptionConfigMode,
 } = require("@google/genai");
-const { OpenAI } = require("openai");
+/** @typedef {import("openai").OpenAI} OpenAI */
+const { makeOpenAIClient, geminiAudioUpload, openAIAudioUpload } = require("./browser_build");
+const { MIME_TYPE_BY_EXTENSION, mimeTypeForPath } = require("./audio_mime_types");
 const path = require("path");
 const memconst = require("../memconst");
 const memoize = require("@emotion/memoize").default;
@@ -37,12 +39,14 @@ const {
 /** @typedef {import('../environment').Environment} Environment */
 /** @typedef {import('../logger').Logger} Logger */
 /** @typedef {import('../sleeper').SleepCapability} SleepCapability */
+/** @typedef {import('../filesystem/reader').FileReader} FileReader */
 
 /**
  * @typedef {object} Capabilities
  * @property {Environment} environment - An environment instance.
  * @property {Logger} logger - A logger instance.
  * @property {SleepCapability} sleeper - A sleeper instance.
+ * @property {FileReader} reader - A file reader instance.
  */
 
 /**
@@ -89,26 +93,6 @@ const TRANSCRIPTION_MODE = AudioTranscriptionConfigMode.VERBATIM;
 
 const PRECISE_TRANSCRIBER_MODEL = "gpt-4o-transcribe";
 
-/** @type {Record<string, string>} */
-const MIME_TYPE_BY_EXTENSION = {
-    ".mp3": "audio/mpeg",
-    ".wav": "audio/wav",
-    ".m4a": "audio/mp4",
-    ".ogg": "audio/ogg",
-    ".flac": "audio/flac",
-    ".webm": "audio/webm",
-};
-
-/**
- * Returns the MIME type for the given file path based on its extension.
- * @param {string} filePath
- * @returns {string | undefined}
- */
-function mimeTypeForPath(filePath) {
-    const ext = path.extname(filePath).toLowerCase();
-    return MIME_TYPE_BY_EXTENSION[ext];
-}
-
 /**
  * @typedef {object} AITranscription
  * @property {(fileStream: import('fs').ReadStream) => Promise<string>} transcribeStream
@@ -129,12 +113,13 @@ function mimeTypeForPath(filePath) {
 async function transcribeStreamPreciseDetailed(makeClient, capabilities, fileStream, signal) {
     const apiKey = capabilities.environment.openaiAPIKey();
     const client = makeClient(apiKey);
+    const file = await openAIAudioUpload(capabilities, fileStream);
 
     let rawResponse;
     try {
         rawResponse = await client.audio.transcriptions.create(
             {
-                file: fileStream,
+                file,
                 model: PRECISE_TRANSCRIBER_MODEL,
                 response_format: "json",
             },
@@ -261,12 +246,14 @@ async function transcribeStreamDetailed(makeClient, capabilities, fileStream) {
         );
     }
 
+    const upload = await geminiAudioUpload(capabilities, filePath, mimeType);
+
     /** @type {UploadedGeminiFile} */
     let audioFile = {};
     try {
         audioFile = await withGeminiTransientRetry(capabilities, "upload", async () => {
             return await ai.files.upload({
-                file: filePath,
+                file: upload,
                 config: { mimeType },
             });
         });
@@ -413,15 +400,15 @@ function getTranscriberInfo() {
 function make(getCapabilities) {
     const getCapabilitiesMemo = memconst(getCapabilities);
     const makeClient = memoize((apiKey) => new GoogleGenAI({ apiKey }));
-    const makeOpenAIClient = memoize((apiKey) => new OpenAI({ apiKey }));
+    const makeOpenAI = memoize(makeOpenAIClient);
     return {
         transcribeStream: (fileStream) => transcribeStream(makeClient, getCapabilitiesMemo(), fileStream),
         transcribeStreamDetailed: (fileStream) =>
             transcribeStreamDetailed(makeClient, getCapabilitiesMemo(), fileStream),
         transcribeStreamPrecise: (fileStream, signal) =>
-            transcribeStreamPrecise(makeOpenAIClient, getCapabilitiesMemo(), fileStream, signal),
+            transcribeStreamPrecise(makeOpenAI, getCapabilitiesMemo(), fileStream, signal),
         transcribeStreamPreciseDetailed: (fileStream, signal) =>
-            transcribeStreamPreciseDetailed(makeOpenAIClient, getCapabilitiesMemo(), fileStream, signal),
+            transcribeStreamPreciseDetailed(makeOpenAI, getCapabilitiesMemo(), fileStream, signal),
         getTranscriberInfo,
     };
 }

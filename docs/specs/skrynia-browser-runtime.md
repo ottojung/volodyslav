@@ -232,11 +232,33 @@ build. The Node server build is unchanged.
   time, as a constant (`VOLODYSLAV_BUILD`, which `backend/src/version.js`
   reads in a browser build), and lives in its own folder `b/<version>/`.
   No build keeps its version in the virtual file system all builds share.
+- **AI keys**: each device enters its own OpenAI and Gemini keys in Manage
+  Config, under "AI keys on this device"; the page keeps them in
+  `localStorage` (`volodyslav-openai-key`, `volodyslav-gemini-key`) and
+  never syncs them. The engine gets them in its environment when it starts,
+  and saving them hands them to the running engine too, so the next AI call
+  uses them without a reload. An AI call without its key fails with words
+  that name the missing key and say to add it there
+  (`backend/src/browser/device_keys.js`), never with an environment
+  variable's name.
+- **AI libraries** (`backend/src/ai/browser_build.js`): the worker runs the
+  browser builds of the OpenAI and Gemini libraries. The OpenAI client is
+  made with `dangerouslyAllowBrowser: true`. A recording goes to Gemini's
+  upload as a `Blob` and to OpenAI's transcription as a `File` with the
+  recording's own name, both typed by its extension (`.webm` is
+  `audio/webm`, `.m4a` is `audio/mp4`, `.wav` is `audio/wav`), the type a
+  Node installation sends for the same file. The virtual file system's
+  read streams say "open" or "error" as Node's do, which live-diary
+  transcription waits for, and the host makes the temporary directory
+  (`os.tmpdir()`, `/tmp` in a browser) at start, where live-diary
+  transcription writes each audio window.
 
-Known gaps on this branch: the AI keys are read from `localStorage`
-(`volodyslav-openai-key`, `volodyslav-gemini-key`) with no settings
-screen yet; audio recording sessions and transcription were not tried in
-a browser.
+Known gaps on this branch: the AI calls were tried in headless Chromium
+against local stand-ins for Gemini and OpenAI only, never against the
+services themselves, so whether they answer requests from a browser
+(their CORS headers, and the headers of Gemini's resumable upload) and
+how well they transcribe each browser's recordings is untried; Firefox and
+Safari were not tried.
 
 ## Installing and updating the app
 

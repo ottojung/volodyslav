@@ -24,6 +24,7 @@ import engineOpen from "../../../backend/src/browser/engine_open.js";
 import storageFull from "../../../backend/src/storage_full.js";
 import { migrateFromOf } from "./migrate_from.js";
 import { holdWorkerLock } from "./worker_lock.js";
+import { DEVICE_KEYS } from "./device_keys.js";
 
 /** How often the browser synchronizes while open (decision D8). */
 const SYNC_INTERVAL_MS = 60 * 1000;
@@ -227,6 +228,25 @@ async function openEngine(environment, migrateFrom) {
 }
 
 /**
+ * Set the AI keys the page sent in the engine's environment. Only the keys' own
+ * settings are taken, so no other setting of the engine changes while it runs.
+ * @param {unknown} keys
+ */
+function applyDeviceKeys(keys) {
+    if (keys === null || typeof keys !== "object") throw new Error("the device keys are not an object");
+    /** @type {Array<{ variable: string, value: string }>} */
+    const values = [];
+    for (const { variable } of DEVICE_KEYS) {
+        const value = Reflect.get(keys, variable);
+        if (typeof value !== "string") throw new Error(`the device key ${variable} is not a string`);
+        values.push({ variable, value });
+    }
+    for (const { variable, value } of values) {
+        process.env[variable] = value;
+    }
+}
+
+/**
  * Why a link was not opened, for the page to say in plain words (`JoinFailed.jsx`):
  * vau.place out of reach, or the join's own refusal (`skrynia_sync/join.js`); `""` for
  * any other failure.
@@ -261,6 +281,12 @@ async function onMessage(event) {
         }
         if (type === "sync") {
             await synchronizeQuietly(capabilities, schedule);
+            self.postMessage({ id, ok: true });
+            return;
+        }
+        if (type === "device-keys") {
+            // Keys saved in Manage Config; the engine reads its environment on each AI call.
+            applyDeviceKeys(event.data.keys);
             self.postMessage({ id, ok: true });
             return;
         }

@@ -25,15 +25,24 @@ const ENVIRONMENT = {
 };
 
 /**
+ * The AI keys saved on this device, as the engine's environment holds them; a key never
+ * saved is empty.
  * @returns {Record<string, string>}
  */
-function environment() {
+function deviceKeysEnvironment() {
     /** @type {Record<string, string>} */
-    const env = { ...ENVIRONMENT };
+    const env = {};
     for (const { variable, storage } of DEVICE_KEYS) {
         env[variable] = readDeviceKey(storage);
     }
     return env;
+}
+
+/**
+ * @returns {Record<string, string>}
+ */
+function environment() {
+    return { ...ENVIRONMENT, ...deviceKeysEnvironment() };
 }
 
 /**
@@ -219,6 +228,18 @@ function engineCall() {
 }
 
 /**
+ * Hand the AI keys saved on this device to the engine running in this tab, so its next
+ * AI call uses them.
+ * @returns {Promise<boolean>} - Whether the engine took them: `false` when it does not
+ *   run in this tab or refused them, and then only a new start of the app reads them.
+ */
+async function applyDeviceKeys() {
+    const call = runningCall;
+    if (call === undefined) return false;
+    return await call({ type: "device-keys", keys: deviceKeysEnvironment() }).then(() => true, () => false);
+}
+
+/**
  * Hand the screens' `/api` requests in this tab, and the service worker's requests for
  * what the page does not fetch itself, to the engine behind `call`. The starter calls
  * this through `mount` only once the engine opened, so a build that was only tried
@@ -246,4 +267,4 @@ function installEngine(call) {
     globalThis.addEventListener?.("pagehide", () => { call({ type: "write-out-access-times" }).catch(() => undefined); });
 }
 
-export { RESTART_WORDS, engineCall, environment, installEngine, joinRefusalOf, makeCaller };
+export { RESTART_WORDS, applyDeviceKeys, engineCall, environment, installEngine, joinRefusalOf, makeCaller };
