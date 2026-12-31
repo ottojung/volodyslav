@@ -26,6 +26,11 @@ describe("UpdateCard", () => {
         expect(screen.getByText(/Volodyslav v0.3.1 is out, but this browser can't take it as an update by itself/)).toBeInTheDocument();
         expect(screen.getByText(/doesn't sync with devices that run v0.3.1/)).toBeInTheDocument();
         expect(screen.getByText(/make an invitation link for this browser/)).toBeInTheDocument();
+        // Entries saved here after the other devices updated never reach them by sync,
+        // so the newest is looked for there before anything is cleared.
+        expect(screen.getByText(/entries saved here since your other devices moved to v0.3.1 don't reach them/)).toBeInTheDocument();
+        expect(screen.getByText(/look for the newest entry you saved in this browser\. If it is not there, don't clear anything/)).toBeInTheDocument();
+        expect(screen.queryByText(/see that it worked/)).not.toBeInTheDocument();
         expect(screen.queryByText("Try the update again")).not.toBeInTheDocument();
     });
 

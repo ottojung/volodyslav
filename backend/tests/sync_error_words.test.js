@@ -6,7 +6,7 @@
 const { makeSyncErrorResponse } = require("../src/sync");
 const { SyncMergeAggregateError } = require("../src/generators/incremental_graph/database");
 
-const PLAIN = "This device and phone run different versions of Volodyslav; they sync again once both have updated.";
+const PLAIN = "This device and phone run different versions of Volodyslav, so they don't sync: entries saved on one don't reach the other until both run the same version. Settings says whether an update waits here.";
 const TECHNICAL = "Incompatible Journal state (expected v-b, found v-a): the held source snapshot declares a different database version than the receiver";
 
 /** A failure as `synchronizeAll` wraps the generators' one. @param {unknown} cause */

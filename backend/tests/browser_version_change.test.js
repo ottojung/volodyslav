@@ -163,7 +163,7 @@ async function syncWithPeerAtOldRelease(engine) {
     expect(String(failed.message)).toMatch(/declares a different database version than the receiver/);
     // The page says it in plain words; the technical text stays in the details.
     expect(failed.failures.map((/** @type {*} */ failure) => failure.plain)).toEqual([
-        expect.stringMatching(/^This device and .+ run different versions of Volodyslav; they sync again once both have updated\.$/),
+        expect.stringMatching(/^This device and .+ run different versions of Volodyslav, so they don't sync: entries saved on one don't reach the other until both run the same version\. Settings says whether an update waits here\.$/),
     ]);
 }
 

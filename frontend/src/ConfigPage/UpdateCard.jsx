@@ -35,15 +35,17 @@ export function updateWords(update) {
  * What Settings says of a newer release this browser can't take by itself, as its name
  * is not ordered after the version the data is at (`starter/choose.js`, `isOlder`):
  * that it is out, what that means for synchronizing, and how to use it here without
- * losing an entry.
+ * losing an entry. Devices at different versions don't sync, so entries saved here
+ * after the other devices moved to the new release reach them in no other way: the
+ * user checks that the newest of them is on such a device before clearing anything.
  * @param {{ version: string, live: string }} refused
  * @returns {Array<string>}
  */
 export function refusedWords(refused) {
     const { version, live } = refused;
     return [
-        `Volodyslav ${version} is out, but this browser can't take it as an update by itself: its name doesn't show that it comes after ${live}, the version this browser's diary is at. This browser keeps working at ${live} and loses nothing, but devices sync only when they run the same version, so it doesn't sync with devices that run ${version}.`,
-        `To use ${version} here: sync on the Sync page and see that it worked, so everything saved in this browser is on vau.place, and check on a device that runs ${version} that your entries from this browser are there. Then, on an owner device, open the Devices page and under “Add a device” make an invitation link for this browser; clear this site's data in this browser and open that link here. Don't clear this site's data before that: it deletes every entry saved in this browser that has not reached vau.place.`,
+        `Volodyslav ${version} is out, but this browser can't take it as an update by itself: its name doesn't show that it comes after ${live}, the version this browser's diary is at. This browser keeps working at ${live}, but devices sync only when they run the same version, so it doesn't sync with devices that run ${version}: entries saved here since your other devices moved to ${version} don't reach them, and theirs don't reach this browser.`,
+        `To use ${version} here, this site's data in this browser has to be cleared, and that deletes every entry saved here that no device at ${version} has. So first, on a device that runs ${version}, look for the newest entry you saved in this browser. If it is not there, don't clear anything: keep using this browser as it is, and copy the entries missing there by hand first. Once the newest entry saved here is on a device at ${version}: on an owner device, open the Devices page and under “Add a device” make an invitation link for this browser; then clear this site's data in this browser and open that link here.`,
     ];
 }
 

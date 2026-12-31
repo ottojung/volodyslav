@@ -157,7 +157,7 @@ async function synchronizeSkryniaNoLock(capabilities, options) {
 async function plainWordsOf(capabilities, client, settings, device, error) {
     if (capabilities.levelDatabase.databaseKind !== 'browser' || !isJournalVersionCompatibilityError(error)) return undefined;
     const label = await labelOf(client, settings, device);
-    return `This device and ${label} run different versions of Volodyslav; they sync again once both have updated.`;
+    return `This device and ${label} run different versions of Volodyslav, so they don't sync: entries saved on one don't reach the other until both run the same version. Settings says whether an update waits here.`;
 }
 
 /**
