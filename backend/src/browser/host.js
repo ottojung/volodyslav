@@ -2,7 +2,8 @@
  * The engine host for a browser (`docs/specs/skrynia-browser-runtime.md`).
  *
  * It opens the virtual file system, installs it as `fs` for the engine's filesystem
- * capabilities, sets the environment from the installation's own settings, and builds
+ * capabilities, sets the environment from the installation's own settings, whose AI
+ * keys are this device's own (`device_keys.js`), and builds
  * the same root capabilities Node uses, with Level databases mounted in the virtual
  * file system. Everything else (the graph, the Journal, the Skrynia transport, the
  * routes' logic) runs unchanged.
@@ -15,6 +16,7 @@ const { Level } = require("level");
 const { fs: fsShim } = require("./shims");
 const { makeVirtualFs } = require("./virtual_fs");
 const { makeBrowserMediaLibrary } = require("./media_library");
+const { withDeviceKeys } = require("./device_keys");
 
 /** @typedef {import('../capabilities/root').Capabilities} Capabilities */
 
@@ -68,6 +70,8 @@ async function openHost(options) {
         process.env[key] = value;
     }
     const capabilities = options.makeRoot();
+    // An AI call without its key says which key is missing and where it is entered.
+    capabilities.environment = withDeviceKeys(capabilities.environment);
     /**
      * @template K, V
      * @param {string} databasePath
