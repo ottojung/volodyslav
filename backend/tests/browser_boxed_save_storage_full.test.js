@@ -77,11 +77,15 @@ describe("a config save the storage refuses", () => {
         const engine = await openWithSaved(world, browser, saved);
         browser.full = { addingMoreThan: 8192 };
         // The second save fills the box over the first one's value before either pull.
-        const refused = await Promise.all([
+        // The second one is refused. The first is refused too, or, where the second's
+        // refusal emptied the box before the first one's pull, that pull keeps what is
+        // stored and writes no value; which of the two depends on the runtime's order.
+        const failures = await Promise.all([
             failureOf(setConfig(engine.capabilities, { help: "y".repeat(50000), shortcuts: [] })),
             failureOf(setConfig(engine.capabilities, { help: "z".repeat(50000), shortcuts: [] })),
         ]);
-        expect(refused.map(isStorageFullError)).toEqual([true, true]);
+        expect(isStorageFullError(failures[1])).toBe(true);
+        expect(failures[0] === undefined || isStorageFullError(failures[0])).toBe(true);
         await expectShownAsSaved(world, browser, engine, saved);
     });
 });
