@@ -210,6 +210,17 @@ describe("a start", () => {
         expect(run.registry).toEqual(registry({ live: B }));
     });
 
+    test("an update whose start fails after its switch: its version is live, and the page says so, trying no other build", () => {
+        const data = { stored: A };
+        const run = runStart(registry({ live: A, next: B }), (attempt) => {
+            if (attempt.version === B && attempt.migrateFrom.includes(A)) { data.stored = B; return { kind: "failed", detail: "the graph did not load" }; }
+            return engines(data)(attempt);
+        }, [B, A]);
+        expect(run.attempts.map((a) => a.version)).toEqual([B]);
+        expect(run.step).toEqual({ kind: "fail", detail: expect.stringContaining("the graph did not load") });
+        expect(run.registry).toEqual(registry({ live: B }));
+    });
+
     test("the data's own build failing after the switch: its version is live, so the next update migrates from it", () => {
         const data = { stored: A };
         const run = runStart(registry({ live: A, next: B }), (attempt) => {

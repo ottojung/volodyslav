@@ -50,9 +50,10 @@ export const RETRY_MILLIS = 24 * 60 * 60 * 1000;
  * What came of an attempt: the engine opened; it stayed away, with the version the
  * data is stored at; its worker died or gave no answer, or the build's entry did not
  * load although its files are here (`storageFull` when it could not open for a full
- * storage); "Skip for now" ended it; or the build's files are neither here nor on
- * vau.place.
- * @typedef {{ kind: 'open' } | { kind: 'stayed', storedVersion: string | undefined, reason: string, detail: string } | { kind: 'crashed', detail: string, storageFull?: boolean } | { kind: 'skipped' } | { kind: 'missing', detail: string }} Outcome
+ * storage); "Skip for now" ended it; the build's files are neither here nor on
+ * vau.place; or its engine switched the data to its version and then did not start
+ * (`failed`).
+ * @typedef {{ kind: 'open' } | { kind: 'stayed', storedVersion: string | undefined, reason: string, detail: string } | { kind: 'crashed', detail: string, storageFull?: boolean } | { kind: 'skipped' } | { kind: 'missing', detail: string } | { kind: 'failed', detail: string }} Outcome
  */
 
 /**
@@ -274,7 +275,8 @@ function failureBesides(registry, version) {
 
 /**
  * The registry after `outcome` of the last of `attempts`, and the next step: where that
- * gives up on opening, another build here (`orAnotherBuild`).
+ * gives up on opening, another build here (`orAnotherBuild`), unless the data is at the
+ * version of the build that just failed on it, which no other build opens.
  * @param {Registry} registry - As before that attempt (`beforeAttempt` included).
  * @param {Array<Attempt>} attempts - Every attempt of this start, the last one just made.
  * @param {Outcome} outcome
@@ -284,6 +286,7 @@ function failureBesides(registry, version) {
  */
 export function afterOutcome(registry, attempts, outcome, nowMillis, here) {
     const next = choiceAfter(registry, attempts, outcome, nowMillis);
+    if (outcome.kind === "failed") return next;
     return { registry: next.registry, step: orAnotherBuild(attempts, here, next.step) };
 }
 
@@ -328,6 +331,13 @@ function choiceAfter(registry, attempts, outcome, nowMillis) {
         const next = registry.next === version ? undefined : registry.next;
         const retry = candidate ? false : registry.retry;
         return { registry: { ...registry, live: version, next, failure: failureBesides(registry, version), retry }, step: { kind: "mount" } };
+    }
+    if (outcome.kind === "failed") {
+        // The data is at this build's version now, so it is live; the page says it did
+        // not start, with "Try again", which opens this build again.
+        const next = registry.next === version ? undefined : registry.next;
+        const detail = `the data was updated to Volodyslav ${version}, which then stopped (${outcome.detail}). Nothing saved is lost.`;
+        return { registry: { ...registry, live: version, next, failure: failureBesides(registry, version), retry: false }, step: { kind: "fail", detail } };
     }
     if (outcome.kind === "stayed") {
         // Data at a version the update was not told to migrate from is no failure of

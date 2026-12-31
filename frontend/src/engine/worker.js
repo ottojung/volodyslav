@@ -203,7 +203,8 @@ async function openEngine(environment, migrateFrom) {
             wait: (millis) => new Promise((resolve) => { setTimeout(resolve, millis); }),
             beforeOpen: engine.prepare,
         });
-        if (answer.status === "stayed") return { ...answer, build: own };
+        // An engine that stayed away, or did not start after its switch, serves nothing.
+        if (answer.status !== "open") return { ...answer, build: own };
         opened = engine;
         setInterval(() => { synchronizeQuietly(capabilities, schedule); }, SYNC_INTERVAL_MS);
         setInterval(() => { storageTick(capabilities, schedule); }, STORAGE_TICK_MS);

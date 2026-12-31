@@ -105,6 +105,8 @@ function readEngine(engine, version) {
         const stored = text("storedVersion");
         return { engine: handle, outcome: { kind: "stayed", storedVersion: stored === "" ? undefined : stored, reason: text("reason"), detail: text("detail") } };
     }
+    // The engine switched the data to its version, then did not start (`engine_open.js`).
+    if (answer.status === "failed") return { engine: handle, outcome: { kind: "failed", detail: text("detail") } };
     // An engine that could not open for a full storage says so (`engine/boot.js`).
     return { engine: handle, outcome: { kind: "crashed", detail: text("detail") || "The engine stopped.", storageFull: text("reason") === "storage-full" } };
 }

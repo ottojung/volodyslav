@@ -9,7 +9,8 @@
  * - a database at a version in the list: it runs the migration, which builds the new
  *   version in the inactive replica and moves the replica pointer only once that
  *   replica is verified. If that works, it opens; if not, the old replica is still the
- *   active one, untouched, and it answers `stayed` with the reason;
+ *   active one, untouched, and it answers `stayed` with the reason; if the start fails
+ *   after the switch, it answers `failed`, and serves nothing;
  * - any other version: it answers `stayed` and writes nothing.
  * A browser that joined with a restore link and has no database yet counts as at the
  * version of the data the link brings, when vau.place says it: that data is restored
@@ -35,7 +36,10 @@ const { isStorageFullError } = require("../storage_full");
  */
 
 /**
- * @typedef {{ status: 'open' } | { status: 'stayed', storedVersion: string | undefined, reason: StayReason, detail: string }} OpenAnswer
+ * What the open decision answers: it opened; it stayed away from data at
+ * `storedVersion`, writing nothing; or it switched the data to its own version and then
+ * did not start (`failed`).
+ * @typedef {{ status: 'open' } | { status: 'stayed', storedVersion: string | undefined, reason: StayReason, detail: string } | { status: 'failed', detail: string }} OpenAnswer
  */
 
 /** How long the quick look at vau.place before a migration that needs it may take. */
@@ -143,10 +147,13 @@ async function openOrStay(capabilities, options) {
         // A failed start closes the database (`lifecycle.js`). What it is stored at now
         // says whether the switch was made before the failure.
         const after = await generators.readStoredVersion(capabilities);
-        if (after.version === options.own) return { status: "open" };
         // A full storage's error often has no message of its own.
         const detail = isStorageFullError(error) ? "This browser's storage is full." : error instanceof Error ? error.message : String(error);
         capabilities.logger.logError({ error, stored: after.version, own: options.own }, "The update did not start");
+        // The switch was made, so the data stays at this version, which no build moves
+        // back; the engine did not start on it, so it serves nothing, and the page says
+        // so with "Try again" instead of showing screens whose every request fails.
+        if (after.version === options.own) return { status: "failed", detail };
         return { status: "stayed", storedVersion: after.version, reason: stayReasonOf(error), detail };
     }
 }

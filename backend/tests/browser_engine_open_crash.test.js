@@ -74,11 +74,13 @@ describe("a crash at any write of an update", () => {
         // Every write of the update, from the first to the last.
         const points = Array.from({ length: writes }, (_, index) => index + 1);
         const outcomes = [];
+        let failedAfterSwitch = 0;
         for (const crashAt of points) {
             const { world, browser, saved } = await savedByA();
             const crashing = await start(world, browser, "v-b");
             Object.assign(watchWrites(crashing), { crashAt });
-            await open(crashing, "v-b", ["v-a"]).catch((error) => error);
+            const answered = await open(crashing, "v-b", ["v-a"]).then((answer) => answer.status, () => "threw");
+            if (answered === "failed") failedAfterSwitch += 1;
             await stop(crashing).catch(() => undefined);
             const after = await reopen(world, browser);
             const opened = after.version;
@@ -92,15 +94,19 @@ describe("a crash at any write of an update", () => {
             await stop(again);
             outcomes.push({
                 crashAt, opened, stored,
+                // Before the switch the update stays away; after it, an engine whose
+                // start failed says so rather than open.
+                answered: crashAt <= pointerAt ? answered : answered === "failed" || answered === "open",
                 entriesKept: JSON.stringify(shown) === JSON.stringify(saved),
                 retried: retried.status, keptAfterRetry: JSON.stringify(afterRetry) === JSON.stringify(saved),
             });
         }
         const expected = outcomes.map(({ crashAt }) => {
             const version = crashAt <= pointerAt ? "v-a" : "v-b";
-            return { crashAt, opened: version, stored: version, entriesKept: true, retried: "open", keptAfterRetry: true };
+            return { crashAt, opened: version, stored: version, answered: crashAt <= pointerAt ? "stayed" : true, entriesKept: true, retried: "open", keptAfterRetry: true };
         });
         expect(outcomes.length).toBeGreaterThan(pointerAt);
         expect(outcomes).toEqual(expected);
+        expect(failedAfterSwitch).toBeGreaterThan(0);
     });
 });
