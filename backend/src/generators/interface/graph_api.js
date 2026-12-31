@@ -24,18 +24,33 @@ const { pullNode } = require("./domain_queries");
  */
 
 /**
- * Give a node the value its box holds: the box is filled first, so whichever pull
- * recomputes the node after the invalidation writes that value.
+ * Give a node the value the user set, through its box: the box is filled first, so
+ * whichever pull recomputes the node after the invalidation writes that value. A save
+ * that fails, as one a full storage refuses, puts back what the box held, so no later
+ * pull computes the node from a value that was never saved; a box another save filled
+ * meanwhile is left as that save made it.
+ * @template T
  * @param {InterfaceGraphAccess} interfaceInstance
  * @param {string} name
- * @param {() => void} fillBox
+ * @param {() => { value: T } | null} boxOf - The node's box, which the graph's initialization makes.
+ * @param {T} value
  * @returns {Promise<void>}
  */
-async function writeBoxedNode(interfaceInstance, name, fillBox) {
+async function writeBoxedNode(interfaceInstance, name, boxOf, value) {
     await withGraph(interfaceInstance, async (graph) => {
-        fillBox();
-        await graph.invalidate(name);
-        await graph.pullUserValue(name);
+        const box = boxOf();
+        if (box === null) {
+            throw new Error(`Impossible: expected the box of ${name} to be initialized`);
+        }
+        const previous = box.value;
+        box.value = value;
+        try {
+            await graph.invalidate(name);
+            await graph.pullUserValue(name);
+        } catch (error) {
+            if (box.value === value) box.value = previous;
+            throw error;
+        }
     });
 }
 
@@ -63,16 +78,7 @@ async function internalMergeEntries(interfaceInstance, entries) {
  * @returns {Promise<void>}
  */
 async function internalSetConfig(interfaceInstance, config) {
-    await writeBoxedNode(
-        interfaceInstance,
-        "config",
-        () => {
-            if (interfaceInstance._configBox === null) {
-                throw new Error("Impossible: expected config box to be initialized");
-            }
-            interfaceInstance._configBox.value = config;
-        }
-    );
+    await writeBoxedNode(interfaceInstance, "config", () => interfaceInstance._configBox, config);
 }
 
 /**
@@ -81,16 +87,7 @@ async function internalSetConfig(interfaceInstance, config) {
  * @returns {Promise<void>}
  */
 async function internalSetDiarySummary(interfaceInstance, value) {
-    await writeBoxedNode(
-        interfaceInstance,
-        "diary_most_important_info_summary",
-        () => {
-            if (interfaceInstance._diarySummaryBox === null) {
-                throw new Error("Impossible: expected diary summary box to be initialized");
-            }
-            interfaceInstance._diarySummaryBox.value = value;
-        }
-    );
+    await writeBoxedNode(interfaceInstance, "diary_most_important_info_summary", () => interfaceInstance._diarySummaryBox, value);
 }
 
 /**
@@ -99,16 +96,7 @@ async function internalSetDiarySummary(interfaceInstance, value) {
  * @returns {Promise<void>}
  */
 async function internalSetOntology(interfaceInstance, ontology) {
-    await writeBoxedNode(
-        interfaceInstance,
-        "ontology",
-        () => {
-            if (interfaceInstance._ontologyBox === null) {
-                throw new Error("Impossible: expected ontology box to be initialized");
-            }
-            interfaceInstance._ontologyBox.value = ontology;
-        }
-    );
+    await writeBoxedNode(interfaceInstance, "ontology", () => interfaceInstance._ontologyBox, ontology);
 }
 
 /**

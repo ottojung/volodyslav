@@ -699,7 +699,11 @@ The details follow.
   and the entry form and the entry list show them: this browser's storage
   is full, nothing saved before is lost, free some space on this device,
   and don't clear this site's data to make room, as that deletes every
-  entry not yet on vau.place. Reading the stored version writes nothing:
+  entry not yet on vau.place. A config, ontology or diary-summary save that
+  fails so puts back what its node's box held (`writeBoxedNode` in
+  `generators/interface/graph_api.js`), so no later read computes the node
+  from a value that was never saved, also once there is space again
+  (`browser_boxed_save_storage_full.test.js`). Reading the stored version writes nothing:
   the root database is opened to read only (`plainRead` in
   `makeRootDatabase`, `stored_version.js`), with no byte count loaded and
   no pointer, mark or index mended. Opening the data's build mends what it
