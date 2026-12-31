@@ -106,6 +106,47 @@
         return cached ?? fetch(request);
     };
 
+    /** The refill of the starter's cache under way, if any (`refill`). @type {Promise<void> | undefined} */
+    let refilling = undefined;
+
+    /**
+     * Fetch again, checked as the install checks them, the starter files the starter's
+     * cache lacks. A browser may clear Cache Storage and keep the service worker, whose
+     * install, which filled that cache, does not run again: without this the app would
+     * not open offline again. A file whose bytes are not the ones this starter was
+     * released with is not kept; it belongs to a newer starter, which installs itself.
+     * One refill runs at a time.
+     * @param {URL} root
+     * @returns {Promise<void>}
+     */
+    const refill = (root) => {
+        if (refilling === undefined) {
+            refilling = caches.open(STARTER_CACHE)
+                // Every file has its try, whatever another's: one that does not match
+                // holds back none that does.
+                .then((cache) => Promise.allSettled(Object.entries(STARTER_FILES).map(async ([file, hash]) => {
+                    const url = new URL(file, root).href;
+                    if ((await cache.match(url)) === undefined) await keepChecked(cache, url, hash);
+                })))
+                .then(() => undefined)
+                .finally(() => { refilling = undefined; });
+        }
+        return refilling;
+    };
+
+    /**
+     * Answer a starter file, `url`, from the starter's cache, or from the network when
+     * the cache lacks it, which then fills the cache again (`refill`).
+     * @param {FetchEvent} event
+     * @param {URL} root
+     * @param {string} url
+     */
+    const starterFile = (event, root, url) => {
+        const cached = caches.match(url, { cacheName: STARTER_CACHE });
+        event.waitUntil(cached.then((hit) => (hit === undefined ? refill(root) : undefined)).catch(() => undefined));
+        event.respondWith(cached.then((hit) => hit ?? fetch(event.request)));
+    };
+
     /** @param {ServiceWorkerGlobalScope} worker */
     const serve = (worker) => {
         const scope = () => new URL(worker.registration.scope);
@@ -135,9 +176,9 @@
             } else if (rest.startsWith("api/")) {
                 event.respondWith(askEngine(worker, root, request));
             } else if (request.mode === "navigate") {
-                event.respondWith(cachedOrFetched(STARTER_CACHE, new URL("index.html", root).href, request));
+                starterFile(event, root, new URL("index.html", root).href);
             } else if (Object.prototype.hasOwnProperty.call(STARTER_FILES, rest)) {
-                event.respondWith(cachedOrFetched(STARTER_CACHE, url.origin + url.pathname, request));
+                starterFile(event, root, url.origin + url.pathname);
             }
         });
     };

@@ -67,7 +67,10 @@ function sandbox(how = {}) {
             open: async (/** @type {string} */ name) => {
                 const store = stores.get(name) ?? new Map();
                 stores.set(name, store);
-                return { put: async (/** @type {string} */ url, /** @type {unknown} */ response) => { store.set(url, response); } };
+                return {
+                    put: async (/** @type {string} */ url, /** @type {unknown} */ response) => { store.set(url, response); },
+                    match: async (/** @type {string} */ url) => store.get(url),
+                };
             },
             match: async (/** @type {string} */ url, /** @type {*} */ { cacheName }) => stores.get(cacheName)?.get(url),
             keys: async () => [...stores.keys()],
@@ -105,8 +108,18 @@ function sandbox(how = {}) {
 /** @param {*} handler @param {{ url: string, mode?: string, method?: string }} request */
 async function fetchEvent(handler, request) {
     let answer;
-    handler({ request: { method: "GET", mode: "cors", ...request }, clientId: "", resultingClientId: "", respondWith: (/** @type {*} */ promise) => { answer = promise; } });
-    return answer === undefined ? undefined : await answer;
+    /** @type {Array<Promise<unknown>>} */
+    const waits = [];
+    handler({
+        request: { method: "GET", mode: "cors", ...request },
+        clientId: "",
+        resultingClientId: "",
+        respondWith: (/** @type {*} */ promise) => { answer = promise; },
+        waitUntil: (/** @type {Promise<unknown>} */ promise) => { waits.push(promise); },
+    });
+    const answered = answer === undefined ? undefined : await answer;
+    await Promise.all(waits);
+    return answered;
 }
 
 describe("the starter's service worker", () => {
@@ -128,6 +141,33 @@ describe("the starter's service worker", () => {
         await installed;
         expect(textOf(await fetchEvent(handlers.fetch, { url: SCOPE + "entry/abc", mode: "navigate" }))).toBe("network " + SCOPE + "index.html");
         expect(textOf(await fetchEvent(handlers.fetch, { url: SCOPE + "choose.js" }))).toBe("network " + SCOPE + "choose.js");
+    });
+
+    test("a starter cache the browser cleared, the service worker kept, is filled again from the network, checked, so the app opens offline again", async () => {
+        const network = { offline: false };
+        const { handlers, stores } = sandbox({ serve: (url) => { if (network.offline) throw new Error("offline"); return served(url); } });
+        let installed;
+        handlers.install({ waitUntil: (/** @type {Promise<void>} */ promise) => { installed = promise; } });
+        await installed;
+        stores.delete("vy-starter-new");
+        // Online, the page comes from the network as it is asked, and the cache is filled.
+        expect(textOf(await fetchEvent(handlers.fetch, { url: SCOPE + "entry/abc", mode: "navigate" }))).toBe("network " + SCOPE + "entry/abc");
+        expect([...stores.get("vy-starter-new")?.keys() ?? []].sort()).toEqual(FILES.map((file) => SCOPE + file).sort());
+        network.offline = true;
+        expect(textOf(await fetchEvent(handlers.fetch, { url: SCOPE + "entry/abc", mode: "navigate" }))).toBe("network " + SCOPE + "index.html");
+        expect(textOf(await fetchEvent(handlers.fetch, { url: SCOPE + "starter.js" }))).toBe("network " + SCOPE + "starter.js");
+    });
+
+    test("a starter cache filled again keeps no file of another release", async () => {
+        const network = { other: false };
+        const { handlers, stores } = sandbox({ serve: (url) => (network.other && url.endsWith("choose.js") ? "choose.js of another release" : served(url)) });
+        let installed;
+        handlers.install({ waitUntil: (/** @type {Promise<void>} */ promise) => { installed = promise; } });
+        await installed;
+        stores.delete("vy-starter-new");
+        network.other = true;
+        await fetchEvent(handlers.fetch, { url: SCOPE + "starter.js" });
+        expect([...stores.get("vy-starter-new")?.keys() ?? []].sort()).toEqual(FILES.filter((file) => file !== "choose.js").map((file) => SCOPE + file).sort());
     });
 
     test("stores every starter file it lists, fetched past the HTTP cache", async () => {

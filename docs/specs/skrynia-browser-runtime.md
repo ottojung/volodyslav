@@ -439,7 +439,13 @@ The details follow.
   content type alone of the server's headers, as what is kept is the
   decoded bytes: a gzipped answer's length and encoding would not describe
   them, and some browsers then serve the file cut short or refuse it. The
-  service worker keeps the starter's files the same way.
+  service worker keeps the starter's files the same way. It fills its
+  starter cache at its install, and again whenever it is asked for a
+  starter file that cache lacks, as a browser may clear Cache Storage and
+  keep the service worker (Chromium does): it answers that request from the
+  network and fetches every missing starter file past the HTTP cache,
+  keeping only those whose bytes match the hashes it was released with
+  (`refill` in `sw.js`), so the app opens offline again.
   A new build is downloaded beside the old one; nothing is replaced. The
   release tree (`frontend/build/release_layout.js`): the starter at the app
   root, a root `build.json` naming the newest build, and the `b/` folders.
