@@ -74,8 +74,8 @@ export function recheckDue(registry, nowMillis) {
  * entry did not load although its files are here (`storageFull` when it could not open
  * for a full storage); "Skip for now" ended it; the build's files are neither here nor on
  * vau.place; or its engine switched the data to its version and then did not start
- * (`failed`).
- * @typedef {{ kind: 'open' } | { kind: 'stayed', storedVersion: string | undefined, reason: string, detail: string, fromLink?: boolean } | { kind: 'crashed', detail: string, storageFull?: boolean } | { kind: 'skipped' } | { kind: 'missing', detail: string } | { kind: 'failed', detail: string }} Outcome
+ * (`failed`, `storageFull` when for a full storage).
+ * @typedef {{ kind: 'open' } | { kind: 'stayed', storedVersion: string | undefined, reason: string, detail: string, fromLink?: boolean } | { kind: 'crashed', detail: string, storageFull?: boolean } | { kind: 'skipped' } | { kind: 'missing', detail: string } | { kind: 'failed', detail: string, storageFull?: boolean }} Outcome
  */
 
 /**

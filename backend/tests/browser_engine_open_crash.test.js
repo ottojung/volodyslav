@@ -117,13 +117,21 @@ describe("a start of the data's own build that fails", () => {
         for (let i = 0; i < 2; i += 1) {
             const a = await start(world, browser, "v-a");
             a.capabilities.interface.ensureInitialized = () => Promise.reject(new Error("the graph did not start"));
-            expect(await open(a, "v-a", [])).toEqual({ status: "failed", detail: "the graph did not start" });
+            expect(await open(a, "v-a", [])).toEqual({ status: "failed", reason: "error", detail: "the graph did not start" });
             await stop(a);
             expect((await readStoredVersion(a.capabilities)).version).toBe("v-a");
         }
         const a = await start(world, browser, "v-a");
         expect(await open(a, "v-a", [])).toEqual({ status: "open" });
         expect(await entries(a)).toEqual(saved);
+        await stop(a);
+    });
+
+    test("says when it failed for a full storage, so the page can say how to free it", async () => {
+        const { world, browser } = await savedByA();
+        const a = await start(world, browser, "v-a");
+        a.capabilities.interface.ensureInitialized = () => Promise.reject(Object.assign(new Error(""), { name: "QuotaExceededError" }));
+        expect(await open(a, "v-a", [])).toEqual({ status: "failed", reason: "storage-full", detail: "This browser's storage is full." });
         await stop(a);
     });
 });

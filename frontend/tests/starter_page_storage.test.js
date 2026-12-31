@@ -94,12 +94,22 @@ describe("the starter page", () => {
     });
 
     test("the data's build that cannot open for a full storage: it says so plainly, with Try again", async () => {
-        const full = () => ({ status: "crashed", reason: "storage-full", detail: "This browser's storage is full." });
-        const page = await startPage({ registry: { ...emptyRegistry(), live: A }, answers: { [A]: full }, newest: A, served: [A] });
-        expect(page.mounted).toEqual([]);
-        expect(page.text()).toContain("this browser's storage is full, and opening Volodyslav needed to write to it");
-        expect(page.text()).toContain("Do not clear this site's data");
-        expect([...document.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Try again"]);
+        // What the engine answers when the data's own build fails to start for a full
+        // storage (`engine_open.js`), and what `boot.js` answers when its open itself is
+        // refused so.
+        const answers = [
+            () => ({ status: "failed", reason: "storage-full", detail: "This browser's storage is full." }),
+            () => ({ status: "crashed", reason: "storage-full", detail: "This browser's storage is full." }),
+        ];
+        for (const full of answers) {
+            const page = await startPage({ registry: { ...emptyRegistry(), live: A }, answers: { [A]: full }, newest: A, served: [A] });
+            expect(page.mounted).toEqual([]);
+            expect(page.text()).toContain("this browser's storage is full, and opening Volodyslav needed to write to it");
+            expect(page.text()).toContain("Do not clear this site's data");
+            expect(page.text()).not.toContain("stopped as it started");
+            expect([...document.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Try again"]);
+            jest.restoreAllMocks();
+        }
     });
 
     test("an update that fails for a full storage: recorded as that, and the data's build opens", async () => {

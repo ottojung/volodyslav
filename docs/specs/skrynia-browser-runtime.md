@@ -710,7 +710,8 @@ The details follow.
   mended at a later open (`recountAsFarAsStored`, `rebuildStubIndex`,
   `_watchFaithfulInactiveReplica`; `browser_engine_open_full_recount.test.js`).
   An engine that could not open for it all the same answers so
-  (`frontend/src/engine/boot.js`): when the data's own build could not
+  (`frontend/src/engine/boot.js`; a start of the data's own build that
+  fails so answers `failed` with the reason `storage-full`, `engine_open.js`): when the data's own build could not
   open, as opening it needed a write, the page says that this browser's storage
   is full and that nothing was lost, what to do, and "Try again". An
   update tried then fails before its switch (the old replica stays active), or goes through;

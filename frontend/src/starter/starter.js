@@ -108,9 +108,11 @@ function readEngine(engine, version) {
         return { engine: handle, outcome: { kind: "stayed", storedVersion: stored === "" ? undefined : stored, reason: text("reason"), detail: text("detail"), fromLink } };
     }
     // The engine switched the data to its version, then did not start (`engine_open.js`).
-    if (answer.status === "failed") return { engine: handle, outcome: { kind: "failed", detail: text("detail") } };
-    // An engine that could not open for a full storage says so (`engine/boot.js`).
-    return { engine: handle, outcome: { kind: "crashed", detail: text("detail") || "The engine stopped.", storageFull: text("reason") === "storage-full" } };
+    // An engine that could not open for a full storage says so, then as when it crashed
+    // (`engine/boot.js`).
+    const storageFull = text("reason") === "storage-full";
+    if (answer.status === "failed") return { engine: handle, outcome: { kind: "failed", detail: text("detail"), storageFull } };
+    return { engine: handle, outcome: { kind: "crashed", detail: text("detail") || "The engine stopped.", storageFull } };
 }
 
 /**
@@ -325,7 +327,7 @@ async function start() {
         attempts.push(attempt);
         state.registry = before;
         const tried = await tryWithWayOut(element, root, attempt);
-        if (!attempt.candidate && tried.outcome.kind === "crashed" && tried.outcome.storageFull === true) full = true;
+        if (!attempt.candidate && (tried.outcome.kind === "crashed" || tried.outcome.kind === "failed") && tried.outcome.storageFull === true) full = true;
         // Where an answer gives up on opening, another whole build here is tried
         // (`choose.js`, `orAnotherBuild`).
         const here = await completeBuilds(caches, root).catch(() => []);

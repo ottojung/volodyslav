@@ -40,8 +40,8 @@ const { isStorageFullError } = require("../storage_full");
  * What the open decision answers: it opened; it stayed away from data at
  * `storedVersion`, writing nothing (`fromLink` when that is the version of the data a
  * restore link brings to a browser that holds no database yet); or it switched the data
- * to its own version and then did not start (`failed`).
- * @typedef {{ status: 'open' } | { status: 'stayed', storedVersion: string | undefined, reason: StayReason, detail: string, fromLink?: true } | { status: 'failed', detail: string }} OpenAnswer
+ * to its own version and then did not start (`failed`, with why, as for `stayed`).
+ * @typedef {{ status: 'open' } | { status: 'stayed', storedVersion: string | undefined, reason: StayReason, detail: string, fromLink?: true } | { status: 'failed', reason: StayReason, detail: string }} OpenAnswer
  */
 
 /** How long the quick look at vau.place before a migration that needs it may take. */
@@ -160,8 +160,10 @@ async function openOrStay(capabilities, options) {
         // The data is at this version, the switch made now or before, and no build moves
         // it back; the engine did not start on it, so it serves nothing, and the page says
         // so with "Try again" instead of showing screens whose every request fails.
-        if (after.version === options.own) return { status: "failed", detail };
-        return { status: "stayed", storedVersion: after.version, reason: stayReasonOf(error), detail };
+        // The reason lets the page say plainly that the storage is full, and how to free it.
+        const reason = stayReasonOf(error);
+        if (after.version === options.own) return { status: "failed", reason, detail };
+        return { status: "stayed", storedVersion: after.version, reason, detail };
     }
 }
 
