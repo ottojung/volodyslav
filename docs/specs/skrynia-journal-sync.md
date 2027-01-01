@@ -171,7 +171,8 @@ the end in one `SyncMergeAggregateError`, as with Git.
 **A disconnected device is no peer** (`listPeers` in `skrynia_sync/peers.js`).
 A device whose `R/admin/<D>` carries the `removed` mark, which every device
 can read, is left out of the peers of a synchronization and of a reset,
-whatever version its folder is on. Its folder stays on vau.place, and what
+whatever version its folder is on (a mark that can't be read just now counts
+as connected for that pass). Its folder stays on vau.place, and what
 other devices imported from it before stays theirs. A device still
 connected on another version fails the synchronization as above. A device
 that finds its own `removed` mark publishes and imports nothing: its

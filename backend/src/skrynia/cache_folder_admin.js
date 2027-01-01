@@ -175,9 +175,11 @@ async function reconnectDevice(client, owner, device) {
 }
 
 /**
- * Finish the restores an owner device left unfinished: each of `continued` (the devices
- * a later device continues) marked `removed` and not `emptied` has its grants revoked and
- * its cache folder emptied. A disconnected device is not touched.
+ * Finish what an owner device left unfinished of taking a device's access away: a device
+ * marked `removed` and not `emptied` whose access is already revoked (its grants gone, as a
+ * restore's freeze leaves them, or one of `continued`, the devices a later device
+ * continues) has every grant revoked and its cache folder emptied. A disconnected device
+ * whose grants live is not touched.
  * @param {GrantClient} client
  * @param {OwnerAccess} owner
  * @param {ReadonlySet<string>} continued
@@ -187,7 +189,8 @@ async function finishRemovedDevices(client, owner, continued) {
     /** @type {Array<string>} */
     const unfinished = [];
     for (const [name, admin] of await readAllDeviceAdmins(client, owner)) {
-        if (!continued.has(name) || !admin.removed || admin.emptied) continue;
+        if (!admin.removed || admin.emptied) continue;
+        if (!continued.has(name) && !await deviceGrantsRevoked(client, admin)) continue;
         await revokeAllGrants(client, admin);
         if (!await emptyRemovedCacheFolder(client, owner, layout.parseDeviceName(name))) unfinished.push(name);
     }

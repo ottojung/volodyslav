@@ -22,9 +22,9 @@ const { bytesToHex, randomBytes, randomLetters, utf8 } = require("./bytes");
 const { isRefusal } = require("./errors");
 const layout = require("./layout");
 const { createInvitation } = require("./invitation");
-const { DEVICE_ROLES, readDeviceAdmin } = require("./device_admin_object");
-const { DEFAULT_CACHE_CAP, checkCacheRoom, delegateCacheGrant, revokeGrantOnce } = require("./cache_grant");
-const { emptyRemovedCacheFolder, markDeviceRemoved } = require("./cache_folder_admin");
+const { readDeviceAdmin } = require("./device_admin_object");
+const { DEFAULT_CACHE_CAP, checkCacheRoom, delegateCacheGrant } = require("./cache_grant");
+const { emptyRemovedCacheFolder, markDeviceRemoved, revokeAllGrants } = require("./cache_folder_admin");
 
 /** @typedef {import('./client').GrantClient} GrantClient */
 /** @typedef {import('./layout').Root} Root */
@@ -191,24 +191,15 @@ async function issueDevice(client, ownerToken, ownerGrantId, root, browser) {
 }
 
 /**
- * Stop a device writing before its writer continues elsewhere: revoke the user token
- * of each of its five grants, and revoke its `G_cache` whole, because the device could
- * issue itself a new cache token from the issuer token it can read. Its folder is then
- * frozen; its records stay readable.
+ * Stop a device writing before its writer continues elsewhere: revoke every one of its
+ * grants whole, `G_cache` included, so it can neither write nor issue itself a new token
+ * from the issuer tokens it can read, and the Devices page sees that its access was
+ * revoked (`deviceGrantsRevoked`). Its folder is then frozen; its records stay readable.
  * @param {GrantClient} client
  * @param {DeviceAdmin} admin
  */
 async function freezeDevice(client, admin) {
-    for (const role of DEVICE_ROLES) {
-        const issued = admin.issuers[role];
-        try {
-            await client.operation("revokeToken", { token: issued.issuerToken, id: issued.grantId, userId: issued.userId });
-        } catch (error) {
-            if (!isRefusal(error, "user_not_found") && !isRefusal(error, "grant_not_found")) throw error;
-        }
-    }
-    if (admin.cache !== undefined) await revokeGrantOnce(client, admin.cache);
-    if (admin.replaces !== undefined) await revokeGrantOnce(client, admin.replaces);
+    await revokeAllGrants(client, admin);
 }
 
 /**

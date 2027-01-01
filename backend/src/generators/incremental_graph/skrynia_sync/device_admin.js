@@ -274,6 +274,22 @@ async function addDevice(capabilities, request) {
 }
 
 /**
+ * Run `procedure` on device `name`, answering a device with no admin object in plain words.
+ * @template T
+ * @param {string} name
+ * @param {() => Promise<T>} procedure
+ * @returns {Promise<T>}
+ */
+async function knownDevice(name, procedure) {
+    try {
+        return await procedure();
+    } catch (error) {
+        if (skrynia.isRefusal(error, 'object_not_found')) throw new DeviceAdminError(`no device ${name} is known here`);
+        throw error;
+    }
+}
+
+/**
  * On an owner device: disconnect a device, so no device synchronizes with it. Its folder,
  * grants and cache folder stay, and so do the records other devices already have from it.
  * @param {DeviceAdminCapabilities} capabilities
@@ -284,7 +300,7 @@ async function disconnectDevice(capabilities, name) {
     await withTransport(capabilities, async ({ client, settings }) => {
         const owner = requireOwner(settings, 'disconnect devices');
         if (name === settings.device.name) throw new DeviceAdminError('this device cannot disconnect itself');
-        await skrynia.markDeviceRemoved(client, owner, skrynia.parseDeviceName(name));
+        await knownDevice(name, async () => await skrynia.markDeviceRemoved(client, owner, skrynia.parseDeviceName(name)));
     });
 }
 
@@ -299,7 +315,7 @@ async function reconnectDevice(capabilities, name) {
         const owner = requireOwner(settings, 'reconnect devices');
         const by = continuedBy(await readRegistrations(client, settings), name);
         if (by !== undefined) throw new DeviceAdminError(`${name} was restored: ${by} continues it, so it can't be reconnected`);
-        const outcome = await skrynia.reconnectDevice(client, owner, skrynia.parseDeviceName(name));
+        const outcome = await knownDevice(name, async () => await skrynia.reconnectDevice(client, owner, skrynia.parseDeviceName(name)));
         if (outcome === 'revoked') {
             throw new DeviceAdminError(`${name} can't be reconnected: its access to vau.place was revoked. Add it again as a new device.`);
         }

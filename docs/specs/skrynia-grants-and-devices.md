@@ -313,13 +313,11 @@ same as losing a phone today.
 
 Restore, done from an owner device ("Restore device"):
 
-1. Revoke every user token of the old device's grants (issuer tokens
-   from `R/admin/<old>`). The old installation, if it is still alive
-   anywhere, can no longer write. Its folder is now frozen. Its `G_cache`
-   is revoked whole (`revokeGrant`), not only its token: the issuer token
-   is in `R/admin/<old>`, which the old installation can read, and a
-   browser re-issues itself a cache token when its own is refused
-   ("Limits"), so a revoked token alone would not stop it. Before that,
+1. `revokeGrant` every grant of the old device whole (issuer tokens from
+   `R/admin/<old>`), `G_cache` included. The old installation, if it is
+   still alive anywhere, can no longer write, nor issue itself a new token
+   from the issuer tokens it can read in `R/admin/<old>`. Its folder is now
+   frozen, and the Devices page sees its access revoked. Before that,
    `R/admin/<old>` is marked `removed` (`modify` with `ifSha256`).
 2. Make a **new** device `<new>` exactly as in "Joining", with
    `restoreFrom: <old>` in the invitation.
@@ -344,8 +342,8 @@ writer continues in exactly one place.
 A restore that stops after step 1 (a dropped connection while the new
 device's grants are made) leaves the old device marked `removed` and frozen
 with no link. Making the link again from the Devices page is safe: step 1
-takes a device already marked and frozen as it is (`grant_not_found` and
-`user_not_found` count as done), so "Continues" lists removed devices too.
+takes a device already marked and frozen as it is (`grant_not_found`
+counts as done), so "Continues" lists removed devices too.
 What must not happen is a second restore of a device whose first link was
 opened, which would make two copies of one writer: "Add a device" refuses a
 restore of a device that a device which joined later already continues (its
@@ -387,14 +385,14 @@ and the others skip that hour. It cannot change another device's folder,
 any admin object, the registrations or the invitations. A device lost for
 good is restored ("Restoring a device"), which revokes its access.
 
-A restore's old device is marked `removed` the same way, then frozen, and
-its cache folder is emptied after the link exists (`head` each key and
+A restore's old device is marked `removed` the same way, then frozen (its
+grants revoked), and its cache folder is emptied after the link exists (`head` each key and
 `delete` it with `ifSha256` set to the hash `head` reported, with the owner
 token, deleting only keys `layout.cacheObjectOfKey` names as that folder's;
 spec 12, "Cleaning up"), and then it is marked `emptied`. If the emptying
-is interrupted, an owner device's Devices page finishes it once the new
-device has registered (`finishRemovedDevices` for the devices a later
-device continues).
+is interrupted, an owner device's Devices page finishes it
+(`finishRemovedDevices`: a device marked `removed`, not `emptied`, whose
+grants are gone or that a later device continues).
 
 Revoking stops writes only. `get` is public by key, so a restored or
 disconnected installation that still has `R` can keep reading every state, segment and
@@ -477,15 +475,16 @@ never gets one, which costs only the unused grant.
   older state left) gets a `head`, and a folder whose state or pages don't
   read gets a `head` of every key. It compares bytes and objects separately
   with `G_app`'s limits.
-- `freezeDevice` (restore) revokes the user tokens of the five roles and
-  `revokeGrant`s `G_cache` and any grant it `replaces`. Restore marks the
+- `freezeDevice` (restore) `revokeGrant`s every grant of the device,
+  `G_cache` and any grant it `replaces` included. Restore marks the
   old device `removed` first and empties its cache folder after the link
   exists. "Disconnect" is `markDeviceRemoved` and "Reconnect" is
   `reconnectDevice` (`skrynia/cache_folder_admin.js`; routes `POST
   /devices/:name/disconnect` and `/reconnect`, commands `volodyslav
   disconnect-device` and `reconnect-device`). `finishRemovedDevices`, run
   when an owner device lists the devices, finishes an interrupted restore
-  of a device a later device continues.
+  (or a removal an older build left half done) of a marked device whose
+  grants are gone or that a later device continues.
 - "Add cache folder" is `addCacheFolder` (route `POST /devices/:name/cache`,
   command `volodyslav add-cache-folder <device>`). It refuses a device
   marked `removed`, and one whose grants are revoked without the mark

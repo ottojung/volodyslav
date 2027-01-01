@@ -18,8 +18,9 @@ const { PeerRegressError, StoreIntegrityError } = require('./errors');
 
 /**
  * Whether an owner device disconnected `device`: its `R/admin/<device>` carries the
- * `removed` mark, which every holder of `R` can read. A device with no admin object, or
- * one that does not parse, reads as connected.
+ * `removed` mark, which every holder of `R` can read. A mark that can't be read (no admin
+ * object, one that does not parse, or no answer just now) reads as connected, so that
+ * peer is tried as any other and a failure of it is recorded with the others.
  * @param {GrantClient} client
  * @param {TransportSettings} settings
  * @param {DeviceName} device
@@ -28,9 +29,8 @@ const { PeerRegressError, StoreIntegrityError } = require('./errors');
 async function isDisconnected(client, settings, device) {
     try {
         return (await skrynia.readDeviceAdmin(client, settings.root, device)).removed;
-    } catch (error) {
-        if (skrynia.isRefusal(error, 'object_not_found') || skrynia.isDeviceAdminFormatError(error)) return false;
-        throw error;
+    } catch {
+        return false;
     }
 }
 
@@ -44,14 +44,12 @@ async function isDisconnected(client, settings, device) {
  */
 async function listPeers(client, settings) {
     const keys = await skrynia.listAll(client, settings.tokens.read, skrynia.registrationsScope(settings.root));
-    /** @type {Array<DeviceName>} */
-    const peers = [];
-    for (const key of keys) {
+    const registered = keys.flatMap((key) => {
         const device = skrynia.deviceOfRegistrationKey(settings.root, key);
-        if (device === undefined || device.name === settings.device.name) continue;
-        if (!await isDisconnected(client, settings, device)) peers.push(device);
-    }
-    return peers;
+        return device === undefined || device.name === settings.device.name ? [] : [device];
+    });
+    const marks = await Promise.all(registered.map((device) => isDisconnected(client, settings, device)));
+    return registered.filter((_device, index) => !marks[index]);
 }
 
 /**
