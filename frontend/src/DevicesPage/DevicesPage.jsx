@@ -62,7 +62,7 @@ export default function DevicesPage() {
     const handleRemove = (device) => {
         if (!globalThis.confirm(`Stop device ${device} from writing? The entries it has sent to vau.place stay. ` +
             "Entries saved on it but not sent yet will never reach vau.place, " +
-            "and its cache folder on vau.place, if it has one, is emptied. If it runs an older version, updated devices never get its entries that no device on their version has synced.")) return;
+            "and its cache folder on vau.place, if it has one, is emptied.")) return;
         removeDevice(device).then(load, (e) => setError(String(e.message ?? e)));
     };
 

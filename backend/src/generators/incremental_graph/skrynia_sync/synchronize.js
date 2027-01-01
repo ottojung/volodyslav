@@ -6,8 +6,7 @@
  * folder before it imports anything (`database-lifecycle.md` §4.1). Each peer is pinned
  * by one state read and imported through the Journal's held synchronization, which reads
  * only the records the receiver is missing, stages on the inactive replica and moves the
- * replica pointer. One peer's failure is recorded and the others continue, except that a
- * removed device whose folder is on another version is skipped.
+ * replica pointer. One peer's failure is recorded and the others continue.
  *
  * A browser that imported something publishes once more at the end, so the records it
  * got from other devices are in its own folder now rather than at its next
@@ -29,7 +28,7 @@ const {
     SyncMergeAggregateError,
 } = require('../database');
 const { publishLocalJournal } = require('./publish');
-const { isRemovedPeer, labelOf, listPeers, pinPeer } = require('./peers');
+const { labelOf, listPeers, pinPeer } = require('./peers');
 const { isJournalVersionCompatibilityError } = require('../journal');
 const { makePeerReader, isSegmentMissingError } = require('./peer_reader');
 const { openJoinedTransport } = require('./transport');
@@ -209,12 +208,6 @@ async function synchronizeInPass(capabilities, options, transport) {
                     break;
                 }
             } catch (error) {
-                // A removed device can never publish again, so one that stopped on another
-                // version would fail every synchronization for good: it is skipped.
-                if (isJournalVersionCompatibilityError(error) && await isRemovedPeer(client, settings, device)) {
-                    capabilities.logger.logInfo({ device: device.name, error }, 'Skipped a removed device that stopped on another version');
-                    continue;
-                }
                 failures.push({
                     hostname: device.name,
                     message: error instanceof Error ? error.message : String(error),
