@@ -1219,25 +1219,22 @@ class RootDatabaseClass {
         const keys = [...innerKeys];
         /** @type {SchemaSublevelType} */
         const source = this.db.sublevel(from, { valueEncoding: TEXT_VALUE_ENCODING });
-        /** @type {Array<*>} */
-        let batch = [];
-        let copied = 0;
-        for (const innerKey of keys) {
-            const text = await source.get(unsafeStringToNodeIdentifier(innerKey));
-            const key = unsafeStringToNodeIdentifier('!' + to + '!' + innerKey);
-            batch.push(text === undefined
-                ? { type: 'del', key }
-                : { type: 'put', key, value: String(text), valueEncoding: TEXT_VALUE_ENCODING });
-            copied += 1;
-            if (batch.length >= REPLICA_COPY_BATCH_SIZE) {
-                await this.db.batch(batch);
-                batch = [];
-            }
-        }
-        if (batch.length > 0) {
+        for (let start = 0; start < keys.length; start += REPLICA_COPY_BATCH_SIZE) {
+            const chunk = keys.slice(start, start + REPLICA_COPY_BATCH_SIZE);
+            // One read for the whole chunk: in a browser every separate read is a
+            // transaction of its own, and one change can name every node below it.
+            const texts = await source.getMany(chunk.map(unsafeStringToNodeIdentifier));
+            /** @type {Array<*>} */
+            const batch = chunk.map((innerKey, index) => {
+                const text = texts[index];
+                const key = unsafeStringToNodeIdentifier('!' + to + '!' + innerKey);
+                return text === undefined
+                    ? { type: 'del', key }
+                    : { type: 'put', key, value: String(text), valueEncoding: TEXT_VALUE_ENCODING };
+            });
             await this.db.batch(batch);
         }
-        return copied;
+        return keys.length;
     }
 
     /**

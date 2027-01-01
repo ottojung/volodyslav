@@ -109,6 +109,10 @@ device's other new entries until it finishes.
   (`skryniaSync.storedEventMedia`), so a photo taken on another device shows
   before it is downloaded. This is a route, not a graph computation, so it
   does not touch D19 below.
+- An entry's transcription is looked up for those same files
+  (`GET /entries/:id/additional-properties`), so a recording this device never
+  downloaded still shows the transcription another device made. Only a
+  transcription still to make downloads its recording.
 
 ## Listing an event's files (decision D19, open)
 
