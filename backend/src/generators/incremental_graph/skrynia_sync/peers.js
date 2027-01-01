@@ -17,7 +17,27 @@ const { PeerRegressError, StoreIntegrityError } = require('./errors');
 /** @typedef {import('./peer_reader').PinnedPeer} PinnedPeer */
 
 /**
- * Every registered device except this one.
+ * Whether an owner device disconnected `device`: its `R/admin/<device>` carries the
+ * `removed` mark, which every holder of `R` can read. A device with no admin object, or
+ * one that does not parse, reads as connected.
+ * @param {GrantClient} client
+ * @param {TransportSettings} settings
+ * @param {DeviceName} device
+ * @returns {Promise<boolean>}
+ */
+async function isDisconnected(client, settings, device) {
+    try {
+        return (await skrynia.readDeviceAdmin(client, settings.root, device)).removed;
+    } catch (error) {
+        if (skrynia.isRefusal(error, 'object_not_found') || skrynia.isDeviceAdminFormatError(error)) return false;
+        throw error;
+    }
+}
+
+/**
+ * Every registered device except this one and the disconnected ones. A disconnected
+ * device does not exist for synchronization and reset: its folder stays on vau.place,
+ * and the records other devices already imported from it stay theirs.
  * @param {GrantClient} client
  * @param {TransportSettings} settings
  * @returns {Promise<Array<DeviceName>>}
@@ -28,7 +48,8 @@ async function listPeers(client, settings) {
     const peers = [];
     for (const key of keys) {
         const device = skrynia.deviceOfRegistrationKey(settings.root, key);
-        if (device !== undefined && device.name !== settings.device.name) peers.push(device);
+        if (device === undefined || device.name === settings.device.name) continue;
+        if (!await isDisconnected(client, settings, device)) peers.push(device);
     }
     return peers;
 }
@@ -153,6 +174,7 @@ async function labelOf(client, settings, device) {
 }
 
 module.exports = {
+    isDisconnected,
     labelOf,
     listPeers,
     pinPeer,
