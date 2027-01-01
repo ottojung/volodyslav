@@ -1,13 +1,16 @@
 /**
- * What an owner device does with other devices' cache folders
+ * What an owner device does with other devices' marks and cache folders
  * (`docs/specs/skrynia-grants-and-devices.md`, "Browsers that joined before the cache
- * folder", "Restoring a device whose installation lost its data", "Removing a device").
+ * folder", "Restoring a device whose installation lost its data", "Disconnecting a
+ * device").
  *
- * A removed device is marked `removed` in `R/admin/<device>` before anything else, so
- * an interrupted removal is never forgotten: any owner device finishes it later
- * (`finishRemovedDevices`), revoking its grants and emptying its cache folder, and then
- * marks it `emptied`. A cache folder holds only data that is also in the published
- * Journal, so emptying it loses nothing.
+ * Disconnecting a device is the `removed` mark in `R/admin/<device>` alone: every device
+ * reads it and leaves that device out of synchronization, and its grants and cache folder
+ * stay, so reconnecting is clearing the mark. A restore marks the old device too before
+ * anything else, then revokes its access and empties its cache folder, and marks it
+ * `emptied`; an owner device finishes an interrupted one later (`finishRemovedDevices`).
+ * A cache folder holds only data that is also in the published Journal, so emptying it
+ * loses nothing.
  */
 
 const { listAll } = require("./client");
@@ -110,7 +113,7 @@ async function emptyCacheFolder(client, owner, device) {
 }
 
 /**
- * Mark a device `removed`, first of every removal or restore step.
+ * Mark a device `removed`: "Disconnect", and the first step of a restore.
  * @param {GrantClient} client
  * @param {OwnerAccess} owner
  * @param {DeviceName} device
@@ -149,31 +152,42 @@ async function emptyRemovedCacheFolder(client, owner, device) {
 }
 
 /**
- * Remove a device: mark it removed, revoke every one of its grants, then empty its
- * cache folder. Its device folder stays, so its records remain available.
+ * "Reconnect": clear a disconnected device's `removed` mark, so every device synchronizes
+ * with it again. A device whose access was revoked (`emptied`, or its grants gone) can no
+ * longer reach vau.place, so it stays disconnected; a browser whose cache cap no longer
+ * fits `G_app` stays disconnected too (`checkCacheRoom`).
  * @param {GrantClient} client
  * @param {OwnerAccess} owner
  * @param {DeviceName} device
- * @returns {Promise<{ emptied: boolean }>}
+ * @returns {Promise<'reconnected' | 'revoked' | CacheRoomError>}
  */
-async function removeDeviceAndCache(client, owner, device) {
-    const admin = await markDeviceRemoved(client, owner, device);
-    await revokeAllGrants(client, admin);
-    return { emptied: await emptyRemovedCacheFolder(client, owner, device) };
+async function reconnectDevice(client, owner, device) {
+    const admin = await readDeviceAdmin(client, owner.root, device);
+    if (!admin.removed) return 'reconnected';
+    if (admin.emptied || await deviceGrantsRevoked(client, admin)) return 'revoked';
+    if (admin.cache !== undefined) {
+        const refused = await checkCacheRoom(client, owner, device, admin.cache);
+        if (isCacheRoomError(refused)) return refused;
+    }
+    const after = await changeDeviceAdmin(client, owner.ownerToken, owner.root, device,
+        (current) => (current.removed && !current.emptied ? { ...current, removed: false } : undefined));
+    return after.removed ? 'revoked' : 'reconnected';
 }
 
 /**
- * Finish every removal an owner device left unfinished: a device marked `removed` and
- * not `emptied` has its grants revoked and its cache folder emptied.
+ * Finish the restores an owner device left unfinished: each of `continued` (the devices
+ * a later device continues) marked `removed` and not `emptied` has its grants revoked and
+ * its cache folder emptied. A disconnected device is not touched.
  * @param {GrantClient} client
  * @param {OwnerAccess} owner
+ * @param {ReadonlySet<string>} continued
  * @returns {Promise<Array<string>>} - Devices whose cache folder is still not empty.
  */
-async function finishRemovedDevices(client, owner) {
+async function finishRemovedDevices(client, owner, continued) {
     /** @type {Array<string>} */
     const unfinished = [];
     for (const [name, admin] of await readAllDeviceAdmins(client, owner)) {
-        if (!admin.removed || admin.emptied) continue;
+        if (!continued.has(name) || !admin.removed || admin.emptied) continue;
         await revokeAllGrants(client, admin);
         if (!await emptyRemovedCacheFolder(client, owner, layout.parseDeviceName(name))) unfinished.push(name);
     }
@@ -240,6 +254,6 @@ module.exports = {
     finishRemovedDevices,
     isCacheFolderAdminError,
     markDeviceRemoved,
-    removeDeviceAndCache,
+    reconnectDevice,
     revokeAllGrants,
 };

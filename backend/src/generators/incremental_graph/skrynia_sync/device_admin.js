@@ -1,5 +1,6 @@
 /**
- * The devices of this installation's folder: list, add, restore and remove, and give a
+ * The devices of this installation's folder: list, add, restore, disconnect and
+ * reconnect, and give a
  * browser that joined without one its cache folder
  * (`docs/specs/skrynia-grants-and-devices.md`). Used by the command line and by the
  * devices route, so a browser owner device can add devices too.
@@ -91,9 +92,9 @@ async function withTransport(capabilities, procedure) {
  * @property {string} device
  * @property {string} label
  * @property {boolean} self - Whether it is this installation.
- * @property {'none' | 'active' | 'removed' | 'removed, cache not yet emptied' | 'removed, grants revoked' | 'unknown'} cache -
- *   What an owner device knows of its cache folder from `R/admin/<device>`, and, for a
- *   device not marked removed, whether its grants are revoked; `unknown` elsewhere.
+ * @property {'none' | 'active' | 'disconnected' | 'disconnected for good' | 'grants revoked' | 'unknown'} cache -
+ *   What an owner device knows of it from `R/admin/<device>`: its cache folder, whether it
+ *   is disconnected, and whether its access to vau.place was revoked; `unknown` elsewhere.
  */
 
 /**
@@ -157,14 +158,14 @@ function continuedBy(registrations, old) {
  */
 async function listDevices(capabilities) {
     return await withTransport(capabilities, async ({ client, settings }) => {
-        const view = await ownerViewOfCaches(capabilities, client, settings);
+        const registrations = await readRegistrations(client, settings);
+        const continued = new Set(registrations.map((r) => r.device).filter((d) => continuedBy(registrations, d) !== undefined));
+        const view = await ownerViewOfCaches(capabilities, client, settings, continued);
         const admins = view?.admins;
         /** @type {Array<DeviceListing>} */
         const devices = [];
-        const registrations = await readRegistrations(client, settings);
         for (const { device, label } of registrations) {
-            const continued = continuedBy(registrations, device) !== undefined;
-            const cache = await cacheStatusOf(capabilities, client, admins, device, continued);
+            const cache = await cacheStatusOf(capabilities, client, admins, device, continued.has(device));
             devices.push({ device, label, self: device === settings.device.name, cache });
         }
         const shortfall = view?.shortfall;
@@ -179,22 +180,24 @@ async function listDevices(capabilities) {
 }
 
 /**
- * On an owner device: finish removals left unfinished, then read every admin object, so
+ * On an owner device: finish the restores left unfinished of the devices in `continued`,
+ * then read every admin object, so
  * the listing can say which devices have a cache folder, and run the room check of the
  * caps as they are (`cacheRoomShortfall`). Elsewhere `undefined`. The room check lists
  * every device folder, a few requests per device, which the page pays only when it opens.
  * @param {DeviceAdminCapabilities} capabilities
  * @param {skrynia.GrantClient} client
  * @param {skrynia.TransportSettings} settings
+ * @param {ReadonlySet<string>} continued - The devices a later device continues.
  * @returns {Promise<{ admins: Map<string, skrynia.DeviceAdmin>, shortfall: Awaited<ReturnType<typeof skrynia.cacheRoomShortfall>> } | undefined>}
  */
-async function ownerViewOfCaches(capabilities, client, settings) {
+async function ownerViewOfCaches(capabilities, client, settings, continued) {
     if (settings.ownerToken === undefined || settings.ownerGrantId === undefined) return undefined;
     const owner = { ownerToken: settings.ownerToken, ownerGrantId: settings.ownerGrantId, root: settings.root };
     /** @type {Map<string, skrynia.DeviceAdmin>} */
     let admins;
     try {
-        await skrynia.finishRemovedDevices(client, owner);
+        await skrynia.finishRemovedDevices(client, owner, continued);
         admins = await skrynia.readAllDeviceAdmins(client, owner);
     } catch (error) {
         capabilities.logger.logWarning({ error }, 'Could not read or finish device removals; trying again next time');
@@ -209,12 +212,15 @@ async function ownerViewOfCaches(capabilities, client, settings) {
 }
 
 /**
- * A device whose grants are revoked with no `removed` mark is shown as removed too: it
- * can no longer reach vau.place, so it takes no cache folder. A probe that fails (busy,
- * unanswered) makes that device `unknown` rather than fail the whole listing. So is a
- * device another device continues (`continuedBy`) with no `removed` mark: an older
- * build's restore revoked its tokens and left its grants, so it reads as live to the
- * probe; it takes no cache folder, and "Finish removal" revokes its grants.
+ * A device marked `removed` is disconnected, and it is disconnected for good when its
+ * access to vau.place was revoked: it is `emptied` (a restore's old device), a later
+ * device continues it (`continuedBy`), or its grants are gone. Only a device disconnected
+ * and not for good can be reconnected. A device with no mark whose grants are revoked, or
+ * that a later device continues (an older build's restore revoked its tokens and left its
+ * grants, so the probe reads it as live), is `grants revoked`: it can no longer reach
+ * vau.place and takes no cache folder, and it is still read until it is disconnected. A
+ * probe that fails (busy, unanswered) makes that device `unknown` rather than fail the
+ * whole listing.
  * @param {DeviceAdminCapabilities} capabilities
  * @param {skrynia.GrantClient} client
  * @param {Map<string, skrynia.DeviceAdmin> | undefined} admins
@@ -225,14 +231,18 @@ async function ownerViewOfCaches(capabilities, client, settings) {
 async function cacheStatusOf(capabilities, client, admins, device, continued) {
     const admin = admins?.get(device);
     if (admin === undefined) return 'unknown';
-    if (admin.removed) return admin.emptied ? 'removed' : 'removed, cache not yet emptied';
-    if (continued) return 'removed, grants revoked';
+    if (admin.removed && (admin.emptied || continued)) return 'disconnected for good';
+    if (!admin.removed && continued) return 'grants revoked';
+    /** @type {boolean} */
+    let revoked;
     try {
-        if (await skrynia.deviceGrantsRevoked(client, admin)) return 'removed, grants revoked';
+        revoked = await skrynia.deviceGrantsRevoked(client, admin);
     } catch (error) {
-        capabilities.logger.logWarning({ error, device }, 'Could not tell whether a device is removed; showing it as unknown');
+        capabilities.logger.logWarning({ error, device }, 'Could not tell whether a device can reach vau.place; showing it as unknown');
         return 'unknown';
     }
+    if (admin.removed) return revoked ? 'disconnected for good' : 'disconnected';
+    if (revoked) return 'grants revoked';
     return admin.cache === undefined ? 'none' : 'active';
 }
 
@@ -264,17 +274,36 @@ async function addDevice(capabilities, request) {
 }
 
 /**
- * On an owner device: stop a device writing and empty its cache folder. Its records stay
- * readable.
+ * On an owner device: disconnect a device, so no device synchronizes with it. Its folder,
+ * grants and cache folder stay, and so do the records other devices already have from it.
  * @param {DeviceAdminCapabilities} capabilities
  * @param {string} name
  * @returns {Promise<void>}
  */
-async function removeDevice(capabilities, name) {
+async function disconnectDevice(capabilities, name) {
     await withTransport(capabilities, async ({ client, settings }) => {
-        const owner = requireOwner(settings, 'remove devices');
-        if (name === settings.device.name) throw new DeviceAdminError('this device cannot remove itself');
-        await skrynia.removeDeviceAndCache(client, owner, skrynia.parseDeviceName(name));
+        const owner = requireOwner(settings, 'disconnect devices');
+        if (name === settings.device.name) throw new DeviceAdminError('this device cannot disconnect itself');
+        await skrynia.markDeviceRemoved(client, owner, skrynia.parseDeviceName(name));
+    });
+}
+
+/**
+ * On an owner device: reconnect a disconnected device, so it synchronizes as any other.
+ * @param {DeviceAdminCapabilities} capabilities
+ * @param {string} name
+ * @returns {Promise<void>}
+ */
+async function reconnectDevice(capabilities, name) {
+    await withTransport(capabilities, async ({ client, settings }) => {
+        const owner = requireOwner(settings, 'reconnect devices');
+        const by = continuedBy(await readRegistrations(client, settings), name);
+        if (by !== undefined) throw new DeviceAdminError(`${name} was restored: ${by} continues it, so it can't be reconnected`);
+        const outcome = await skrynia.reconnectDevice(client, owner, skrynia.parseDeviceName(name));
+        if (outcome === 'revoked') {
+            throw new DeviceAdminError(`${name} can't be reconnected: its access to vau.place was revoked. Add it again as a new device.`);
+        }
+        if (skrynia.isCacheRoomError(outcome)) throw new DeviceAdminError(outcome.message);
     });
 }
 
@@ -302,7 +331,8 @@ module.exports = {
     addDevice,
     cacheStatusOf,
     continuedBy,
+    disconnectDevice,
     isDeviceAdminError,
     listDevices,
-    removeDevice,
+    reconnectDevice,
 };

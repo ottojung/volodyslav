@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button, Card, Container, Heading, HStack, Spinner, Text, VStack } from "@chakra-ui/react";
-import { addCacheFolder, fetchDevices, removeDevice } from "./api.js";
+import { addCacheFolder, disconnectDevice, fetchDevices, reconnectDevice } from "./api.js";
 import { AddDeviceCard } from "./AddDeviceCard.jsx";
 
 /** @type {import('./api.js').DevicesResponse | null} */
@@ -11,9 +11,9 @@ const NO_LISTING = null;
 const CACHE_WORDS = {
     "none": "no cache folder on vau.place",
     "active": "cache folder on vau.place",
-    "removed": "removed",
-    "removed, cache not yet emptied": "removed, cache not yet emptied",
-    "removed, grants revoked": "removed: it can no longer reach vau.place",
+    "disconnected": "disconnected: no device syncs with it",
+    "disconnected for good": "disconnected: its access to vau.place was revoked, so it can't be reconnected",
+    "grants revoked": "it can no longer reach vau.place",
     "unknown": "",
 };
 
@@ -40,12 +40,12 @@ function cacheRoomWords(room) {
     return `The cache folders on vau.place no longer fit at once: they could need ${mb(room.neededBytes)} MB ` +
         `and ${room.neededObjects} objects, and this folder holds at most ${mb(room.limitBytes)} MB and ` +
         `${room.limitObjects} objects. When they fill up, saving to vau.place can fail. ` +
-        `Remove a browser you no longer use (${room.browsers.join(", ")}).`;
+        `Disconnect a browser you no longer use (${room.browsers.join(", ")}).`;
 }
 
 /**
- * The devices of this folder on vau.place. An owner device can add, restore and remove
- * them, and give a browser that joined without one its cache folder.
+ * The devices of this folder on vau.place. An owner device can add, restore, disconnect
+ * and reconnect them, and give a browser that joined without one its cache folder.
  * @returns {React.JSX.Element}
  */
 export default function DevicesPage() {
@@ -59,23 +59,18 @@ export default function DevicesPage() {
     useEffect(load, [load]);
 
     /** @param {string} device */
-    const handleRemove = (device) => {
-        if (!globalThis.confirm(`Stop device ${device} from writing? The entries it has sent to vau.place stay. ` +
-            "Entries saved on it but not sent yet will never reach vau.place, " +
-            "and its cache folder on vau.place, if it has one, is emptied.")) return;
-        removeDevice(device).then(load, (e) => setError(String(e.message ?? e)));
+    const handleDisconnect = (device) => {
+        if (!globalThis.confirm(`Disconnect device ${device}? No device syncs with it until it is reconnected: ` +
+            "the entries it has sent to vau.place stay, and so do the ones other devices already have, " +
+            "but entries saved on it from now on don't reach the others, nor theirs it.")) return;
+        setError("");
+        disconnectDevice(device).then(load, (e) => setError(String(e.message ?? e)));
     };
 
-    /**
-     * A device whose grants an older build revoked without the `removed` mark may keep a
-     * live cache grant; removing it again marks it, revokes that grant and empties its
-     * cache folder (`docs/specs/skrynia-grants-and-devices.md`, "Removing a device").
-     * @param {string} device
-     */
-    const handleFinishRemoval = (device) => {
-        if (!globalThis.confirm(`Finish removing device ${device}? Its cache folder on vau.place is emptied; its entries stay.`)) return;
+    /** @param {string} device */
+    const handleReconnect = (device) => {
         setError("");
-        removeDevice(device).then(load, (e) => setError(String(e.message ?? e)));
+        reconnectDevice(device).then(load, (e) => setError(String(e.message ?? e)));
     };
 
     /** @param {string} device @param {string} name */
@@ -119,14 +114,14 @@ export default function DevicesPage() {
                                                     Add cache folder
                                                 </Button>
                                             )}
-                                            {listing.owner && !self && !cache.startsWith("removed") && (
-                                                <Button size="xs" variant="outline" colorPalette="red" onClick={() => handleRemove(device)}>
-                                                    Remove
+                                            {listing.owner && !self && !cache.startsWith("disconnected") && (
+                                                <Button size="xs" variant="outline" colorPalette="red" onClick={() => handleDisconnect(device)}>
+                                                    Disconnect
                                                 </Button>
                                             )}
-                                            {listing.owner && !self && cache === "removed, grants revoked" && (
-                                                <Button size="xs" variant="outline" colorPalette="red" onClick={() => handleFinishRemoval(device)}>
-                                                    Finish removal
+                                            {listing.owner && !self && cache === "disconnected" && (
+                                                <Button size="xs" variant="outline" onClick={() => handleReconnect(device)}>
+                                                    Reconnect
                                                 </Button>
                                             )}
                                         </HStack>

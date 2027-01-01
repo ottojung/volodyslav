@@ -6,7 +6,7 @@
  *   invitation grants, the first owner device, and its owner link.
  * - `join <link>`: join this installation to the folder an invitation link opens.
  * - `devices`: list the devices of this installation's folder.
- * - `add-device`, `restore-device`, `remove-device`: owner-device management.
+ * - `add-device`, `restore-device`, `disconnect-device`, `reconnect-device`: owner-device management.
  *
  * Each command calls ordinary grant operations only; nothing runs on vau.place but the
  * shared grant service.
@@ -103,7 +103,7 @@ function cacheRoomWarningText(room) {
     return `The cache folders on vau.place no longer fit at once: they could need ${mb(room.neededBytes)} MB ` +
         `and ${room.neededObjects} objects, and this folder holds at most ${mb(room.limitBytes)} MB and ` +
         `${room.limitObjects} objects. When they fill up, publishing can fail. ` +
-        `Remove a browser you no longer use (${room.browsers.join(", ")}).`;
+        `Disconnect a browser you no longer use (${room.browsers.join(", ")}).`;
 }
 
 /**
@@ -129,9 +129,18 @@ async function addDevice(capabilities, options, restoreFrom) {
  * @param {Capabilities} capabilities
  * @param {string} name
  */
-async function removeDevice(capabilities, name) {
-    await skryniaSync.deviceAdmin.removeDevice(capabilities, name);
-    capabilities.logger.printf(`Device ${name} can no longer write. Its records stay readable by every device.`);
+async function disconnectDevice(capabilities, name) {
+    await skryniaSync.deviceAdmin.disconnectDevice(capabilities, name);
+    capabilities.logger.printf(`Device ${name} is disconnected: no device synchronizes with it until it is reconnected. Its records on vau.place stay.`);
+}
+
+/**
+ * @param {Capabilities} capabilities
+ * @param {string} name
+ */
+async function reconnectDevice(capabilities, name) {
+    await skryniaSync.deviceAdmin.reconnectDevice(capabilities, name);
+    capabilities.logger.printf(`Device ${name} is reconnected: it synchronizes again.`);
 }
 
 /**
@@ -178,8 +187,11 @@ function register(program, capabilities) {
             const report = await skryniaSync.measureLiveVolume(capabilities);
             capabilities.logger.printf(JSON.stringify(report, null, 2));
         })());
-    program.command("remove-device").argument("<device>").description("On an owner device: stop a device writing")
-        .action((device) => run(() => removeDevice(capabilities, String(device)))());
+    program.command("disconnect-device").argument("<device>")
+        .description("On an owner device: disconnect a device, so no device synchronizes with it")
+        .action((device) => run(() => disconnectDevice(capabilities, String(device)))());
+    program.command("reconnect-device").argument("<device>").description("On an owner device: reconnect a disconnected device")
+        .action((device) => run(() => reconnectDevice(capabilities, String(device)))());
     program.command("add-cache-folder").argument("<device>")
         .description("On an owner device: give a browser that joined without one its cache folder on vau.place")
         .action((device) => run(() => addCacheFolder(capabilities, String(device)))());

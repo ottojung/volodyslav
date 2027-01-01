@@ -72,9 +72,9 @@ anywhere under `R`, so:
 - it is kept only on devices you mark as owner devices (decision D5);
 - the engine never publishes or uploads with it, even on an owner device.
   An owner device is also an ordinary device with its own grants, and only
-  device management uses the owner token (emptying a removed device's cache
+  device management uses the owner token (emptying a restored device's cache
   folder is device management);
-- re-issuing or removing an owner device also rotates the owner token
+- re-issuing or restoring an owner device also rotates the owner token
   (`revokeToken` the old one, `issueToken` a new one).
 
 ### Where issuer tokens live
@@ -90,9 +90,10 @@ device. So:
   into `R/admin/<dev>` (created once, through the owner token). Spec 12
   adds four changes to it, each a `modify` with `ifSha256`, so two
   owner devices can't overwrite each other: adding the `cache` entry,
-  replacing it when the cap is raised, marking the device `removed`, and
-  marking it `emptied` once its removal is finished (see "Limits",
-  "Browsers that joined before the cache folder" and "Removing a device"). The `cache` entry differs from the others: it holds
+  replacing it when the cap is raised, marking the device `removed`
+  (disconnected) or clearing that mark, and marking it `emptied` once a
+  restore revoked its access (see "Limits", "Browsers that joined before the
+  cache folder" and "Disconnecting a device"). The `cache` entry differs from the others: it holds
   the grant id, the issuer token and the cap (`maxBytes`, `maxObjects`), and
   no user id, because the owner issues no user token for it (below). Any
   owner device can then manage any device. This object is readable by
@@ -151,10 +152,11 @@ with a message naming the numbers when the check fails:
 
 ```
 G_app's current use (inspect, owner token; this already counts every
-                     object in every cache folder, removed devices'
-                     not-yet-emptied folders included)
+                     object in every cache folder, disconnected devices'
+                     folders included)
 + Σ the cap of every live cache grant (from each R/admin/<dev> not marked
-                     removed, the new or raised cap in place of the old)
+                     removed (disconnected), the new or raised cap in place
+                     of the old)
 + one extra full copy of the largest device folder (the margin above)
 ≤ G_app's maxBytes, and the same for objects
 ```
@@ -162,8 +164,8 @@ G_app's current use (inspect, owner token; this already counts every
 This counts what is already in live cache folders twice (once in the use,
 once in the cap), which errs toward refusing; a precise count would need a
 `head` of every cache key, because `list` returns keys only
-(`skrynia/client.js:189-201`). A removed device's folder stays in the use
-until it is emptied ("Removing a device"). Two owner devices acting at the
+(`skrynia/client.js:189-201`). A disconnected device's folder stays in the use;
+a restored one's until it is emptied ("Disconnecting a device"). Two owner devices acting at the
 same moment could still overcommit; the Devices page runs the same sum each
 time it opens and warns when it doesn't fit, naming which caps to lower.
 As built: on an owner device the listing runs the sum for the caps as they
@@ -172,7 +174,7 @@ are (`cacheRoomShortfall`, `skrynia/cache_grant.js`, called from
 `cacheRoom` with the numbers and the browsers that have a cache folder,
 largest cap first; the page and `volodyslav devices` say in plain words
 that the cache folders no longer fit at once and name those browsers to
-remove. The sum lists every device folder (the margin above), a few
+disconnect. The sum lists every device folder (the margin above), a few
 requests per device, which only an opening of the page pays. When it
 can't be run, the listing carries no warning and logs why.
 
@@ -332,7 +334,7 @@ Restore, done from an owner device ("Restore device"):
    folder `R/c/<new>/`. It restores from the old folder's published
    records, never from `R/c/<old>/`, so the old cache folder is named by no
    stub anywhere; the owner device empties it right after making the link,
-   as in "Removing a device", including what happens when that is
+   as in "Disconnecting a device", including what happens when that is
    interrupted.
 
 This is continuation-safe in the sense of `docs/specs/database-lifecycle.md`
@@ -360,41 +362,42 @@ lost (spec 12, "When things go wrong"), first clears the site's data, since
 joining refuses an installation that has already joined; anything it saved
 after the link was made is lost with the frozen folder.
 
-## Removing a device
+## Disconnecting a device
 
-On an owner device:
+On an owner device, **Disconnect** is one `modify` of `R/admin/<dev>` (with
+`ifSha256`) that adds the `removed` mark. Every device reads that mark and
+leaves the device out of synchronization and reset, whatever version its
+folder is on (spec 02, "A disconnected device is no peer"). Nothing else
+changes: its folder, its grants and its cache folder stay, the entries it
+sent to vau.place stay there, and other devices keep what they imported
+from it. A disconnected device that finds its own mark does not
+synchronize and says it is disconnected. **Reconnect** clears the mark, and
+the device syncs again as any other, under the same version rule. It runs
+the room check first for a browser with a cache folder, since a
+disconnected device's cap is not counted ("Limits"); it refuses a device
+whose access was revoked (`emptied`, a later device continuing it, or its
+grants gone), which only a new link brings back.
 
-1. `modify` `R/admin/<dev>` (with `ifSha256`) to mark it `removed`.
-2. `revokeGrant` on each of its grants, `G_cache` included. Its folder
-   stays, so its records remain available to every device.
-3. Empty its cache folder, which stays too, because `revokeGrant` never
-   deletes objects. It holds only data that
-   is also in the published Journal, so the owner device deletes it with
-   the owner token: `list R/c/<dev>/*`, then for each key `head` it and
-   `delete` it with `ifSha256` set to the hash `head` reported (a damaged
-   object doesn't hash to its name; spec 12, "Cleaning up"). The owner
-   token may delete anything under `R`, so only a key that names an object
-   of that device's cache folder (`layout.cacheObjectOfKey`) is deleted,
-   whatever `list` answers; any other key is left alone
-   (`emptyCacheFolder`, `skrynia/cache_folder_admin.js`).
-4. Mark it `emptied` (`modify` with `ifSha256`) once nothing is left.
+Because its grants live, a disconnected installation that is still running
+can still write where they reach: its own folder and cache folder (which
+nobody reads, but which count against `G_app`'s quota), new media objects
+(create only, at keys no entry of another device names), and job leases
+(`R/jobs/`), so a lost device on an older build can take an hour's lease
+and the others skip that hour. It cannot change another device's folder,
+any admin object, the registrations or the invitations. A device lost for
+good is restored ("Restoring a device"), which revokes its access.
 
-Before step 1 the Devices page asks in plain words, for a removal (what the
-device sent to vau.place stays) and for a restore link alike: entries saved
-on that device but not sent yet will never reach vau.place, and its cache
-folder, if it has one, is emptied.
+A restore's old device is marked `removed` the same way, then frozen, and
+its cache folder is emptied after the link exists (`head` each key and
+`delete` it with `ifSha256` set to the hash `head` reported, with the owner
+token, deleting only keys `layout.cacheObjectOfKey` names as that folder's;
+spec 12, "Cleaning up"), and then it is marked `emptied`. If the emptying
+is interrupted, an owner device's Devices page finishes it once the new
+device has registered (`finishRemovedDevices` for the devices a later
+device continues).
 
-If this stops after step 1 (closed tab, offline), any owner device's Devices
-page sees the `removed` mark without `emptied`, shows the device as
-"removed, cache not yet emptied", and finishes steps 2 to 4 the next time it
-is open
-(`grant_not_found` and `object_not_found` count as done). Nothing is lost if
-it never finishes; the folder only costs quota, and the room check for new
-caps counts it ("Limits"). Because the mark comes first, no interruption
-leaves a revoked device that no owner device knows about.
-
-Revoking stops writes only. `get` is public by key, so a removed
-installation that still has `R` can keep reading every state, segment and
+Revoking stops writes only. `get` is public by key, so a restored or
+disconnected installation that still has `R` can keep reading every state, segment and
 media file, including new ones. If a device was lost or stolen rather than
 retired, the remedy is a **new root**: make `R2`, have one device republish
 its whole Journal and media there, re-join every other device, then delete
@@ -415,7 +418,7 @@ On an owner device, the Devices page lists every device whose
 (neither the registration nor `R/admin/<dev>` says), so the owner picks the
 browsers by their labels; a Node install given one never uses it, which
 costs the grant's 2048 bytes and its cap in the room check until the
-device is removed (the page has no action that removes a cache folder
+device is disconnected (the page has no action that removes a cache folder
 alone; "Node installs" below). For each one it:
 
 1. runs the room check ("Limits") with the new cap, and stops with its
@@ -449,10 +452,9 @@ never gets one, which costs only the unused grant.
   user id), any `replaces`, and two marks, `removed` and `emptied`;
   objects without the optional parts stay valid. Every change after the
   `create` is a `modify` with `ifSha256` that reads again and decides again
-  when another owner device changed the object first. `emptied` marks a
-  removal whose steps 2 and 3 are done, so the Devices page stops finishing
-  it; a device marked `removed` and not `emptied` is shown as "removed,
-  cache not yet emptied".
+  when another owner device changed the object first. `removed` is the
+  disconnected mark; `emptied` marks a device whose access was revoked and
+  cache folder emptied (a restore's old device).
 - `issueDevice` takes whether the device is a browser. For a browser it
   runs the room check before making any grant, then after the five grants
   delegates `G_cache` with the default cap and no user token
@@ -478,11 +480,12 @@ never gets one, which costs only the unused grant.
 - `freezeDevice` (restore) revokes the user tokens of the five roles and
   `revokeGrant`s `G_cache` and any grant it `replaces`. Restore marks the
   old device `removed` first and empties its cache folder after the link
-  exists. `removeDeviceAndCache` (`skrynia/cache_folder_admin.js`) marks,
-  revokes every grant and empties, then marks `emptied`;
-  `finishRemovedDevices`, run when an owner device lists the devices,
-  finishes any removal left unfinished. Emptying lists with the owner token
-  and deletes each key with the hash `head` reports.
+  exists. "Disconnect" is `markDeviceRemoved` and "Reconnect" is
+  `reconnectDevice` (`skrynia/cache_folder_admin.js`; routes `POST
+  /devices/:name/disconnect` and `/reconnect`, commands `volodyslav
+  disconnect-device` and `reconnect-device`). `finishRemovedDevices`, run
+  when an owner device lists the devices, finishes an interrupted restore
+  of a device a later device continues.
 - "Add cache folder" is `addCacheFolder` (route `POST /devices/:name/cache`,
   command `volodyslav add-cache-folder <device>`). It refuses a device
   marked `removed`, and one whose grants are revoked without the mark
@@ -492,26 +495,23 @@ never gets one, which costs only the unused grant.
   delegated in the owner device's transport store until the admin object
   names them, and revokes leftovers the next time it runs.
 - The Devices page (`frontend/src/DevicesPage/`) shows, on an owner device,
-  each device's cache status under its name (no cache folder, cache folder,
-  removed, removed with its cache not yet emptied, and removed for a device
-  whose grants are revoked with no `removed` mark: "it can no longer reach
-  vau.place"), and "Add cache folder"
-  beside every device that has none and is not removed. A device removed by
-  an older build (grants revoked, no `removed` mark) may still hold a live
-  `G_cache`, which the room check counts and nothing empties; the page
-  offers "Finish removal" for it, which runs `removeDeviceAndCache` (marks
-  it, revokes every grant, `G_cache` included, and empties its cache
-  folder). A device that a device which joined later continues (an older
-  build's restore revoked its tokens and left its grants, so the probe reads
-  it as live) is shown the same way, gets "Finish removal" and no "Add cache
-  folder", and `addCacheFolder` refuses it. A restore an older build made
+  each device's status under its name (no cache folder, cache folder,
+  disconnected, disconnected for good when its access was revoked, and "it
+  can no longer reach vau.place" for a device whose grants are revoked with
+  no `removed` mark), "Add cache folder" beside every device that has none
+  and is not disconnected, "Disconnect" beside every other device not
+  disconnected, and "Reconnect" beside a disconnected device whose access
+  was not revoked. A device that a device which joined later continues (an
+  older build's restore revoked its tokens and left its grants, so the
+  probe reads it as live) reads as revoked, gets no "Add cache folder" and
+  no "Reconnect", and `addCacheFolder` refuses it. A restore an older build made
   whose new device never joined can't be told from a live device, so it
   still reads as live. A probe that fails (busy, unanswered) shows that
   device's cache status as not known right now instead of failing the whole
   page. "Add a device" asks
   whether the new device is a browser (the default) or a computer, and
   whether it continues a device whose data was lost ("Continues", which
-  lists every other device, removed ones too, see "Restoring a device");
+  lists every other device, disconnected ones too, see "Restoring a device");
   with a device chosen it makes a restore link ("Restore device"). It shows
   `cacheRefused` beside the link. A device can't restore itself
   (`inviteDevice` refuses a `restoreFrom` naming the device that makes the
@@ -522,8 +522,8 @@ never gets one, which costs only the unused grant.
   the settings of a device without one are stored as before. At each
   synchronization a browser database (never a Node one) reads its admin
   object and issues itself a token when the `cache` entry names a grant it
-  holds none for (`skrynia_sync/cache_token.js`); a device marked
-  `removed` issues nothing. A crash between `issueToken` and writing the
+  holds none for (`skrynia_sync/cache_token.js`); a disconnected device
+  issues nothing. A crash between `issueToken` and writing the
   settings costs one more token (128 bytes) at the next synchronization.
 - `skrynia/layout.js` has the cache keys (`cacheScope`, `cacheObjectKey`,
   `cacheObjectOfKey`). `skrynia-setup` takes `G_app`'s limits from the
@@ -548,13 +548,13 @@ stores everything locally (spec 12, "Only browser databases do this"), so
 **A Node install that opens a browser's link** keeps the `G_cache` the
 link's device was given, and never uses it: nothing gives it back, so it
 costs the grant's 2048 bytes and its cap in every room check until the
-device is removed. Nothing tells the two apart afterwards (neither the
+device is disconnected. Nothing tells the two apart afterwards (neither the
 registration nor `R/admin/<dev>` says what kind of installation joined),
 so the Devices page lists it as a device with a cache folder. "Add a
 device" says so beside a browser's link: open it in a browser, and make a
 computer's link for a computer (`AddDeviceCard.jsx`). The same holds for a
 Node install given a cache folder by "Add cache folder"; the page has no
-action that removes a cache folder alone (only "Remove device").
+action that removes a cache folder alone.
 
 ## Identity summary
 

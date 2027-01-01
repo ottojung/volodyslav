@@ -113,4 +113,25 @@ describe("a disconnected device", () => {
         })]);
         expect(world.store.peek(key)).toEqual(published);
     });
+
+    test("once reconnected, syncs as any other device, both ways", async () => {
+        const world = await makeSkryniaWorld();
+        const laptop = await makeHost(world, "laptop");
+        const phone = await makeHost(world, "phone");
+        await pull(laptop, "first");
+        await sync(laptop);
+        await pull(phone, "phone");
+        await sync(phone);
+        await disconnect(world, laptop);
+        await pull(laptop, "while away");
+        await pull(phone, "meanwhile");
+        await sync(phone);
+        expect(await pull(phone, "first")).toBe("first by laptop");
+
+        expect(await skrynia.reconnectDevice(world.client, world.owner, laptop.device)).toBe("reconnected");
+        await sync(laptop);
+        await sync(phone);
+        expect(await pull(laptop, "meanwhile")).toBe("meanwhile by phone");
+        expect(await pull(phone, "while away")).toBe("while away by laptop");
+    });
 });
