@@ -23,15 +23,15 @@ export function AddDeviceCard({ devices, onAdded, onError }) {
     const [added, setAdded] = useState(NOTHING_ADDED);
     const [addedForBrowser, setAddedForBrowser] = useState(true);
     const [busy, setBusy] = useState(false);
-    // A removed device stays listed: a restore that stopped after marking the old device
-    // removed and before making the link is made again from here (`inviteDevice` takes
-    // an already removed and frozen device as it is).
+    // A disconnected device stays listed: a restore that stopped after disconnecting the
+    // old device and before making the link is made again from here (`inviteDevice` takes
+    // an already disconnected and frozen device as it is).
     const restorable = devices.filter((d) => !d.self);
     const restoring = restoreFrom !== NEW_DEVICE;
 
     const handleAdd = () => {
         if (restoring && !globalThis.confirm(`Make a restore link for ${restoreFrom}? ` +
-            "That device stops writing now, and the device that opens the link continues it. " +
+            "That device is disconnected for good now, and the device that opens the link continues it. " +
             `Entries saved on ${restoreFrom} but not sent yet will never reach vau.place, ` +
             "and its cache folder on vau.place, if it has one, is emptied.")) return;
         setBusy(true);
@@ -72,14 +72,14 @@ export function AddDeviceCard({ devices, onAdded, onError }) {
                     </fieldset>
                     <label style={{ fontSize: "0.875rem" }}>
                         <input type="checkbox" checked={owner} onChange={(e) => setOwner(e.target.checked)} />
-                        {" "}It can add and remove devices too
+                        {" "}It can add and disconnect devices too
                     </label>
                     <label htmlFor="new-device-restore" style={{ fontSize: "0.875rem" }}>Continues</label>
                     <select id="new-device-restore" value={restoreFrom} onChange={(e) => setRestoreFrom(e.target.value)}>
                         <option value={NEW_DEVICE}>nothing: a new device</option>
                         {restorable.map((d) => (
                             <option key={d.device} value={d.device}>
-                                {d.label || d.device}{d.cache.startsWith("removed") ? " (removed)" : ""}, whose data was lost
+                                {d.label || d.device}{d.cache.startsWith("disconnected") ? " (disconnected)" : ""}, whose data was lost
                             </option>
                         ))}
                     </select>
@@ -96,7 +96,7 @@ export function AddDeviceCard({ devices, onAdded, onError }) {
                                 <Text fontSize="sm">
                                     Open it in a browser. A computer running volodyslav join that opens it gets a cache
                                     folder on vau.place it never uses, which takes room from the others until the device
-                                    is removed; make a computer&apos;s link for one instead.
+                                    is disconnected; make a computer&apos;s link for one instead.
                                 </Text>
                             )}
                             {added.cacheRefused !== null && (

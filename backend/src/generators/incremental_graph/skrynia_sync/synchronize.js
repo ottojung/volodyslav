@@ -6,7 +6,9 @@
  * folder before it imports anything (`database-lifecycle.md` §4.1). Each peer is pinned
  * by one state read and imported through the Journal's held synchronization, which reads
  * only the records the receiver is missing, stages on the inactive replica and moves the
- * replica pointer. One peer's failure is recorded and the others continue.
+ * replica pointer. One peer's failure is recorded and the others continue. A device an
+ * owner device disconnected is no peer (`listPeers`), and a disconnected device does not
+ * synchronize at all: it says so, and publishes and imports nothing.
  *
  * A browser that imported something publishes once more at the end, so the records it
  * got from other devices are in its own folder now rather than at its next
@@ -28,7 +30,7 @@ const {
     SyncMergeAggregateError,
 } = require('../database');
 const { publishLocalJournal } = require('./publish');
-const { labelOf, listPeers, pinPeer } = require('./peers');
+const { isDisconnected, labelOf, listPeers, pinPeer } = require('./peers');
 const { isJournalVersionCompatibilityError } = require('../journal');
 const { makePeerReader, isSegmentMissingError } = require('./peer_reader');
 const { openJoinedTransport } = require('./transport');
@@ -143,6 +145,9 @@ async function synchronizeSkryniaNoLock(capabilities, options) {
     await withCacheFetching(capabilities, transport, async () => await synchronizeInPass(capabilities, options, transport));
 }
 
+/** What the page says on a device an owner device disconnected. */
+const DISCONNECTED_WORDS = 'This device is disconnected, so it doesn\'t sync: its entries don\'t reach other devices and theirs don\'t reach it. An owner device can reconnect it on the Devices page.';
+
 /**
  * What a browser's page says, in plain words, of a peer it could not import because it
  * runs another version; `undefined` for any other failure, and on a Node install, whose
@@ -175,6 +180,11 @@ async function synchronizeInPass(capabilities, options, transport) {
     try {
         if (!await carriesJournal(state.rootDatabase)) {
             throw new JournalRequiredError('the local database holds no Journal state; start it before synchronizing');
+        }
+        if (await isDisconnected(client, settings, settings.device)) {
+            throw new SyncMergeAggregateError([{
+                hostname: settings.device.name, message: 'this device is disconnected, so it does not synchronize', plain: DISCONNECTED_WORDS,
+            }]);
         }
         // A new device's folder is registered at its first synchronization, once its
         // database has the fingerprint that becomes the folder's writer.

@@ -1,7 +1,7 @@
 /**
  * The cache folder grant `G_cache` of a browser device, on an in-memory grant service
  * (`docs/specs/skrynia-grants-and-devices.md`, "Limits", "Browsers that joined before
- * the cache folder", "Restoring a device", "Removing a device").
+ * the cache folder", "Restoring a device", "Disconnecting a device").
  */
 
 const skrynia = require("../src/skrynia");
@@ -156,19 +156,35 @@ describe("the cache folder grant", () => {
             .rejects.toThrow("grant_not_found");
     });
 
-    test("removing a device revokes its cache grant and empties its cache folder, damaged objects too", async () => {
+    test("disconnecting a device keeps its grants and cache folder, and reconnecting clears the mark", async () => {
         const world = await makeSkryniaWorld();
         const browser = await world.invite("laptop", { browser: true });
         const { token } = await cacheToken(world, browser.device);
         const folder = skrynia.makeCacheFolder(world.client, { root: world.install.root, device: browser.device, token });
-        const item = await folder.put(new Uint8Array(5000).fill(1));
-        const damaged = skrynia.cacheObjectKey(world.install.root, browser.device, "cd".repeat(32), undefined);
-        world.store.poke(damaged, "not the item");
-        await skrynia.removeDeviceAndCache(world.client, ownerAccess(world), browser.device);
-        expect(await skrynia.listAll(world.client, world.install.app.ownerToken, skrynia.cacheScope(world.install.root, browser.device))).toEqual([]);
-        expect(await skrynia.readDeviceAdmin(world.client, world.install.root, browser.device)).toMatchObject({ removed: true, emptied: true });
-        await expect(folder.put(new Uint8Array(5000).fill(2))).rejects.toThrow();
-        expect(item.bytes).toBe(5000);
+        await folder.put(new Uint8Array(5000).fill(1));
+        await skrynia.markDeviceRemoved(world.client, ownerAccess(world), browser.device);
+        expect(await skrynia.readDeviceAdmin(world.client, world.install.root, browser.device)).toMatchObject({ removed: true, emptied: false });
+        // An owner device's sweep leaves a disconnected device alone.
+        await skrynia.finishRemovedDevices(world.client, ownerAccess(world), new Set());
+        await folder.put(new Uint8Array(5000).fill(2));
+        expect(await skrynia.listAll(world.client, world.install.app.ownerToken, skrynia.cacheScope(world.install.root, browser.device))).toHaveLength(2);
+        expect(await skrynia.reconnectDevice(world.client, ownerAccess(world), browser.device)).toBe("reconnected");
+        expect(await skrynia.readDeviceAdmin(world.client, world.install.root, browser.device)).toMatchObject({ removed: false, emptied: false });
+    });
+
+    test("a reconnect whose cache cap no longer fits leaves the device disconnected", async () => {
+        const world = await makeSkryniaWorld();
+        const browser = await world.invite("laptop", { browser: true });
+        await skrynia.markDeviceRemoved(world.client, ownerAccess(world), browser.device);
+        const client = {
+            ...world.client,
+            operation: async (/** @type {string} */ op, /** @type {Record<string, unknown>} */ fields) => {
+                const result = await world.client.operation(op, fields);
+                return op === "inspect" ? { ...Object(result), maxBytes: 1024 * 1024 * 1024 } : result;
+            },
+        };
+        expect(skrynia.isCacheRoomError(await skrynia.reconnectDevice(client, ownerAccess(world), browser.device))).toBe(true);
+        expect(await skrynia.readDeviceAdmin(world.client, world.install.root, browser.device)).toMatchObject({ removed: true });
     });
 
     test("emptying a cache folder deletes only that folder's objects, whatever list answers", async () => {
@@ -196,17 +212,18 @@ describe("the cache folder grant", () => {
         expect(await skrynia.listAll(world.client, world.install.app.ownerToken, skrynia.cacheScope(world.install.root, browser.device))).toEqual([]);
     });
 
-    test("a removal stopped after its mark is finished by the next owner device's sweep", async () => {
+    test("an interrupted restore of a device a later device continues is finished by an owner device's sweep", async () => {
         const world = await makeSkryniaWorld();
         const browser = await world.invite("laptop", { browser: true });
         const { token } = await cacheToken(world, browser.device);
         const folder = skrynia.makeCacheFolder(world.client, { root: world.install.root, device: browser.device, token });
         await folder.put(new Uint8Array(5000).fill(1));
         await skrynia.markDeviceRemoved(world.client, ownerAccess(world), browser.device);
-        expect(await skrynia.finishRemovedDevices(world.client, ownerAccess(world))).toEqual([]);
+        expect(await skrynia.finishRemovedDevices(world.client, ownerAccess(world), new Set([browser.device.name]))).toEqual([]);
         expect(await skrynia.readDeviceAdmin(world.client, world.install.root, browser.device)).toMatchObject({ removed: true, emptied: true });
         await expect(folder.put(new Uint8Array(5000).fill(2))).rejects.toThrow();
         expect(await folder.list().catch(() => "refused")).toBe("refused");
+        expect(await skrynia.reconnectDevice(world.client, ownerAccess(world), browser.device)).toBe("revoked");
     });
 
     test("a restore revokes the old device's cache grant whole and empties its cache folder", async () => {
@@ -233,24 +250,30 @@ describe("the cache folder grant", () => {
         await expect(world.invite("laptop again", { browser: true, restoreFrom: old.device })).rejects.toThrow();
         world.store.setFaults(undefined);
         expect(await skrynia.readDeviceAdmin(world.client, world.install.root, old.device)).toMatchObject({ removed: true });
-        // An owner device's sweep may finish the removal in between.
-        await skrynia.finishRemovedDevices(world.client, ownerAccess(world));
+        // Frozen, it can't be reconnected, and an owner device's sweep may finish it in between.
+        expect(await skrynia.reconnectDevice(world.client, ownerAccess(world), old.device)).toBe("revoked");
+        await skrynia.finishRemovedDevices(world.client, ownerAccess(world), new Set());
+        expect(await skrynia.readDeviceAdmin(world.client, world.install.root, old.device)).toMatchObject({ removed: true, emptied: true });
         const restored = await world.invite("laptop again", { browser: true, restoreFrom: old.device });
         expect(restored.link).toEqual(expect.any(String));
         expect((await skrynia.readDeviceAdmin(world.client, world.install.root, restored.device)).cache).toBeDefined();
     });
 
-    test("a device an older build removed (grants revoked, no mark) is removed again: its cache grant goes", async () => {
+    test("a device whose grants an older build revoked, with no mark, is disconnected and can't be reconnected", async () => {
         const world = await makeSkryniaWorld();
         const browser = await world.invite("laptop", { browser: true });
-        const { admin, token } = await cacheToken(world, browser.device);
-        const folder = skrynia.makeCacheFolder(world.client, { root: world.install.root, device: browser.device, token });
-        await folder.put(new Uint8Array(5000).fill(1));
+        const { admin } = await cacheToken(world, browser.device);
         for (const role of ["own", "reg", "media", "jobs", "read"]) {
             await world.client.operation("revokeGrant", { token: admin.issuers[role].issuerToken, id: admin.issuers[role].grantId });
         }
         expect(await skrynia.deviceGrantsRevoked(world.client, admin)).toBe(true);
-        await skrynia.removeDeviceAndCache(world.client, ownerAccess(world), browser.device);
+        const { token } = await cacheToken(world, browser.device);
+        const folder = skrynia.makeCacheFolder(world.client, { root: world.install.root, device: browser.device, token });
+        await folder.put(new Uint8Array(5000).fill(1));
+        await skrynia.markDeviceRemoved(world.client, ownerAccess(world), browser.device);
+        expect(await skrynia.reconnectDevice(world.client, ownerAccess(world), browser.device)).toBe("revoked");
+        // The sweep finishes taking its access away: its live cache grant goes, and its cache folder is emptied.
+        await skrynia.finishRemovedDevices(world.client, ownerAccess(world), new Set());
         await expect(folder.put(new Uint8Array(5000).fill(2))).rejects.toThrow();
         expect(await skrynia.listAll(world.client, world.install.app.ownerToken, skrynia.cacheScope(world.install.root, browser.device))).toEqual([]);
         expect(await skrynia.readDeviceAdmin(world.client, world.install.root, browser.device)).toMatchObject({ removed: true, emptied: true });

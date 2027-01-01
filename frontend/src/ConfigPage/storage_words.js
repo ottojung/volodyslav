@@ -90,7 +90,7 @@ export function unsentLostText(unsentBytes) {
 export const RESET_STEPS = [
     "Wait until this section says that everything this browser saved is on vau.place.",
     "On another owner device, open the Devices page and under “Add a device” choose that it continues this browser, " +
-        "then press “Make restore link”. Tick “It can add and remove devices too” if this browser could.",
+        "then press “Make restore link”. Tick “It can add and disconnect devices too” if this browser could.",
     "In this browser, clear this site's data.",
     "Open the restore link here.",
 ];

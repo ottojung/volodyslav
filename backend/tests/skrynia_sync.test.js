@@ -246,9 +246,12 @@ describe("Skrynia synchronization", () => {
         second.grantTransport = world.store.transport;
         await expect(skryniaSync.joinWithInvitationLink(second, restore.link)).rejects.toThrow(/already used/);
 
-        // The old folder's tokens were revoked: the lost device can no longer write.
+        // The restore disconnected the old device (and revoked its tokens): it says so
+        // and writes nothing.
         await valueOf(a, "leaf", "b");
-        await expect(sync(a)).rejects.toThrow(/invalid_grant_user_token/);
+        const before = world.store.peek(skrynia.stateKey(world.install.root, a.device));
+        await expect(sync(a)).rejects.toThrow(/this device is disconnected/);
+        expect(world.store.peek(skrynia.stateKey(world.install.root, a.device))).toEqual(before);
     });
 
     test("a new device whose invitation names no folder to continue is created fresh", async () => {

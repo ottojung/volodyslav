@@ -7,20 +7,22 @@ import { renderWithProviders } from "./renderWithProviders.jsx";
 jest.mock("../src/DevicesPage/api.js", () => ({
     fetchDevices: jest.fn(),
     addDevice: jest.fn(),
-    removeDevice: jest.fn(),
+    disconnectDevice: jest.fn(),
+    reconnectDevice: jest.fn(),
     addCacheFolder: jest.fn(),
 }));
 
 import DevicesPage from "../src/DevicesPage/DevicesPage.jsx";
-import { addCacheFolder, addDevice, fetchDevices, removeDevice } from "../src/DevicesPage/api.js";
+import { addCacheFolder, addDevice, disconnectDevice, fetchDevices, reconnectDevice } from "../src/DevicesPage/api.js";
 
 const LISTING = {
     owner: true,
     devices: [
         { device: "ownerownerownerx", label: "phone", self: true, cache: "active" },
         { device: "oldlaptopoldlapt", label: "old laptop", self: false, cache: "none" },
-        { device: "goneggoneggonegg", label: "gone", self: false, cache: "removed" },
-        { device: "revokedrevokedre", label: "revoked", self: false, cache: "removed, grants revoked" },
+        { device: "goneggoneggonegg", label: "gone", self: false, cache: "disconnected for good" },
+        { device: "offlineofflineof", label: "offline", self: false, cache: "disconnected" },
+        { device: "revokedrevokedre", label: "revoked", self: false, cache: "grants revoked" },
         { device: "busybusybusybusy", label: "busy", self: false, cache: "unknown" },
     ],
 };
@@ -31,7 +33,7 @@ function renderPage() {
 
 describe("the Devices page", () => {
     beforeEach(() => {
-        for (const mock of [fetchDevices, addDevice, addCacheFolder, removeDevice]) mock.mockReset();
+        for (const mock of [fetchDevices, addDevice, addCacheFolder, disconnectDevice, reconnectDevice]) mock.mockReset();
         fetchDevices.mockResolvedValue(LISTING);
         globalThis.confirm = jest.fn(() => true);
     });
@@ -41,8 +43,9 @@ describe("the Devices page", () => {
         renderPage();
         expect(await screen.findByText("no cache folder on vau.place")).toBeInTheDocument();
         expect(screen.getByText("cache folder on vau.place")).toBeInTheDocument();
-        expect(screen.getByText("removed")).toBeInTheDocument();
-        expect(screen.getByText("removed: it can no longer reach vau.place")).toBeInTheDocument();
+        expect(screen.getByText("disconnected: no device syncs with it")).toBeInTheDocument();
+        expect(screen.getByText("disconnected: its access to vau.place was revoked, so it can't be reconnected")).toBeInTheDocument();
+        expect(screen.getByText("it can no longer reach vau.place")).toBeInTheDocument();
         const buttons = screen.getAllByRole("button", { name: "Add cache folder" });
         expect(buttons).toHaveLength(1);
         fireEvent.click(buttons[0]);
@@ -50,16 +53,17 @@ describe("the Devices page", () => {
         expect(await screen.findByText("old laptop takes up its cache folder at its next sync.")).toBeInTheDocument();
     });
 
-    it("finishes removing a device an older build removed, and says when a device's state is not known", async () => {
-        removeDevice.mockResolvedValue(undefined);
+    it("reconnects a disconnected device, and says when a device's state is not known", async () => {
+        reconnectDevice.mockResolvedValue(undefined);
         renderPage();
         expect(await screen.findByText("cache folder not known right now")).toBeInTheDocument();
-        const finish = screen.getAllByRole("button", { name: "Finish removal" });
-        expect(finish).toHaveLength(1);
-        fireEvent.click(finish[0]);
-        await waitFor(() => expect(removeDevice).toHaveBeenCalledWith("revokedrevokedre"));
-        // Remove is offered for live and unknown devices only.
-        expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(2);
+        // Reconnect is offered only where the device's access was not revoked.
+        const reconnect = screen.getAllByRole("button", { name: "Reconnect" });
+        expect(reconnect).toHaveLength(1);
+        fireEvent.click(reconnect[0]);
+        await waitFor(() => expect(reconnectDevice).toHaveBeenCalledWith("offlineofflineof"));
+        // Disconnect is offered for every other device that is not disconnected.
+        expect(screen.getAllByRole("button", { name: "Disconnect" })).toHaveLength(3);
     });
 
     it("makes a computer's link, and a restore link for a device whose data was lost", async () => {
@@ -77,8 +81,8 @@ describe("the Devices page", () => {
         fireEvent.change(screen.getByLabelText("Name"), { target: { value: "laptop again" } });
         const restore = screen.getByLabelText("Continues");
         // Removed devices stay listed, so a restore that stopped halfway is made again.
-        expect([...restore.querySelectorAll("option")].map((o) => o.value)).toEqual(["", "oldlaptopoldlapt", "goneggoneggonegg", "revokedrevokedre", "busybusybusybusy"]);
-        expect(restore.querySelector('option[value="goneggoneggonegg"]')).toHaveTextContent("gone (removed), whose data was lost");
+        expect([...restore.querySelectorAll("option")].map((o) => o.value)).toEqual(["", "oldlaptopoldlapt", "goneggoneggonegg", "offlineofflineof", "revokedrevokedre", "busybusybusybusy"]);
+        expect(restore.querySelector('option[value="goneggoneggonegg"]')).toHaveTextContent("gone (disconnected), whose data was lost");
         fireEvent.change(restore, { target: { value: "oldlaptopoldlapt" } });
         fireEvent.click(screen.getByRole("button", { name: "Make restore link" }));
         await waitFor(() => expect(addDevice).toHaveBeenLastCalledWith({
@@ -86,14 +90,14 @@ describe("the Devices page", () => {
         }));
     });
 
-    it("warns, before removing a device or making a restore link, that its unsent entries are lost", async () => {
-        removeDevice.mockResolvedValue(undefined);
+    it("says what disconnecting does, and warns before a restore link that unsent entries are lost", async () => {
+        disconnectDevice.mockResolvedValue(undefined);
         addDevice.mockResolvedValue({ link: "https://x/#k=1", device: "d", expires: "2999-01-01T00:00:00Z", cacheRefused: null });
         renderPage();
-        fireEvent.click((await screen.findAllByRole("button", { name: "Remove" }))[0]);
-        await waitFor(() => expect(removeDevice).toHaveBeenCalledWith("oldlaptopoldlapt"));
+        fireEvent.click((await screen.findAllByRole("button", { name: "Disconnect" }))[0]);
+        await waitFor(() => expect(disconnectDevice).toHaveBeenCalledWith("oldlaptopoldlapt"));
         expect(globalThis.confirm).toHaveBeenLastCalledWith(expect.stringContaining(
-            "Entries saved on it but not sent yet will never reach vau.place, and its cache folder on vau.place, if it has one, is emptied."));
+            "No device syncs with it until it is reconnected"));
         fireEvent.change(screen.getByLabelText("Name"), { target: { value: "laptop again" } });
         fireEvent.change(screen.getByLabelText("Continues"), { target: { value: "oldlaptopoldlapt" } });
         fireEvent.click(screen.getByRole("button", { name: "Make restore link" }));
@@ -109,7 +113,7 @@ describe("the Devices page", () => {
         });
         renderPage();
         expect(await screen.findByText(/no longer fit at once: they could need 3072 MB and 10 objects, and this folder holds at most 2048 MB and 100 objects/)).toBeInTheDocument();
-        expect(screen.getByText(/Remove a browser you no longer use \(phone, old laptop\)/)).toBeInTheDocument();
+        expect(screen.getByText(/Disconnect a browser you no longer use \(phone, old laptop\)/)).toBeInTheDocument();
     });
 
     it("says when a new browser joins without a cache folder", async () => {

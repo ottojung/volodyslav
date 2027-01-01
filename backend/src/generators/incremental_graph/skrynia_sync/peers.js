@@ -17,20 +17,39 @@ const { PeerRegressError, StoreIntegrityError } = require('./errors');
 /** @typedef {import('./peer_reader').PinnedPeer} PinnedPeer */
 
 /**
- * Every registered device except this one.
+ * Whether an owner device disconnected `device`: its `R/admin/<device>` carries the
+ * `removed` mark, which every holder of `R` can read. A mark that can't be read (no admin
+ * object, one that does not parse, or no answer just now) reads as connected, so that
+ * peer is tried as any other and a failure of it is recorded with the others.
+ * @param {GrantClient} client
+ * @param {TransportSettings} settings
+ * @param {DeviceName} device
+ * @returns {Promise<boolean>}
+ */
+async function isDisconnected(client, settings, device) {
+    try {
+        return (await skrynia.readDeviceAdmin(client, settings.root, device)).removed;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Every registered device except this one and the disconnected ones. A disconnected
+ * device does not exist for synchronization and reset: its folder stays on vau.place,
+ * and the records other devices already imported from it stay theirs.
  * @param {GrantClient} client
  * @param {TransportSettings} settings
  * @returns {Promise<Array<DeviceName>>}
  */
 async function listPeers(client, settings) {
     const keys = await skrynia.listAll(client, settings.tokens.read, skrynia.registrationsScope(settings.root));
-    /** @type {Array<DeviceName>} */
-    const peers = [];
-    for (const key of keys) {
+    const registered = keys.flatMap((key) => {
         const device = skrynia.deviceOfRegistrationKey(settings.root, key);
-        if (device !== undefined && device.name !== settings.device.name) peers.push(device);
-    }
-    return peers;
+        return device === undefined || device.name === settings.device.name ? [] : [device];
+    });
+    const marks = await Promise.all(registered.map((device) => isDisconnected(client, settings, device)));
+    return registered.filter((_device, index) => !marks[index]);
 }
 
 /**
@@ -153,6 +172,7 @@ async function labelOf(client, settings, device) {
 }
 
 module.exports = {
+    isDisconnected,
     labelOf,
     listPeers,
     pinPeer,

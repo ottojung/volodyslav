@@ -30,12 +30,38 @@ describe("a device another device continues", () => {
         expect(continuedBy(registrations, "missing")).toBeUndefined();
     });
 
-    test("reads as removed, whatever the probe says", async () => {
+    test("reads as revoked, whatever the probe says", async () => {
         const world = await makeSkryniaWorld();
         const made = await world.invite("laptop", { browser: true });
         const admins = new Map([[made.device.name, await skrynia.readDeviceAdmin(world.client, world.install.root, made.device)]]);
         expect(await cacheStatusOf(LOGGER, world.client, admins, made.device.name, false)).toBe("active");
-        expect(await cacheStatusOf(LOGGER, world.client, admins, made.device.name, true)).toBe("removed, grants revoked");
+        expect(await cacheStatusOf(LOGGER, world.client, admins, made.device.name, true)).toBe("grants revoked");
+    });
+});
+
+describe("a disconnected device", () => {
+    /** @param {*} world @param {*} made */
+    async function adminsOf(world, made) {
+        return new Map([[made.device.name, await skrynia.readDeviceAdmin(world.client, world.install.root, made.device)]]);
+    }
+
+    test("can be reconnected while its access lives, and is disconnected for good once it is revoked", async () => {
+        const world = await makeSkryniaWorld();
+        const owner = { ownerToken: world.install.app.ownerToken, ownerGrantId: world.install.app.issued.grantId, root: world.install.root };
+        const made = await world.invite("laptop", { browser: true });
+        await skrynia.markDeviceRemoved(world.client, owner, made.device);
+        expect(await cacheStatusOf(LOGGER, world.client, await adminsOf(world, made), made.device.name, false)).toBe("disconnected");
+        expect(await cacheStatusOf(LOGGER, world.client, await adminsOf(world, made), made.device.name, true)).toBe("disconnected for good");
+        const admin = await skrynia.readDeviceAdmin(world.client, world.install.root, made.device);
+        await world.client.operation("revokeGrant", { token: admin.issuers.own.issuerToken, id: admin.issuers.own.grantId });
+        expect(await cacheStatusOf(LOGGER, world.client, await adminsOf(world, made), made.device.name, false)).toBe("disconnected for good");
+    });
+
+    test("is disconnected for good once a restore emptied it", async () => {
+        const world = await makeSkryniaWorld();
+        const old = await world.invite("laptop", { browser: true });
+        await world.invite("laptop again", { browser: true, restoreFrom: old.device });
+        expect(await cacheStatusOf(LOGGER, world.client, await adminsOf(world, old), old.device.name, false)).toBe("disconnected for good");
     });
 });
 

@@ -1,9 +1,9 @@
 import { API_BASE_URL } from "../api_base_url.js";
 
 /**
- * What an owner device knows of a device's cache folder on vau.place; `unknown` on
- * other devices.
- * @typedef {'none' | 'active' | 'removed' | 'removed, cache not yet emptied' | 'removed, grants revoked' | 'unknown'} CacheStatus
+ * What an owner device knows of a device on vau.place: its cache folder, whether it is
+ * disconnected, and whether its access was revoked; `unknown` on other devices.
+ * @typedef {'none' | 'active' | 'disconnected' | 'disconnected for good' | 'grants revoked' | 'unknown'} CacheStatus
  * @typedef {{ device: string, label: string, self: boolean, cache: CacheStatus }} DeviceListing
  */
 
@@ -55,11 +55,22 @@ export async function addDevice(request) {
 }
 
 /**
+ * Disconnect a device: no device synchronizes with it until it is reconnected.
  * @param {string} device
  * @returns {Promise<void>}
  */
-export async function removeDevice(device) {
-    const response = await fetch(`${API_BASE_URL}/devices/${encodeURIComponent(device)}`, { method: "DELETE" });
+export async function disconnectDevice(device) {
+    const response = await fetch(`${API_BASE_URL}/devices/${encodeURIComponent(device)}/disconnect`, { method: "POST" });
+    if (!response.ok) throw new Error(await errorOf(response));
+}
+
+/**
+ * Reconnect a disconnected device.
+ * @param {string} device
+ * @returns {Promise<void>}
+ */
+export async function reconnectDevice(device) {
+    const response = await fetch(`${API_BASE_URL}/devices/${encodeURIComponent(device)}/reconnect`, { method: "POST" });
     if (!response.ok) throw new Error(await errorOf(response));
 }
 

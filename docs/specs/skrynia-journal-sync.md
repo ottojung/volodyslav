@@ -168,6 +168,18 @@ Runs after publish. For each peer `D` from `list R/dev/*` (skipping self):
 One failing peer does not stop the others; every failure is reported at
 the end in one `SyncMergeAggregateError`, as with Git.
 
+**A disconnected device is no peer** (`listPeers` in `skrynia_sync/peers.js`).
+A device whose `R/admin/<D>` carries the `removed` mark, which every device
+can read, is left out of the peers of a synchronization and of a reset,
+whatever version its folder is on (a mark that can't be read just now counts
+as connected for that pass). Its folder stays on vau.place, and what
+other devices imported from it before stays theirs. A device still
+connected on another version fails the synchronization as above. A device
+that finds its own `removed` mark publishes and imports nothing: its
+synchronization fails at once with one failure whose plain words say it is
+disconnected. Reconnecting clears the mark (spec 03, "Disconnecting a
+device"), and the device syncs again as any other.
+
 **A browser publishes again after it imported** (built after the test round
 of Dec 27, `republishImported` in `skrynia_sync/synchronize.js`). When some
 import changed its active replica, a browser runs the publish once more at
