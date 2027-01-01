@@ -139,8 +139,8 @@ describe("the inactive replica's mirror marker", () => {
             const single = jest.spyOn(raw, "get");
             const together = jest.spyOn(raw, "getMany");
             expect(await db.copyReplicaKeys("x", "y", keys)).toBe(301);
-            // In a browser each separate read is a transaction of its own, which made taking
-            // in one entry from another device take half a minute.
+            // In a browser each separate read is a transaction of its own, and these reads
+            // were a large part of the time it took to take in one entry from elsewhere.
             expect(single).not.toHaveBeenCalled();
             expect(together).toHaveBeenCalledTimes(1);
             single.mockRestore();
