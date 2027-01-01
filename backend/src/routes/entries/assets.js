@@ -10,7 +10,7 @@ const path = require("path");
 const { getEntryById } = require("../../entry");
 const { isDirScannerError } = require("../../filesystem").dirscanner;
 const { targetDir } = require("../../event").asset;
-const { skryniaSync } = require("../../generators");
+const { storedFilenames } = require("./stored_filenames");
 const { answerNeedsVauPlace } = require("../needs_vau_place");
 const { answerStorageFull } = require("../../storage_full");
 
@@ -84,25 +84,6 @@ function assetUrlPath(entry, filename) {
     const day = date.day.toString().padStart(2, "0");
     const encodedFilename = encodeURIComponent(filename);
     return `/assets/${year}-${month}/${day}/${entry.id.identifier}/${encodedFilename}`;
-}
-
-/**
- * Files of the entry that only the store holds, on the Skrynia transport. They are
- * downloaded when first opened (`docs/specs/skrynia-media.md`).
- * @param {Capabilities} capabilities
- * @param {import('../../event/structure').Event} entry
- * @returns {Promise<Array<string>>}
- */
-async function storedFilenames(capabilities, entry) {
-    if (!await skryniaSync.isSkryniaTransportSelected(capabilities)) return [];
-    const month = `${entry.date.year}-${entry.date.month.toString().padStart(2, "0")}`;
-    const day = entry.date.day.toString().padStart(2, "0");
-    try {
-        return await skryniaSync.storedEventMedia(capabilities, { month, day, eventId: entry.id.identifier });
-    } catch (error) {
-        capabilities.logger.logWarning({ entry_id: entry.id.identifier, error }, "Could not list the entry's files on vau.place");
-        return [];
-    }
 }
 
 /**

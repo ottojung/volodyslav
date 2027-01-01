@@ -9,6 +9,8 @@ const path = require("path");
 const { getEntryById } = require("../../entry");
 const { isEventNotFoundError } = require("../../generators");
 const { isDirScannerError } = require("../../filesystem").dirscanner;
+const { skryniaSync } = require("../../generators");
+const { storedFilenames } = require("./stored_filenames");
 
 /** @typedef {import('../../request_identifier').RequestIdentifier} RequestIdentifier */
 /** @typedef {import('../../logger').Logger} Logger */
@@ -33,6 +35,8 @@ const { isDirScannerError } = require("../../filesystem").dirscanner;
  * @property {import('../../filesystem/writer').FileWriter} writer - A file writer instance.
  * @property {import('../../sleeper').SleepCapability} sleeper - A sleeper instance.
  * @property {import('../../level_database').LevelDatabase} levelDatabase - Which kind of database this installation keeps.
+ * @property {import('../../grant_transport').GrantTransport} grantTransport - Calls to the grant store.
+ * @property {import('../../media_library').MediaLibrary} mediaLibrary - The files this device holds.
  */
 
 /**
@@ -103,7 +107,59 @@ function entryAssetsDir(assetsDir, entry) {
  */
 
 /**
- * Tries to find a transcription for one of the audio assets associated with the entry.
+ * The names of the entry's files that this device holds.
+ * @param {string} dirPath - The entry's assets directory.
+ * @param {Capabilities} capabilities
+ * @returns {Promise<Array<string>>}
+ */
+async function heldFilenames(dirPath, capabilities) {
+    if (await capabilities.checker.directoryExists(dirPath) === null) {
+        return [];
+    }
+    /** @type {Array<string>} */
+    const names = [];
+    for (const file of await capabilities.scanner.scanDirectory(dirPath)) {
+        if (await capabilities.checker.fileExists(file.path) === null) continue;
+        names.push(path.basename(file.path));
+    }
+    return names;
+}
+
+/**
+ * The transcription of one recording of an entry. A transcription already made, on any
+ * device, needs no recording. One still to make does, so a recording that only
+ * vau.place holds is downloaded when the first try fails for want of it.
+ * @param {string} entryId
+ * @param {{ relativePath: string, held: boolean }} recording
+ * @param {Capabilities} capabilities
+ * @returns {ReturnType<Interface['getEventTranscriptionForAudioPath']>}
+ */
+async function transcriptionOf(entryId, recording, capabilities) {
+    const ask = async () => await capabilities.interface.getEventTranscriptionForAudioPath(
+        entryId,
+        recording.relativePath,
+    );
+    if (recording.held) {
+        return await ask();
+    }
+    try {
+        return await ask();
+    } catch (error) {
+        capabilities.logger.logDebug(
+            { entry_id: entryId, asset_path: recording.relativePath, error },
+            "No transcription without the recording, downloading it",
+        );
+    }
+    await skryniaSync.fetchMissingMedia(
+        capabilities,
+        recording.relativePath.split(path.sep).map(encodeURIComponent).join("/"),
+    );
+    return await ask();
+}
+
+/**
+ * Tries to find a transcription for one of the audio assets associated with the entry,
+ * those this device holds first and then those only vau.place holds.
  * Returns the text of the first successful transcription, an error object when all
  * audio assets fail to transcribe, or null when there are no relevant audio assets.
  * @param {string} entryId
@@ -122,18 +178,11 @@ async function tryGetTranscriptionText(entryId, capabilities) {
 
     const assetsDir = capabilities.environment.eventLogAssetsDirectory();
     const dirPath = entryAssetsDir(assetsDir, entry);
-    const dirProof = await capabilities.checker.directoryExists(dirPath);
-    if (dirProof === null) {
-        capabilities.logger.logDebug(
-            { entry },
-            "No assets directory for entry, skipping transcription",
-        );
-        return null;
-    }
 
-    let files;
+    /** @type {Array<string>} */
+    let held;
     try {
-        files = await capabilities.scanner.scanDirectory(dirPath);
+        held = await heldFilenames(dirPath, capabilities);
     } catch (error) {
         if (isDirScannerError(error)) {
             capabilities.logger.logError(
@@ -145,27 +194,23 @@ async function tryGetTranscriptionText(entryId, capabilities) {
         throw error;
     }
 
-    capabilities.logger.logDebug(
-        { entry, files },
-        "Scanned assets directory for entry, attempting transcription on audio files",
-    );
+    const stored = (await storedFilenames(capabilities, entry)).filter((name) => !held.includes(name));
+    const recordings = [
+        ...held.map((filename) => ({ filename, held: true })),
+        ...stored.map((filename) => ({ filename, held: false })),
+    ].filter(({ filename }) => isAudioFilename(filename));
 
     /** @type {string | null} */
     let transcriptionError = null;
 
-    for (const file of files) {
-        const proof = await capabilities.checker.fileExists(file.path);
-        if (proof === null) continue;
-
-        const filename = path.basename(file.path);
-        if (!isAudioFilename(filename)) continue;
-
-        const relativeAssetPath = path.relative(assetsDir, file.path);
+    for (const { filename, held: isHeld } of recordings) {
+        const relativeAssetPath = path.relative(assetsDir, path.join(dirPath, filename));
 
         try {
-            const transcriptionEntry = await capabilities.interface.getEventTranscriptionForAudioPath(
+            const transcriptionEntry = await transcriptionOf(
                 entryId,
-                relativeAssetPath,
+                { relativePath: relativeAssetPath, held: isHeld },
+                capabilities,
             );
             if ('message' in transcriptionEntry.transcription) {
                 const errorMessage = transcriptionEntry.transcription.message;

@@ -65,7 +65,9 @@ function makeRequest(request) {
         method: request.method.toUpperCase(),
         url: request.url,
         originalUrl: request.url,
-        path: decodeURIComponent(url.pathname),
+        // As it came, as Express gives it: the router decodes what it takes from it, so a
+        // file name that holds a `%` is decoded once.
+        path: url.pathname,
         params,
         query,
         headers,
@@ -219,6 +221,18 @@ function urlencoded(_options) {
 }
 
 /**
+ * @param {string} requestPath
+ * @returns {string | undefined} - `undefined` for a path that is not valid percent-encoding.
+ */
+function decodedPath(requestPath) {
+    try {
+        return decodeURIComponent(requestPath);
+    } catch {
+        return undefined;
+    }
+}
+
+/**
  * Files under `root` in the browser's file system.
  * @param {string} root
  * @returns {(req: MiddlewareRequest, res: ReturnType<typeof makeResponse>, next: Next) => Promise<void>}
@@ -226,7 +240,9 @@ function urlencoded(_options) {
 function serveStatic(root) {
     return async function serveFile(req, res, next) {
         if (req.method !== "GET" && req.method !== "HEAD") { next(); return; }
-        const file = path.join(root, req.path);
+        const named = decodedPath(req.path);
+        if (named === undefined) { next(); return; }
+        const file = path.join(root, named);
         if (!file.startsWith(path.resolve(root))) { next(); return; }
         try {
             const stats = await fs.promises.stat(file);

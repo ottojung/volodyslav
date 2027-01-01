@@ -19,13 +19,14 @@ jest.doMock("multer", () => require("../src/browser/shims/multer"));
 const express = require("express");
 const { openHost } = require("../src/browser/host");
 const { getMockedRootCapabilities } = require("./spies");
-const { stubDatetime, stubLogger } = require("./stubs");
+const { stubAiTranscriber, stubDatetime, stubLogger } = require("./stubs");
+const { uploadMedia } = require("../src/skrynia");
 const { routeErrorHandler, routeMounts } = require("../src/server");
 const { joinHost, makeSkryniaWorld } = require("./skrynia_helpers");
 
 jest.setTimeout(120000);
 
-/** @param {{ owner?: boolean }} [joinAs] */
+/** @param {{ owner?: boolean, keepMediaLibrary?: boolean }} [joinAs] */
 async function openApp(joinAs = {}) {
     const levels = realFs.mkdtempSync(realPath.join(os.tmpdir(), "vy-browser-"));
     /** @type {Map<string, Uint8Array>} */
@@ -60,13 +61,14 @@ async function openApp(joinAs = {}) {
     stubLogger(capabilities);
     stubDatetime(capabilities);
     // A browser joins its folder on vau.place before it has a database (spec 03).
-    await joinHost(capabilities, await makeSkryniaWorld(), "browser", joinAs);
+    const world = await makeSkryniaWorld();
+    await joinHost(capabilities, world, "browser", joinAs);
     const app = express();
     app.use(express.json());
     app.use(express.urlencoded({ extended: true }));
     for (const { path, router } of await routeMounts(capabilities)) app.use(path, router);
     app.use(routeErrorHandler(capabilities));
-    return { app, capabilities };
+    return { app, capabilities, world };
 }
 
 const decoder = new TextDecoder();
@@ -105,6 +107,50 @@ describe("routes through the browser bridge", () => {
         expect(assets.status).toBe(200);
         const asset = jsonOf(assets).assets?.[0] ?? jsonOf(assets)[0];
         expect(asset).toBeDefined();
+    });
+
+    test("a file whose name holds a percent sign is served", async () => {
+        const { app } = await openApp({ keepMediaLibrary: true });
+        const posted = await app.handle({
+            method: "POST", url: "/api/entries", headers: { "content-type": "multipart/form-data" },
+            form: [
+                { name: "rawInput", value: "food [certainty 9] pizza" },
+                { name: "clientTimezone", value: "UTC" },
+                { name: "files", file: { bytes: new TextEncoder().encode("photo bytes"), filename: "a & b 100%.jpg", type: "image/jpeg" } },
+            ],
+        });
+        const id = jsonOf(posted).entry.id;
+        const assets = await app.handle({ method: "GET", url: `/api/entries/${id}/assets`, headers: {} });
+        const [asset] = jsonOf(assets).assets;
+        expect(asset.filename).toBe("a & b 100%.jpg");
+        const served = await app.handle({ method: "GET", url: `/api${asset.url}`, headers: {} });
+        expect(served.status).toBe(200);
+        expect(decoder.decode(served.body)).toBe("photo bytes");
+    });
+
+    test("an entry shows the transcription of a recording only vau.place holds", async () => {
+        const { app, capabilities, world } = await openApp({ keepMediaLibrary: true });
+        stubAiTranscriber(capabilities);
+        const posted = await app.handle({
+            method: "POST", url: "/api/entries", headers: { "content-type": "multipart/form-data" },
+            form: [{ name: "rawInput", value: "diary [audiorecording]" }, { name: "clientTimezone", value: "UTC" }],
+        });
+        const { id, date } = jsonOf(posted).entry;
+        const [month, day] = [date.slice(0, 7), date.slice(8, 10)];
+        // Another device recorded it: its file is on vau.place and not in this browser.
+        await uploadMedia(world.client, world.owner.ownerToken, world.install.root,
+            { month, day, eventId: id, filename: "diary-audio.weba" }, new TextEncoder().encode("sound"));
+        const ask = async () => jsonOf(await app.handle({
+            method: "GET", url: `/api/entries/${id}/additional-properties?property=transcription`, headers: {},
+        }));
+        const first = await ask();
+        expect(first.errors).toBeUndefined();
+        expect(first.transcription).toEqual(expect.any(String));
+
+        // Made once, the transcription needs the recording no more.
+        await capabilities.deleter.deleteDirectory(`/vy/assets/${month}/${day}/${id}`);
+        for (const key of world.store.keys()) if (/\/c[0-9]+$/.test(key)) world.store.drop(key);
+        expect(await ask()).toEqual(first);
     });
 
     test("an unknown path answers 404 and a JSON body is parsed", async () => {
