@@ -52,6 +52,7 @@ const { answerStorageFull } = require("../../storage_full");
  * @property {Temporary} temporary - The temporary storage capability.
  * @property {import('../../level_database').LevelDatabase} levelDatabase - The Level database capability.
  * @property {import('../../grant_transport').GrantTransport} grantTransport - Calls to the grant store.
+ * @property {import('../../media_library').MediaLibrary} mediaLibrary - The files this device holds.
  */
 
 /**

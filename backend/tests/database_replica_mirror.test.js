@@ -123,6 +123,40 @@ describe("the inactive replica's mirror marker", () => {
         }
     });
 
+    test("a catch-up copy reads its keys together and copies each one, absent ones as deletions", async () => {
+        const capabilities = getTestCapabilities();
+        const db = await seededWithMarker(capabilities, 300);
+        try {
+            const innerKey = (/** @type {number} */ i) => `!values!{"head":"event","args":["e${i}"]}`;
+            const keys = Array.from({ length: 300 }, (_, i) => innerKey(i));
+            // One row changed, one gone, and one the other replica never had.
+            await db._rawPut("!x!" + innerKey(5), { index: "changed" });
+            await db._rawDel("!x!" + innerKey(6));
+            await db._rawPut("!x!" + innerKey(300), { index: 300 });
+            keys.push(innerKey(300));
+
+            const raw = /** @type {any} */ (db).db;
+            const single = jest.spyOn(raw, "get");
+            const together = jest.spyOn(raw, "getMany");
+            expect(await db.copyReplicaKeys("x", "y", keys)).toBe(301);
+            // In a browser each separate read is a transaction of its own, which made taking
+            // in one entry from another device take half a minute.
+            expect(single).not.toHaveBeenCalled();
+            expect(together).toHaveBeenCalledTimes(1);
+            single.mockRestore();
+            together.mockRestore();
+
+            const values = db.schemaStorageForReplica("y").values;
+            const read = (/** @type {number} */ i) => values.get(/** @type {any} */ (innerKey(i).slice("!values!".length)));
+            expect(await read(4)).toEqual({ index: 4 });
+            expect(await read(5)).toEqual({ index: "changed" });
+            expect(await read(6)).toBeUndefined();
+            expect(await read(300)).toEqual({ index: 300 });
+        } finally {
+            await db.close();
+        }
+    });
+
     test("a clear of that replica drops it, and a clear of another sublevel keeps it", async () => {
         const capabilities = getTestCapabilities();
         const db = await seededWithMarker(capabilities, 2);
