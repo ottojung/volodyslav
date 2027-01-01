@@ -36,8 +36,11 @@ describe("the assets route", () => {
     test("answers 400 for a path that is not valid percent-encoding", async () => {
         const world = await makeSkryniaWorld();
         const engine = await openBrowser(world, "a", 3100);
-        // The browser's express decodes the path once, so this reaches the route as `%E0%A4%A`.
-        const response = await requestAsset(engine, "2024-01/01/e1/%25E0%25A4%25A");
+        // The path reaches the route as it was sent, in the browser as in Node.
+        const response = await requestAsset(engine, "2024-01/01/e1/%E0%A4%A");
         expect(response.status).toBe(400);
+        // Encoded properly, the same characters are an ordinary file name, which no device has.
+        const named = await requestAsset(engine, "2024-01/01/e1/%25E0%25A4%25A");
+        expect(named.status).toBe(404);
     });
 });
